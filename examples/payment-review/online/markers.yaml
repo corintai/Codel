@@ -10,3 +10,4 @@ ruleset:
   conclusion:
     - default: true
       signal: pass
+  mode: score

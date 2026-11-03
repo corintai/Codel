@@ -117,8 +117,7 @@
       "required": [
         "id",
         "name",
-        "when",
-        "score"
+        "when"
       ],
       "properties": {
         "id": {
@@ -136,7 +135,8 @@
         "score": {
           "type": "integer",
           "minimum": -2147483648,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "description": "Required when this Rule is referenced by any score-mode Ruleset. May be omitted for veto-only or direct Rule calls; omission contributes zero without changing match status."
         }
       }
     },
@@ -176,7 +176,7 @@
       "required": [
         "id",
         "rules",
-        "conclusion"
+        "mode"
       ],
       "properties": {
         "id": {
@@ -203,8 +203,41 @@
           "items": {
             "$ref": "#/definitions/conclusion"
           }
+        },
+        "mode": {
+          "enum": [
+            "score",
+            "veto"
+          ],
+          "description": "score evaluates all rules then conclusion; veto stops on the first matching rule with decline, otherwise pass. Pipeline expressions cannot read veto result scores or aggregate total_score in a Pipeline containing veto calls; use signal."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "veto"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "conclusion"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "conclusion"
+            ]
+          }
+        }
+      ]
     },
     "route": {
       "type": "object",

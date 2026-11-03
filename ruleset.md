@@ -4,8 +4,8 @@ This reference applies to experimental profile `cdl-core-risk-draft-1`, language
 version `"0.1"`. See [CDL reference](overall.md), the [resource schema](schema/core.json)
 and the [language scope](overall.md#language-scope).
 
-A Ruleset evaluates an ordered collection of Rules, accumulates their local
-score, and selects the first matching conclusion. It returns a local signal to
+A Ruleset evaluates an ordered collection of Rules using either score aggregation
+or first-match veto evaluation. It returns a local signal to
 its caller. The [Pipeline decision](pipeline.md#3-results-decisions-and-actions)
 selects the final result and action intents.
 
@@ -26,7 +26,8 @@ one `ruleset` object. Unknown fields, duplicate keys and invalid types are rejec
 | `name` | No | Human-readable string containing at least one non-whitespace character when supplied. |
 | `description` | No | Descriptive string with no execution semantics. |
 | `rules` | Yes | Nonempty ordered YAML block sequence of unique Rule IDs. Each ID must resolve to a supplied Rule resource. |
-| `conclusion` | Yes | Nonempty ordered array of conclusion entries, with exactly one final default entry. |
+| `mode` | Yes | Explicit `score` or `veto`; there is no implicit default. Veto stops at the first matching Rule. |
+| `conclusion` | Score mode only | Nonempty ordered array of conclusion entries, with exactly one final default entry. |
 
 `extends` and `metadata` are outside this Core shape and are rejected. The explicit
 [import specification](import.md) describes source dependencies before
@@ -47,6 +48,7 @@ ruleset:
   conclusion:
     - default: true
       signal: approve
+  mode: score
 ```
 
 Flow sequences such as `rules: [first, second]` (even split across lines),
@@ -62,7 +64,7 @@ flow lists must be migrated to block sequences before validation or loading.
 
 ## 2. Rule evaluation and local scoring
 
-A synchronous Ruleset invocation has two stages:
+With `mode: score`, a synchronous invocation has two stages:
 
 1. Evaluate every Rule in `rules` order and accumulate the contributions of
    matching Rules. A matching Rule does not stop subsequent Rule evaluation.
@@ -74,7 +76,7 @@ select the default conclusion. A false guard on the calling Pipeline step skips
 the entire Ruleset invocation; see [Pipeline guards](pipeline.md#24-guard-behavior).
 
 The local score starts at zero for each invocation. Each matched Rule adds its
-configured i32 score once; a miss contributes zero. Zero-score matches still count
+explicitly configured i32 score once (every referenced Rule must declare `score`); a miss contributes zero. Zero-score matches still count
 as triggered Rule executions. Negative contributions and negative totals are
 allowed; totals are not automatically clamped or normalized. Every addition is
 checked for i32 overflow and returns `E_SCORE_OVERFLOW` on overflow.
@@ -85,7 +87,66 @@ Core Ruleset are rejected. A Pipeline adds each direct Rule/Ruleset/sub-Pipeline
 call's returned score once, without counting child-internal contributions again.
 Each resource has at most one call site per Pipeline in this profile.
 
+### Veto mode (credit admission gates)
+
+With `mode: veto`, evaluate Rules in the declared order. The first matching Rule
+immediately ends this Ruleset invocation with `signal: decline`; later Rules are
+not evaluated. If every Rule returns false, return `signal: pass`. `conclusion`
+must be omitted: the two signals are fixed and cannot be overridden by thresholds.
+Missing, unknown or non-string modes are rejected. To migrate existing scoring
+sources, add `mode: score`; keep their rules and conclusions unchanged.
+
+```yaml
+version: "0.1"
+ruleset:
+  id: credit_admission
+  mode: veto
+  rules:
+    - credit_blacklist
+    - overdue_history
+    - debt_burden
+```
+
+Rules used only by veto Rulesets may omit `score`. If a Rule is also referenced
+by any score-mode Ruleset, it must explicitly declare an integer `score`; an
+omitted score is a static error (`E_RULE_SCORE_REQUIRED`) at that reference,
+including inherited references. Match status determines rejection, including
+omitted, zero and negative scores.
+The local score records only evaluated matches, so a veto invocation returns the
+first matching Rule's configured score, or zero if omitted or when none match. It never evaluates later
+Rules merely to finish scoring or collect more hits. Trace reports only Rules
+actually evaluated; unvisited Rules are not false results. Trace on/off does not
+change selection, scores, short-circuiting or errors.
+
+An error before the first match aborts evaluation; it is neither `pass` nor
+`decline`. Errors in unvisited Rules cannot occur at runtime, but all Rules,
+references and expressions must still pass static validation and type checking.
+A Pipeline step guard may skip the whole Ruleset as usual.
+
+This is a local veto signal. In the calling Pipeline, map
+`results.credit_admission.signal == "decline"` to a final `result: decline`.
+To skip further Pipeline work, route that signal to `end`; it does not implicitly
+terminate the parent Pipeline. The Pipeline may approve after all required gates
+return `pass` or perform additional checks.
+
+A veto result cannot be used as a scoring input in Pipeline expressions.
+`results.credit_admission.score` and `.total_score` are static semantic errors
+(`E_VETO_SCORE_REFERENCE`). A Pipeline declaring a veto call, directly or through
+child Pipelines, also cannot reference its aggregate `total_score`. Use `signal`
+for veto decisions. In mixed flows, a separate `mode: score` Ruleset can still be
+read explicitly through its own `results.<id>.score`. See
+[Pipeline score availability](pipeline.md#31-local-accumulated-score).
+The raw score retained in execution responses and Trace is diagnostic evidence;
+its presence does not make it an admitted policy-expression reference.
+
+In full CDL authoring, every child using `extends` must also explicitly declare
+`mode`; it is never inherited. A score child may inherit the parent's conclusion.
+A veto child does not inherit score conclusions and must not supply a conclusion
+itself. Core still rejects unresolved inheritance.
+
 ## 3. Conclusions
+
+This section applies to score mode.
 
 ### 3.1 Entry structure and first-match selection
 
@@ -152,8 +213,8 @@ The caller follows its explicit control flow; the selected Pipeline decision
 chooses the final result, optional reason and action intents. Ruleset signals do
 not implicitly override that decision, and the engine does not execute action intents.
 
-A completed call exposes `results.<ruleset_id>.status == "completed"`, its local
-`score`/`total_score`, and string `signal`. Step guards, Router routes and Pipeline
+A completed call exposes `results.<ruleset_id>.status == "completed"` and string
+`signal`. Only score-mode Ruleset results admit `score`/`total_score` in expressions. Step guards, Router routes and Pipeline
 decisions may read those results only after the call is reached on every incoming
 path. A reached, guard-skipped call exposes only `status: skipped`; check status
 before reading its score or signal, using boolean short-circuiting. Reading an
@@ -163,3 +224,9 @@ unavailable skipped result returns `E_RESULT_UNAVAILABLE`. See
 ## 4. Related documentation
 
 - [Rule](rule.md), [Pipeline](pipeline.md) and [CDL reference](overall.md): current executable contracts.
+
+## Revision History
+
+| Date | Changes |
+|---|---|
+| 2026-11-03 | Require explicit score/veto modes, including inherited Rulesets; define veto short-circuit signals, reject Pipeline score references to veto results, and require Rule scores only for score-mode references. |

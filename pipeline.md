@@ -109,20 +109,45 @@ returns `E_SCORE_OVERFLOW` on overflow.
 | Condition scope | Declared `event` fields / `exists` | `total_score` | Direct-call `results.<resource_id>.*` |
 |---|---|---|---|
 | Pipeline's own `when`, whether entry or child | Allowed | Not allowed | Not allowed |
-| Step `when`, router route, Pipeline decision | Allowed | Current local total | Only calls reached on every incoming path |
+| Step `when`, router route, Pipeline decision | Allowed | Current local total only when no veto is called | Only calls reached on every incoming path |
 
-For example, the first step may use `when: total_score == 0` before any call has
-run. The same expression in the Pipeline's own `when` fails with `E_INVALID_REF`.
+#### Score availability with veto calls
+
+A Pipeline that declares a `mode: veto` Ruleset call, directly or through child
+Pipelines, has no usable aggregate score in policy expressions. Referring to
+`total_score` anywhere in that Pipeline is a static semantic error
+`E_VETO_SCORE_REFERENCE`. The check is Pipeline-wide, including conditions before
+the veto call, guarded calls, all router branches, parameter expressions and
+boolean operands that would be skipped at runtime. It does not depend on the
+current event or whether a veto actually matches.
+
+`results.<veto_ruleset>.score` / `.total_score` and the same fields of a child
+Pipeline containing veto calls are also rejected. Use their `signal` and `status`
+fields. Compatibility `result.<id>.score`, `result.<id>.total_score` and implicit
+`result.score` / `result.total_score` cannot bypass this restriction.
+
+In a mixed Pipeline, explicit scores from independent `mode: score` Rulesets,
+direct Rule calls or child Pipelines without veto remain usable under the usual
+result-availability rules. Merely supplying or importing an unused veto resource
+does not prohibit a scoring Pipeline from using its own `total_score`.
+Declared event fields such as `event.total_score` are input data and are unaffected.
+This is a cross-resource semantic check after reference/inheritance resolution;
+JSON Schema alone cannot establish it. Execution responses and Trace may retain
+raw scores for diagnostics; those values do not extend the expression contract.
+
+For example, in a Pipeline without veto calls, the first step may use
+`when: total_score == 0` before any call has run. The same expression in the Pipeline's own `when` fails with `E_INVALID_REF`.
 
 ### 3.2 Direct-call results
 
 `results.<resource_id>` uses the called resource's ID, not the call step's ID.
-After the call has been reached on every incoming path, its fields are:
+After the call has been reached on every incoming path, fields admitted in expressions are:
 
 | Call state | Available fields |
 |---|---|
 | Completed Rule | `status: completed`, `score` / `total_score`, `matched` |
-| Completed Ruleset or child Pipeline | `status: completed`, `score` / `total_score`, `signal` |
+| Completed score-mode Ruleset or child Pipeline without veto | `status: completed`, `score` / `total_score`, `signal` |
+| Completed veto Ruleset or child Pipeline containing veto | `status: completed`, `signal` |
 | Skipped call | `status: skipped` only |
 
 Here `.score` and `.total_score` are aliases for that call's local score, whereas
@@ -194,5 +219,6 @@ resource behavior, selection, visible values and conditions.
 
 | Date | Changes |
 |---|---|
+| 2026-11-03 | Reject aggregate and result score references involving veto calls at static validation, including transitive child calls. |
 | 2026-09-05 | 以可执行 fixture 重整严格 Core Pipeline 参考及不支持能力门禁。 |
 | 2026-09-07 | 补齐源码包装、四类 step、guard 行为、调用限制、分数作用域和 actions 约束。 |

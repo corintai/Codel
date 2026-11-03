@@ -354,7 +354,8 @@ and [Pipeline](pipeline.md) for complete bundles.
 
 ### Rule Condition (Core)
 
-Place this `when` block inside a Rule with its required `id`, `name` and `score`.
+Place this `when` block inside a Rule with its required `id` and `name`.
+Declare `score` explicitly when a score-mode Ruleset references the Rule.
 Declare both transaction fields as numeric inputs; the caller supplies their values.
 
 ```yaml
@@ -574,3 +575,9 @@ capabilities, and are not all accepted by Feature arithmetic.
 ## Resource limits
 
 The shared text parser accepts at most 4,096 tokens and an AST depth of 128, including flat binary chains. The VM validates jump targets and limits each program execution (including its decision block) to 1,000,000 instructions. Exceeding a limit returns an error.
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-11-03 | Clarify that Rule scores are required only for score-mode Ruleset references. |

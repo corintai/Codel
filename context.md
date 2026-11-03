@@ -21,13 +21,19 @@ Missing required fields, explicit null, wrong types and nonfinite values return 
 
 Declared `event` paths are available in all condition scopes. `total_score` is the current
 resource's local score and is allowed in Ruleset conclusions and Pipeline step guards,
-Router routes and decisions. `results.<resource_id>` refers only to a direct call reached
+Router routes and decisions only when that Pipeline declares no veto calls, including
+transitive child-Pipeline calls. Veto result `score`/`total_score` references and
+aggregate `total_score` in such Pipelines fail static checking with
+`E_VETO_SCORE_REFERENCE`; use signals or explicit independent scoring results.
+Declared `event.total_score` remains ordinary input data.
+`results.<resource_id>` refers only to a direct call reached
 on every incoming path; parent and child results are isolated. The singular
 `result.<ruleset_id>` spelling is a recognized alias; use `results` in new policies.
 Implicit last-result references are rejected.
 
 Completed Rule calls expose `status`, `score`/`total_score` and `matched`; Ruleset and child
-Pipeline calls expose `status`, `score`/`total_score` and `signal`. A reached but skipped
+Pipeline calls expose `status` and `signal`; score fields are available to expressions
+only for score-mode Rulesets and child Pipelines without veto calls. A reached but skipped
 call exposes only `status: skipped`. Safe access and unavailable-result errors follow
 the [Pipeline result rules](pipeline.md#32-direct-call-results). Unknown namespaces or results absent
 on an incoming path fail compilation, including in a boolean operand that would be skipped.

@@ -116,6 +116,7 @@ ruleset:
     owner: "fraud_team"
     category: "payment"
     tags: [fraud, payment]
+  mode: score
 ```
 
 ### Pipeline with descriptive labels

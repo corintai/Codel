@@ -4,7 +4,7 @@ This reference applies to experimental profile `cdl-core-risk-draft-1`, language
 version `"0.1"`. See [CDL reference](overall.md), the [resource schema](schema/core.json)
 and the [language scope](overall.md#language-scope).
 
-A Rule evaluates deterministic conditions and contributes a fixed integer score
+A Rule evaluates deterministic conditions and optionally contributes a fixed integer score
 when it matches. It does not invoke an LLM or a service, select a final decision,
 or emit actions. Rulesets aggregate rule scores; the selected [Pipeline decision](pipeline.md)
 chooses the final result and action intents.
@@ -26,7 +26,7 @@ one `rule` object. Unknown fields, duplicate keys and invalid types are rejected
 | `name` | Yes | Human-readable string containing at least one non-whitespace character. |
 | `description` | No | Descriptive string, with no execution semantics. For example, “Detect payments above the review threshold.” |
 | `when` | Yes | Boolean expression string or a logical group, as defined below. |
-| `score` | Yes | Integer value from `-2147483648` to `2147483647` (i32), including zero and negative values. |
+| `score` | Conditional | Required when referenced by any `mode: score` Ruleset; optional otherwise. Integer value from `-2147483648` to `2147483647` (i32), including zero and negative values. |
 
 `metadata` and `params` are outside this Core shape and are rejected. `score: 80.5`
 is invalid; integral spellings such as `60.0` normalize to `60` after the range
@@ -121,7 +121,17 @@ and matching rules, see [membership and string matching](expression.md#string-op
 
 ## 3. Score and invocation results
 
-A matching Rule adds its configured score once per invocation. A miss contributes
+A Rule must explicitly configure `score` if any `mode: score` Ruleset references
+it, including references inherited through `extends`. This is checked after
+reference resolution and does not depend on reachability. A Rule shared between
+score and veto Rulesets therefore requires a score; explicit `score: 0` is valid.
+Missing scores produce `E_RULE_SCORE_REQUIRED` at the score Ruleset reference.
+Rules used only by veto Rulesets, or called directly by a Pipeline, may omit it.
+Omission contributes zero and preserves match status; it is not an implicit
+score declaration for score-mode validation. A present value must be an i32
+integer; `null`, strings and fractional values are invalid.
+
+A matching Rule adds its configured score (or zero when omitted) once per invocation. A miss contributes
 zero. A zero-score match still records a triggered rule and, for a direct Rule
 call, `matched: true`; a miss has `matched: false`. A guard-skipped call is a
 separate state with `status: skipped` and no score or matched value.
@@ -144,3 +154,9 @@ final decision and action intents.
 
 - [CDL reference](overall.md), [Ruleset](ruleset.md) and [Pipeline](pipeline.md): current executable contracts.
 - [Expressions](expression.md), [features](feature.md) and [imports](import.md): separately scoped references.
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-11-03 | Make Rule score optional; require explicit scores for all score-mode Ruleset references after resolution. |

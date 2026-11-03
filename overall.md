@@ -18,6 +18,11 @@ I/O. The [import profile](import.md) adds source composition before Core validat
 [Service](service.md), [Feature](feature.md) and [List](list.md) define separately scoped
 online extensions. Historical syntax and examples do not enable an undeclared capability.
 
+Rule `score` may be omitted unless the Rule is referenced by a `mode: score`
+Ruleset. This requirement is checked after reference and inheritance resolution;
+a veto-only or direct Rule call with no score contributes zero while retaining
+its match status. See the [Rule score contract](rule.md#3-score-and-invocation-results).
+
 ## Static authoring validation
 
 The offline `corint cdl validate` CLI defaults to `cdl-static-1` and validates all seven
@@ -52,12 +57,14 @@ ruleset:
     conclusion:
       - default: true
         signal: pass
+    mode: score
   - id: frequency_check
     rules:
       - high_frequency
     conclusion:
       - default: true
         signal: pass
+    mode: score
 ```
 
 Different resource keys may share a mapping. Explicit YAML `---` document
@@ -94,7 +101,7 @@ The four Core resource kinds have different responsibilities:
 | Resource | Top-level value | Role |
 |---|---|---|
 | [Rule](rule.md) | `rule` object | Evaluate a Boolean condition and contribute its configured integer score when matched. |
-| [Ruleset](ruleset.md) | `ruleset` object | Invoke an ordered list of Rules, accumulate a local score and choose a local signal through required `conclusion`. |
+| [Ruleset](ruleset.md) | `ruleset` object | Invoke ordered Rules with explicit `mode: score` (aggregate scores and apply `conclusion`) or `mode: veto` (decline on the first match, otherwise pass). |
 | [Pipeline](pipeline.md) | `pipeline` object | Follow `entry` and `steps`, invoke resources and choose a result through required `decision`. |
 | [Registry](registry.md) | Nonempty `registry` array | Evaluate ordered entries, each with required `pipeline` and `when`, to select one entry Pipeline. |
 
@@ -159,8 +166,10 @@ flowchart LR
 3. Follow the Pipeline's explicit control flow. Steps can call a Rule, a Ruleset or a child
    Pipeline, or use a Router to select the next step. Guards and routes determine which
    calls execute. Their semantics are defined in [Pipeline](pipeline.md).
-4. Each invocation has a local score. A Ruleset accumulates its Rule calls and selects a
-   local signal. A parent Pipeline adds each direct call's returned score once, without
+4. Each invocation has a local score. A Ruleset uses explicit `mode: score` to
+   accumulate all Rule calls and select a conclusion, or `mode: veto` to stop on
+   the first match with `decline` and otherwise return `pass`. It returns a local signal.
+   A parent Pipeline adds each direct call's returned score once, without
    adding that call's internal Rule scores again.
 5. When the Pipeline reaches `end`, its `decision` selects its result and action intents.
    The selected entry Pipeline determines the final output. Child signals and actions do
@@ -176,7 +185,9 @@ Core Rule and Registry conditions read declared `event.<path>` fields. Ruleset c
 and permitted Pipeline conditions can also read the local `total_score`; Pipeline result
 reads use `results.<resource_id>` within the current invocation's allowed control-flow scope.
 These results can come from direct Rule, Ruleset or child Pipeline calls. Parent and child
-result scopes are isolated.
+result scopes are isolated. Pipelines containing veto calls cannot use aggregate
+`total_score`, and veto result scores are not available to expressions; use `signal`
+or explicitly scoped results of independent scoring resources.
 
 The [context contract](context.md#strict-core-input-and-results) defines which values are
 available, including skipped-call status and optional input handling. The
@@ -243,4 +254,5 @@ with source files and expected outcomes for each part.
 
 | Date | Changes |
 |---|---|
+| 2026-11-03 | Require explicit Ruleset score/veto modes; add veto evaluation alongside score aggregation and conditional Rule score requirements. |
 | 2026-10-29 | Require explicit cross-file source imports and remove ID-based dependency discovery. |

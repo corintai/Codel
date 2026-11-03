@@ -16,3 +16,4 @@ ruleset:
       signal: review
     - default: true
       signal: approve
+  mode: score
