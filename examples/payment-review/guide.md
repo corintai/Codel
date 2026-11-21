@@ -1,179 +1,188 @@
-# 支付审核：一个贯穿 CDL 概念的示例
+# Payment Review: An Example Spanning CDL Concepts
 
-同一笔支付先取得必要事实，再完成风险计分和最终决策。所有文件都服务于这一条业务流程。
-示例阈值只用于说明语言行为，金额字段 `amount_cents` 以分为单位；Schema 的 `number`
-本身不要求整数。主输入使用 150000 分，最终得到 **50 分、`review`、`OPEN_REVIEW`**。
+Each payment first gathers the necessary facts, then proceeds through risk scoring and a final decision.
+All files serve this single business flow. The example thresholds only illustrate language behavior.
+The `amount_cents` field is measured in cents; the Schema's `number` type does not require an integer.
+The main input uses 150000 cents and produces **a score of 50, `review`, and `OPEN_REVIEW`**.
 
-## 1. 先理解两部分如何衔接
+## 1. How the Two Parts Connect
 
-当前 [CDL 定义](../../overall.md#language-scope)分别规定严格 Core 和在线扩展。
-`import` 只能组织 Core 的 Rule、Ruleset、Pipeline；Feature、Service、List 和资源 metadata
-遵循各自的扩展定义。它们没有一个可以混合装载的统一执行 profile。
+The current [CDL definition](../../overall.md#language-scope) specifies strict Core and online extensions separately.
+`import` can only organize Core Rules, Rulesets and Pipelines; Features, Services, Lists and resource metadata
+follow their respective extension definitions. There is no unified execution profile that loads them together.
 
-本项目由宿主依次执行两个部分：
+The host executes the two parts in sequence:
 
 ```mermaid
 flowchart TD
-    Request["原始支付请求"] --> Features["Feature：历史统计、账户年龄、存储值"]
-    Features --> Online["在线 Pipeline：Service 调用、List 条件、零分事实标记"]
-    Online --> Mapping["宿主显式生成 event.evidence"]
-    Mapping --> Registry["Registry：选择支付 Pipeline 或兜底"]
-    Registry --> Block["直接 Rule：检查黑名单事实"]
-    Block --> Risk["Ruleset：金额速度与设备条件"]
-    Risk --> Child["子 Pipeline：提供方风险"]
-    Child --> Router["Router：决定是否允许信用减分"]
-    Router --> Decision["父 Pipeline：最终结果、原因、动作意图"]
+    Request["Original payment request"] --> Features["Feature: historical statistics, account age, stored values"]
+    Features --> Online["Online Pipeline: Service calls, List conditions, zero-score fact markers"]
+    Online --> Mapping["Host explicitly builds event.evidence"]
+    Mapping --> Registry["Registry: select the payment Pipeline or fallback"]
+    Registry --> Block["Direct Rule: check the blocklist fact"]
+    Block --> Risk["Ruleset: amount, velocity and device conditions"]
+    Risk --> Child["Child Pipeline: provider risk"]
+    Child --> Router["Router: decide whether to allow a credit deduction"]
+    Router --> Decision["Parent Pipeline: final result, reason and action intents"]
 ```
 
-在线 Pipeline 的 `pass` 表示事实准备完成，其 `hold` 表示提供方事实不可用。
-宿主仍把明确的可用性状态交给 Core；支付最终结果由 `payment_review.decision` 选择。
-在线返回值不会自动写进 Core 输入，子 Pipeline 的动作也不会自动成为最终动作。
+The online Pipeline's `pass` means fact preparation is complete; its `hold` means provider facts are unavailable.
+The host still passes an explicit availability state to Core; `payment_review.decision` selects the final payment result.
+Online return values are not automatically written into Core input, and child Pipeline actions do not automatically
+become final actions.
 
-## 2. 文件与入口
+## 2. Files and Entry Points
 
-| 文件 | 在流程中的作用 |
+| File | Role in the flow |
 |---|---|
-| [request.json](request.json) | 调用方的原始支付请求，不含预计算事实。 |
-| [prepared-input.json](prepared-input.json) | 按第 4 节固定宿主数据计算得到的 Core 输入快照。 |
-| [input-schema.yaml](input-schema.yaml) | 声明输入类型、嵌套对象及可选字段。 |
-| [registry.yaml](registry.yaml) | Core import 入口；按事件类型选择支付策略或兜底。 |
-| [pipelines/payment.yaml](pipelines/payment.yaml) | 父 Pipeline：直接 Rule、Ruleset、子 Pipeline、guard、Router 和最终决策。 |
-| [pipelines/identity-review.yaml](pipelines/identity-review.yaml) | 子 Pipeline：独立局部分数、自己的 guard、局部信号和动作。 |
-| [pipelines/unhandled.yaml](pipelines/unhandled.yaml) | 非支付事件的显式兜底，返回 `pass`。 |
-| [rulesets/payment-risk.yaml](rulesets/payment-risk.yaml) | 按顺序调用两个 Rule，再选择首个匹配的 conclusion。 |
-| [rules/blocked-email.yaml](rules/blocked-email.yaml) | 消费明确的黑名单事实，命中加 100。 |
-| [rules/payment-velocity.yaml](rules/payment-velocity.yaml) | 大额与历史速度条件，命中加 50。 |
-| [rules/device-pattern.yaml](rules/device-pattern.yaml) | 可选设备字段与字符串条件，命中加 25。 |
-| [rules/loyalty-credit.yaml](rules/loyalty-credit.yaml) | 老客户减 20 分；仅在 Router 允许时执行。 |
-| [rules/provider-risk.yaml](rules/provider-risk.yaml) | 提供方风险分达到 70 时贡献 40。 |
-| [online/features.yaml](online/features.yaml) | 同一 Feature 集合中的 aggregation、state、expression、lookup。 |
-| [online/customer-risk.yaml](online/customer-risk.yaml) | 一个 HTTP Service 的 assess、explain 两个 operation 及映射。 |
-| [online/prepare.yaml](online/prepare.yaml) | 调用 Service，保存解释，再调用名单事实 Ruleset。 |
-| [online/markers.yaml](online/markers.yaml) | 执行两个零分 Rule，以命中记录形成事实。 |
-| [online/blocked-email.yaml](online/blocked-email.yaml) | `in list.blocked_emails`，展示动态名单查询。 |
-| [online/loyal-customer.yaml](online/loyal-customer.yaml) | `not in`、可信客户名单与已计算的 Feature。 |
+| [request.json](request.json) | The caller's original payment request, without precomputed facts. |
+| [prepared-input.json](prepared-input.json) | A snapshot of Core input computed from the fixed host data in section 4. |
+| [input-schema.yaml](input-schema.yaml) | Declares input types, nested objects and optional fields. |
+| [registry.yaml](registry.yaml) | Core import entry point; selects the payment policy or fallback by event type. |
+| [pipelines/payment.yaml](pipelines/payment.yaml) | Parent Pipeline: direct Rule, Ruleset, child Pipeline, guards, Router and final decision. |
+| [pipelines/identity-review.yaml](pipelines/identity-review.yaml) | Child Pipeline: independent local score, its own guard, local signal and actions. |
+| [pipelines/unhandled.yaml](pipelines/unhandled.yaml) | Explicit fallback for non-payment events, returning `pass`. |
+| [rulesets/payment-risk.yaml](rulesets/payment-risk.yaml) | Calls two Rules in order, then selects the first matching conclusion. |
+| [rules/blocked-email.yaml](rules/blocked-email.yaml) | Consumes an explicit blocklist fact and adds 100 on a match. |
+| [rules/payment-velocity.yaml](rules/payment-velocity.yaml) | Large-amount and historical velocity conditions; adds 50 on a match. |
+| [rules/device-pattern.yaml](rules/device-pattern.yaml) | Optional device fields and string conditions; adds 25 on a match. |
+| [rules/loyalty-credit.yaml](rules/loyalty-credit.yaml) | Deducts 20 points for a loyal customer; runs only when the Router allows it. |
+| [rules/provider-risk.yaml](rules/provider-risk.yaml) | When the provider risk score reaches 70, contributes 40. |
+| [online/features.yaml](online/features.yaml) | Aggregation, state, expression and lookup within one Feature collection. |
+| [online/customer-risk.yaml](online/customer-risk.yaml) | The assess and explain operations of one HTTP Service, with mappings. |
+| [online/prepare.yaml](online/prepare.yaml) | Calls the Service, saves the explanation, then calls the list-fact Ruleset. |
+| [online/markers.yaml](online/markers.yaml) | Runs two zero-score Rules and uses their match records as facts. |
+| [online/blocked-email.yaml](online/blocked-email.yaml) | Demonstrates dynamic list queries with `in list.blocked_emails`. |
+| [online/loyal-customer.yaml](online/loyal-customer.yaml) | Uses `not in`, the trusted-customer list and computed Features. |
 
-**Core 装载约定：**以本目录为显式根，入口为 `registry.yaml`，另行提供 `input-schema.yaml`。
-所有 import 路径都相对此根目录。解析得到 10 个 Core 资源；`online/` 不在 import 闭包内。
-Core 资源统一采用单文档形式，`version`、可选的 `import` 与资源定义同级。父子 Pipeline 共享导入
-`rules/provider-risk.yaml`，该文件只装载一次；Rule 只在子 Pipeline 的显式调用处执行。
+**Core loading convention:** Use this directory as the explicit root, with `registry.yaml` as the entry point
+and `input-schema.yaml` supplied separately. All import paths are relative to this root. Resolution produces
+10 Core resources; `online/` is outside the import closure. All Core resources use a single-document form,
+with `version`, optional `import` and the resource definition at the same level. The parent and child Pipelines
+share the import of `rules/provider-risk.yaml`, which is loaded only once; the Rule runs only at the child
+Pipeline's explicit call site.
 
-**在线装载约定：**宿主分别注册 Feature 集合、Service 和两个具名 List；加载在线两个 Rule、
-Ruleset 和 Pipeline，并按 ID 绑定。这里没有 `import.features`、`import.services` 或 `import.lists`。
-名单内容属于宿主数据，`list.<id>` 不创建名单。
+**Online loading convention:** The host separately registers the Feature collection, Service and two named Lists,
+then loads the two online Rules, Ruleset and Pipeline and binds them by ID. There is no `import.features`,
+`import.services` or `import.lists` here. List contents are host data; `list.<id>` does not create a list.
 
-## 3. 概念对照
+## 3. Concept Mapping
 
-| CDL 定义 | 本项目中的具体用法 |
+| CDL definition | Usage in this example |
 |---|---|
-| [Overall](../../overall.md) | 来源版本、资源唯一 ID、装载闭包、事实准备到最终决策的完整流程。 |
-| [Import](../../import.md) | `registry.yaml` 为入口；根相对路径、分组、递归依赖、共享路径、单文档形式。 |
-| [Rule](../../rule.md) | 布尔条件；命中一次贡献固定分数；正分、负分和在线零分事实标记。 |
-| [Ruleset](../../ruleset.md) | `payment_risk.rules` 的有序执行、局部累加、首个匹配 conclusion 和最后 default。 |
-| [Pipeline](../../pipeline.md) | 四类 step、显式 next/end、Pipeline/step guard、Router、子调用、局部结果与最终 decision。 |
-| [Registry](../../registry.md) | 首个匹配入口；非支付事件走明确的 `when: "true"` 兜底。 |
-| [Expression](../../expression.md) | `all/any/not`、`&&/!`、比较、除法、字面量数组、`exists`、regex/contains/starts_with/ends_with。Feature 表达式另用 `max` 与依赖。 |
-| [Context](../../context.md) | Core 的 `event`、`total_score`、`results`；在线的 `features/service/vars/sys/env/llm`。 |
-| [Feature](../../feature.md) | count/sum、一小时窗口、实体维度、行过滤、依赖表达式、time_since、lookup、明确 fallback。 |
-| [Service](../../service.md) | 两个 operation、参数覆盖、类型保留的 JSON 模板、路径/查询编码、响应映射、超时与 fallback。 |
-| [List](../../list.md) | 黑名单的 `in`、排除条件的 `not in`、可信客户名单；成功查询后的布尔组合。 |
-| [Metadata](../../metadata.md) | 在线 Pipeline/Ruleset/Rule 的作者、版本、维护者与标签；描述性注解不会执行动作。Core 资源不含 metadata。 |
-| [Schema](../../schema/core.json)、[Input Schema](../../schema/input.json)、[Import Header](../../schema/import-header.json) | 分别约束资源形状、事件类型及导入头；Schema 校验之后仍需引用、类型与控制流检查。 |
+| [Overall](../../overall.md) | Source version, unique resource IDs, loading closure and the complete flow from fact preparation to final decision. |
+| [Import](../../import.md) | `registry.yaml` as the entry point; root-relative paths, groups, recursive dependencies, shared paths and single-document form. |
+| [Rule](../../rule.md) | Boolean conditions; a match contributes a fixed score once; positive and negative scores, plus online zero-score fact markers. |
+| [Ruleset](../../ruleset.md) | Ordered execution of `payment_risk.rules`, local accumulation, the first matching conclusion and a final default. |
+| [Pipeline](../../pipeline.md) | Four step types, explicit next/end, Pipeline/step guards, Router, child calls, local results and final decision. |
+| [Registry](../../registry.md) | First matching entry; non-payment events use an explicit `when: "true"` fallback. |
+| [Expression](../../expression.md) | `all/any/not`, `&&/!`, comparisons, division, literal arrays, `exists` and regex/contains/starts_with/ends_with. Feature expressions also use `max` and dependencies. |
+| [Context](../../context.md) | Core's `event`, `total_score` and `results`; online `features/service/vars/sys/env/llm`. |
+| [Feature](../../feature.md) | Count/sum, a one-hour window, entity dimensions, row filters, dependent expressions, time_since, lookup and explicit fallback. |
+| [Service](../../service.md) | Two operations, parameter overrides, JSON templates that preserve types, path/query encoding, response mapping, timeouts and fallback. |
+| [List](../../list.md) | Blocklist `in`, exclusion with `not in` and a trusted-customer list; boolean combinations after successful queries. |
+| [Metadata](../../metadata.md) | Authors, versions, maintainers and tags on online Pipelines/Rulesets/Rules; descriptive annotations do not execute actions. Core resources have no metadata. |
+| [Schema](../../schema/core.json), [Input Schema](../../schema/input.json), [Import Header](../../schema/import-header.json) | Constrain resource shapes, event types and import headers respectively; reference, type and control-flow checks are still required after Schema validation. |
 
-命名空间在在线步骤中的位置如下：
+The online steps use namespaces as follows:
 
-| 命名空间 | 使用位置和来源 |
+| Namespace | Usage and source |
 |---|---|
-| `event` | 调用方提供的客户、金额和币种。 |
-| `features` | 在线可信客户 Rule 读取计算完成的账户年龄和信任分。 |
-| `service` | `service.lookup` 保存 assess 的映射结果，供 Router 和 explain 参数读取。 |
-| `vars` | 宿主提供 `vars.flow`；explain 把结果写到 `vars.review_note`。 |
-| `sys` | assess 参数读取宿主提供的 `sys.request_id`。 |
-| `env` | assess 参数读取宿主提供的 `env.max_score`，仅作请求说明，不改变本例计分阈值。 |
-| `llm` | 宿主提供 `llm.review_note`，作为已存在的说明文字传给服务；这里没有 LLM 调用节点。 |
+| `event` | Customer, amount and currency supplied by the caller. |
+| `features` | The online trusted-customer Rule reads the computed account age and trust score. |
+| `service` | `service.lookup` stores the mapped assess result for the Router and explain parameters to read. |
+| `vars` | The host supplies `vars.flow`; explain writes its result to `vars.review_note`. |
+| `sys` | The assess parameters read the host-supplied `sys.request_id`. |
+| `env` | The assess parameters read the host-supplied `env.max_score` as request context only; it does not change this example's scoring thresholds. |
+| `llm` | The host supplies `llm.review_note` as existing explanatory text passed to the Service; there is no LLM call node here. |
 
-`sys.request_id`、`env.max_score` 和 `llm.review_note` 是本项目约定的宿主字段。
-它们不是 CDL 对所有宿主承诺的固定字段，也不允许写入严格 Core 的运行时命名空间。
+`sys.request_id`, `env.max_score` and `llm.review_note` are host fields defined by this example's conventions.
+CDL does not guarantee these fields for every host, and they cannot be written into strict Core's runtime namespaces.
 
-## 4. 固定输入事实与宿主映射
+## 4. Fixed Input Facts and Host Mapping
 
-示例宿主提供以下合成数据，便于复现结果：
+The example host supplies the following synthetic data to make results reproducible:
 
-- `payment_history`：普通客户 `customer/001` 和可信客户 `trusted/001`，各有三笔 USD settled
-  交易，金额为 60000、80000、100000 分，时间都在当前时刻前十分钟；开户时间在约 400 天前。
-  其他币种、未结算、过期和未来交易不计入本例的一小时窗口。
-- `customer_profiles`：两位客户的 `customer_trust_score` 都是数值 90；未找到的客户使用显式 fallback 0。
-- `blocked_emails` 包含 `blocked@example.test`；`trusted_customers` 只包含 `trusted/001`。
-- assess 正常响应为 `{"risk":{"score":20},"available":true,"reference":"assessment/001"}`。
-  explain 正常响应含 `explanation: "Synthetic provider explanation"`。
-- 宿主提供 `vars.flow: "payment-review"` 和一条固定 `llm.review_note`，不调用模型。
-  Service URL 使用示意域名；执行时必须由宿主提供实际绑定。
+- `payment_history`: The regular customer `customer/001` and trusted customer `trusted/001` each have three
+  settled USD transactions for 60000, 80000 and 100000 cents, all ten minutes before the current time;
+  their accounts were opened approximately 400 days ago. Transactions in other currencies, unsettled
+  transactions, transactions outside the window and future transactions are excluded from this example's one-hour window.
+- `customer_profiles`: Both customers have a numeric `customer_trust_score` of 90; missing customers use an explicit fallback of 0.
+- `blocked_emails` contains `blocked@example.test`; `trusted_customers` contains only `trusted/001`.
+- The normal assess response is `{"risk":{"score":20},"available":true,"reference":"assessment/001"}`.
+  The normal explain response includes `explanation: "Synthetic provider explanation"`.
+- The host supplies `vars.flow: "payment-review"` and a fixed `llm.review_note`, without calling a model.
+  Service URLs use illustrative domains; the host must supply actual bindings for execution.
 
-由此计算出 count = 3、sum = 240000、average = 80000、account_age_days = 400、trust_score = 90。
-原始请求中的普通客户不在可信名单中，因此没有忠诚度减分资格。
+This yields count = 3, sum = 240000, average = 80000, account_age_days = 400 and trust_score = 90.
+The regular customer in the original request is not on the trusted list and therefore does not qualify for a loyalty deduction.
 
-宿主进行以下明确映射，得到 [prepared-input.json](prepared-input.json)：
+The host applies the following explicit mapping to produce [prepared-input.json](prepared-input.json):
 
-| Core `event.evidence` 字段 | 来源 |
+| Core `event.evidence` field | Source |
 |---|---|
-| `blocked_email` | 在线 `email_on_blocklist` Rule 是否命中。 |
-| `loyal_customer` | 在线 `loyal_customer_marker` Rule 是否命中；同时要求非黑名单、可信名单、账户年龄和信任分。 |
-| `payment_count_1h` | Feature `payment_count_1h`。 |
-| `average_amount_cents` | Feature `average_payment_1h`；只有非 null 的数值才写入。 |
-| `provider_required` | 宿主为该次决策明确指定；主场景为 true。 |
-| `provider_available`、`provider_score` | Service `service.lookup.available`、`service.lookup.score`。 |
+| `blocked_email` | Whether the online `email_on_blocklist` Rule matched. |
+| `loyal_customer` | Whether the online `loyal_customer_marker` Rule matched; requires absence from the blocklist, presence on the trusted list, account age and trust score conditions. |
+| `payment_count_1h` | Feature `payment_count_1h`. |
+| `average_amount_cents` | Feature `average_payment_1h`; written only for a non-null numeric value. |
+| `provider_required` | Explicitly specified by the host for this decision; true in the main scenario. |
+| `provider_available`, `provider_score` | Service `service.lookup.available`, `service.lookup.score`. |
 
-没有历史交易时 sum 和 average 可能为 null。宿主省略可选 average 字段；Core 中的
-`exists` 和短路规则避免读取它。这里没有把 null 隐式转换成 0。
-在线的零分 Rule 即使命中也不加风险分；最终正负计分由 Core 策略完成。
+With no historical transactions, sum and average may be null. The host omits the optional average field;
+Core's `exists` and short-circuit rules prevent it from being read. There is no implicit conversion from null to 0.
+Online zero-score Rules add no risk points even when they match; the Core policy performs the final positive
+and negative scoring.
 
-## 5. 如何读主流程
+## 5. Walking Through the Main Flow
 
 <!-- executable-example: payment-review -->
 
-1. 输入通过 Schema 校验；Registry 选择 `payment_review`，其 guard 要求金额大于 0。
-2. `blocklisted_email` 未命中，贡献 0。风险 Ruleset 执行两条 Rule：速度条件命中加 50，
-   普通设备不加分。Ruleset 返回自己的 50 分和 `review` 信号。
-3. 子 Pipeline 从 0 开始。提供方分数 20 未达到 70，其 Rule 贡献 0，子 Pipeline 返回 `pass`。
-   父 Pipeline 只加上子 Pipeline 返回的 0 分，不重复累加子内部 Rule。
-4. Router 允许进入信用调整，但普通客户的 step guard 为 false，因此该调用被跳过。
-5. 父 Pipeline 的 final decision 选择 `review`，返回 `OPEN_REVIEW` 动作意图和原因。
-   宿主决定如何实际创建复核任务。
+1. The input passes Schema validation; the Registry selects `payment_review`, whose guard requires an amount greater than 0.
+2. `blocklisted_email` does not match and contributes 0. The risk Ruleset runs two Rules: the velocity condition
+   matches and adds 50, while the ordinary device adds no points. The Ruleset returns its own score of 50 and a `review` signal.
+3. The child Pipeline starts at 0. The provider score of 20 is below 70, so its Rule contributes 0 and the child
+   Pipeline returns `pass`. The parent adds only the child's returned score of 0, without counting the child's internal Rule again.
+4. The Router allows credit adjustment, but the regular customer's step guard is false, so the call is skipped.
+5. The parent Pipeline's final decision selects `review` and returns the `OPEN_REVIEW` action intent and a reason.
+   The host decides how to create the actual review task.
 
-所有可读的 `results` 都对应控制流上已经到达的调用。读取可能跳过的子调用 signal 前，先判断
-`status == "completed"`。分支里的 loyalty 调用不保证到达，因此最终 decision 不读取它的结果字段。
+Every readable `results` entry corresponds to a call already reached in the control flow. Before reading the signal
+of a child call that may have been skipped, check `status == "completed"`. The loyalty call in the branch is not
+guaranteed to be reached, so the final decision does not read its result fields.
 
-## 6. 变化场景与预期结果
+## 6. Scenario Variations and Expected Results
 
-下表中的修改均以第 4 节的固定数据和原始请求为基准；另有说明的除外。
+Unless otherwise stated, all changes below are relative to the fixed data in section 4 and the original request.
 
-| 场景 | 变化 | 最终分数 | 结果 | 动作意图 |
+| Scenario | Change | Final score | Result | Action intent |
 |---|---|---:|---|---|
-| 主场景 | 无 | 50 | review | OPEN_REVIEW |
-| 阈值边界 | 金额为 100000 分，比较为严格大于 | 0 | approve | 无 |
-| 可信老客户 | 客户 ID 改为 trusted/001 | 30 | approve | 无 |
-| 黑名单 | 邮箱改为 blocked@example.test | 100 | decline | BLOCK_PAYMENT |
-| 异常设备 | device.id 改为 emulator-42 | 75 | decline | BLOCK_PAYMENT |
-| 提供方高风险 | assess 的 score 改为 80 | 90 | decline | BLOCK_PAYMENT |
-| 仅提供方风险 | 金额 50000 分、提供方 score 为 80 | 40 | review | OPEN_REVIEW |
-| 明确不要求提供方 | 上一行基础上 provider_required 为 false | 0 | approve | 无 |
-| 提供方不可用 | assess 返回完整 HTTP 503 响应，使用显式 fallback | 50 | hold | REQUEST_IDENTITY_CHECK |
-| 缺少设备 | 整个可选 device 对象缺失 | 50 | review | OPEN_REVIEW |
-| 无历史客户 | 客户改为 no-history，缺少 device | 0 | approve | 无 |
-| 非支付事件 | type 改为 refund | 0 | pass | 无 |
+| Main scenario | None | 50 | review | OPEN_REVIEW |
+| Threshold boundary | Amount is 100000 cents; comparison is strictly greater than | 0 | approve | None |
+| Trusted loyal customer | Change customer ID to trusted/001 | 30 | approve | None |
+| Blocklist | Change email to blocked@example.test | 100 | decline | BLOCK_PAYMENT |
+| Suspicious device | Change device.id to emulator-42 | 75 | decline | BLOCK_PAYMENT |
+| High provider risk | Change assess score to 80 | 90 | decline | BLOCK_PAYMENT |
+| Provider risk only | Amount is 50000 cents; provider score is 80 | 40 | review | OPEN_REVIEW |
+| Provider explicitly not required | Set provider_required to false in the preceding scenario | 0 | approve | None |
+| Provider unavailable | assess returns a complete HTTP 503 response, using the explicit fallback | 50 | hold | REQUEST_IDENTITY_CHECK |
+| Missing device | Omit the entire optional device object | 50 | review | OPEN_REVIEW |
+| Customer without history | Change customer to no-history and omit device | 0 | approve | None |
+| Non-payment event | Change type to refund | 0 | pass | None |
 
-黑名单命中时，后续风险 Ruleset 和子 Pipeline 的 step guard 都为 false；Router 直接结束。
-提供方不可用时，子 Pipeline 的自身 guard 为 false。两种情况都不运行被跳过的资源，但原因不同。
-`CHILD_REVIEW_HINT` 是子 Pipeline 的动作意图，父 Pipeline 不会自动把它放进最终动作。
+On a blocklist match, the subsequent risk Ruleset and child Pipeline step guards are both false; the Router ends immediately.
+When the provider is unavailable, the child Pipeline's own guard is false. Neither case runs the skipped resources,
+but the reasons differ. `CHILD_REVIEW_HINT` is the child Pipeline's action intent; the parent does not automatically
+include it in the final actions.
 
-以下情况保持为错误，不选择业务默认结果：
+The following cases remain errors rather than selecting a default business result:
 
-- 金额传成字符串，或者显式提供 `average_amount_cents: null`：`E_INPUT_SCHEMA`。
-- 已选中支付 Pipeline，但金额为 0：`E_PIPELINE_SKIPPED`；Registry 不重新选择兜底。
-- Service 连接失败、传输不完整或超时：执行错误；HTTP fallback 不兜底这些错误。
-- 名单缺失、Feature 缺少数据源绑定、非法引用或 import 错误：按对应定义报错。
+- Passing the amount as a string or explicitly supplying `average_amount_cents: null`: `E_INPUT_SCHEMA`.
+- Selecting the payment Pipeline with an amount of 0: `E_PIPELINE_SKIPPED`; the Registry does not reselect the fallback.
+- Service connection failure, incomplete transport or timeout: an execution error; HTTP fallback does not cover these errors.
+- Missing lists, missing Feature data-source bindings, invalid references or import errors: errors as specified by the respective definitions.
 
-完整验证使用真实解析器、import 解析、编译器和执行器；数据源采用临时 SQLite、本地 HTTP 服务
-及受控 Redis 协议服务。Trace 开关不改变已检查场景的分数、信号、动作和命中记录。
-该示例覆盖当前定义的资源与执行概念；没有把 Sequence、Graph、旧 api 节点或模型推理等
-不在当前契约内的语法当成可执行能力。
+Full validation uses the actual parser, import resolver, compiler and executor, with temporary SQLite databases,
+local HTTP services and a controlled Redis protocol service as data sources. Enabling or disabling Trace does not
+change the scores, signals, actions or match records of the checked scenarios. This example covers the currently
+defined resources and execution concepts; it does not treat syntax outside the current contract, such as Sequence,
+Graph, legacy api nodes or model inference, as executable capabilities.

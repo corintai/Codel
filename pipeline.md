@@ -220,5 +220,5 @@ resource behavior, selection, visible values and conditions.
 | Date | Changes |
 |---|---|
 | 2026-11-03 | Reject aggregate and result score references involving veto calls at static validation, including transitive child calls. |
-| 2026-09-05 | 以可执行 fixture 重整严格 Core Pipeline 参考及不支持能力门禁。 |
-| 2026-09-07 | 补齐源码包装、四类 step、guard 行为、调用限制、分数作用域和 actions 约束。 |
+| 2026-09-05 | Reorganize the strict Core Pipeline reference and unsupported-capability checks around executable fixtures. |
+| 2026-09-07 | Complete source wrappers, the four step types, guard behavior, call restrictions, score scope and action constraints. |
