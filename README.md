@@ -1,6 +1,8 @@
-# Codel
+<h1 align="center">
+  <img src="assets/brand/codel-logo.png" alt="Codel" width="360">
+</h1>
 
-**Corint Decision Language**
+<p align="center"><strong>Corint Decision Language</strong></p>
 
 A declarative decision language for risk management, fraud prevention, security, and AI agent governance.
 
