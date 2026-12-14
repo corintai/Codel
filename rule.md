@@ -5,7 +5,7 @@ version `"0.1"`. See [CDL reference](overall.md), the [resource schema](schema/c
 and the [language scope](overall.md#language-scope).
 
 A Rule evaluates deterministic conditions and optionally contributes a fixed integer score
-when it matches. It does not invoke an LLM or a service, select a final decision,
+when it matches. A match can also assign request variables. It does not invoke an LLM or a service, select a final decision,
 or emit actions. Rulesets aggregate rule scores; the selected [Pipeline decision](pipeline.md)
 chooses the final result and action intents.
 
@@ -17,7 +17,9 @@ Writing `version: "0.1"` does not enable strict Core at a compatibility entry po
 
 ## 1. Document and fields
 
-Each source contains one YAML document with explicit string `version: "0.1"` and
+Repository sources can omit `version`. The [import resolver](import.md) pins
+the omitted value to `"0.1"`. Each normalized Core resource contains one YAML
+document with explicit string `version: "0.1"` and
 one `rule` object. Unknown fields, duplicate keys and invalid types are rejected.
 
 | Field | Required | Core contract |
@@ -26,7 +28,10 @@ one `rule` object. Unknown fields, duplicate keys and invalid types are rejected
 | `name` | Yes | Human-readable string containing at least one non-whitespace character. |
 | `description` | No | Descriptive string, with no execution semantics. For example, “Detect payments above the review threshold.” |
 | `when` | Yes | Boolean expression string or a logical group, as defined below. |
-| `score` | Conditional | Required when referenced by any `mode: score` Ruleset; optional otherwise. Integer value from `-2147483648` to `2147483647` (i32), including zero and negative values. |
+| `set` | No | Nonempty mapping of `vars.<name>` to scalar literals or explicit expressions. |
+| `priority` | No | Signed i32 ordering hint for policy authors and importers. The order of calls in an authored Ruleset remains authoritative. |
+| `reason_code`, `reason` | No | Nonblank strings describing a match. They do not override the Pipeline decision or emit actions. |
+| `score` | Conditional | Required for `mode: score`, forbidden for `mode: sequential`, optional otherwise. Integer value from `-2147483648` to `2147483647` (i32), including zero and negative values. |
 
 `metadata` and `params` are outside this Core shape and are rejected. `score: 80.5`
 is invalid; integral spellings such as `60.0` normalize to `60` after the range
@@ -66,17 +71,18 @@ it; YAML escaping and expression escaping are separate layers.
 
 ### 2.2 Rule input and missing fields
 
-Rule conditions may read only declared `event.<path>` fields, or check their
-presence with `exists(event.<path>)`. A field's type and required/optional status
+Rule conditions may read declared event fields and assigned request variables.
+Use `exists` to check presence. An event field’s type and required/optional status
 come from the caller-supplied [input schema](schema/input.json). Field names in
 that schema omit the `event.` prefix; conditions include it.
 
 | Reference | Allowed in a Core Rule condition? |
 |---|---|
 | `event.amount`, declared nested paths | Yes, with the declared scalar type. Closed objects may contain declared child fields. |
+| `vars.limit`, `exists(vars.limit)` | Yes, for a variable defined by an assignment in the bundle. |
 | `exists(event.amount)` | Yes, for one declared event path. |
 | `total_score`, `results.<id>.*` | No. Aggregate/result reads belong to the permitted Ruleset/Pipeline scopes, not Rule conditions. |
-| `features.*`, `service.*`, `vars.*`, `sys.*`, `env.*`, `llm.*`, `list.*` | No. Runtime namespaces and external lookups are outside this Rule contract. |
+| `features.*`, `service.*`, `sys.*`, `env.*`, `llm.*`, `list.*` | No. Runtime namespaces and external lookups are outside this Rule contract. |
 | `api.*` | No. This former namespace has been removed; compatibility service results use `service.<step_id>`. |
 
 Optional fields may be absent. Reading an absent optional field returns
@@ -121,6 +127,9 @@ and matching rules, see [membership and string matching](expression.md#string-op
 
 ## 3. Score and invocation results
 
+A Rule referenced by a `mode: sequential` Ruleset must omit `score`, so the
+same Rule cannot also belong to a score-mode Ruleset.
+
 A Rule must explicitly configure `score` if any `mode: score` Ruleset references
 it, including references inherited through `extends`. This is checked after
 reference resolution and does not depend on reachability. A Rule shared between
@@ -150,7 +159,36 @@ later Pipeline conditions. They do not produce a signal or actions. Ruleset
 conclusions produce local signals; the parent Pipeline explicitly selects the
 final decision and action intents.
 
-## 4. Related documentation
+## 4. Assigning request variables
+
+A matching Rule may compute values for later calls in the same request.
+
+```yaml
+version: "0.1"
+rule:
+  id: adjust
+  name: Adjust amount
+  when: event.amount > 100
+  set:
+    vars.limit: 6000
+    vars.base: {expr: event.amount}
+    vars.manual_check: false
+    vars.band: "high"
+```
+
+Only `vars.<name>` targets are writable. Names match `[A-Za-z_][A-Za-z0-9_]*`.
+Strings are literals, including strings that look like paths. Wrap a computed
+value in a single-key `expr` object. Expressions use Rule scope and must return
+a finite number, string or boolean. All writers of a variable must agree on
+one statically inferable scalar type. Duplicate targets in a mapping are invalid.
+
+Evaluate all right-hand sides against the state before the match and commit
+them together. A miss or skipped call evaluates no assignment. Failed evaluation
+aborts the request. Later matches overwrite earlier values in call order.
+Assignments do not affect scoring, veto short-circuiting or action selection.
+See [request variable scope](context.md#request-variables).
+
+## 5. Related documentation
 
 - [CDL reference](overall.md), [Ruleset](ruleset.md) and [Pipeline](pipeline.md): current executable contracts.
 - [Expressions](expression.md), [features](feature.md) and [imports](import.md): separately scoped references.
@@ -159,4 +197,6 @@ final decision and action intents.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-12 | Define ordered, unscored evaluation in sequential Rulesets. |
+| 2026-12-12 | Define Rule assignments to request variables and visibility in subsequent conditions. |
 | 2026-11-03 | Make Rule score optional; require explicit scores for all score-mode Ruleset references after resolution. |

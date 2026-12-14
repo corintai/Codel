@@ -2,9 +2,9 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Import header for explicit cdl-core-import-draft-1 authoring",
   "type": "object", "additionalProperties": false,
-  "required": ["version", "import"],
+  "required": ["import"],
   "properties": {
-    "version": {"const": "0.1"},
+    "version": {"const": "0.1", "default": "0.1"},
     "import": {
       "type": "object", "additionalProperties": false, "minProperties": 1,
       "properties": {

@@ -4,8 +4,8 @@ This reference applies to experimental profile `cdl-core-risk-draft-1`, language
 version `"0.1"`. See [CDL reference](overall.md), the [resource schema](schema/core.json)
 and the [language scope](overall.md#language-scope).
 
-A Ruleset evaluates an ordered collection of Rules using either score aggregation
-or first-match veto evaluation. It returns a local signal to
+A Ruleset evaluates an ordered collection of Rules using score aggregation,
+sequential evaluation or first-match veto evaluation. It returns a local signal to
 its caller. The [Pipeline decision](pipeline.md#3-results-decisions-and-actions)
 selects the final result and action intents.
 
@@ -17,7 +17,9 @@ Writing `version: "0.1"` does not enable strict Core at a compatibility entry po
 
 ## 1. Document and fields
 
-Each source contains one YAML document with explicit string `version: "0.1"` and
+Repository sources can omit `version`. The [import resolver](import.md) pins
+the omitted value to `"0.1"`. Each normalized Core resource contains one YAML
+document with explicit string `version: "0.1"` and
 one `ruleset` object. Unknown fields, duplicate keys and invalid types are rejected.
 
 | Field | Required | Core contract |
@@ -26,8 +28,8 @@ one `ruleset` object. Unknown fields, duplicate keys and invalid types are rejec
 | `name` | No | Human-readable string containing at least one non-whitespace character when supplied. |
 | `description` | No | Descriptive string with no execution semantics. |
 | `rules` | Yes | Nonempty ordered YAML block sequence of unique Rule IDs. Each ID must resolve to a supplied Rule resource. |
-| `mode` | Yes | Explicit `score` or `veto`; there is no implicit default. Veto stops at the first matching Rule. |
-| `conclusion` | Score mode only | Nonempty ordered array of conclusion entries, with exactly one final default entry. |
+| `mode` | Yes | Explicit `score`, `sequential` or `veto`; there is no implicit default. Veto stops at the first matching Rule. |
+| `conclusion` | Score and sequential modes | Nonempty ordered array of conclusion entries, with exactly one final default entry. |
 
 `extends` and `metadata` are outside this Core shape and are rejected. The explicit
 [import specification](import.md) describes source dependencies before
@@ -63,6 +65,14 @@ AST/value APIs have no source formatting to check. Existing source files using
 flow lists must be migrated to block sequences before validation or loading.
 
 ## 2. Rule evaluation and local scoring
+
+With `mode: sequential`, invoke every Rule in list order. A match can set
+request variables consumed by later Rules. It does not stop the invocation.
+Each referenced Rule must omit `score` (even zero). The Ruleset contributes
+nothing to a parent score. Its conclusion can read event fields and request
+variables but cannot read `total_score`. Callers can use the resulting signal
+and status, but cannot read a score from this Ruleset. Place `conclusion` last
+when writing the document. Evaluation always selects it after all Rules finish.
 
 With `mode: score`, a synchronous invocation has two stages:
 
@@ -146,7 +156,7 @@ itself. Core still rejects unresolved inheritance.
 
 ## 3. Conclusions
 
-This section applies to score mode.
+This section applies to score and sequential modes.
 
 ### 3.1 Entry structure and first-match selection
 
@@ -178,12 +188,13 @@ selects the first entry at score 60, even though both conditions are true.
 
 | Reference | Available in a Core Ruleset conclusion? |
 |---|---|
-| `total_score` | Yes. The current Ruleset invocation's local accumulated score. |
+| `total_score` | Score mode only. The current Ruleset invocation's local accumulated score. |
 | `event.<declared_path>` | Yes. Caller input with the declared type. |
 | `exists(event.<declared_path>)` | Yes. Presence check for one declared event path. |
 | `triggered_count`, `triggered_rules` | No. Compatibility VM values are not admitted as Core expression references. |
 | `results.<resource_id>.*` | No. Call-result access belongs to permitted Pipeline conditions. |
-| `features.*`, `service.*`, `vars.*`, `sys.*`, `list.*` and other runtime namespaces | No. These are outside this Core condition scope. |
+| `vars.name`, `exists(vars.name)` | Yes. Assignments from earlier calls are visible in list order. |
+| `features.*`, `service.*`, `sys.*`, `list.*` and other runtime namespaces | No. These are outside this Core condition scope. |
 
 Declared optional fields can be guarded, for example with
 `exists(event.user.tier) && event.user.tier == "basic" && total_score >= 60`.
@@ -229,4 +240,6 @@ unavailable skipped result returns `E_RESULT_UNAVAILABLE`. See
 
 | Date | Changes |
 |---|---|
+| 2026-12-12 | Define ordered, unscored evaluation in sequential Rulesets. |
+| 2026-12-12 | Define Rule assignments to request variables and visibility in subsequent conditions. |
 | 2026-11-03 | Require explicit score/veto modes, including inherited Rulesets; define veto short-circuit signals, reject Pipeline score references to veto results, and require Rule scores only for score-mode references. |

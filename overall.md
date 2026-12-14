@@ -18,7 +18,10 @@ I/O. The [import profile](import.md) adds source composition before Core validat
 [Service](service.md), [Feature](feature.md) and [List](list.md) define separately scoped
 online extensions. Historical syntax and examples do not enable an undeclared capability.
 
-Rule `score` may be omitted unless the Rule is referenced by a `mode: score`
+Repository sources may omit `version` under the [import profile](import.md).
+Resolution supplies `"0.1"` before strict Core validation.
+
+Rules referenced by `mode: sequential` must omit `score`. Other Rules may omit `score` unless the Rule is referenced by a `mode: score`
 Ruleset. This requirement is checked after reference and inheritance resolution;
 a veto-only or direct Rule call with no score contributes zero while retaining
 its match status. See the [Rule score contract](rule.md#3-score-and-invocation-results).
@@ -100,8 +103,8 @@ The four Core resource kinds have different responsibilities:
 
 | Resource | Top-level value | Role |
 |---|---|---|
-| [Rule](rule.md) | `rule` object | Evaluate a Boolean condition and contribute its configured integer score when matched. |
-| [Ruleset](ruleset.md) | `ruleset` object | Invoke ordered Rules with explicit `mode: score` (aggregate scores and apply `conclusion`) or `mode: veto` (decline on the first match, otherwise pass). |
+| [Rule](rule.md) | `rule` object | Evaluate a Boolean condition, contribute a score and optionally assign request variables on match. |
+| [Ruleset](ruleset.md) | `ruleset` object | Invoke ordered Rules with explicit `mode: score` (aggregate scores and apply `conclusion`), `mode: sequential` (evaluate all unscored Rules then apply `conclusion`) or `mode: veto` (decline on the first match, otherwise pass). |
 | [Pipeline](pipeline.md) | `pipeline` object | Follow `entry` and `steps`, invoke resources and choose a result through required `decision`. |
 | [Registry](registry.md) | Nonempty `registry` array | Evaluate ordered entries, each with required `pipeline` and `when`, to select one entry Pipeline. |
 
@@ -167,7 +170,8 @@ flowchart LR
    Pipeline, or use a Router to select the next step. Guards and routes determine which
    calls execute. Their semantics are defined in [Pipeline](pipeline.md).
 4. Each invocation has a local score. A Ruleset uses explicit `mode: score` to
-   accumulate all Rule calls and select a conclusion, or `mode: veto` to stop on
+   accumulate all Rule calls and select a conclusion, `mode: sequential` to
+   run all unscored Rules and select a conclusion, or `mode: veto` to stop on
    the first match with `decline` and otherwise return `pass`. It returns a local signal.
    A parent Pipeline adds each direct call's returned score once, without
    adding that call's internal Rule scores again.
@@ -254,5 +258,7 @@ with source files and expected outcomes for each part.
 
 | Date | Changes |
 |---|---|
+| 2026-12-12 | Define ordered, unscored evaluation in sequential Rulesets. |
+| 2026-12-12 | Define Rule assignments to request variables and visibility in subsequent conditions. |
 | 2026-11-03 | Require explicit Ruleset score/veto modes; add veto evaluation alongside score aggregation and conditional Rule score requirements. |
 | 2026-10-29 | Require explicit cross-file source imports and remove ID-based dependency discovery. |

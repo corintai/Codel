@@ -16,7 +16,9 @@ contributes its score once when its complete condition matches; Rulesets aggrega
 their own rule scores and produce local signals. The selected Pipeline decision
 emits the final result and action intents.
 
-Each source contains one YAML document with explicit string `version: "0.1"` and
+Repository sources can omit `version`. The [import resolver](import.md) pins
+the omitted value to `"0.1"`. Each normalized Core resource contains one YAML
+document with explicit string `version: "0.1"` and
 one top-level `pipeline` object. The fields below belong inside that object.
 Unknown fields, duplicate keys and invalid types are rejected.
 
@@ -42,7 +44,7 @@ before execution.
 | Step `type` | Required type-specific fields | Execution / local result |
 |---|---|---|
 | `rule` | `rule: <rule_id>`, explicit `next` | Synchronous Rule call; returns status, score and matched state. |
-| `ruleset` | `ruleset: <ruleset_id>`, explicit `next` | Synchronous Ruleset call; returns status, local score and signal. |
+| `ruleset` | `ruleset: <ruleset_id>`, explicit `next` | Synchronous Ruleset call. Returns status and signal. Only score-mode results expose a score to expressions. |
 | `pipeline` | `pipeline: <pipeline_id>`, explicit `next` | Synchronous child Pipeline call; returns status, local score and signal. |
 | `router` | Nonempty ordered `routes`, explicit `default` target | Selects one successor; does not create a resource-call result. |
 
@@ -106,10 +108,14 @@ Pipeline starts its own score at zero rather than inheriting the parent's total.
 Skipped calls add nothing. Negative totals are allowed; checked i32 accumulation
 returns `E_SCORE_OVERFLOW` on overflow.
 
-| Condition scope | Declared `event` fields / `exists` | `total_score` | Direct-call `results.<resource_id>.*` |
+| Condition scope | Declared `event` fields, request `vars` and `exists` | `total_score` | Direct-call `results.<resource_id>.*` |
 |---|---|---|---|
 | Pipeline's own `when`, whether entry or child | Allowed | Not allowed | Not allowed |
 | Step `when`, router route, Pipeline decision | Allowed | Current local total only when no veto is called | Only calls reached on every incoming path |
+
+A `mode: sequential` call contributes zero to the parent aggregate. Use its
+`signal` or `status`. A direct attempt to read its `score` or `total_score`
+raises `E_SEQUENTIAL_SCORE`.
 
 #### Score availability with veto calls
 
@@ -219,6 +225,8 @@ resource behavior, selection, visible values and conditions.
 
 | Date | Changes |
 |---|---|
+| 2026-12-12 | Clarify repository language versions and sequential Ruleset signals. |
+| 2026-12-12 | Define Rule assignments to request variables and visibility in subsequent conditions. |
 | 2026-11-03 | Reject aggregate and result score references involving veto calls at static validation, including transitive child calls. |
 | 2026-09-05 | Reorganize the strict Core Pipeline reference and unsupported-capability checks around executable fixtures. |
 | 2026-09-07 | Complete source wrappers, the four step types, guard behavior, call restrictions, score scope and action constraints. |

@@ -11,12 +11,19 @@ the [CDL resource contract](overall.md#document-and-resource-constraints) and [r
 
 ## 1. Source structure
 
+A repository file may omit `version`. Under this import profile omission always
+means the string `"0.1"`. It never selects the latest language revision. Git
+tracks edits to the policy, while `version` identifies its language syntax.
+When writing an explicit version, place it first. The resolver supplies the
+version in the normalized Core resource before validation. Source hashes still
+cover the original bytes, including an explicit version when present.
+
 Each resource file uses exactly one of these forms:
 
 | Form | Required structure |
 |---|---|
-| Single YAML document | Explicit string `version: "0.1"`, exactly one resource definition, and an optional `import` mapping alongside that definition. |
-| Two YAML documents | A header containing only `version: "0.1"` and `import`, followed by exactly one resource document. Its `version` may be omitted to inherit the header's value; an explicit value must also be the string `"0.1"`. |
+| Single YAML document | Optional string `version: "0.1"`, exactly one resource definition, and an optional `import` mapping alongside that definition. |
+| Two YAML documents | A header containing `import` and optionally `version: "0.1"`, followed by exactly one resource document. Its `version` may be omitted to inherit the header's value; an explicit value must also be the string `"0.1"`. |
 
 A resource definition is one `rule`, `ruleset`, `pipeline` or `registry`. The
 two-document form requires `---` between the header and resource. The resource
@@ -108,7 +115,7 @@ The authoring profile has these bounds:
 
 | Limit | Maximum |
 |---|---|
-| Resource files in the resolved set | 256, excluding the input Schema |
+| Resource files in the resolved set | 512, excluding the input Schema |
 | Active import stack | 32 resource files, counting the entry file as level 1 |
 | Original bytes per resource or input Schema | 1 MiB |
 | Combined original resource and input Schema bytes | 16 MiB |
@@ -137,4 +144,6 @@ Errors stop resolution and do not enable a different language profile.
 
 | Date | Changes |
 |---|---|
+| 2026-12-12 | Default omitted repository language versions to 0.1 during resolution. |
+| 2026-12-12 | Raise the resolved resource file limit to 512. Keep entry, per-group and byte limits unchanged. |
 | 2026-10-29 | Require direct imports for cross-file references before normalization; reuse the shared source gate. |

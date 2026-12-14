@@ -132,11 +132,55 @@
         "when": {
           "$ref": "#/definitions/condition"
         },
+        "set": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^vars\\.[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": [
+                  "number",
+                  "boolean",
+                  "string"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "expr"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "expr": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "reason_code": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "\\S"
+        },
         "score": {
           "type": "integer",
           "minimum": -2147483648,
           "maximum": 2147483647,
-          "description": "Required when this Rule is referenced by any score-mode Ruleset. May be omitted for veto-only or direct Rule calls; omission contributes zero without changing match status."
+          "description": "Required when this Rule is referenced by any score-mode Ruleset. Must be omitted for sequential Rulesets. May be omitted for veto-only or direct Rule calls; omission contributes zero without changing match status."
         }
       }
     },
@@ -207,9 +251,10 @@
         "mode": {
           "enum": [
             "score",
+            "sequential",
             "veto"
           ],
-          "description": "score evaluates all rules then conclusion; veto stops on the first matching rule with decline, otherwise pass. Pipeline expressions cannot read veto result scores or aggregate total_score in a Pipeline containing veto calls; use signal."
+          "description": "score aggregates scores before conclusion; sequential evaluates all unscored rules in order before conclusion; veto stops on the first matching rule with decline, otherwise pass. Pipeline expressions cannot read veto result scores or aggregate total_score in a Pipeline containing veto calls; use signal."
         }
       },
       "allOf": [

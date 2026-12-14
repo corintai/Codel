@@ -46,15 +46,16 @@ total_score                      # Core local aggregate, only in the scopes belo
 results.<resource_id>.<field>     # Core direct-call results, subject to dataflow checks
 features.<feature_name>           # Compatibility only: computed features
 service.<step_id>.<field>         # Compatibility only: service-call results
-vars.<variable_name>             # Compatibility only: bound values
+vars.<variable_name>             # Request variables written by Rule set
 sys.<field>                       # Compatibility only: system metadata
 ```
 
 | Core condition position | Available references |
 | --- | --- |
-| Registry guard, Rule/Ruleset `when`, Pipeline entry guard | Declared `event` fields and `exists(event.path)` |
-| Ruleset `conclusion.when` | Declared `event` fields, `exists(event.path)` and local `total_score` |
-| Pipeline step guard, Router route, Pipeline decision | Declared `event` fields, `exists(event.path)`, local `total_score` and available direct-call `results` |
+| Registry guard | Declared `event` fields and `exists(event.path)` |
+| Rule conditions and set expressions, Ruleset and Pipeline conditions | Declared event fields and request variables, including existence tests |
+| Ruleset `conclusion.when` | Declared `event` fields, `exists(event.path)`, request variables and local `total_score` |
+| Pipeline step guard, Router route, Pipeline decision | Declared `event` fields, `exists(event.path)`, local `total_score`, request variables and available direct-call `results` |
 
 `results.<resource_id>` refers to a direct Rule, Ruleset or child Pipeline call
 reached on every incoming path, not to an arbitrary resource or a step ID.
@@ -306,7 +307,7 @@ Operands must be finite numbers or `null`. Null propagates through arithmetic an
 math functions; division or remainder by zero returns `null`. Missing inputs,
 wrong types and nonfinite results (including `sqrt(-1)`) are errors. Unsupported
 paths, operators, functions and function arities are rejected during registration.
-These math functions are outside Core; Core's only function is `exists(event.path)`.
+These math functions are outside Core; Core's only function is `exists` for event fields or request variables.
 See [Feature arithmetic](feature.md#expression).
 
 The ratio examples preserve their denominators, so a zero denominator produces
@@ -473,7 +474,7 @@ The membership/string operators listed above are admitted under the strict
 [Core type and pattern limits](#string-operators).
 `contains` / `starts_with` / `ends_with` require strings; `regex` requires a constant
 pattern checked at compile time. External list/Feature/Service references remain outside
-Core. The only function admitted by Core is `exists(event.declared_path)`.
+Core. The only function admitted by Core is `exists` on a declared event path or request variable.
 Compatibility parsing additionally recognizes null, arrays in other positions and function
 calls; their recognition alone does not imply compiler/runtime support. Resource
 IDs and input schema field names remain subject to their respective schema rules.
@@ -546,7 +547,7 @@ reference. The other three examples are parser errors.
 
 ### Strict Core Conditions
 
-- Declared `event` inputs and `exists(event.path)`; local `total_score` and direct-call `results` only in the scopes listed above.
+- Declared event fields, request variables and `exists`; local `total_score` and direct-call `results` only in the scopes listed above.
 - Numeric `+ - * / %`, unary minus and comparisons of the permitted types.
 - Boolean `&& / || / !`, parentheses, nonempty YAML `all/any` and one-item `not`; Ruleset conclusion conditions are string-only.
 - Typed literal-array `in / not in / not_in` and string `contains / starts_with / ends_with / regex` within the Core limits.
@@ -580,4 +581,5 @@ The shared text parser accepts at most 4,096 tokens and an AST depth of 128, inc
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-12 | Define Rule assignments to request variables and visibility in subsequent conditions. |
 | 2026-11-03 | Clarify that Rule scores are required only for score-mode Ruleset references. |

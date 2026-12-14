@@ -9,7 +9,9 @@ complete resource collection. The [common resource constraints](overall.md#docum
 
 ### 1. Document and fields
 
-Each source contains one YAML document with explicit string `version: "0.1"` and one resource.
+Repository sources can omit `version`. The [import resolver](import.md) pins
+the omitted value to `"0.1"`. Each normalized Core resource contains one YAML
+document with explicit string `version: "0.1"` and one resource.
 The complete collection must contain exactly one Registry and every referenced resource.
 
 | Field | Type | Requirement |
@@ -69,3 +71,9 @@ no fallback Pipeline or business decision is injected.
 | A condition or selected Pipeline fails during evaluation | The error propagates; it is not converted to false, fallback or approval. |
 
 The same rules apply with execution observation enabled or disabled.
+
+## Revision History
+
+| Date | Changes |
+|---|---|
+| 2026-12-12 | Clarify the language version default for repository sources. |

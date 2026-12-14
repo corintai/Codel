@@ -38,6 +38,17 @@ call exposes only `status: skipped`. Safe access and unavailable-result errors f
 the [Pipeline result rules](pipeline.md#32-direct-call-results). Unknown namespaces or results absent
 on an incoming path fail compilation, including in a boolean operand that would be skipped.
 
+## Request variables
+
+Core starts each decision with empty `vars`. A [Rule set](rule.md#4-assigning-request-variables)
+writes named scalar values shared across sequential calls, including nested
+Pipelines. Result scope and aggregate scores remain local. A Registry guard runs
+before assignments and only sees input. Later conditions can read `vars.name`
+and use `exists(vars.name)` to guard a conditional write. A missing read raises
+`E_MISSING_INPUT`. Undeclared variables and conflicting assignment types fail
+compilation. The engine exposes final assignments in the decision context
+under their qualified names. No assignment changes the event or another request.
+
 ## Compatibility namespaces
 
 | Namespace | Meaning |
@@ -62,3 +73,9 @@ not define a separate class of connector.
 
 See [Service](service.md) for invocation parameters and failures. Host request formats
 are separate from the language namespaces defined here.
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-12-12 | Define Rule assignments to request variables and visibility in subsequent conditions. |
