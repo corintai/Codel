@@ -1,0 +1,7 @@
+{
+  "operation": "payout.screen",
+  "graph_complete": true,
+  "linked_fraud_accounts_2hops": 2,
+  "shares_payout_instrument": true,
+  "devices_24h": 1
+}

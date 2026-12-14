@@ -1,11 +1,5 @@
 # The host compares a proposed action with the issued task and dataset grant.
-# facts:
-#   operation: task.step
-#   task_active: true
-#   granted_dataset: sales_december
-#   requested_dataset: sales_december
-#   proposed_action: email.send
-#   completed_steps: 3
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: decline external delivery. Replacing email.send with report.draft permits drafting.
 # At ten completed steps suspend further eligible work. A dataset change requires a new grant.
 codel: "0.2"

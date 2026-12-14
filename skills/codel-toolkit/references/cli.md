@@ -20,8 +20,8 @@ Map them to commands actually supported by the detected release.
 
 | Task | Inputs and checks |
 |---|---|
-| Validate source | Use the Registry language. For an isolated resource, select the requested language or the latest supported one. Check header syntax, shape and diagnostics. |
-| Resolve references | Use the Registry entry and explicit import root. Apply its `codel` value to all dependencies. Check reachable files, direct imports, duplicate IDs and cycles. |
+| Validate source | Use the Registry language. For an isolated resource, select the requested language or the latest supported one. Check scalar decoding, header syntax, shape and diagnostics. |
+| Resolve references | Use the Registry entry and explicit import root. Apply its `codel` value to all dependencies. Check reachable files, direct imports, duplicate IDs and cycles. Distinguish missing imports from unresolved targets using the operation and code. |
 | Compile | Include the request schema and all reachable resources. Check expression types, optional reads and control flow. |
 | Evaluate or test | Use sample facts, controlled providers and independent expected outcomes. Compare fields, reasons, intents and effects. |
 | Explain or replay | Use the matching policy revision and trace or recorded observations. Keep replay free of live effects. |

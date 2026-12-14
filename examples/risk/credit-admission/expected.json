@@ -1,0 +1,10 @@
+{
+  "outcome": "approve",
+  "reasons": [
+    {
+      "code": "AFFORDABILITY_PASSED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": []
+}

@@ -8,7 +8,7 @@ import:
     - pipelines/unhandled.yaml
 registry:
   - pipeline: payment
-    description: Screen payments using the prepared request.
+    description: "Screen payments using the prepared request."
     when: facts.type == "payment"
   - pipeline: unhandled_event
     when: "true"

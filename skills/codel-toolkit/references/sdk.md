@@ -26,7 +26,9 @@ commands, imports, method names and dependency versions.
    Handle validation, resolution and compilation diagnostics
    before serving requests. Use the SDK's loader when it combines these stages.
 2. Reuse the compiled policy for the same source and input contract. Register
-   the providers required by the policy using host configuration. Keep request
+   the providers required by the policy using host configuration. Supply
+   endpoints, credentials and storage there. Every List still needs a
+   declaration. Normalize business units before sending data to Codel. Keep request
    values and intermediate variables isolated across calls.
 3. Pass the request shape declared by the selected version. Preserve numeric
    precision, units, array element types and absent fields across the binding.
@@ -42,7 +44,8 @@ Use the application's test harness with controlled providers. Compare a
 normal case, a boundary case and a relevant failure. Verify the decision
 and observable effects, including which calls were skipped. For replay,
 use the recorded time and observations, including State commit outcomes,
-without live calls or persistent writes.
+without live calls or persistent writes. Preserve engine replay errors
+separately from language diagnostics.
 
 For a discrepancy across bindings or with the [CLI](cli.md), first compare
 the policy revision, entry, language version, input schema, serialized facts,

@@ -47,22 +47,23 @@ can read `total_score`.
 ```yaml
 rule:
   id: adjust
-  name: Adjust amount
+  name: "Adjust amount"
   when: facts.amount > 100
   set:
     vars.limit: 6000
-    vars.base: {expr: facts.amount}
+    vars.base: ${facts.amount}
     vars.manual_check: false
     vars.band: "high"
 ```
 
 Each target must be `vars.` followed by a single identifier matching
-`^[A-Za-z_][A-Za-z0-9_]*$`. A value is a scalar literal or a single-key
-`{expr: ...}` object whose expression returns a scalar. Strings such as
-`"facts.amount"` are literal. Use `{expr: facts.amount}` to copy a value.
+`^[A-Za-z_][A-Za-z0-9_]*$`. Use a [scalar value](expression.md#value-expressions-and-interpolation).
+`${facts.amount}` copies the value and `"amount-${facts.amount}"`
+produces text. Write `"facts.amount"` to store the path itself.
 
-Evaluate all assignments against the same pre-write snapshot, then commit
-them together. A failed expression aborts the request without partial writes.
+For a scored match in `all`, check the proposed total for overflow first.
+Evaluate assignments in ascending ASCII target order against the same
+pre-write snapshot. Commit the assignments and score together on success. A failed expression aborts the request without partial writes.
 Later calls observe committed [request variables](context.md#request-variables).
 Assignments cannot change the current match or its configured score.
 
@@ -75,7 +76,7 @@ contributes points to a scored `all` Ruleset.
 ```yaml
 rule:
   id: large_rush
-  name: Mark a large expedited batch
+  name: "Mark a large expedited batch"
   when:
     all:
       - facts.batch_size >= 100
@@ -87,12 +88,12 @@ rule:
 
 A miss leaves any previous `vars.rush` intact. To record both true and
 false, use an unconditional Rule with `when: "true"` and assign the
-Boolean expression via `{expr: ...}`. Keep conditional scoring in a
+Boolean expression via `${facts.batch_size >= 100}`. Keep conditional scoring in a
 separate Rule in that case.
 
 | Invalid edit | Reason |
 |---|---|
 | `set: {rush: true}` | The target must be `vars.rush`. |
-| `score: {expr: facts.batch_size}` | Points are fixed integers. |
+| `score: ${facts.batch_size}` | Points are fixed integers. |
 | Read a variable created only by a sibling assignment | All right-hand sides see the old snapshot. Split dependent writes into ordered Rules. |
 | `when: results.large_batch.matched` | Rule scope has no caller results. Put this guard on a Pipeline step. |

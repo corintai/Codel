@@ -1,6 +1,6 @@
 rule:
   id: invalid_inspection
-  name: Require an allowed source and a complete inspection
+  name: "Require an allowed source and a complete inspection"
   when:
     any:
       - facts.source_permitted == false

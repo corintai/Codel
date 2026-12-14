@@ -1,0 +1,10 @@
+{
+  "operation": "email.send_external",
+  "delegation_valid": true,
+  "all_recipients_allowed": true,
+  "source_class": "confidential",
+  "scan_complete": true,
+  "sensitive_content": false,
+  "release_verified": false,
+  "confirmed": true
+}

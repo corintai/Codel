@@ -1,5 +1,5 @@
 rule:
   id: shared_instrument
-  name: Payout instrument also used by a confirmed fraud account
+  name: "Payout instrument also used by a confirmed fraud account"
   when: facts.shares_payout_instrument
   score: 50

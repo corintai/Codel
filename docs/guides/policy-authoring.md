@@ -61,7 +61,10 @@ before renaming references. Review string literals separately from expressions.
 ### 3. Add a pricing tier
 
 Work in a copy of the [pricing example](../../examples/risk/risk-pricing/).
-Start by [tracing a grade B quote](../getting-started.md). The base Rule
+Start by [tracing a grade B quote](../getting-started.md). Keep the
+[request contract](../../examples/risk/risk-pricing/input-schema.yaml),
+[request](../../examples/risk/risk-pricing/request.json) and
+[expected result](../../examples/risk/risk-pricing/expected.json) together. The base Rule
 writes a rate to `vars.rate_bps`. A later Rule adds 100 basis points for
 terms longer than 12 months.
 
@@ -75,7 +78,7 @@ language version from the [pricing Registry](../../examples/risk/risk-pricing/re
 ```yaml
 rule:
   id: grade_c_rate
-  name: Set the grade C base rate
+  name: "Set the grade C base rate"
   when: facts.grade == "C" && facts.term_months in [6, 12, 24]
   set:
     vars.rate_bps: 700
@@ -126,6 +129,55 @@ and requests `PRESENT_QUOTE` on approval. A decline returns neither.
 The 18-month case catches an overly broad grade C condition. The A and B
 cases check that existing customers still receive the same quotes.
 
+## Choosing a value
+
+Use double quotes for text such as `name: "Review a batch"` and
+`vars.label: "hello"`. Keep IDs, references and enums such as
+`id: triage`, `rule: large_batch` and `outcome: review` bare.
+`"100"` is text, while `100` is a number.
+
+Write a condition directly, for example `when: facts.amount > 100`.
+Use `${...}` to compute a value. Suppose the request carries integer
+`amount` equal to 120.
+
+```yaml
+set:
+  vars.amount: ${facts.amount}
+  vars.limit: "${facts.amount * 3}"
+  vars.message: "Amount: ${facts.amount}"
+```
+
+The first two assignments store integers 120 and 360. The third stores
+the string `"Amount: 120"`. A bare `facts.amount` in a value field would
+store the path as text. To display the literal text `${facts.amount}`,
+write `"$${facts.amount}"`.
+
+For a multiline message, use a [YAML block](../../spec/0.2/overall.md#writing-strings).
+This example keeps the line break between the two lines and omits the
+final newline. Change `|-` to `|` to keep it.
+
+```yaml
+set:
+  vars.message: |-
+    Your request is under review.
+    Amount: ${facts.amount}
+```
+
+In a flow mapping, quote the expression as in
+`set: {vars.amount: "${facts.amount}"}`. YAML quoting preserves the
+expression's result type. The [same value rules](../../spec/0.2/expression.md#value-expressions-and-interpolation)
+apply to Service parameters, State writes and returned fields. A field
+that requires a path, such as a State key, still takes `facts.id` directly.
+
+The [payment example](../../examples/fraud/payment/online/prepare.yaml)
+guards a Service step with `when`. A skipped step leaves the previous
+output untouched. Store the whole response at `vars.review_note` and use
+`exists(vars.review_note.text)` to check that particular field before
+reading it. The application binds the Service address and credentials.
+
+For a [decision without steps](../../examples/fraud/payment/pipelines/unhandled.yaml)
+omit both `entry` and `steps`. Use a final default even for a single outcome.
+
 ## Working with optional data
 
 Suppose a request can carry a list of roles. Add a field to the request
@@ -133,8 +185,8 @@ schema's `fields` map.
 
 ```yaml
 roles:
-  name: roles
-  field_type: {array: {item_type: string}}
+  type: array
+  items: string
   required: false
 ```
 
@@ -165,8 +217,9 @@ the Rule unchanged. Check the complete policy through its Registry before
 relying on the result.
 
 **Can a valid document still be wrong?** Yes. A schema can accept a reference
-to a missing Rule or a decision with a misplaced default. Review the
-[static checks](../../spec/0.2/overall.md#static-checks) and test behavior
+to a missing Rule or a decision with a misplaced default. Follow the
+[validation stages](../../spec/0.2/overall.md#from-sources-to-a-decision)
+and [check each scenario](../../examples/README.md#checking-a-scenario)
 with a conforming implementation. The [package index](../../packages/README.md)
 records current availability. Until the engine is available, you can use
 the expected results above to trace each example by hand.

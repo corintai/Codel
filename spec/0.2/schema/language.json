@@ -19,10 +19,17 @@
     {"required": ["content"]}
   ],
   "properties": {
-    "codel": {"const": "0.2", "description": "Language version for the entire policy. Declare only alongside registry."},
+    "codel": {
+      "const": "0.2",
+      "description": "Language version for the entire policy. Declare only alongside registry."
+    },
     "rule": {"$ref": "#/definitions/rule"},
     "ruleset": {"$ref": "#/definitions/ruleset"},
-    "registry": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/registryEntry"}},
+    "registry": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/definitions/registryEntry"}
+    },
     "pipeline": {"$ref": "#/definitions/pipeline"},
     "features": {
       "type": "array",
@@ -53,7 +60,7 @@
         "set": {
           "type": "object",
           "minProperties": 1,
-          "propertyNames": {"pattern": "^vars\\.[A-Za-z_][A-Za-z0-9_]*$"},
+          "propertyNames": {"pattern": "^vars\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"},
           "additionalProperties": {"$ref": "common.json#/definitions/value"}
         },
         "score": {"$ref": "common.json#/definitions/int32"}
@@ -70,7 +77,6 @@
         "mode": {"enum": ["all", "veto"]},
         "rules": {
           "type": "array",
-          "description": "Source requires a YAML block sequence of Rule IDs.",
           "minItems": 1,
           "uniqueItems": true,
           "items": {"$ref": "common.json#/definitions/id"}
@@ -80,16 +86,24 @@
           "items": {"$ref": "#/definitions/conclusion"}
         }
       },
-      "if": {"properties": {"mode": {"const": "all"}}},
+      "if": {
+        "properties": {
+          "mode": {"const": "all"}
+        }
+      },
       "then": {"required": ["conclusion"]},
-      "else": {"not": {"required": ["conclusion"]}}
+      "else": {
+        "not": {"required": ["conclusion"]}
+      }
     },
     "orderedRows": {
       "type": "array",
       "contains": {
         "type": "object",
         "required": ["default"],
-        "properties": {"default": {"const": true}}
+        "properties": {
+          "default": {"const": true}
+        }
       },
       "description": "The compiler additionally checks uniqueness and final position of the default."
     },
@@ -98,7 +112,7 @@
       "required": ["code", "visibility"],
       "additionalProperties": false,
       "properties": {
-        "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+        "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*(?![\\s\\S])"},
         "visibility": {"enum": ["internal", "public"]}
       }
     },
@@ -188,7 +202,11 @@
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
             "type": {"const": "router"},
-            "routes": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/route"}},
+            "routes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/definitions/route"}
+            },
             "default": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
           }
@@ -201,18 +219,13 @@
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
             "type": {"const": "service"},
-            "service": {"$ref": "common.json#/definitions/text"},
-            "operation": {"$ref": "common.json#/definitions/text"},
+            "service": {"$ref": "common.json#/definitions/identifier"},
+            "operation": {"$ref": "common.json#/definitions/identifier"},
             "next": {"$ref": "common.json#/definitions/identifier"},
-            "params": {
-              "type": "object",
-              "propertyNames": {"$ref": "common.json#/definitions/text"}
-            },
-            "output": {
-              "type": "string",
-              "pattern": "^(service|vars)\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"
-            },
-            "timeout_ms": {"$ref": "common.json#/definitions/timeout"}
+            "params": {"$ref": "common.json#/definitions/params"},
+            "output": {"type": "string", "pattern": "^(service|vars)\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"},
+            "timeout_ms": {"$ref": "common.json#/definitions/timeout"},
+            "when": {"$ref": "common.json#/definitions/condition"}
           }
         },
         {
@@ -229,16 +242,17 @@
             "next": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
           },
-          "if": {"properties": {"operation": {"const": "increment"}}},
+          "if": {
+            "properties": {
+              "operation": {"const": "increment"}
+            }
+          },
           "then": {
             "properties": {
               "value": {
+                "description": "An integer literal or one whole ${...} expression returning an integer.",
                 "oneOf": [
-                  {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
+                  {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
                   {"$ref": "common.json#/definitions/expressionValue"}
                 ]
               }
@@ -249,7 +263,7 @@
     },
     "pipeline": {
       "type": "object",
-      "required": ["id", "name", "entry", "steps", "decision"],
+      "required": ["id", "name", "decision"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
@@ -264,14 +278,17 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["step"],
-            "properties": {"step": {"$ref": "#/definitions/step"}}
+            "properties": {
+              "step": {"$ref": "#/definitions/step"}
+            }
           }
         },
         "decision": {
           "allOf": [{"$ref": "#/definitions/orderedRows"}],
           "items": {"$ref": "#/definitions/decision"}
         }
-      }
+      },
+      "dependencies": {"entry": ["steps"], "steps": ["entry"]}
     },
     "registryEntry": {
       "type": "object",
@@ -297,7 +314,7 @@
       "additionalProperties": false,
       "required": ["signal"],
       "properties": {
-        "when": {"$ref": "common.json#/definitions/text"},
+        "when": {"$ref": "common.json#/definitions/condition"},
         "default": {"const": true},
         "signal": {"$ref": "common.json#/definitions/signal"}
       },

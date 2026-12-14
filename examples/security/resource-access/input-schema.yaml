@@ -1,0 +1,8 @@
+name: "resource-access"
+fields:
+  operation: {type: string, required: true}
+  subject_tenant: {type: string, required: true}
+  resource_tenant: {type: string, required: true}
+  can_read: {type: boolean, required: true}
+  classification: {type: string, required: true}
+  security_admin: {type: boolean, required: true}

@@ -1,12 +1,5 @@
 # Integer CNY cents. Spent and reserved are disjoint. Reserved excludes this request.
-# facts:
-#   operation: purchase.submit
-#   scope_valid: true
-#   budget_cents: 500000
-#   spent_cents: 320000
-#   reserved_cents: 30000
-#   amount_cents: 150000
-#   confirmed: false
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: hold. Confirmed, the purchase fits exactly. One cent more always declines.
 # An approval requires an atomic reservation against the latest budget before spending.
 codel: "0.2"

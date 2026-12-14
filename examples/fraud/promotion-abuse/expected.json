@@ -1,0 +1,12 @@
+{
+  "outcome": "review",
+  "reasons": [
+    {
+      "code": "SHARED_DEVICE",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "CHECK_DEVICE_SHARING"
+  ]
+}

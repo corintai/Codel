@@ -1,9 +1,5 @@
 # The verification service returns explicit match, mismatch or unavailable states.
-# facts:
-#   operation: identity.verify
-#   document_status: match
-#   face_status: unavailable
-#   document_revoked: false
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: review while face evidence is unavailable. Two matches allow onboarding.
 # A confirmed mismatch or a revoked document always declines, even if another check timed out.
 codel: "0.2"

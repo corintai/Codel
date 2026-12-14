@@ -1,6 +1,6 @@
 rule:
   id: unsafe_payload
-  name: Require completed inspection and block exposed secrets
+  name: "Require completed inspection and block exposed secrets"
   when:
     any:
       - facts.scan_complete == false

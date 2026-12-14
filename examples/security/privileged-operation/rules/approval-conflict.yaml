@@ -1,6 +1,6 @@
 rule:
   id: approval_conflict
-  name: Require two distinct verified identities
+  name: "Require two distinct verified identities"
   when:
     any:
       - facts.requester_id == ""

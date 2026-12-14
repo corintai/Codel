@@ -11,11 +11,16 @@ and [HTTP schema](schema/external.json#/definitions/service).
 
 | Field | Contract |
 | --- | --- |
-| `name` | Required non-empty logical service name, referenced by Pipeline steps. |
-| `base_url` | Required HTTP or HTTPS URL with a host. An optional path prefix and existing query parameters are preserved. Fragments are rejected. |
-| `auth` | Optional object with `type: header`, nonblank `name` and string `value`. |
+| `name` | Required Service identifier, referenced by Pipeline steps. |
 | `timeout_ms` | Positive default timeout in milliseconds. Defaults to 10000. |
-| `operations` | Required non-empty map of named operations. |
+| `operations` | Required nonempty map keyed by operation identifier. |
+
+Service names and operation keys are case-sensitive [identifiers](schema/common.json#/definitions/identifier).
+Use `customer_risk` for a logical name. A hyphenated HTTP route belongs in `path`.
+
+The host binds `name` to an HTTP or HTTPS base URL with a host, optional
+path prefix and query, and no fragment. Credentials and authentication
+headers belong to that binding. Reject an invalid binding with `E_BINDING`.
 
 ### Operation fields
 
@@ -24,57 +29,67 @@ and [HTTP schema](schema/external.json#/definitions/service).
 | `method` | Required HTTP method, case-insensitive, GET, POST, PUT, PATCH or DELETE. |
 | `path` | Required non-empty request path appended to the base URL's path prefix. `{name}` placeholders use resolved parameters. |
 | `timeout_ms` | Optional positive timeout overriding the service default. |
-| `params` | Optional defaults from explicit context paths or scalar/null literals. Invocation parameters override these defaults. |
+| `params` | Optional [parameter defaults](#operation-defaults). Invocation parameters override these defaults. |
 | `query_params` | Optional list of parameter names to include in the query string. |
 | `request_body` | Optional string containing a JSON template with whole-value `${name}` placeholders. Allowed only for POST, PUT and PATCH. GET and DELETE reject it. |
-| `response` | Optional object with optional `mapping` (output keys to nonblank response paths) and optional `fallback` (any JSON value). |
+| `response` | Optional object with optional `mapping` (identifier keys to nonblank response paths) and optional [`fallback`](#output-scope). |
 
 ## Service invocation in a Pipeline
 
 A [Service step](pipeline.md#2-supported-steps) requires `id`, `name`,
-`type: service`, `service`, `operation` and `next`. The two names select
-the binding and operation. Optional fields are `params`, a positive
-`timeout_ms` and `output`. For conditional calls, use a Router. A Service
-step rejects `when`.
+`type: service`, `service`, `operation` and `next`. The `service` and `operation`
+identifiers must match the declaration and one of its operation keys exactly.
+Optional fields are `params`, `when`, a positive `timeout_ms` and `output`.
+Evaluate the guard in Pipeline scope before resolving parameters. A false
+guard follows `next` without a call, output write or `results` entry.
 
 ### Output scope
 
-Store a successful result at `service.<step_id>` by default. Explicit
-`output` paths start with `service.` or `vars.` followed by one or more
-dot-separated identifiers and overwrite the named path.
-Each Pipeline invocation owns a fresh `service` namespace. If parent
-and child each use a step named `lookup`, the parent still reads its own
-`service.lookup` after the child returns. This also applies to explicit
-`service.*` paths. Only `vars.*` outputs cross the call boundary.
+A successful call replaces one whole output at `service.<step_id>` or
+the specified `output`. Explicit targets are exactly `service.<name>` or
+`vars.<name>` with one identifier. Never assign through a child path.
+Read nested responses using dot paths such as `vars.stock.available`.
 
-Require a successful write on every path to a read. A Router bypass
-leaves any prior value intact. An unavailable output raises
-`E_RESULT_UNAVAILABLE`. Reading a result never calls the operation again. Check mapped values
-before using them as scalar operands. Mappings declare no output type.
-Check known binding types at compilation and dynamic types at the consuming
-operation. A mapping key used in a dot path must be a single identifier.
-See the [operation schema](schema/external.json#/definitions/operation).
+Each Pipeline invocation starts with empty `service` outputs. Only
+[`vars`](context.md#request-variables) crosses calls. A bypass or skip
+preserves earlier writes. Prove a write on every path to a read. Reuse
+the same immutable guard when reading a conditional output. Reading
+never invokes the operation. A missing output raises `E_RESULT_UNAVAILABLE`.
+
+For a nonempty response mapping, reject references to unknown mapped
+keys at compile time. A successful mapped object contains every key,
+including keys mapped to null. An absent or null fallback disables recovery.
+
+| `response.mapping` | Non-null `response.fallback` |
+|---|---|
+| Omitted or empty | Any JSON value. Check raw field presence at runtime. |
+| Nonempty | The Schema requires a nonempty object. The compiler requires exactly the mapping's output keys, regardless of order. |
+
+Check dynamic types at consumption. For `mapping: {risk: data.risk}`,
+`fallback: {risk: 0}` is valid. Reject `0`, `{other: 0}` and `{risk: 0, extra: 1}`.
 
 ### Operation defaults
 
-Evaluate step parameters in lexical name order. Names must be nonblank.
-Step values override operation defaults before resolving the remaining
-defaults. Never evaluate an overridden default.
+Operation defaults and step parameters share the [same form](schema/common.json#/definitions/params).
+Use an identifier for each parameter name. Each value accepts a JSON
+literal or a [value expression](expression.md#value-expressions-and-interpolation).
+`customer_id: ${facts.id}` preserves the ID type. `note: "Order ${facts.id}"`
+produces text and `note: "facts.id"` sends the literal path. A whole
+expression may supply an array, object or null where the request mapping
+accepts it. Literal arrays and objects pass through without evaluating
+members. Reject parameter objects with a top-level `expr` key.
 
-| Value | HTTP operation default | Pipeline invocation parameter |
-|---|---|---|
-| String, number, boolean or null literal | Supported | Supported |
-| Direct array or object literal | Rejected by the definition schema | Supported |
-| String beginning with `facts.`, `service.`, `vars.` or `feature.` | Reads that exact dot-separated context path | Parsed as an expression |
-| Complete `${expression}` string | Kept as literal text | Evaluates the expression |
+Expressions may use available `facts`, `vars`, `service` and `feature`
+paths and literal array membership. The declaring file imports each
+referenced Feature. Resolve all references and syntax even for overridden
+defaults. Check the effective expressions for type and availability
+at every use in the caller's Pipeline scope, under the step guard.
+An unused default cannot require a particular caller's local output.
 
-Use declared facts for request context, for example `note: facts.review_note`.
-Invocation expressions use the four namespaces in the table. Literal
-array membership is also available. Reject unknown references inside
-`${...}`. Other strings are literal. Leave values inside literal arrays and objects
-untouched. A missing default path or traversal through a non-object fails
-the call. A present null is valid. A reference may yield an object or array
-where the request mapping allows it.
+Merge by name with step values taking precedence. Evaluate only the
+winning parameters, once each in ascending ASCII name order. A missing
+path or invalid type fails before sending. See the
+[operation schema](schema/external.json#/definitions/operation).
 
 ## Call example
 
@@ -85,55 +100,50 @@ Assume a required string `facts.item_id`. The binding supplies a Boolean
 ```yaml
 service:
   name: catalog
-  base_url: https://catalog.example.invalid
   operations:
     stock:
       method: GET
-      path: /items/{item_id}
+      path: "/items/{item_id}"
       response:
         mapping: {available: stock.available}
         fallback: {available: false}
 pipeline:
   id: check_stock
-  name: Check stock
+  name: "Check stock"
   entry: lookup
   steps:
     - step:
         id: lookup
-        name: Check availability
+        name: "Check availability"
         type: service
         service: catalog
         operation: stock
-        params: {item_id: facts.item_id}
+        params: {item_id: "${facts.item_id}"}
         next: end
   decision:
-    - when: service.lookup.available
+    - when: service.lookup.available != null && service.lookup.available
       results: {outcome: pass}
     - default: true
       results: {outcome: hold}
 ```
 
-An unavailable item and the configured fallback both select `hold`.
-A successful object missing `stock.available` maps to null. Its use as
-a Boolean fails with [`E_TYPE`](expression.md#missing-and-dynamic-values).
-A timeout fails the call. Neither failure selects the default row.
-To hold on a mapped null as well, guard the Boolean read with
-`service.lookup.available != null && service.lookup.available`. This
-guard has no effect on timeouts.
+An unavailable item, a mapped null and the configured fallback all select
+`hold`. Without the null guard, using null as a Boolean raises `E_TYPE`.
+A timeout fails the call before any decision row is selected.
 
 | Edit | Consequence |
 |---|---|
 | Set `output: vars.stock` | Read `vars.stock.available`. The default output path is no longer written. |
 | Rename step `lookup` | Update `entry`, incoming edges and reads of the default output. The Service name stays `catalog`. |
 | Use `results.lookup.signal` | Invalid. A Service creates no direct-call result. |
-| Add `when` to the step | Invalid. Use a Router and read the response only on paths that ran the call. |
+| Add `when` to the step | Guard reads of the response on all paths where the step may skip. |
 | Add a body to `stock` | Invalid for GET. |
 
 ## HTTP request mapping
 
-Join `base_url` and `path` with one slash at the boundary. Reject absolute
+Join the host base URL and `path` with one slash at the boundary. At compile time reject absolute
 operation URLs, raw queries or fragments, backslashes, control characters
-and `.` or `..` segments, including percent-encoded dots. Substitute each
+and `.` or `..` segments, including percent-encoded dots. At invocation substitute each
 `{name}` once and percent-encode it as data. For example, `a/b` becomes
 `a%2Fb`. Reject missing parameters, malformed or empty placeholders and
 substitutions that would create dot segments.
@@ -142,7 +152,8 @@ Append `query_params` in order to the existing query. URL-encode names
 and values and omit unresolved names. Paths and queries accept scalar
 values and render null as an empty string. Reject arrays and objects.
 
-In `request_body`, both `${name}` and `"${name}"` insert a complete JSON
+In `request_body`, `name` refers only to a resolved parameter. Do not
+parse policy expressions there. Both `${name}` and `"${name}"` insert a complete JSON
 value with its type and escaping intact. Reject partial interpolation,
 placeholders in keys, missing parameters, malformed placeholders and
 invalid JSON before sending. Never rescan inserted data.
@@ -150,8 +161,8 @@ invalid JSON before sending. Never rescan inserted data.
 ## HTTP response mapping
 
 Read the entire response before parsing JSON. Without a nonempty
-`response.mapping`, or for a non-object response, return the parsed value
-unchanged. Otherwise return only the mapped keys. Output keys are literal.
+`response.mapping`, return the parsed value unchanged. With a mapping,
+require a JSON object or raise `E_PROVIDER`. Return only the mapped keys. Output keys are literal.
 Source paths traverse dot-separated object fields. Array indexes and JSONPath
 are unsupported. A missing field or non-object intermediate yields null for
 that key without triggering fallback.

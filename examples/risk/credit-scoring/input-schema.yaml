@@ -1,0 +1,6 @@
+name: "credit-scoring"
+fields:
+  operation: {type: string, required: true}
+  late_payments_12m: {type: integer, required: true}
+  utilization_bps: {type: integer, required: true}
+  history_months: {type: integer, required: true}

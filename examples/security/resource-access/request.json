@@ -1,0 +1,8 @@
+{
+  "operation": "document.read",
+  "subject_tenant": "tenant_a",
+  "resource_tenant": "tenant_a",
+  "can_read": true,
+  "classification": "confidential",
+  "security_admin": false
+}

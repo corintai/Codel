@@ -53,7 +53,7 @@ import:
   models: [models/submission.yaml]
 rule:
   id: predicted_flag
-  name: Check the classifier when the count is available
+  name: "Check the classifier when the count is available"
   when: exists(facts.link_count) && model.submission.flagged
   score: 10
 ```

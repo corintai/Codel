@@ -3,24 +3,17 @@ import:
     - rulesets/export-restrictions.yaml
 pipeline:
   id: data_export
-  name: Control customer data exports
+  name: "Control customer data exports"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate export restrictions
+        name: "Evaluate export restrictions"
         type: ruleset
         ruleset: export_restrictions
         next: end
   decision:
-    - when: results.export_restrictions.signal != "pass"
-      results:
-        outcome: decline
-        reasons:
-          # An approval cannot override export restrictions.
-          - code: EXPORT_RESTRICTED
-            visibility: internal
-    - when: facts.sensitive && facts.security_approved == false
+    - when: results.export_restrictions.signal == "pass" && facts.sensitive && facts.security_approved == false
       results:
         outcome: review
         reasons:
@@ -28,7 +21,7 @@ pipeline:
           - code: SECURITY_APPROVAL_REQUIRED
             visibility: internal
         actions: [REQUEST_SECURITY_APPROVAL]
-    - when: facts.record_count > 1000 && facts.manager_approved == false
+    - when: results.export_restrictions.signal == "pass" && facts.record_count > 1000 && facts.manager_approved == false
       results:
         outcome: review
         reasons:
@@ -47,6 +40,6 @@ pipeline:
       results:
         outcome: decline
         reasons:
-          # Export clearance could not be established.
-          - code: EXPORT_NOT_CLEARED
+          # An approval cannot override export restrictions.
+          - code: EXPORT_RESTRICTED
             visibility: internal

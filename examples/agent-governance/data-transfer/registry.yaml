@@ -1,13 +1,5 @@
 # The host traces source labels through agent handoffs and scans the final payload.
-# facts:
-#   operation: email.send_external
-#   delegation_valid: true
-#   all_recipients_allowed: true
-#   source_class: confidential
-#   scan_complete: true
-#   sensitive_content: false
-#   release_verified: false
-#   confirmed: true
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: hold for release evidence, even after a clean scan and user confirmation.
 # An unauthorized recipient or secret source always declines. A changed payload needs fresh proof.
 codel: "0.2"

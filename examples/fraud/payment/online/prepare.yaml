@@ -5,54 +5,57 @@ import:
   rulesets: [online/markers.yaml]
 pipeline:
   id: prepare_payment
-  name: Prepare payment facts
+  name: "Prepare payment facts"
   entry: lookup
   steps:
     - step:
         id: lookup
-        name: Obtain provider facts
+        name: "Obtain provider facts"
         type: service
         service: customer_risk
         operation: assess
         params:
-          customer_id: facts.customer.id
-          amount_cents: facts.amount_cents
-          currency: facts.currency
-          channel: example
-          request_id: facts.request_id
-          score_limit: facts.config.max_score
-          flow: payment
-          note: facts.review_note
-          tags: [payment, synthetic]
+          customer_id: ${facts.customer.id}
+          amount_cents: ${facts.amount_cents}
+          currency: ${facts.currency}
+          channel: "example"
+          request_id: ${facts.request_id}
+          score_limit: ${facts.config.max_score}
+          flow: "payment"
+          note: ${facts.review_note}
+          tags: ["payment", "synthetic"]
         timeout_ms: 1000
-        next: explanation_route
-    - step:
-        id: explanation_route
-        name: Explain an available assessment
-        type: router
-        routes:
-          - when: service.lookup.available == true
-            next: explain
-        default: list_checks
+        next: explain
     - step:
         id: explain
-        name: Store a reusable explanation
+        name: "Store a reusable explanation"
         type: service
         service: customer_risk
         operation: explain
+        when:
+          all:
+            - service.lookup.available != null
+            - service.lookup.available
+            - service.lookup.score != null
+            - service.lookup.reference != null
         params:
-          reference: service.lookup.reference
-          score: service.lookup.score
-          note: facts.review_note
+          reference: ${service.lookup.reference}
+          score: ${service.lookup.score}
+          note: ${facts.review_note}
         output: vars.review_note
         next: list_checks
     - step:
         id: list_checks
-        name: Mark blocklist and loyalty facts
+        name: "Mark blocklist and loyalty facts"
         type: ruleset
         ruleset: preparation_markers
         next: end
   decision:
+    # A partial assessment cannot supply the next request.
+    - when: service.lookup.available == null || service.lookup.score == null
+      results:
+        outcome: hold
+        reasons: [{code: INCOMPLETE_ASSESSMENT, visibility: internal}]
     # Omit the optional average whenever the aggregate is null.
     - when: service.lookup.available == false && feature.average_payment_1h == null
       results:
@@ -61,11 +64,12 @@ pipeline:
           - code: PROVIDER_UNAVAILABLE
             visibility: internal
         set:
-          blocked_email: {expr: exists(vars.blocked_email)}
-          loyal_customer: {expr: exists(vars.loyal_customer)}
-          provider_available: {expr: service.lookup.available}
-          provider_score: {expr: service.lookup.score}
-          payment_count_1h: {expr: feature.payment_count_1h}
+          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
     - when: service.lookup.available == false
       results:
         outcome: hold
@@ -73,12 +77,13 @@ pipeline:
           - code: PROVIDER_UNAVAILABLE
             visibility: internal
         set:
-          blocked_email: {expr: exists(vars.blocked_email)}
-          loyal_customer: {expr: exists(vars.loyal_customer)}
-          provider_available: {expr: service.lookup.available}
-          provider_score: {expr: service.lookup.score}
-          payment_count_1h: {expr: feature.payment_count_1h}
-          average_amount_cents: {expr: feature.average_payment_1h}
+          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
+          average_amount_cents: ${feature.average_payment_1h}
     - when: feature.average_payment_1h == null
       results:
         outcome: pass
@@ -86,11 +91,12 @@ pipeline:
           - code: FACTS_READY
             visibility: internal
         set:
-          blocked_email: {expr: exists(vars.blocked_email)}
-          loyal_customer: {expr: exists(vars.loyal_customer)}
-          provider_available: {expr: service.lookup.available}
-          provider_score: {expr: service.lookup.score}
-          payment_count_1h: {expr: feature.payment_count_1h}
+          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
     - default: true
       results:
         outcome: pass
@@ -98,9 +104,10 @@ pipeline:
           - code: FACTS_READY
             visibility: internal
         set:
-          blocked_email: {expr: exists(vars.blocked_email)}
-          loyal_customer: {expr: exists(vars.loyal_customer)}
-          provider_available: {expr: service.lookup.available}
-          provider_score: {expr: service.lookup.score}
-          payment_count_1h: {expr: feature.payment_count_1h}
-          average_amount_cents: {expr: feature.average_payment_1h}
+          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
+          average_amount_cents: ${feature.average_payment_1h}

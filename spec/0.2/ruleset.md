@@ -8,7 +8,7 @@ local signal. File and import order have no effect.
 | `id` | Required [ID](overall.md#document-and-resource-constraints) unique across Rules, Rulesets and Pipelines |
 | `name`, `description` | Optional nonblank name and optional string description |
 | `mode` | Required `all` or `veto` |
-| `rules` | Required block sequence of unique Rule IDs |
+| `rules` | Required nonempty sequence of unique Rule IDs |
 | `conclusion` | Ordered rows required only for `all` |
 
 See the [Ruleset schema](schema/language.json#/definitions/ruleset).
@@ -16,12 +16,12 @@ A Rule in another file needs a direct `import.rules` entry.
 
 ## Source syntax for `rules`
 
-Use a nonempty YAML block sequence of unique Rule IDs. Every ID must
-resolve to a Rule. The following example uses the [payment Rules](overall.md#ruleset-modes).
+Use a nonempty YAML sequence of unique Rule IDs. Every ID must
+resolve to a Rule. The following example uses the [standalone payment Rules](overall.md#ruleset-modes).
 
 ```yaml
 ruleset:
-  id: payment_risk
+  id: large_payment_demo
   mode: all
   rules:
     - mark_large_payment
@@ -33,10 +33,9 @@ ruleset:
       signal: pass
 ```
 
-Reject flow sequences (including multiline and JSON arrays), aliases and
-empty lists with `E_RULES_FORMAT`. Check presentation before YAML decoding.
-Only `ruleset.rules` requires this style. The decoded array preserves
-order and IDs but loses the distinction between block and flow syntax.
+Block and flow sequences are equivalent. For example,
+`rules: [mark_large_payment, score_large_payment]` preserves the order above.
+Reject duplicate IDs and empty sequences.
 
 ## Evaluation
 
@@ -45,6 +44,7 @@ order and IDs but loses the distinction between block and flow syntax.
 | `all` | Run every Rule, then select a signal. A match does not stop evaluation. | Required |
 | `veto` | Stop at the first match and signal `decline`. Signal `pass` if all miss. Ignore scores. | Forbidden |
 
+Check a scored addition before evaluating its assignments.
 Each match commits its assignments before the next Rule, conclusion or
 return, including a veto hit. Errors stop execution. On success the caller
 follows `next` regardless of the signal. The [Pipeline](pipeline.md) chooses how to act.
@@ -83,9 +83,8 @@ after the premium is legal syntax but changes the quote.
 ## Conclusions
 
 Each row requires a [`signal`](overall.md#signals-and-outcomes)
-and exactly one selector. Use a Boolean [expression string](expression.md) in
-`when`, or `default: true` in exactly one final row. Condition groups are
-invalid here. Select the first true row, otherwise the default. A table
+and exactly one selector. Use a [condition](expression.md#conditions) in `when`, including a group,
+or `default: true` in exactly one final row. Select the first true row, otherwise the default. A table
 containing only the default is valid.
 
 ### Available context
@@ -96,8 +95,7 @@ external namespaces, `triggered_rules` and `triggered_count` are unavailable.
 The caller receives [status and signal](pipeline.md#32-direct-call-results)
 without a score.
 
-Reject `rules: [blocked, expired]` even though the decoded array is
-identical. Reject `when: total_score > 0` in an unscored Ruleset and
+Reject `when: total_score > 0` in an unscored Ruleset and
 `when: results.blocked.matched` in every conclusion. To carry a match
 into a conclusion, have the Rule write a variable and check its presence
 or value, accounting for earlier writes in the request.

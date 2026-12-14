@@ -18,6 +18,8 @@ Import paths start here, including paths inside `online/`.
 | [online/registry.yaml](online/registry.yaml) | [request.json](request.json) | Validate against [online/input-schema.yaml](online/input-schema.yaml) and run [prepare_payment](online/prepare.yaml) with controlled providers. |
 | [registry.yaml](registry.yaml) | [prepared-input.json](prepared-input.json) | Validate against [input-schema.yaml](input-schema.yaml), then select [payment](pipelines/payment.yaml) or [unhandled_event](pipelines/unhandled.yaml). |
 
+Compare [online expectations](online/expected.json) and [decision expectations](expected.json) independently.
+
 The host builds the second request by copying `type`, `amount_cents`,
 `currency`, `customer` and the optional `device`. It adds `evidence` using
 the mapping below. The preparation-only fields stay in the first request. Each request starts with empty `vars`. The
@@ -27,10 +29,15 @@ binds that object at `facts.evidence` without adding another wrapper.
 ## 2. Online preparation
 
 [customer_risk](online/customer-risk.yaml) maps the assessment response
-to `service.lookup`. The Router calls `explain` only for an available
-assessment. The explanation goes to `vars.review_note`. The step parameters
-use the literal flow `payment` and declared request fields, including
-`facts.request_id`, `facts.config.max_score` and `facts.review_note`.
+to `service.lookup`. A step guard calls `explain` only for an available
+assessment with both score and reference. The response replaces
+`vars.review_note`. The preparation result exposes only a Boolean
+`explanation_present` for the host, outside the second request. The step passes `flow: "payment"` as text and
+`amount_cents: ${facts.amount_cents}` as an integer. In the HTTP body,
+`${amount_cents}` inserts that resolved parameter as a JSON number.
+The Feature dimensions use `${facts.customer.id}` to preserve the
+customer key. The row filter `currency == facts.currency` uses a bare
+path inside its predicate.
 
 [preparation_markers](online/markers.yaml) runs two unscored Rules in order.
 The [blocklist Rule](online/blocked-email.yaml) checks email membership.
@@ -45,6 +52,11 @@ Both history queries bind the string array `facts.settled_statuses`.
 The sample includes only settled transactions. An empty array selects
 no rows. The average formula shares the same count as the selected
 response. The two null branches omit the average on both `hold` and `pass`.
+
+A successful assessment with absent or null availability or score
+returns `hold` with `INCOMPLETE_ASSESSMENT` and no prepared values.
+Stop there. Do not construct a second request. A missing reference skips
+only the explanation. A stored null trust score confers no loyalty credit.
 
 A complete unsuccessful HTTP response can use the configured fallback.
 Preparation then returns `hold`. The host still supplies availability to
@@ -86,7 +98,7 @@ The example host supplies the following synthetic data to make results reproduci
 - The normal assess response is `{"risk":{"score":20},"available":true,"reference":"assessment/001"}`.
   The normal explain response includes `explanation: "Synthetic provider explanation"`.
 - The host supplies the request ID, score limit, review note and accepted statuses in the [preparation request](request.json).
-  Service URLs use illustrative domains; the host must supply actual bindings for execution.
+  Bind `customer_risk` to a controlled HTTP endpoint with the prefix `/v1`.
 
 This yields count = 3, sum = 240000, average = 80000, account_age_days = 400 and trust_score = 90.
 The regular customer in the original request is not on the trusted list and therefore does not qualify for a loyalty deduction.
@@ -128,6 +140,9 @@ Unless otherwise stated, all changes below are relative to the fixed data in sec
 | High provider risk | Change assess score to 80 | 90 | decline | BLOCK_PAYMENT |
 | Provider risk only | Amount is 50000 cents; provider score is 80 | 40 | review | OPEN_REVIEW |
 | Provider explicitly not required | Set provider_required to false in the preceding scenario | 0 | approve | None |
+| Null trust score | Trusted customer with a stored null trust score and otherwise identical history | 50 | review | OPEN_REVIEW |
+| Missing assessment field | HTTP 200 returns only `{"available":false}` | skipped | hold during preparation | None |
+| Missing reference | The normal available response omits `reference`. Skip explanation and return `explanation_present: false`. | 50 | review | OPEN_REVIEW |
 | Provider unavailable | assess returns a complete HTTP 503 response, using the explicit fallback | 50 | hold | REQUEST_IDENTITY_CHECK |
 | Loyalty cannot reverse a decline | Trusted customer with emulator-42 | 75 | decline | BLOCK_PAYMENT |
 | Loyalty cannot reverse provider review | Trusted customer, amount 50000 and provider score 70 | 40 | review | OPEN_REVIEW |
@@ -155,4 +170,4 @@ Validate the [sources](../../../spec/0.2/schema/authoring.json), [normalized
 resources](../../../spec/0.2/schema/language.json) and [request contract](../../../spec/0.2/schema/input.json)
 separately. The table gives expected outcomes for Codel 0.2. Runtime
 verification requires a compatible compiler, engine and controlled
-provider bindings. The legacy CLI cannot run these checks.
+provider bindings.

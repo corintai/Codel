@@ -1,0 +1,12 @@
+{
+  "outcome": "review",
+  "reasons": [
+    {
+      "code": "SPECIALIST_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "OPEN_SERVICING_REVIEW"
+  ]
+}

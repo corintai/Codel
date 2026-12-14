@@ -1,6 +1,6 @@
 rule:
   id: term_premium
-  name: Apply the long term premium once
+  name: "Apply the long term premium once"
   when: exists(vars.rate_bps) && facts.term_months > 12
   set:
-    vars.rate_bps: {expr: "vars.rate_bps + 100"}
+    vars.rate_bps: ${vars.rate_bps + 100}

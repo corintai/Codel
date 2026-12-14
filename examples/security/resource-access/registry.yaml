@@ -1,11 +1,5 @@
 # Subject identity and document metadata come from trusted stores.
-# facts:
-#   operation: document.read
-#   subject_tenant: tenant_a
-#   resource_tenant: tenant_a
-#   can_read: true
-#   classification: confidential
-#   security_admin: false
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: decline. A security administrator with read permission in tenant_a may read it.
 # Changing the resource tenant to tenant_b always denies access, even for administrators.
 codel: "0.2"

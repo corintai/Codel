@@ -1,6 +1,6 @@
 rule:
   id: hard_stop
-  name: Decline a mismatch or extreme fraud risk
+  name: "Decline a mismatch or extreme fraud risk"
   when:
     any:
       - facts.verification == "mismatch"

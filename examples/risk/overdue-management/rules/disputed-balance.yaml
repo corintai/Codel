@@ -1,4 +1,4 @@
 rule:
   id: disputed_balance
-  name: Suspend outreach on a disputed balance
+  name: "Suspend outreach on a disputed balance"
   when: facts.disputed

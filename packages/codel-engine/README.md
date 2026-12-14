@@ -30,12 +30,15 @@ an expression or call a provider just to populate a trace.
 ### Replaying an execution
 
 Use the same policy revision, request contract, facts, [evaluation time](../../spec/0.2/feature.md#evaluation-time)
-and ordered provider observations, including failures and recorded commit
+execution limits and ordered provider observations, including failures and recorded commit
 outcomes. A diagnostic trace alone may omit data needed for replay.
 
 Recompute staged State values without committing them. Never call live
 providers, dispatch actions or fill gaps with current data. Return the
 engine diagnostic `E_REPLAY` if required records are missing or inconsistent.
+
+Replay diagnostics belong to the engine API. Pass `E_REPLAY` through
+the SDK and CLI separately from policy compilation and evaluation errors.
 
 ### Engine test cases
 

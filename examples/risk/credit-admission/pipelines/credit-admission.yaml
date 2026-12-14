@@ -3,12 +3,12 @@ import:
     - rulesets/affordability.yaml
 pipeline:
   id: credit_admission
-  name: Check loan affordability
+  name: "Check loan affordability"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate affordability
+        name: "Evaluate affordability"
         type: ruleset
         ruleset: affordability
         next: end

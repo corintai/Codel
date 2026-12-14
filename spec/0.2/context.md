@@ -7,31 +7,27 @@ no `facts` wrapper. All calls see the same input. Reading it performs no
 lookup. A Pipeline never redeclares inputs.
 
 Supply a [request schema](schema/input.json) separately from the policy.
-At each level the field name must match its key. Objects are closed. Reject
+Each field key is its identifier. Objects are closed. Reject
 undeclared fields, defaults, nulls, nonfinite numbers and type mismatches.
 The maximum depth is 16 levels with at most 1024 fields. An optional object
 may be absent. If present, validate all its children.
 
-The schema requires a nonblank `name` and a `fields` map. Each entry
-requires `name`, `field_type` and Boolean `required`. Schema and field
-descriptions are optional strings. Use `boolean`, `string`, `integer`, `number`,
-a [scalar array](#scalar-arrays) or a nested `object.schema` with the same
-structure. Field keys are identifiers.
+The contract requires a nonblank `name` and a `fields` map. Each field
+requires `type` and Boolean `required`. The contract and fields accept
+optional string descriptions. Use `boolean`, `string`, `integer`, `number`,
+`array` with a scalar `items` type, or `object` with nested `fields`.
+Only arrays declare `items` and only objects declare nested `fields`.
 
 ```yaml
-name: credit-request
+name: "credit-request"
 fields:
-  amount_fen: {name: amount_fen, field_type: integer, unit: CNY_fen, required: true}
-  verified: {name: verified, field_type: boolean, required: false}
+  amount_fen: {type: integer, required: true}
+  verified: {type: boolean, required: false}
   customer:
-    name: customer
+    type: object
     required: false
-    field_type:
-      object:
-        schema:
-          name: customer
-          fields:
-            id: {name: id, field_type: string, required: true}
+    fields:
+      id: {type: string, required: true}
 ```
 
 Validate the entire request before [Registry selection](registry.md).
@@ -52,12 +48,9 @@ Declare one scalar element type. This request contract accepts
 `{"roles": ["reader", "admin"]}` and `{"roles": []}`.
 
 ```yaml
-name: access
+name: "access"
 fields:
-  roles:
-    name: roles
-    field_type: {array: {item_type: string}}
-    required: true
+  roles: {type: array, items: string, required: true}
 ```
 
 Validate every element before routing. Reject nulls, objects, nested
@@ -72,43 +65,37 @@ decision fields and State values remain scalar.
 
 ## Numeric values
 
-Only numeric fields may declare a nonblank `unit`.
 Scalars are `boolean`, `string`, finite binary64 `number` and exact `integer` in the inclusive range
 −9007199254740991 to 9007199254740991. Check every integer operation for
 overflow. Division produces a number. Narrowing a number to integer requires
 an explicit conversion outside Codel 0.2. No implicit parsing or rounding.
 
-Use integer minor units with a currency-specific unit such as `CNY_fen` and
-integer basis points for rates. Unit names compare exactly. Assigning a fact value to
-`vars` preserves its unit. Copies, sums, differences and comparisons must
-preserve compatible units. Multiplication by a unitless factor preserves
-the original unit. Reject unspecified conversions and mixed currencies.
-Perform decimal conversion and rate rounding at a declared business boundary
-before supplying an exact result.
-
-In comparisons, addition, subtraction and remainder, a numeric literal
-paired with a quantity takes that quantity's unit. Remainder preserves
-the dividend's unit. Thus
-`facts.amount_fen >= 100` compares against 100 fen. A literal used
-as a multiplier is unitless. Do not infer units from field names or
-relabel a variable to reconcile incompatible units. Division by a
-nonzero unitless factor preserves the numerator's unit. Dividing two
-quantities with the same unit yields a unitless ratio. Products or
-quotients that require an undeclared compound unit need a value
-computed outside the policy.
+Use integer minor units for amounts and basis points for rates. The
+host and providers agree on business units, conversions and rounding
+before evaluation. The compiler checks numeric types. It cannot infer
+currencies from names or detect mixed units. A temporal Feature's
+`unit` selects the elapsed-time calculation only.
 
 ## Request variables
 
-Start each request with empty `vars`. A [Rule assignment](rule.md#assigning-request-variables)
-writes a scalar. Infer its type from all writers and reject conflicting
-types and names with no writer. A [Service output](service.md#service-invocation-in-a-pipeline)
-may also store mapped data at an explicit path. Check each value used in
-an expression against the required operand type.
+Each request starts with empty `vars`. All Pipelines share it. A writer
+replaces exactly one top-level variable. A [Rule](rule.md#assigning-request-variables)
+writes a scalar. A [Service](service.md#output-scope) can write a whole
+response, including an object. Nested paths are read-only. A write
+replaces the previous value and invalidates all previous proofs about
+its fields. Skips preserve the previous value and prove no fresh write.
 
-All calls, including children, share committed variable writes. Later writes replace
-earlier values at the same path. Skipping a call leaves earlier values
-intact. Use `exists(vars.limit)` to test presence
-and check call completion when a fresh computation matters.
+Reject unknown variables, incompatible known writer types and traversal
+of a known scalar. For an object mapping, check the first field against
+its declared keys. For raw responses or unknown field types, check the
+actual type at consumption. Traversing a non-object raises `E_TYPE`.
+An absent result field raises `E_RESULT_UNAVAILABLE` on an ordinary read.
+
+`exists(vars.stock)` proves only the root is present. For a dynamic
+child use `exists(vars.stock.available)` before reading it. A missing
+segment returns false, a present null returns true. When a successful
+mapping guarantees that key, test for null separately. Test freshness
+using the writer's guard or call result where applicable.
 
 ## Availability at a read
 
@@ -130,6 +117,13 @@ limit. To require a new limit from a particular Rule, also prove that
 the Rule completed, matched and assigned it. Recheck assumptions about
 mutable values after intervening writes. A Router bypass cannot be
 detected with `exists(results.check)`.
+
+At minimum, recognize direct presence and completion tests, negation,
+short-circuit implications and repeated identical immutable guards across
+branches. Drop a proof when a write can change its subject. A variable
+written on only one incoming path needs a fresh presence test unless
+the current guard excludes all other paths. Where proof is unavailable,
+report `E_INVALID_REF` at the read.
 
 ## Evaluation scope
 

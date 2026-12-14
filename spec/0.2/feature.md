@@ -18,9 +18,11 @@ key unique in the resolved Feature namespace.
 
 Optional fields include `description` (default empty), `tags`, `version`
 (item revision, default `"1.0"`, independent of the Registry's `codel`), `dependencies` and `enabled` (default true).
-Merge declared dependencies with inferred arithmetic dependencies. Reject
-cycles and unresolved dependencies in the complete graph. Individual
-registrations may arrive out of order. A disabled Feature returns null
+Build each dependency list from the declared sequence followed by
+arithmetic references in left-to-right source order. Keep each key's
+first occurrence. Reject cycles and unresolved dependencies even for
+disabled Features. Visit dependencies depth first in this order before
+computing an enabled Feature. Stop at the first failure. A disabled Feature returns null
 without computing dependencies. A missing dependency at evaluation is an error.
 
 On first use, evaluate the Feature and its dependencies. Reuse the resulting
@@ -31,8 +33,8 @@ one value. This request lifetime is independent of any datasource cache.
 
 ## Field selection
 
-Each item uses one row below in addition to the common fields. Names
-and paths are nonblank strings. `description` and item `version` are
+Each item uses one row below in addition to the common fields. Names and paths are nonblank strings.
+When `name` is the reference key it must be a single identifier. `description` and item `version` are
 strings, `enabled` is Boolean and `tags` and `dependencies` are arrays
 of nonblank strings. Each dependency names a Feature by its reference
 key, a single identifier. Use `import.features` for dependencies
@@ -43,8 +45,7 @@ declared in another file.
 | `aggregation` | `method`, `datasource`, `entity`, `dimension`, `dimension_value`, `field` except for `count` | `window`, `when`, `timestamp_field`, `percentile`, ignored `field` on `count` | Integer count or datasource aggregate, possibly null |
 | `temporal` | `method: time_since`, `datasource`, `entity`, `dimension`, `dimension_value`, `unit` | `when`, `timestamp_field`, `fallback` | Whole elapsed units or configured fallback |
 | `expression` | `expression` | `method: expression` | Numeric or null |
-| `lookup` by name | `name`, `datasource`, `key` | `fallback` | Stored value, fallback or null |
-| `lookup` by key | `feature_key`, `datasource`, `lookup` | `fallback` | Stored value, fallback or null |
+| `lookup` | `datasource`, `lookup` | `fallback` | Stored value, fallback or null |
 
 ### Collection example
 
@@ -59,7 +60,7 @@ features:
     datasource: history
     entity: orders
     dimension: customer_id
-    dimension_value: facts.customer_id
+    dimension_value: ${facts.customer_id}
     window: 24h
   - name: age_days
     type: temporal
@@ -67,7 +68,7 @@ features:
     datasource: history
     entity: customers
     dimension: customer_id
-    dimension_value: facts.customer_id
+    dimension_value: ${facts.customer_id}
     timestamp_field: created_at
     unit: days
   - name: orders_per_hour
@@ -76,8 +77,10 @@ features:
   - name: tier
     type: lookup
     datasource: profiles
-    key: facts.customer_id
-    fallback: unknown
+    lookup:
+      method: get
+      query_key: ${facts.customer_id}
+    fallback: "unknown"
 ```
 
 In a Rule use `when: feature.orders_24h >= 10`. Reject `features.orders_24h`,
@@ -96,12 +99,20 @@ value. This yields one result without grouping. Both support `when` and
 |---|---|
 | `count` | Count rows. Ignore `field`. |
 | `distinct` | Count distinct values of the required `field`. |
-| `sum`, `avg`, `min`, `max`, `stddev`, `median`, `percentile` | Aggregate the required `field` using the datasource's semantics. |
+| `sum`, `avg`, `min`, `max`, `stddev`, `median`, `percentile` | Aggregate the required numeric `field` as defined below. |
 
 Use `timestamp_field` for windowed aggregation. The optional `percentile` is an integer from 0 to 100 (default 50) and
-affects only the corresponding method. Reject unsupported methods. SQL
-aggregates over fields ignore null inputs. With no matching rows, counts
-return zero and other SQL aggregates may return null.
+affects only the corresponding method. Reject unsupported methods. All
+field aggregates ignore null inputs. With no matching rows, `count` is zero.
+With no non-null observations, `distinct` is zero and every numeric aggregate
+returns null, including `sum`. For three matching rows with a null field in
+each, `count` is 3, `distinct` is 0 and `avg` is null.
+
+Averages divide the sum by the number of non-null observations.
+Use population standard deviation, including
+zero for one value. For percentile `p`, sort ascending and linearly
+interpolate at zero-based index `(n - 1) * p / 100`. Median uses 50.
+Bindings must honor the selected method or report `E_BINDING`.
 
 ### Row filters and templates
 
@@ -112,28 +123,28 @@ or `not in`. Aggregation also accepts `contains`, `starts_with`, `ends_with`
 and `matches` where supported. Reject nested groups, `any`, `not` and
 compound predicate text.
 
-| Location | Resolution |
-|---|---|
-| Filter right operand | A literal or complete `${facts.path}` or `{facts.path}`, optionally quoted, preserving its type. Membership requires an array. Reject partial interpolation and templates in literal arrays. |
-| `dimension_value` or top-level Lookup `key` | A bare `facts.path` reads a fact. Strings may contain multiple `${facts.path}` substitutions, rendered as text. |
-| `lookup.query_key` | Apply the method-specific [Lookup rules](#lookup). |
+Use a literal or a bare typed `facts.path` on the right of a predicate.
+Quoted paths are literal text. Membership requires a homogeneous literal
+array or a declared scalar array, as in `status in facts.settled_statuses`.
+Check element compatibility even for empty arrays. An empty array makes
+`in` false and `not in` true. Reject templates in predicates.
 
-For `in` and `not in`, supply a homogeneous literal array or one complete
-[scalar array](context.md#scalar-arrays) reference. For example,
-`status in ${facts.settled_statuses}` binds the supplied strings as data.
-Check element compatibility with the field. For an empty array, `in` is
-false and `not in` is true. Never drop a filter on a missing input.
+For `dimension_value` and Lookup key components, write
+`${facts.customer_id}` to preserve the fact type. Each substitution
+must contain a single scalar fact path. Bare `facts.customer_id` is
+literal text here. Dimensions and Redis keys also accept text such as
+`"customer-${facts.customer_id}"`. Follow the [value rules](expression.md#value-expressions-and-interpolation)
+for quoting, escaping and rendering. SQL column values allow only
+literals or a whole fact substitution. Reject missing or non-scalar
+inputs before querying.
 
-Resolve full paths before querying. Reject missing values, malformed
-placeholders and non-scalar substitutions outside this membership form. The short `{facts.path}` form
-is exclusive to filters. Never rescan inserted values.
 See [payment Features](../../examples/fraud/payment/online/features.yaml).
 
 ### Time windows
 
 Omitting `window` removes the lower time bound. Include only history
 visible at the evaluation cutoff, subject to the other filters. Otherwise
-supply a positive integer followed by `s`, `m`, `h`, `d`, `w` or `mo`, optionally
+supply a positive integer without leading zeros followed by `s`, `m`, `h`, `d`, `w` or `mo`, optionally
 prefixed with `last_`. A day is 24 hours, a week 7 days and a month 30 days.
 Reject malformed windows and durations exceeding signed 64-bit seconds
 during validation and before querying.
@@ -168,7 +179,7 @@ zero. A future timestamp in that snapshot may yield a negative result. Accept IS
 SQL timestamp text and interpret missing offsets as UTC.
 
 If no timestamp matches, parsing or calculation fails, or the query fails,
-return the configured non-null `fallback` or fail. Invalid units, filters,
+return the configured integer `fallback` or fail. Invalid units, filters,
 templates, bindings and unsupported methods fail without fallback.
 
 ## Expression
@@ -194,7 +205,9 @@ reads a numeric input. The table defines `function` and its required arity.
 | `ceil`, `floor`, `round` | One number. Round up, down or to nearest with ties away from zero, respectively. |
 
 Reject invalid syntax, paths, functions and arity at registration.
-Operands must be finite numbers or null. Null propagates. Division or
+Evaluate arithmetic operands and function arguments left to right.
+Operands must be finite numbers or null. Null propagates after evaluating
+the operands. Use the [numeric rules](expression.md#types-and-errors) for remainder and rounding. Division or
 remainder by zero returns null in Feature arithmetic. Ordinary expressions raise `E_DIVISION_BY_ZERO`. Missing inputs,
 wrong types and nonfinite results such as `sqrt(-1)` are errors.
 
@@ -205,10 +218,9 @@ no `when`, `window` or `as_of`. Each query sees the materialized state
 available to it. Separate queries need not share a snapshot. A historical
 read requires a suitable host snapshot or recorded observation.
 
-Use either `feature_key` with a nested `lookup`, or `name` with a top-level
-`key`. Reject mixed forms. In the latter form, the binding maps the name and
-resolved entity key to storage. In the explicit form, `lookup.method` selects the
-operation and `lookup.query_key` identifies the stored value.
+Every Lookup declares a nested `lookup` object. Its `method` selects
+the operation and `query_key` supplies the key. Resolve its input
+bindings in ascending ASCII column order before querying.
 
 ```yaml
 features:
@@ -219,26 +231,25 @@ features:
       method: select
       table: public.user_transaction_metrics
       query_key:
-        user_id: "${facts.user_id}"
+        user_id: ${facts.user_id}
 ```
 
 | Method | Query and return value |
 |---|---|
-| `select` | PostgreSQL, SQLite or RisingWave. Require `table` and a nonempty `query_key` mapping. Return `field`, defaulting to `feature_key`. |
+| `select` | PostgreSQL, SQLite or RisingWave. Require `table` and a nonempty `query_key` mapping. Return `field`, defaulting to the Feature reference key. |
 | `get` | Redis. Use the complete string `query_key` and return its stored value. Reject `field` and `table`. |
-| `hget` | Redis. Use `query_key` for the Hash and `field` for its member, defaulting to `feature_key`. Reject `table`. |
+| `hget` | Redis. Use `query_key` for the Hash and `field` for its member, defaulting to the Feature reference key. Reject `table`. |
 
 For `select`, use `schema.table` or a table with a configured default schema.
-Treat `query_key` keys as literal column names.
-Quote table components separately. Each matches `^[A-Za-z_][A-Za-z0-9_]{0,62}$`.
-Bind scalar literals or complete typed `${facts.path}` references as query
-parameters. Combine column equalities with AND and apply host row scopes.
-Reject partial interpolation. A missing column is a query error.
-Never guess an alternative column.
+Treat `query_key` keys as literal column names. Each column, table
+component and selected field matches `^[A-Za-z_][A-Za-z0-9_]{0,62}$`.
+Check the effective field at compile time, including a defaulted Feature key.
+Quote table components separately. Bind scalar values as query parameters,
+combine column equalities with AND and apply host row scopes. Reject text
+interpolation in SQL keys. A missing column is a query error.
 
-Redis keys allow `${facts.path}` substitutions as text. Bare strings are
-literal keys. Add no implicit prefix. When migrating an entity key, preserve
-the full physical key including any namespace.
+Redis keys must resolve to nonempty strings. Use a literal, a text
+template or a typed string fact binding. Add no implicit prefix.
 
 ### Lookup results
 
@@ -251,7 +262,8 @@ the full physical key including any namespace.
 
 An omitted or null `fallback` disables fallback. Preserve JSON types without
 interpolation. Bound each query by the datasource timeout. Cache only found
-values, including null. Cache identity includes method, table or key,
-selected field, query values and host scope. Redis uses `default_ttl` and
-SQL/RisingWave use `query_cache_ttl_secs`. Zero disables caching. RisingWave
-caching defaults to off.
+values, including null. Scope cache entries by host access scope, datasource
+binding and method. For SQL include the resolved table, selected field and
+all column names paired with their typed values in ASCII column order.
+For Redis include the exact key and, for `hget`, the resolved member.
+The host sets cache lifetimes. Expiration never changes an observation already made in this request.

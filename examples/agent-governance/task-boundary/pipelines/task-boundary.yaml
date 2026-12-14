@@ -3,12 +3,12 @@ import:
     - rulesets/report-scope.yaml
 pipeline:
   id: task_boundary
-  name: Enforce a report-only task boundary
+  name: "Enforce a report-only task boundary"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate report scope
+        name: "Evaluate report scope"
         type: ruleset
         ruleset: report_scope
         next: end

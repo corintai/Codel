@@ -3,12 +3,12 @@ import:
     - rulesets/coupon-exclusions.yaml
 pipeline:
   id: promotion_abuse
-  name: Protect a welcome coupon
+  name: "Protect a welcome coupon"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate coupon exclusions
+        name: "Evaluate coupon exclusions"
         type: ruleset
         ruleset: coupon_exclusions
         next: end

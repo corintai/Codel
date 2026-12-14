@@ -3,12 +3,12 @@ import:
     - rulesets/response-controls.yaml
 pipeline:
   id: data_protection
-  name: Control sensitive fields in a support response
+  name: "Control sensitive fields in a support response"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate response controls
+        name: "Evaluate response controls"
         type: ruleset
         ruleset: response_controls
         next: end

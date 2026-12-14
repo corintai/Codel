@@ -1,6 +1,6 @@
 rule:
   id: provider_risk
-  name: Elevated provider score
+  name: "Elevated provider score"
   when: facts.evidence.provider_score >= 70
   set:
     vars.provider_high: true

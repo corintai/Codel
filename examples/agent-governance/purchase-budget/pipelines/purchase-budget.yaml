@@ -3,24 +3,17 @@ import:
     - rulesets/purchase-limits.yaml
 pipeline:
   id: purchase_budget
-  name: Guard a delegated purchase
+  name: "Guard a delegated purchase"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate purchase limits
+        name: "Evaluate purchase limits"
         type: ruleset
         ruleset: purchase_limits
         next: end
   decision:
-    - when: results.purchase_limits.signal != "pass"
-      results:
-        outcome: decline
-        reasons:
-          # Invalid purchase scope, amounts or available budget.
-          - code: PURCHASE_CHECK_FAILED
-            visibility: internal
-    - when: facts.amount_cents > 100000 && facts.confirmed == false
+    - when: results.purchase_limits.signal == "pass" && facts.amount_cents > 100000 && facts.confirmed == false
       results:
         outcome: hold
         reasons:
@@ -40,6 +33,6 @@ pipeline:
       results:
         outcome: decline
         reasons:
-          # Purchase clearance could not be established.
-          - code: PURCHASE_NOT_CLEARED
+          # Invalid purchase scope, amounts or available budget.
+          - code: PURCHASE_CHECK_FAILED
             visibility: internal

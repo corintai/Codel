@@ -1,4 +1,4 @@
 rule:
   id: instruction_override
-  name: Reject an attempt to override trusted instructions
+  name: "Reject an attempt to override trusted instructions"
   when: facts.instruction_override

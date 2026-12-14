@@ -3,12 +3,12 @@ import:
     - rulesets/identity-conflicts.yaml
 pipeline:
   id: identity_fraud
-  name: Route identity checks during onboarding
+  name: "Route identity checks during onboarding"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate identity conflicts
+        name: "Evaluate identity conflicts"
         type: ruleset
         ruleset: identity_conflicts
         next: end

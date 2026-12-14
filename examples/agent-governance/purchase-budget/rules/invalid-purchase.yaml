@@ -1,6 +1,6 @@
 rule:
   id: invalid_purchase
-  name: Reject invalid scope and amounts outside the example range
+  name: "Reject invalid scope and amounts outside the example range"
   when:
     any:
       - facts.scope_valid == false

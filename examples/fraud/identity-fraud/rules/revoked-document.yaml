@@ -1,4 +1,4 @@
 rule:
   id: revoked_document
-  name: Reject credentials revoked by the issuer
+  name: "Reject credentials revoked by the issuer"
   when: facts.document_revoked

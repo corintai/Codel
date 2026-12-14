@@ -1,6 +1,6 @@
-name: document-submission
+name: "document-submission"
 fields:
-  operation: {name: operation, field_type: string, required: true}
-  author_id: {name: author_id, field_type: string, required: true}
-  text: {name: text, field_type: string, required: true}
-  link_count: {name: link_count, field_type: integer, required: true}
+  operation: {type: string, required: true}
+  author_id: {type: string, required: true}
+  text: {type: string, required: true}
+  link_count: {type: integer, required: true}

@@ -1,6 +1,6 @@
 rule:
   id: invalid_evidence
-  name: Reject invalid probabilities and unknown verification states
+  name: "Reject invalid probabilities and unknown verification states"
   when:
     any:
       - facts.fraud_probability < 0

@@ -3,12 +3,12 @@ import:
     - rulesets/transfer-risk.yaml
 pipeline:
   id: transfer_verification
-  name: Request identity verification for elevated transfer risk
+  name: "Request identity verification for elevated transfer risk"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate transfer risk
+        name: "Evaluate transfer risk"
         type: ruleset
         ruleset: transfer_risk
         next: end

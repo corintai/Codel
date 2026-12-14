@@ -86,7 +86,9 @@ policy. Resolve all resources under that selection, including shared
 dependencies. A complete policy without that declaration fails. Only
 isolated resource checks may select a version through the SDK or CLI,
 defaulting to `latest_supported`. Keep SDK and policy revisions separate.
-Use the same [diagnostic codes](../spec/0.2/errors.md) across bindings.
+Use the same [language diagnostics](../spec/0.2/errors.md) across bindings.
+Preserve the operation with each code. Replay failures use the engine's
+separate `E_REPLAY` diagnostic.
 The host supplies one [evaluation time](../spec/0.2/feature.md#evaluation-time)
 per request. The engine owns [trace recording and replay](../packages/codel-engine/README.md#trace-and-replay).
 The SDK exposes tracing controls and replay to applications and the CLI.
@@ -102,6 +104,12 @@ through the SDK. A policy using only request facts can run locally without a
 network service. A policy that uses external data needs bindings for the
 operations it invokes.
 
+Compile from declarations alone. A host binding cannot supply an
+undeclared List or change a declared matching mode. Keep endpoints,
+credentials, backend configuration and physical data paths in the host.
+Normalize business units across requests and provider responses. Bindings
+must implement the specified aggregation and null behavior.
+
 For example, an embedded application can supply an in-memory blocklist while
 a decision service binds the same List to a database. Codel Engine decides when
 to query it, applies negation only to a successful result and propagates
@@ -113,6 +121,15 @@ deployment and rollback, authentication, tenant isolation, request limits
 and audit storage. Corint Decision manages these functions for its users.
 In every deployment, the host decides how to act on returned intents.
 The engine never performs those actions on its own.
+
+### Execution limits
+
+The frontend enforces source limits independently of parser stack layout.
+The engine owns VM budgets, cache capacities and memory management.
+Keep operational limits explicit in configuration and record them with
+replay inputs. A host budget failure stops the request with
+`E_EXECUTION_LIMIT`. Never reject a language-valid expression solely
+because an optimization changed its compiled instruction count.
 
 ## Impact
 
@@ -138,6 +155,7 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-14 | Separate host binding configuration, execution budgets and replay diagnostics from language rules. |
 | 2026-12-14 | Define Registry-based language selection and inheritance. |
 | 2026-12-14 | Specify the SDK evaluation time, replay inputs and shared diagnostics. |
 | 2026-12-14 | Map the compiler, engine, CLI and language SDKs to the shared package layout. |

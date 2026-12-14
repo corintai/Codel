@@ -1,4 +1,4 @@
 rule:
   id: contact_restricted
-  name: Respect a current contact restriction
+  name: "Respect a current contact restriction"
   when: facts.contact_restricted

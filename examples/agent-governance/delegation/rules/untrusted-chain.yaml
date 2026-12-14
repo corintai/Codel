@@ -1,6 +1,6 @@
 rule:
   id: untrusted_chain
-  name: Require a valid chain with explicit delegation rights
+  name: "Require a valid chain with explicit delegation rights"
   when:
     any:
       - facts.chain_valid == false

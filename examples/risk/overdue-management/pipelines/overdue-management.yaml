@@ -3,12 +3,12 @@ import:
     - rulesets/outreach-restrictions.yaml
 pipeline:
   id: overdue_management
-  name: Route an overdue account for servicing
+  name: "Route an overdue account for servicing"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate outreach restrictions
+        name: "Evaluate outreach restrictions"
         type: ruleset
         ruleset: outreach_restrictions
         next: end

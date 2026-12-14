@@ -1,4 +1,4 @@
 rule:
   id: overdue_debt
-  name: Reject active overdue debt
+  name: "Reject active overdue debt"
   when: facts.overdue

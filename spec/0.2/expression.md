@@ -1,32 +1,85 @@
 # Codel expressions
 
 [Scope](context.md#expression-scope) determines which references are valid.
-A [condition](schema/common.json#/definitions/condition) returns a Boolean. Rule assignments and decision fields accept
-[scalar literals or a single-key expression object](schema/common.json#/definitions/value).
-[Feature arithmetic](feature.md#expression) and [row filters](feature.md#row-filters-and-templates)
-have separate grammars.
+A [condition](schema/common.json#/definitions/condition) returns a Boolean.
+[Values](schema/common.json#/definitions/value) can be literals, typed
+expressions or interpolated strings.
 
 ## Choosing the value form
 
 | Position | Form | Example |
 |---|---|---|
-| Registry, Rule, Pipeline, step guard where allowed, route or decision `when` | Boolean string or condition group | `when: facts.enabled` |
-| Ruleset conclusion `when` | Boolean string only | `when: total_score >= 10` |
-| Rule `set`, decision `results.set`, State `value` | Scalar literal or one-key expression object | `{expr: facts.amount + 1}` |
-| Feature, Service or provider inputs | Resource-specific syntax | See [Feature templates](feature.md#row-filters-and-templates), [Service bindings](service.md#operation-defaults) and [external reads](context.md#external-reads). |
+| Registry, Rule, Pipeline, step, route, conclusion or decision `when` | Bare Boolean expression or condition group | `when: facts.enabled` |
+| Rule `set`, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
+| Service operation and step `params` | JSON literal, expression or text | `customer_id: ${facts.customer.id}` |
+| Feature dimension or Lookup key component | Literal or fact substitution subject to [key rules](feature.md#row-filters-and-templates) | `dimension_value: ${facts.id}` |
+| Feature formula or row predicate | [Feature grammar](feature.md#expression) | `when: status in facts.statuses` |
+| Model parameters, State key, Graph start, Content source | Bare fact path | `key: facts.id` |
 
-Quote an expression beginning with `!` to prevent YAML tag parsing, as
-in `when: '!facts.disabled'`. `when: "true"` is a constant condition.
-In a value position `true` is a Boolean, `"true"` is a string and
-`{expr: "true"}` evaluates to a Boolean. A path written as a literal
-string in `set` stays a string.
+### Value expressions and interpolation
+
+Apply the following rules to decoded YAML strings in value positions
+only. Keys, IDs, condition strings and paths have their own syntax.
+Never evaluate request data or provider responses as source.
+
+```yaml
+set:
+  vars.label: "facts.amount"
+  vars.amount: ${facts.amount}
+  vars.total: "${facts.amount + 1}"
+  vars.large: ${facts.amount >= 100}
+  vars.message: "Order ${facts.id} costs ${facts.amount}"
+  vars.example: "$${facts.amount}"
+  vars.summary: |-
+    Order ${facts.id}
+    Amount: ${facts.amount}
+```
+
+- A single `${expression}` spanning the entire string preserves the
+  result type. YAML quotes have no effect on this rule. For integer
+  `facts.amount` equal to 100, `vars.amount` is the integer 100,
+  `vars.total` is the integer 101 and `vars.large` is Boolean true.
+- Surrounding text, including spaces, or multiple substitutions produce
+  a string. Evaluate substitutions left to right. Preserve strings,
+  render Booleans as `true` or `false`, integers in base ten and numbers
+  using the shortest round-tripping decimal spelling. Null, arrays and
+  objects in text raise `E_TYPE`. A whole expression may return them
+  only where the destination permits them.
+- Plain text stays literal. `vars.label` holds the text `facts.amount`.
+  Write `$${` to emit a literal `${`. Thus `vars.example` holds the text
+  `${facts.amount}`. Never scan inserted values again.
+
+Follow the [string conventions](overall.md#writing-strings) for single-line
+and multiline text. YAML handles indentation, folding and trailing line
+breaks before substitution. `vars.summary` contains one line break between
+its two lines and none at the end. Only a decoded value consisting entirely
+of one substitution preserves the expression's type.
+
+Scan left to right. Outside expressions recognize `$${` before `${`.
+An expression ends at the first `}` outside an expression string.
+Respect [string escapes](#operator-precedence) inside the expression.
+Reject empty, unterminated or nested expressions with
+`E_INVALID_EXPRESSION`. Parse and check every substitution in the
+enclosing scope, even in skipped branches. Apply the destination type
+check to the result. Stop at the first evaluation error.
+
+Use `set: {vars.amount: "${facts.amount}"}` in a YAML flow mapping.
+Quote the entire value in flow collections or when YAML punctuation
+would split a plain scalar. In a block mapping `vars.amount: ${facts.amount}`
+is sufficient. A Boolean literal `true` and `"${true}"` both produce a
+Boolean in a value field. `"true"` is a string.
+
+Keep conditions bare. Quote `when: "!facts.disabled"` to avoid a YAML
+tag and `when: "true"` for a constant condition. The
+[Service request body](service.md#http-request-mapping) uses resolved
+parameter names in JSON slots and has its own escaping rules.
 
 ## Conditions
 
 Use an expression string or a mapping with exactly one operator. `all` and `any` take nonempty sequences
 of conditions. `not` takes a sequence containing exactly one condition.
 Groups may nest. Reject unknown keys with `E_UNKNOWN_FIELD`. A Ruleset
-conclusion accepts only an expression string.
+conclusion uses this same condition form in its restricted scope.
 
 ```yaml
 when:
@@ -52,9 +105,9 @@ brackets mean an optional element. Quoted punctuation is literal.
 ```text
 expression = and { "||" and }
 and        = equality { "&&" equality }
-equality   = operand { ("==" | "!=") operand }
-operand    = relation | "null"
-relation   = sum { compare sum | membership collection | "regex" string }
+equality   = relation [ ("==" | "!=") (relation | "null") ]
+           | "null" ("==" | "!=") relation
+relation   = sum [ compare sum | membership collection | "regex" string ]
 compare    = "<" | "<=" | ">" | ">=" | "contains" | "starts_with" | "ends_with"
 membership = "in" | "not in" | "not_in"
 collection = "[" [item { "," item }] "]" | "facts." path | "list." path
@@ -66,10 +119,14 @@ primary    = number | string | boolean | path | "(" expression ")"
            | "exists" "(" ("facts." | "vars.") path ")"
 path       = identifier { "." identifier }
 boolean    = "true" | "false"
-number     = digits ["." [digits]] [("e" | "E") ["+" | "-"] digits]
+number     = ("0" | nonzero {digit}) ["." digits] [("e" | "E") ["+" | "-"] digits]
 ```
 
-`digits` is one or more decimal digits. An `identifier` matches
+`digit` is ASCII 0–9, `nonzero` is 1–9 and `digits` is one or more digits.
+A decimal point or exponent denotes binary64, otherwise the literal is
+an exact integer. Reject leading zeroes, chained comparisons at the same
+level, bare `null` and `null == null`. Use separate comparisons joined
+with `&&`, or explicit parentheses for a Boolean comparison. An `identifier` matches
 `^[A-Za-z_][A-Za-z0-9_]*$`. Paths are case-sensitive and must resolve in
 scope. Only a scored Ruleset conclusion can use the bare name `total_score`.
 Other bare field names are invalid. `exists` tests one declared fact path
@@ -81,7 +138,8 @@ short-circuit rules. Require a presence or coverage guard where applicable.
 For example, `graph.authors.complete && graph.authors.count >= 2` skips
 the count when the traversal is incomplete.
 
-A `string` is a single- or double-quoted Unicode token. Both styles accept
+Write expression string literals with double quotes, as in `facts.country == "US"`.
+The grammar also accepts single quotes. Both styles accept
 `\\`, `\"`, `\'`, `\/`, `\n`, `\r`, `\t`, `\b`, `\f` and `\uXXXX`
 (four hexadecimal digits, including surrogate pairs). Decode YAML before
 expression escapes. Operators inside a string are literal.
@@ -91,14 +149,19 @@ expression escapes. Operators inside a string are literal.
 Reject incompatible operands with `E_TYPE`. No implicit parsing or
 truthiness applies. Integer and number operands can participate in the
 same arithmetic or comparison because every allowed integer is exactly
-representable in binary64. Preserve the [unit rules](context.md#numeric-values).
+representable in binary64. Evaluate binary operands left to right.
 
 - `!`, `&&` and `||` require Booleans. Equality compares compatible scalars.
   Ordering, unary minus and arithmetic require numeric operands and follow
-  the [numeric and unit rules](context.md#numeric-values).
+  the [numeric rules](context.md#numeric-values).
 - Division yields a binary64 number. Nonfinite arithmetic results raise
   `E_NUMBER_OVERFLOW`. Division or remainder by zero raises `E_DIVISION_BY_ZERO`.
   Guard a divisor explicitly, as in `facts.n != 0 && facts.amount / facts.n > 10`.
+
+For `%`, truncate the mathematical quotient toward zero. The remainder
+has the dividend’s sign or is zero, so `-7 % 3` is `-1`. Round binary64
+results to nearest, ties to even, after each operation. Reject nonfinite
+values. An integer result outside the exact range fails before conversion.
 
 ### Operand and result types
 
@@ -107,7 +170,7 @@ representable in binary64. Preserve the [unit rules](context.md#numeric-values).
 | `!`, `&&`, logical OR | Boolean | Boolean |
 | `==`, `!=` | Compatible scalars or a [null comparison](#null-comparisons) | Boolean |
 | `<`, `<=`, `>`, `>=` | Compatible numbers | Boolean |
-| Unary `-` and binary `+`, `-`, `*`, `%` | Numeric, with compatible units for addition, subtraction and remainder | Integer for integer operands, otherwise number |
+| Unary `-` and binary `+`, `-`, `*`, `%` | Numeric | Integer for integer operands, otherwise number |
 | `/` | Numeric | Number |
 | `contains`, `starts_with`, `ends_with`, `regex` | Strings, with a literal pattern for `regex` | Boolean |
 | `in`, `not in`, `not_in` | Compatible literal array, declared fact array or named [List](list.md) on the right | Boolean |
@@ -183,15 +246,26 @@ Use `^` and `$` for a whole-string match and `(?i)` for case-insensitive matchin
 pattern matches. Reject dynamic patterns, look-around and backreferences.
 Compile patterns even in skipped operands.
 
+Use a plain YAML condition with doubled backslashes inside its expression
+string. The expression decoder consumes one layer of escaping.
+
+```yaml
+when: facts.note regex "\\bhold\\b"
+```
+
+This matches the word `hold`. A single `\b` in the expression string
+means backspace. Write `\\d` for a regex digit. A List pattern supplied
+directly by the provider has no expression-string decoding layer.
+
 ## Limits
 
 | Constraint | Failure |
 |---|---|
-| Malformed tokens, unknown escapes, unterminated strings or more than 128 parser recursion levels (including grouping, unary and precedence descent) | `E_INVALID_EXPRESSION` |
-| More than 4096 tokens, 128 AST levels (including flat binary chains) or 1024 literal array items | `E_EXPRESSION_LIMIT` |
-| Invalid regex or more than 4096 pattern bytes, 64 syntax nesting levels or 1 MiB compiled size | `E_INVALID_REGEX` |
+| Malformed tokens, unknown escapes, unterminated strings | `E_INVALID_EXPRESSION` |
+| More than 4096 tokens, 128 levels of nested grouping or AST depth (root at one, including flat binary chains) or 1024 literal array items | `E_EXPRESSION_LIMIT` |
+| Invalid regex, more than 4096 UTF-8 pattern bytes or more than 64 syntax nesting levels | `E_INVALID_REGEX` |
 
-The shared regex cache holds at most 32 patterns with a 256 KiB DFA cache
-per pattern. Validate jump targets and limit each program execution to
-1,000,000 instructions including its decision block. Exceeding the budget
-stops execution with [`E_EXECUTION_LIMIT`](errors.md#execution).
+Limits apply to source expressions before optimization. Parser stack
+layout, compiled representation and cache sizes are implementation
+choices. Report exhausted host execution budgets as
+[`E_EXECUTION_LIMIT`](errors.md#execution).

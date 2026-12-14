@@ -3,12 +3,12 @@ import:
     - rulesets/price-offer.yaml
 pipeline:
   id: risk_pricing
-  name: Select an illustrative annual rate
+  name: "Select an illustrative annual rate"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate price offer
+        name: "Evaluate price offer"
         type: ruleset
         ruleset: price_offer
         next: end
@@ -21,7 +21,7 @@ pipeline:
           - code: QUOTE_AVAILABLE
             visibility: internal
         set:
-          rate_bps: {expr: vars.rate_bps}
+          rate_bps: ${vars.rate_bps}
         actions: [PRESENT_QUOTE]
     - default: true
       results:

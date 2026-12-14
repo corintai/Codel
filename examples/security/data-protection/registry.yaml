@@ -1,10 +1,5 @@
 # Inspect the final response after applying any mask. The scan covers all attachments.
-# facts:
-#   operation: support.respond
-#   case_access: true
-#   scan_complete: true
-#   contains_secret: false
-#   unmasked_personal_data: true
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: hold for masking and rescan. Approve only when the final scan is clean.
 # Access failure, incomplete inspection or a detected secret prevents delivery.
 codel: "0.2"

@@ -3,12 +3,12 @@ import:
     - rulesets/tool-authority.yaml
 pipeline:
   id: tool_call
-  name: Authorize a report assistant tool call
+  name: "Authorize a report assistant tool call"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate tool authority
+        name: "Evaluate tool authority"
         type: ruleset
         ruleset: tool_authority
         next: end

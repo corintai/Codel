@@ -1,0 +1,13 @@
+{
+  "outcome": "decline",
+  "reasons": [
+    {
+      "code": "REPEATED_FLAGS",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [],
+  "state_after": {
+    "strikes": 3
+  }
+}

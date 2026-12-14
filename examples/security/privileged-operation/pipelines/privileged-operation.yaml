@@ -3,12 +3,12 @@ import:
     - rulesets/change-authority.yaml
 pipeline:
   id: privileged_operation
-  name: Authorize a temporary privileged change
+  name: "Authorize a temporary privileged change"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate change authority
+        name: "Evaluate change authority"
         type: ruleset
         ruleset: change_authority
         next: end

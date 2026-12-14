@@ -1,0 +1,7 @@
+name: "prompt-injection"
+fields:
+  operation: {type: string, required: true}
+  source_permitted: {type: boolean, required: true}
+  scan_complete: {type: boolean, required: true}
+  instruction_override: {type: boolean, required: true}
+  injection_probability: {type: number, required: true}

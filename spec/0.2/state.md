@@ -27,7 +27,11 @@ and string `"42"` are distinct.
 
 ## Reads
 
-The first access records the current revision or confirms absence.
+The first access, including a first `set` with no prior read, obtains
+the current revision or confirms absence. For a write, evaluate its guard
+and value first, then acquire the baseline if still unknown. A skipped
+write performs no such read. Preserve the original baseline across all
+subsequent writes and child calls. A failed observation aborts the request.
 Missing keys yield `found: false`. Zero, `false` and empty strings are present. A failed read, null or type mismatch stops evaluation.
 
 Require proof of presence before reading `value`. Use a guard such as
@@ -42,7 +46,7 @@ following fragment increments the counter for a completed Rule hit.
 ```yaml
 step:
   id: record_flag
-  name: Count a flagged submission
+  name: "Count a flagged submission"
   type: state
   state: strikes
   operation: increment
@@ -56,8 +60,11 @@ step:
 | `set` | Create or replace the value with the declared scalar type. |
 | `increment` | Add a signed integer delta to an integer State. Start at zero on confirmed absence. Check [integer bounds](context.md#numeric-values) after each addition. |
 
-Evaluate `value` once as a scalar literal or `{expr: ...}` in step scope.
-Reject incompatible types at compile time. A false guard skips the step.
+Evaluate `value` once in step scope using the [value rules](expression.md#value-expressions-and-interpolation).
+For `increment` use an integer literal or a whole integer expression
+such as `value: ${facts.delta}`. Interpolation produces text and is
+valid only for `set` on a string State.
+Reject known incompatible types at compile time and check dynamic values before staging. A false guard skips the step.
 Stage writes in order. Later reads across parent and child Pipelines see
 the latest staged value and `found: true`. Only State steps can write State.
 
@@ -71,7 +78,7 @@ resets the counter for a completed miss.
 ```yaml
 step:
   id: clear_flags
-  name: Reset the counter after a clean submission
+  name: "Reset the counter after a clean submission"
   type: state
   state: strikes
   operation: set

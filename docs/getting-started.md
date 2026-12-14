@@ -27,7 +27,7 @@ by hand while the engine is under development.
    misses and the [grade B Rule](../examples/risk/risk-pricing/rules/grade-b-rate.yaml)
    writes 550 to `vars.rate_bps`.
 4. The [term premium Rule](../examples/risk/risk-pricing/rules/term-premium.yaml)
-   sees that variable and adds 100 for terms over 12 months. The Ruleset
+   reads the old value in `${vars.rate_bps + 100}` and adds 100 for terms over 12 months. The Ruleset
    signals `approve` because a rate now exists.
 5. Return to the Pipeline's `decision` rows. The first row checks the signal
    and the variable, then returns the rate through `results.set` and requests
@@ -35,8 +35,11 @@ by hand while the engine is under development.
 
 ## Inputs and Outputs
 
-The application supplies these fields directly. The policy reads them
-through `facts.*`.
+The [input contract](../examples/risk/risk-pricing/input-schema.yaml)
+declares the fields of the [sample request](../examples/risk/risk-pricing/request.json).
+The application sends them directly. The policy reads them through
+`facts.*`. Compare the [expected response fields](../examples/risk/risk-pricing/expected.json)
+before changing the grade or term.
 
 ```json
 {"operation": "credit.quote", "grade": "B", "term_months": 24}
@@ -62,4 +65,6 @@ lists structural checks. Execution requires a Codel 0.2 implementation.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-14 | Show the expression used for the term premium. |
+| 2026-12-14 | Link the request contract and expected pricing result. |
 | 2026-12-14 | Trace the grade B rate calculation and two variations. |

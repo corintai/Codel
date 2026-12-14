@@ -1,16 +1,6 @@
 pipeline:
   id: unhandled_event
-  name: Non-payment event
-  entry: finish
-  steps:
-    - step:
-        id: finish
-        name: Finish without scoring
-        type: router
-        routes:
-          - when: facts.type != "payment"
-            next: end
-        default: end
+  name: "Non-payment event"
   decision:
     - default: true
       results:

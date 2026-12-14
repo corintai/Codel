@@ -3,12 +3,12 @@ import:
     - rulesets/delegation-bounds.yaml
 pipeline:
   id: delegation
-  name: Authorize a child agent delegation
+  name: "Authorize a child agent delegation"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate delegation bounds
+        name: "Evaluate delegation bounds"
         type: ruleset
         ruleset: delegation_bounds
         next: end

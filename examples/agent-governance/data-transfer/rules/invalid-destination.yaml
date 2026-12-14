@@ -1,6 +1,6 @@
 rule:
   id: invalid_destination
-  name: Require delegation and check all resolved recipients
+  name: "Require delegation and check all resolved recipients"
   when:
     any:
       - facts.delegation_valid == false

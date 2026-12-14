@@ -30,7 +30,7 @@ import:
 registry:
   - when: facts.type == "credit_application"
     pipeline: credit_offer
-    description: Assess new credit applications
+    description: "Assess new credit applications"
   - when: "true"
     pipeline: other_requests
 ```
@@ -51,7 +51,7 @@ or evaluation failure cannot restart selection.
 
 | Situation | Result |
 |---|---|
-| Referenced Pipeline is missing or the ID names another resource kind | `E_UNRESOLVED_REF` before execution, even for an unreachable entry. |
+| Referenced Pipeline is missing or the ID names another resource kind | `E_UNRESOLVED_REFERENCE` before execution, even for an unreachable entry. |
 | Condition has invalid syntax, references or types | Compilation fails. No entry is silently dropped. |
 | Request violates the input schema | `E_INPUT_SCHEMA` before selection. |
 | No entry matches | `E_NO_PIPELINE_MATCH`. No business decision is produced. |

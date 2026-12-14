@@ -6,7 +6,7 @@ import:
     - rules/loyalty-credit.yaml
 ruleset:
   id: payment_risk
-  name: Payment risk
+  name: "Payment risk"
   rules:
     - payment_velocity
     - suspicious_device

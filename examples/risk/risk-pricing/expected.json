@@ -1,0 +1,15 @@
+{
+  "outcome": "approve",
+  "reasons": [
+    {
+      "code": "QUOTE_AVAILABLE",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "PRESENT_QUOTE"
+  ],
+  "set": {
+    "rate_bps": 650
+  }
+}

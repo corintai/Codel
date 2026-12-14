@@ -3,12 +3,12 @@ import:
     - rulesets/exposure-ceiling.yaml
 pipeline:
   id: exposure_control
-  name: Enforce a counterparty exposure limit
+  name: "Enforce a counterparty exposure limit"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate exposure ceiling
+        name: "Evaluate exposure ceiling"
         type: ruleset
         ruleset: exposure_ceiling
         next: end

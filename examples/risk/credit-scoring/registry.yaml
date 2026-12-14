@@ -1,11 +1,7 @@
 # Use complete repayment history and current revolving utilization in basis points.
-# facts:
-#   operation: credit.score
-#   late_payments_12m: 2
-#   utilization_bps: 8000
-#   history_months: 24
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: 45 + 35 = 80 risk points and decline. At 7999 bps only 45 apply, so review.
-# A short history alone scores 20 and passes. Higher points mean higher risk in this scorecard.
+# A short history alone scores 20 and yields approve. Higher points mean higher risk in this scorecard.
 codel: "0.2"
 import:
   pipelines:

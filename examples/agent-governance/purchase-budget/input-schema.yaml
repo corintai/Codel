@@ -1,0 +1,9 @@
+name: "purchase-budget"
+fields:
+  operation: {type: string, required: true}
+  scope_valid: {type: boolean, required: true}
+  budget_cents: {type: integer, required: true}
+  spent_cents: {type: integer, required: true}
+  reserved_cents: {type: integer, required: true}
+  amount_cents: {type: integer, required: true}
+  confirmed: {type: boolean, required: true}

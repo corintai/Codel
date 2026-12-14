@@ -1,0 +1,13 @@
+{
+  "outcome": "review",
+  "reasons": [
+    {
+      "code": "INSPECTION_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "ISOLATE_CONTENT",
+    "REVIEW_SOURCE"
+  ]
+}

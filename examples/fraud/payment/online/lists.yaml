@@ -1,7 +1,5 @@
 lists:
   - id: blocked_emails
-    backend: memory
-    initial_values: ["blocked@example.test"]
+    datasource: blocked_emails
   - id: trusted_customers
-    backend: memory
-    initial_values: ["trusted/001"]
+    datasource: trusted_customers

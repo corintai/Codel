@@ -1,6 +1,6 @@
 rule:
   id: excessive_debt
-  name: Check current default and the hard debt service ceiling
+  name: "Check current default and the hard debt service ceiling"
   when:
     any:
       - facts.active_default

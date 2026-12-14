@@ -1,0 +1,12 @@
+{
+  "outcome": "review",
+  "reasons": [
+    {
+      "code": "CONCENTRATION_REVIEW_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "REVIEW_CONCENTRATION"
+  ]
+}

@@ -1,9 +1,5 @@
 # Illustrative monthly income and debt payments in integer CNY cents, including this loan.
-# facts:
-#   operation: loan.apply
-#   verified_income_cents: 1000000
-#   projected_debt_cents: 400000
-#   active_default: false
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: approve at 40% debt service. One cent above goes to review.
 # More than 50% or an active default declines. Identity screening is a separate fraud check.
 codel: "0.2"

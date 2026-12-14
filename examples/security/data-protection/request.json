@@ -1,0 +1,7 @@
+{
+  "operation": "support.respond",
+  "case_access": true,
+  "scan_complete": true,
+  "contains_secret": false,
+  "unmasked_personal_data": true
+}

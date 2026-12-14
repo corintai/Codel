@@ -1,5 +1,5 @@
 rule:
   id: repeated_failures
-  name: At least five failed logins in ten minutes
+  name: "At least five failed logins in ten minutes"
   when: facts.failures_10m >= 5
   score: 40

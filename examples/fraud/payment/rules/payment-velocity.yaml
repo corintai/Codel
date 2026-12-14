@@ -1,6 +1,6 @@
 rule:
   id: payment_velocity
-  name: Large payment with unusual velocity
+  name: "Large payment with unusual velocity"
   when:
     all:
       - facts.amount_cents > 100000

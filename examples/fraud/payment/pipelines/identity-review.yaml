@@ -2,13 +2,13 @@ import:
   rules: [rules/provider-risk.yaml]
 pipeline:
   id: identity_review
-  name: Identity review
+  name: "Identity review"
   when: facts.evidence.provider_available
   entry: assess_provider
   steps:
     - step:
         id: assess_provider
-        name: Check provider facts
+        name: "Check provider facts"
         type: rule
         rule: provider_risk
         next: end

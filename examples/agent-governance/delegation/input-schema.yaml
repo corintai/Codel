@@ -1,0 +1,9 @@
+name: "delegation"
+fields:
+  operation: {type: string, required: true}
+  chain_valid: {type: boolean, required: true}
+  may_delegate: {type: boolean, required: true}
+  scope_subset: {type: boolean, required: true}
+  parent_remaining_seconds: {type: integer, required: true}
+  child_lifetime_seconds: {type: integer, required: true}
+  proposed_depth: {type: integer, required: true}

@@ -42,7 +42,7 @@ Can the identity, activity or transaction be trusted?
 | [Transfer verification](fraud/transfer-verification/registry.yaml) | At a model probability of 0.80, request verification. At 0.95, decline even with verified identity. |
 | [Promotion abuse](fraud/promotion-abuse/registry.yaml) | Three accounts sharing a device trigger review. A repeat claim for the same campaign declines. |
 | [Identity fraud](fraud/identity-fraud/registry.yaml) | Missing verification service results require review. A confirmed mismatch or revocation declines. |
-| [Fraud ring](fraud/fraud-ring/registry.yaml) | Count distinct fraud accounts within two hops. A shared payout instrument can raise a 40-point case to 90. Incomplete coverage cannot clear the payout. |
+| [Fraud ring](fraud/fraud-ring/registry.yaml) | At 90 points or more, decline even if graph coverage is incomplete. Below 90, incomplete coverage requires review. Compare the [90-point and zero-point cases](fraud/fraud-ring/cases.json). |
 
 ## Security
 
@@ -98,11 +98,30 @@ Registry independently. Each Registry declares `codel: "0.2"` once. Its
 Pipelines, Rulesets, Rules and external resources inherit that version.
 For all 23 scenarios, check the [source](../spec/0.2/schema/authoring.json),
 follow imports from the scenario root, and check each normalized resource.
-The legacy CLI cannot validate or execute Codel 0.2 policies. Schema checks alone
-cannot establish expression safety or runtime results.
+Schema checks alone cannot establish expression safety or runtime results.
 
-The host selects the appropriate policy for the actual operation and supplies the
-fields shown in the Registry comments. Treat every illustrated field as required.
+Each Registry has an adjacent `input-schema.yaml` and `expected.json`.
+Use `request.json` from the scenario directory. For payment the online
+Registry uses that request and the decision Registry uses `prepared-input.json`.
+These JSON files are fixtures outside the policy import graph. In
+[additional cases](fraud/fraud-ring/cases.json), each `request` is a complete
+input and its `expected` object uses the same checks as `expected.json`.
+
+- Compare the entry decision's `outcome`, ordered `reasons` (both `code` and
+  `visibility`), ordered `actions` and the exact keys and values of `set`.
+  For comparison, omitted lists count as empty and an omitted `set` as an
+  empty map. Check reasons inside the trusted boundary before public filtering.
+- If present, `state_after` maps State IDs to expected stored values at the
+  request's resolved keys. Read them from the test provider after commit.
+  This assertion belongs only to the fixture. Keep it out of Pipeline results.
+
+For knowledge ingestion start the sample request with two strikes,
+complete coverage, no content hit, one linked account and a flagged
+prediction. For request D above, [the fixture](agent-governance/knowledge-ingestion/expected.json)
+expects a decline and three stored strikes for `author_42`. For payment use the
+[fixed provider data](fraud/payment/guide.md#4-fixed-input-facts-and-host-mapping).
+
+The host selects the appropriate policy and normalizes business units.
 Use strings for identifiers, classifications and verification states, booleans for
 verified claims, and nonnegative whole numbers for counts, credit scores and cents.
 Use probabilities from 0 to 1 and 100 basis points per percentage point. The host must reject untrusted

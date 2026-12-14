@@ -1,0 +1,9 @@
+{
+  "operation": "admin.role_change",
+  "grant_current": true,
+  "approved_change": true,
+  "requester_id": "admin_a",
+  "approver_id": "admin_b",
+  "mfa_verified": true,
+  "mfa_age_seconds": 300
+}

@@ -9,7 +9,7 @@ declares the language once. All other resources inherit it through the
 | Manifest field | Meaning |
 |---|---|
 | `versions[version].status` | `released` identifies a supported specification. `draft` identifies a proposal under review. |
-| `latest_supported` | The latest supported version. It must refer to a `released` entry, or be `null` when no release is supported. |
+| `lastest` | The latest supported version. It must refer to a `released` entry, or be `null` when no release is supported. |
 | `unlisted_status` | `deprecated`. Any version absent from `versions` is unsupported, even if a directory remains. |
 
 Select draft versions by filtering entries with `status: "draft"`.
@@ -48,7 +48,7 @@ Schema filenames are local to the version directory.
 
 | Check | Examples |
 |---|---|
-| YAML source | Duplicate keys, file headers, [block sequence syntax](0.2/ruleset.md#source-syntax-for-rules). |
+| YAML source | Duplicate keys, file headers, [YAML scalar and collection rules](0.2/overall.md#yaml-source). |
 | Decoded document | Paired `codel` and `registry` fields, types, permitted step selectors, presence of a default row. |
 | [Resolved policy](0.2/overall.md#static-checks) | One Registry, inherited language version, direct imports, valid expressions, availability of values, exactly one default in final position. |
 | [Execution](0.2/overall.md#release-conformance) | Input validation, order of effects, provider calls, failures and observable results. |

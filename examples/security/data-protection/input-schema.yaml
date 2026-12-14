@@ -1,0 +1,7 @@
+name: "data-protection"
+fields:
+  operation: {type: string, required: true}
+  case_access: {type: boolean, required: true}
+  scan_complete: {type: boolean, required: true}
+  contains_secret: {type: boolean, required: true}
+  unmasked_personal_data: {type: boolean, required: true}

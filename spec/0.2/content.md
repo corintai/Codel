@@ -46,7 +46,7 @@ after the first row established complete coverage.
 
 ```yaml
 decision:
-  - when: '!content.document.complete'
+  - when: "!content.document.complete"
     results: {outcome: review}
   - when: content.document.matched
     results: {outcome: decline}

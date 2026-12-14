@@ -1,5 +1,5 @@
 rule:
   id: high_utilization
-  name: At least eighty percent of revolving credit used
+  name: "At least eighty percent of revolving credit used"
   when: facts.utilization_bps >= 8000
   score: 35

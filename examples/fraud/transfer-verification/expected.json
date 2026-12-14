@@ -1,0 +1,12 @@
+{
+  "outcome": "hold",
+  "reasons": [
+    {
+      "code": "SENDER_VERIFICATION_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "REQUEST_VERIFICATION"
+  ]
+}

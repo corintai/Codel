@@ -1,11 +1,11 @@
-# Codel 0.2 language specification
+# Codel language specification
 
 Codel (Corint Decision Language) defines how a policy turns a validated
 request into a decision. The default file extension is `.yaml`. Codel also
 accepts `.cdl` and `.yml`. All three use YAML syntax. Use exact filenames
 in [imports](import.md).
 
-[Minimal policy](#minimal-policy) · [Resource roles](#resource-roles) · [Decision data model](#decision-data-model) · [External capabilities](#external-capabilities) · [Schemas](#schemas) · [Static checks](#static-checks) · [Worked example](#worked-example) · [Acceptance cases](#acceptance-cases)
+[Writing strings](#writing-strings) · [Minimal policy](#minimal-policy) · [Resource roles](#resource-roles) · [Decision data model](#decision-data-model) · [External capabilities](#external-capabilities) · [Schemas](#schemas) · [Static checks](#static-checks) · [Worked example](#worked-example) · [Acceptance cases](#acceptance-cases)
 
 For changes to an existing policy, see the [authoring guide](../../docs/guides/policy-authoring.md)
 and [expression scope](context.md#expression-scope).
@@ -34,6 +34,53 @@ policies. Codel Engine must implement all semantics, including external
 operations, and pass [release conformance](#release-conformance) before
 claiming support for this version.
 
+## YAML source
+
+Use UTF-8 YAML 1.2 with the following scalar rules for policies and input
+contracts. Decode before applying JSON Schema. Preserve source locations.
+
+- Accept block and flow collections. Keys must be unique strings after
+  decoding. Reject explicit tags, directives, anchors, aliases, merge
+  keys and empty nodes. Separate documents with `---`.
+- Quoted and block scalars are strings. Only plain lowercase `true`,
+  `false` and `null` denote Boolean or null values.
+- Recognize decimal numbers matching
+  `-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?` in full.
+  A fraction or exponent denotes a number, otherwise an integer.
+  Reject leading-zero decimal integers, nonfinite numeric spellings
+  (`.inf`, `+.inf`, `-.inf`, `.nan`, case insensitive) and out-of-range
+  values. Apply [numeric limits](context.md#numeric-values) to policy
+  data and the declared bounds to resource configuration.
+- All remaining plain scalars are strings, including `NO`, `on` and dates.
+  Quote text that could decode as a different type, such as `"012"`.
+  Write `codel: "0.2"` and constant conditions such as `when: "true"`.
+
+### Writing strings
+
+Use double quotes for single-line text and YAML block scalars for
+multiline text. This is an authoring convention. Validation and type
+checking operate on decoded values, independent of quote style.
+
+| Field role | Example |
+|---|---|
+| Display name or description | `name: "Approve small orders"` |
+| Text value | `vars.label: "hello"` or `vars.code: "100"` |
+| Identifier, reference or enum | `id: small_order`, `rule: small_order`, `outcome: approve` |
+| Boolean or number | `vars.ready: true`, `vars.count: 100` |
+| Condition | `when: facts.country == "US"` |
+| Typed expression or interpolated text | `vars.amount: ${facts.amount}`, `vars.label: "Order ${facts.id}"` |
+
+Service names, operation keys and Feature names used as reference keys are identifiers.
+For multiline text, `|` preserves line breaks and keeps a final newline
+when present. Use `|-` to strip trailing line breaks. Use `>` or `>-`
+only to fold ordinary line breaks into spaces. YAML has no triple-quoted
+string form.
+
+After decoding, apply [value expressions](expression.md#value-expressions-and-interpolation)
+only in designated fields. `${facts.amount}` and `"${facts.amount}"`
+preserve the same type. Quote substitutions inside YAML flow collections.
+Use bare conditions such as `when: facts.amount > 100`.
+
 ## Minimal policy
 
 This single **source file** accepts a request with a required integer
@@ -46,12 +93,12 @@ registry:
     pipeline: triage
 pipeline:
   id: triage
-  name: Route batches
+  name: "Route batches"
   entry: check
   steps:
     - step:
         id: check
-        name: Check batch size
+        name: "Check batch size"
         type: rule
         rule: large_batch
         next: end
@@ -62,16 +109,16 @@ pipeline:
       results: {outcome: pass}
 rule:
   id: large_batch
-  name: Large batch
+  name: "Large batch"
   when: facts.batch_size >= 100
 ```
 
 Supply the [request schema](context.md#facts-and-results) separately.
 
 ```yaml
-name: batch
+name: "batch"
 fields:
-  batch_size: {name: batch_size, field_type: integer, required: true}
+  batch_size: {type: integer, required: true}
 ```
 
 For `{"batch_size": 99}` the Rule completes with `matched: false`.
@@ -127,12 +174,18 @@ or silently ignoring fields.
 
 ## From sources to a decision
 
-| Operation | Responsibility |
-|---|---|
-| `validate` | Check document shape, supplied constraints and source syntax, including [block sequences](ruleset.md#source-syntax-for-rules). |
-| `resolve` | Follow explicit [imports](import.md), normalize declarations and resolve references. |
-| `compile` | Check [types, scope and control flow](#static-checks) across the entire graph, including unselected branches. |
-| `execute` | Validate the request, select an entry Pipeline and run its steps and decision with the required bindings. |
+| Operation | Stage | Required checks |
+|---|---|---|
+| `validate` | YAML parser | Apply [scalar decoding](#yaml-source), preserve integer versus number types and reject duplicate keys and prohibited YAML constructs. |
+| `validate` | JSON Schema | Check decoded shapes, required fields, enums, whole identifiers and local field constraints. |
+| `resolve` | Resolver | Follow explicit [imports](import.md), normalize declarations and resolve references. |
+| `compile` | Compiler | Check [types, scope and control flow](#static-checks) across the entire graph, including unselected branches, effective defaults and cross-field constraints. |
+| `execute` | Engine | Validate the request, select a Pipeline and check dynamic values, provider responses and State commits during evaluation. |
+
+Schema validation alone cannot establish source types or graph validity.
+For example, JSON Schema can accept `1.0` as integral. The compiler must
+reject it as a [State increment](state.md#writes) while applying the explicit
+[score normalization](rule.md#fields) to a Rule score.
 
 Tools may combine operations. Execution performs no source discovery.
 An unhandled evaluation error stops the decision without returning action intents.
@@ -147,7 +200,7 @@ provider calls, state changes, errors and decision results.
 | Concept | Syntax | Role |
 |---|---|---|
 | Facts | `facts.customer.id` | Read the validated, immutable inputs shared by the entire request. |
-| Variables | `vars.limit_fen` | Store intermediate calculations using Rule `set`. |
+| Variables | `vars.limit_fen` | Store Rule assignments and explicitly shared Service responses. |
 | Results | `results.admission.signal` and a decision row's `results` | Inspect direct calls and select the final outcome, returned values, reasons and actions. |
 
 The [request schema](schema/input.json) declares inputs once. All calls
@@ -188,7 +241,19 @@ rules apply regardless of which provider or storage backend the
 | [Graph](graph.md) | A count of connected entities | Traverse a named relation within the hop limit. Only complete coverage exposes the distinct count. |
 | [Content](content.md) | A detector finding for supplied text | Inspect the exact text once. Only a complete inspection exposes a match. |
 
-Codel Engine determines invocation order and short-circuiting. A skipped
+Every referenced resource requires a visible declaration, including Lists.
+The host binds logical names to data, credentials and connectors. It must
+supply consistent business units and aggregation semantics across deployments.
+No binding can change a policy's matching mode or introduce a new declaration.
+
+### Evaluation order
+
+Evaluate steps and rows in control-flow order, operands left to right
+and computed map entries in ascending ASCII key order. Use this order
+for Rule assignments, selected response fields and effective Service
+parameters. Stop at the first unhandled error. Do not issue speculative
+calls or reorder observable operations. Apply [Feature dependency order](feature.md#identity-and-dependencies)
+on first use. A skipped
 branch makes no call. A missing binding, missing value or failed operation
 follows the relevant resource's error and fallback rules. Reading a request
 field or an existing Service result never starts a new call.
@@ -222,7 +287,10 @@ points use [shared types](schema/common.json) and
 Check the complete resolved graph before execution. Report the source file,
 field, calling path and expected values where applicable.
 
-- Check every identifier, literal, type and unit, even in unreachable operands.
+- Check every identifier, literal and type, even in unreachable operands.
+  Enforce [numeric ranges](context.md#numeric-values), [request depth and field count](context.md#facts-and-results),
+  [Service paths](service.md#http-request-mapping), [fallback keys](service.md#output-scope)
+  and [effective SQL field names](feature.md#lookup).
   Validate [graph limits](pipeline.md#23-call-sites-and-graph-limits) independently of guards.
 - Prove optional inputs and variables available at each read. Track presence
   through short circuits, caller guards, Rule misses, veto exits and branch
@@ -265,19 +333,19 @@ registry:
 ```yaml
 pipeline:
   id: credit_offer
-  name: Decide the credit offer
+  name: "Decide the credit offer"
   entry: screen
   steps:
     - step:
         id: screen
-        name: Check the applicant against the blocklist
+        name: "Check the applicant against the blocklist"
         type: ruleset
         ruleset: admission
         when: exists(facts.blocked)
         next: calculate
     - step:
         id: calculate
-        name: Calculate a limit only after clearance
+        name: "Calculate a limit only after clearance"
         type: ruleset
         ruleset: limit_table
         when: results.admission.status == "completed" && results.admission.signal == "pass"
@@ -296,7 +364,7 @@ pipeline:
           - code: LIMIT_ASSIGNED
             visibility: public
         set:
-          credit_limit: {expr: vars.limit_fen}
+          credit_limit: ${vars.limit_fen}
         actions:
           - CREATE_OFFER
     - default: true
@@ -318,7 +386,7 @@ ruleset:
 ```yaml
 rule:
   id: listed_applicant
-  name: Decline a verified blocklist hit
+  name: "Decline a verified blocklist hit"
   when: facts.blocked
 ```
 
@@ -340,7 +408,7 @@ ruleset:
 ```yaml
 rule:
   id: upper_limit
-  name: Set the upper credit limit
+  name: "Set the upper credit limit"
   when: facts.credit_score >= 700
   set: {vars.limit_fen: 800000}
 ```
@@ -348,7 +416,7 @@ rule:
 ```yaml
 rule:
   id: middle_limit
-  name: Set the middle credit limit
+  name: "Set the middle credit limit"
   when: facts.credit_score >= 600 && facts.credit_score < 700
   set: {vars.limit_fen: 500000}
 ```
@@ -356,7 +424,7 @@ rule:
 ```yaml
 rule:
   id: base_limit
-  name: Set the base credit limit
+  name: "Set the base credit limit"
   when: facts.credit_score < 600
   set: {vars.limit_fen: 200000}
 ```
@@ -380,12 +448,15 @@ table. Only an `all` [Ruleset](ruleset.md) with a scored Rule has a local
 total. In the following example, the threshold belongs to the conclusion.
 A Pipeline can use the resulting signal without knowing the threshold.
 
-Assume `facts.amount_cents` is a required integer. The first Rule writes a
-Boolean for every payment. The second scores only large payments.
+This standalone example uses an inclusive threshold. The separate
+[payment scenario](../../examples/fraud/payment/guide.md#6-scenario-variations-and-expected-results)
+uses a strict threshold and additional checks. Assume `facts.amount_cents`
+is a required integer. The first Rule writes a Boolean for every payment.
+The second scores only large payments.
 
 ```yaml
 ruleset:
-  id: payment_risk
+  id: large_payment_demo
   mode: all
   rules:
     - mark_large_payment
@@ -400,16 +471,16 @@ ruleset:
 ```yaml
 rule:
   id: mark_large_payment
-  name: Mark a large payment
+  name: "Mark a large payment"
   when: "true"
   set:
-    vars.large: {expr: facts.amount_cents >= 100000}
+    vars.large: ${facts.amount_cents >= 100000}
 ```
 
 ```yaml
 rule:
   id: score_large_payment
-  name: Score a large payment
+  name: "Score a large payment"
   when: vars.large
   score: 30
 ```
@@ -429,8 +500,8 @@ decision:
         - code: CREDIT_APPROVED
           visibility: public
       set:
-        credit_limit: {expr: vars.limit}
-        annual_rate: {expr: vars.rate}
+        credit_limit: ${vars.limit}
+        annual_rate: ${vars.rate}
       actions:
         - CREATE_OFFER
 
@@ -465,19 +536,30 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A policy redeclares `facts` inside a Pipeline or adds an unsupported field to a Ruleset step | Reject the unsupported fields. |
 | Credit decision fragment falls through to its default | Return only `outcome: decline`. Do not evaluate the approval fields or request an offer. |
 | A selected `results.set` expression fails | Return the evaluation error without partial values or actions. |
-| Payment example at 99999 and 100000 cents | Local totals 0 and 30 produce signals `pass` and `review` respectively. |
+| [`large_payment_demo`](#ruleset-modes) at 99999 and 100000 cents | Local totals 0 and 30 produce signals `pass` and `review` respectively. |
 | An `all` Ruleset with only assignments | Run every Rule in order. Reject reads of its score. |
 | A `veto` matches before the last Rule | Skip later Rules, return a local `decline` and follow the caller's `next`. |
 | Two matching Rules worth 20 and 30 in one `all` Ruleset | Its conclusion sees 50. The Pipeline receives the selected signal. |
 | Two Rulesets with local totals 20 and 30, both below their own review threshold of 40 | Both signal `pass`. No Pipeline total exists. |
 | A direct Rule, veto or child Pipeline completes | No score fields are available to the caller. |
-| A Pipeline guard, route or decision reads `total_score` or `results.payment_risk.score` | Reject before evaluation. |
+| A Pipeline guard, route or decision reads `total_score` or `results.large_payment_demo.score` | Reject before evaluation. |
 | Child skipped after a prior parent write | The shared value remains unchanged. Its presence does not prove the child ran. |
 | Typo in signal, duplicate default, conflicting assignment types or unguarded optional read | Reject before evaluation. |
 | A Router bypasses a call on one incoming path | Reject an unconditional read of that call's status after the join. |
 | Matching Rules add 2147483647, 1 and −1 | Fail on the second addition with `E_SCORE_OVERFLOW`. |
+| `facts.n` is integer 7 and the values are `${facts.n}`, `"${facts.n}"` and `"n=${facts.n}"` | Return integer 7, integer 7 and string `"n=7"` respectively. |
+| `set: {vars.n: "${facts.n}"}` | Same value as a block assignment. A bare path in a value field is text. |
+| An expression is empty, unclosed or nested, or `when` wraps its condition in `${...}` | Reject during compilation, including on a skipped path. |
+| A string contains `$${facts.n}` or a fact returns the string `${facts.n}` | Both produce literal `${facts.n}` without another evaluation. |
+| A [literal block](#writing-strings) contains only an integer substitution and a final newline | Stripping the newline preserves the integer. Retaining it produces text. |
 | A Rule writes two variables and one expression fails | Commit neither assignment. |
-| Compare `facts.amount_fen` in `CNY_fen` with `100`, then with an amount in `USD_cent` | Interpret the literal as 100 fen. Reject the cross-currency comparison at compile time. |
+| Compare `facts.amount_fen` with `100` | Compare the numeric values. The host supplies amounts in fen. |
+| Source contains `on`, `"012"` or plain `012` | The first two are strings. Reject the last before schema validation. |
+| A Rule ID, assignment target, import path, Feature window or HTTP method ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
+| A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
+| A Service maps `risk` only and supplies a fallback | Accept null or an object with the single key `risk`. Reject scalars at schema validation and mismatched object keys at compilation. |
+| A Pipeline omits both `entry` and `steps` | Run its guard and decision. Reject either field alone. |
+| A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
 | A Router bypasses a call only when `facts.manual` is true | In the [routing example](pipeline.md#4-routing-and-guarded-calls), short-circuiting protects the read on the manual path. Reversing the operands is invalid. |
 | A zero divisor occurs in an evaluated expression | Return null in Feature arithmetic. Raise `E_DIVISION_BY_ZERO` in a Rule. |
 | A selected row returns `hold` with an action intent | Return the outcome and the declared intent without executing the action. |
@@ -490,6 +572,14 @@ the external calls that actually occurred.
 
 | Case | Expected behavior |
 |---|---|
+| Two assignments target `vars.z` (Model read) and `vars.a` (division by zero) | Evaluate `a` first regardless of source order. No Model call or partial write. |
+| A match both overflows the local score and has a failing assignment | Return `E_SCORE_OVERFLOW` before evaluating assignments. |
+| A Feature declares dependencies `[b, a]` and its formula also reads `a` then `c` | Visit `b`, `a`, `c` in that order, reusing each prior observation. |
+| A Rule writes `vars.stock: false` and a Service targets `vars.stock.available` | Reject the nested output. A whole response can replace a compatible root. |
+| A guarded Service skips after a prior write | No parameter evaluation or call. Preserve the previous value without treating it as fresh. |
+| The same Service default is used at two call sites | Check availability at each use. An override prevents evaluation of that default. |
+| A List is bound by the host but has no declaration | Reject with `E_UNRESOLVED_REFERENCE` before configuration. A reachable declaration missing a direct import gives `E_IMPORT_REQUIRED`. |
+| A first State operation sets an unread key, then a concurrent writer changes it | Compare against the first observed revision or absence. Return `E_STATE_CONFLICT` without publishing the decision. |
 | A required string array contains `["admin"]`, `[]` or `[1]` | `"admin" in facts.roles` is true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
 | A null Feature is read in `feature.score != null && feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
@@ -505,6 +595,8 @@ the external calls that actually occurred.
 | A dynamic Service field used as a Boolean contains the string `"false"` | Raise `E_TYPE` when evaluating that condition. Never parse the string or select the default row. |
 | A null Feature result is compared with a number in a Rule | Raise `E_TYPE` on evaluation. A short-circuited comparison performs no read. |
 | A Lookup with a fallback finds no row, then a row containing SQL NULL | Return the fallback for the miss and null for the found value. |
+| Two Lookups select the same field and value using different datasources or different key columns | Keep their cache entries separate. |
+| Three matching rows have only nulls in the selected field | Return 3 for `count`, 0 for `distinct` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
 | An HTTP Service with a fallback times out | Fail the call without returning the fallback. |
 | Two calls read different fields of the same Model | Invoke the pinned revision once. Reject any missing or mistyped declared field. |

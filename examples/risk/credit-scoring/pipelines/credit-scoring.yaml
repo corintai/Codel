@@ -3,12 +3,12 @@ import:
     - rulesets/repayment-risk.yaml
 pipeline:
   id: credit_scoring
-  name: Score repayment risk
+  name: "Score repayment risk"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate repayment risk
+        name: "Evaluate repayment risk"
         type: ruleset
         ruleset: repayment_risk
         next: end

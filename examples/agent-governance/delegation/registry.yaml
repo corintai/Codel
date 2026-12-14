@@ -1,13 +1,6 @@
 # The host verifies the chain, all ancestor grants and the proposed child scope.
 # Compare lifetimes at one clock instant. Depth counts edges including the proposed edge.
-# facts:
-#   operation: agent.delegate
-#   chain_valid: true
-#   may_delegate: true
-#   scope_subset: true
-#   parent_remaining_seconds: 600
-#   child_lifetime_seconds: 600
-#   proposed_depth: 2
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: approve at both bounds. One extra second, another hop or broader scope declines.
 # Record the grant only if the parent authority still holds at issuance.
 codel: "0.2"

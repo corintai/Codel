@@ -17,19 +17,17 @@ publish partial results or release intents because of an error.
 |---|---|
 | `E_INVALID_VERSION` | Missing, non-string or unsupported `codel` on the Registry, or a `codel` declaration outside the Registry document. |
 | `E_UNKNOWN_FIELD` | Unknown property in a closed declaration or condition group. |
-| `E_RULES_FORMAT` | Invalid source presentation of `ruleset.rules`. |
 | `E_INVALID_STRUCTURE` | Other malformed document or resource, including duplicate keys, missing required fields, illegal selectors or misplaced defaults. |
-| `E_INVALID_EXPRESSION` | Malformed expression or parser recursion limit exceeded. |
+| `E_INVALID_EXPRESSION` | Malformed expression, invalid substitution or unknown escape. |
 | `E_EXPRESSION_LIMIT` | Token, AST depth or literal array limit exceeded. |
 | `E_INVALID_REGEX` | Invalid or over-limit pattern. |
 | `E_INVALID_REF` | Invalid namespace, field, scope or access without proof of availability. |
-| `E_TYPE` | Invalid operand, assignment, element type or unit. Also applies to dynamic type failures during evaluation. |
+| `E_TYPE` | Invalid operand, assignment or element type. Also applies to dynamic type failures during evaluation. |
 | `E_INVALID_GRAPH` | Invalid control flow, recursive calls or exceeded static graph limits. |
 
 Use the [import diagnostic table](import.md#import-diagnostics) for paths,
-dependencies, duplicate resources and unresolved targets. In particular,
-a missing target in source resolution uses `E_UNRESOLVED_REFERENCE`.
-A missing target in a normalized policy uses `E_UNRESOLVED_REF`.
+dependencies, duplicate resources and unresolved targets. Use `E_UNRESOLVED_REFERENCE` for missing or wrong-kind targets in
+source and normalized policies. The operation identifies the stage.
 
 ## Execution
 
@@ -43,7 +41,7 @@ A missing target in a normalized policy uses `E_UNRESOLVED_REF`.
 | `E_DIVISION_BY_ZERO` | Ordinary division or remainder by zero. Feature formulas yield null. |
 | `E_NUMBER_OVERFLOW` | Nonfinite numeric result or overflow of an exact integer operation, including State increments. |
 | `E_SCORE_OVERFLOW` | A Ruleset addition exceeds signed 32-bit range. |
-| `E_EXECUTION_LIMIT` | Program instruction budget exceeded. |
+| `E_EXECUTION_LIMIT` | Host execution budget exhausted. Report the configured limit. |
 | `E_LIST_UNAVAILABLE` | Missing List or unavailable List binding during lookup. |
 | `E_BINDING` | Other missing, ambiguous or incompatible provider binding. |
 | `E_AS_OF_UNAVAILABLE` | The binding cannot honor required historical visibility. |

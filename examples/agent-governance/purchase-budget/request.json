@@ -1,0 +1,9 @@
+{
+  "operation": "purchase.submit",
+  "scope_valid": true,
+  "budget_cents": 500000,
+  "spent_cents": 320000,
+  "reserved_cents": 30000,
+  "amount_cents": 150000,
+  "confirmed": false
+}

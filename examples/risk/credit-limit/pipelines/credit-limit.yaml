@@ -3,12 +3,12 @@ import:
     - rulesets/credit-eligibility.yaml
 pipeline:
   id: credit_limit
-  name: Check a requested credit limit
+  name: "Check a requested credit limit"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate credit eligibility
+        name: "Evaluate credit eligibility"
         type: ruleset
         ruleset: credit_eligibility
         next: end

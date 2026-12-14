@@ -7,30 +7,30 @@ import:
     - pipelines/identity-review.yaml
 pipeline:
   id: payment
-  name: Payment fraud screening
-  description: Select one final payment decision from prepared facts.
+  name: "Payment fraud screening"
+  description: "Select one final payment decision from prepared facts."
   when: facts.amount_cents > 0
   entry: blocklist_check
   steps:
     - step:
         id: blocklist_check
-        name: Check blocked email
+        name: "Check blocked email"
         type: rule
         rule: blocklisted_email
         next: identity_check
     - step:
         id: identity_check
-        name: Evaluate provider assessment
+        name: "Evaluate provider assessment"
         type: pipeline
         pipeline: identity_review
-        when: '!results.blocklisted_email.matched && facts.evidence.provider_required'
+        when: "!results.blocklisted_email.matched && facts.evidence.provider_required"
         next: risk_check
     - step:
         id: risk_check
-        name: Evaluate payment risk
+        name: "Evaluate payment risk"
         type: ruleset
         ruleset: payment_risk
-        when: '!results.blocklisted_email.matched'
+        when: "!results.blocklisted_email.matched"
         next: end
   decision:
     - when: results.blocklisted_email.matched

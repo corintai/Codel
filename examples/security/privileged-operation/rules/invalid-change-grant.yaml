@@ -1,6 +1,6 @@
 rule:
   id: invalid_change_grant
-  name: Require a current grant and an approved change request
+  name: "Require a current grant and an approved change request"
   when:
     any:
       - facts.grant_current == false

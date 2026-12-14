@@ -1,6 +1,6 @@
 rule:
   id: invalid_balances
-  name: Require nonnegative balances and a positive request and limit
+  name: "Require nonnegative balances and a positive request and limit"
   when:
     any:
       - facts.limit_cents <= 0

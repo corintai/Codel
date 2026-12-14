@@ -5,19 +5,19 @@ import:
   states: [states/strikes.yaml]
 pipeline:
   id: ingest_document
-  name: Check a document before indexing
+  name: "Check a document before indexing"
   entry: inspect
   steps:
     - step:
         id: inspect
-        name: Check only after both providers establish coverage
+        name: "Check only after both providers establish coverage"
         type: rule
         rule: flagged_submission
         when: content.document.complete && graph.authors.complete
         next: record_flag
     - step:
         id: record_flag
-        name: Count a flagged submission
+        name: "Count a flagged submission"
         type: state
         state: strikes
         operation: increment
@@ -26,7 +26,7 @@ pipeline:
         next: clear_flags
     - step:
         id: clear_flags
-        name: Reset the counter after a clean submission
+        name: "Reset the counter after a clean submission"
         type: state
         state: strikes
         operation: set

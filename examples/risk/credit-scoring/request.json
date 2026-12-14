@@ -1,0 +1,6 @@
+{
+  "operation": "credit.score",
+  "late_payments_12m": 2,
+  "utilization_bps": 8000,
+  "history_months": 24
+}

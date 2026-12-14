@@ -1,0 +1,12 @@
+{
+  "outcome": "hold",
+  "reasons": [
+    {
+      "code": "SOURCE_RELEASE_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "REQUEST_RELEASE_APPROVAL"
+  ]
+}

@@ -3,12 +3,12 @@ import:
     - rulesets/document-access.yaml
 pipeline:
   id: resource_access
-  name: Authorize reading one document
+  name: "Authorize reading one document"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate document access
+        name: "Evaluate document access"
         type: ruleset
         ruleset: document_access
         next: end

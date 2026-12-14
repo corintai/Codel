@@ -4,7 +4,7 @@ import:
   models: [models/submission.yaml]
 rule:
   id: flagged_submission
-  name: Detect a flagged document or author network
+  name: "Detect a flagged document or author network"
   when:
     any:
       - content.document.matched

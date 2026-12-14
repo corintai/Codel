@@ -18,6 +18,12 @@ Combine routes only as needed. A question about a policy can be answered
 without editing it. Keep provider provisioning, data publication, managed
 repository operations and service deployment in the host's own workflow.
 
+For Codel 0.2 edits, use the [authoring checklist](references/policy-authoring.md#codel-02-authoring-checklist)
+before writing YAML. Use [`${...}` for values](../../spec/0.2/expression.md#value-expressions-and-interpolation)
+and bare expressions for conditions. Follow the [string conventions](../../spec/0.2/overall.md#writing-strings)
+for quoted text and multiline blocks. Keep validation, compilation and execution distinct.
+Respect a request to defer checks and identify unverified work.
+
 ## Locate the contract
 
 Find [spec/versions.json](../../spec/versions.json) relative to the real path
@@ -67,6 +73,8 @@ For policy changes, validate the final files, resolve imports and compile
 against the supplied input contract when supported. If a stage is unavailable,
 perform the remaining checks and identify what is still unverified. Distinguish
 schema validation, manual tracing, compilation and actual execution.
+Use the [stage checklist](../../spec/0.2/overall.md#from-sources-to-a-decision)
+to report which checks ran and which provider observations were simulated.
 
 Fix the source of a diagnostic and rerun affected checks after each change.
 Preserve legitimate guards, input constraints and expected outcomes. When

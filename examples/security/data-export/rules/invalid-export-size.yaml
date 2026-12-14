@@ -1,6 +1,6 @@
 rule:
   id: invalid_export_size
-  name: Allow one to one hundred thousand whole records
+  name: "Allow one to one hundred thousand whole records"
   when:
     any:
       - facts.record_count < 1

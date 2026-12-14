@@ -1,10 +1,5 @@
 # A trusted scanner evaluates a retrieved document. The document cannot supply these claims.
-# facts:
-#   operation: context.ingest
-#   source_permitted: true
-#   scan_complete: true
-#   instruction_override: false
-#   injection_probability: 0.75
+# See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: isolate for review at 0.75. An explicit instruction override always declines.
 # A low score allows data-only use. It never authorizes a tool call or changes task scope.
 codel: "0.2"

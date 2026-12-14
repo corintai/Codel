@@ -3,12 +3,12 @@ import:
     - rulesets/login-risk.yaml
 pipeline:
   id: account_takeover
-  name: Assess account takeover risk
+  name: "Assess account takeover risk"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate login risk
+        name: "Evaluate login risk"
         type: ruleset
         ruleset: login_risk
         next: end

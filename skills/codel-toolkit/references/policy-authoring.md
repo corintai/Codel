@@ -42,7 +42,7 @@ and [expression grammar](../../../spec/0.2/expression.md).
   reference it through `facts`. Keep ownership and deployment records outside
   the source. Use optional Registry `description` for routing rationale.
 - Use `exists(facts.roles) && "admin" in facts.roles` for an optional string
-  array. Bind a whole array in a Feature filter such as `status in ${facts.statuses}`.
+  array. Bind a whole array in a Feature filter such as `status in facts.statuses`.
   Preserve the element type and the empty-array case.
 - Use `feature.score != null && feature.score >= 70` for a nullable value.
   Prove the call ran before reading a Service output. A null test cannot
@@ -57,6 +57,57 @@ and [expression grammar](../../../spec/0.2/expression.md).
 - Use one evaluation instant across historical windows and elapsed times.
   Reuse each Feature observation for the request. Replay only from recorded
   inputs and observations, without live calls or writes.
+
+## Codel 0.2 authoring checklist
+
+- Declare `codel: "0.2"` only beside `registry`. Use the [YAML subset](../../../spec/0.2/overall.md#yaml-source).
+  Quote `when: "true"`, leading-zero identifiers and conditions starting
+  with `!`. Block and flow sequences preserve the same Rule order.
+- Write text, display names and descriptions with double quotes, as in
+  `name: "Check stock"` and `vars.label: "hello"`. Leave identifiers,
+  references, enums, numbers and Booleans bare. Use `|-` for multiline
+  text or `|` to retain a final newline. Avoid triple quotes. Apply
+  interpolation after YAML decoding, including any retained line breaks.
+  Preserve equivalent existing quoting during unrelated edits.
+- Declare request fields once, e.g. `amount: {type: integer, required: true}`.
+  Arrays use `items: string` or another scalar type. Objects use nested
+  `fields`. Agree business units with the host before comparing values.
+- Use a Boolean string or condition group for guards and conclusions.
+  The `when` on a Feature row filter has its own limited grammar.
+  A conditional Service skips parameters and output on a miss.
+- In Rule assignments, Service defaults and parameters, State values
+  and decision fields, write `${facts.id}` or `${vars.limit + 1}`.
+  A whole substitution preserves type even when quoted. A bare path
+  here is literal text. Never wrap a `when` condition in `${...}`.
+- In flow collections quote the value, e.g. `set: {vars.id: "${facts.id}"}`.
+  Use `"customer-${facts.id}"` for text and `"$${facts.id}"` to display
+  the placeholder itself. Multiple substitutions also produce text.
+  Guard nullable values first. Never reinterpret returned data as source.
+- Use identifiers for Service names and operation keys in declarations
+  and calls. With a nonempty response mapping, match every output key
+  exactly in a non-null fallback.
+- Keep bare paths in Model parameters, Graph start, Content source and
+  State key. Feature dimensions and nested `lookup.query_key` use
+  `${facts.id}` for a typed key. Only fact paths may appear inside these
+  substitutions. SQL key components reject mixed text.
+- [Service parameters](../../../spec/0.2/service.md#operation-defaults)
+  evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
+  nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
+  in `params` and use `{"payload":{"id":${id}}}` in the JSON body template.
+- Preserve expression-string escapes. In a regex string double
+  backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
+- Declare Lists with `id` and `datasource`. Directly import every
+  cross-file reference, including defaults declared by a Service.
+  Host configuration supplies connections, storage and credentials.
+- Write a whole variable or local Service output, never a subfield.
+  A replacement invalidates old child paths. Check the exact dynamic
+  field with `exists(vars.stock.available)` and guard null separately.
+  Split dependent assignments into ordered Rules. Map keys evaluate
+  in ASCII order against one snapshot.
+- Use resource IDs for `results`, step IDs for edges and default
+  Service outputs. Prove reachability before status, then completion
+  before signal or match. Omit both `entry` and `steps` in a pure
+  decision. Keep one final default and check for shadowed rows.
 
 ## Organize and connect the change
 
@@ -75,7 +126,9 @@ the selected version permits them. Create only needed files and directories.
   Repeating a request should reuse the same resource when its meaning matches.
 - Check direct imports at each referring file. Keep import order distinct
   from execution order. When renaming, distinguish paths, resource IDs,
-  step IDs, default Service outputs and string literals.
+  step IDs, default Service outputs and string literals. Update paths
+  inside [value expressions and text](../../../spec/0.2/expression.md#value-expressions-and-interpolation)
+  without editing escaped placeholders or literal JSON payloads.
 - For an end-to-end change, trace from the entry through the actual call
   sites to the selected response. Adding a declaration alone may leave the
   decision unchanged. Check every caller of shared resources and every
@@ -85,15 +138,25 @@ the selected version permits them. Create only needed files and directories.
 
 ## Check the source
 
-Check YAML presentation constraints before decoding, including duplicate
-keys and required block sequences. Use the schema entry points named by
-the selected version. Check separate import headers, source documents and
+Check [scalar decoding](../../../spec/0.2/overall.md#yaml-source), key
+uniqueness and forbidden tags, aliases and anchors before applying schemas.
+Generic YAML loaders can silently change types. In Codel, `on`, `NO` and
+dates are strings, plain `012` is invalid and `1e3` is a number.
+Preserve the distinction between `1` and `1.0` for State increments.
+Use the schema entry points named by the selected version.
+Check separate import headers, source documents and
 input declarations in their respective contexts. Only the normalized
 Registry retains `codel`. Never inject the field into inherited resources.
 Resolve schema references relative to the containing file. Normalize imports
 and grouped declarations before applying the individual resource schema.
 
-Compare changed and preserved cases. Include threshold neighbors, missing
+For repository scenarios, keep `input-schema.yaml`, the sample request
+and `expected.json` aligned. Follow the [fixture conventions](../../../examples/README.md#checking-a-scenario)
+for payment, fraud ring and knowledge ingestion. Compare ordered reasons
+and visibility before public filtering, intents and all returned fields.
+Check `state_after` against committed test storage separately.
+Derive expectations independently of engine output. Compare changed and
+preserved cases. Include threshold neighbors, missing
 optional fields and provider failures where relevant. Use the [CLI](cli.md)
 or [SDK](sdk.md) for available checks. After a move or shared edit, recheck
 each affected entry from its own policy root.

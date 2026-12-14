@@ -1,0 +1,6 @@
+{
+  "operation": "arrears.route",
+  "days_past_due": 30,
+  "disputed": false,
+  "contact_restricted": false
+}

@@ -1,6 +1,6 @@
 rule:
   id: missing_authority
-  name: Both principals need permission for this exact operation
+  name: "Both principals need permission for this exact operation"
   when:
     any:
       - facts.user_permitted == false

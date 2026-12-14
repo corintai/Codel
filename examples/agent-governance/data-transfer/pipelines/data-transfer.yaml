@@ -3,24 +3,17 @@ import:
     - rulesets/transfer-restrictions.yaml
 pipeline:
   id: data_transfer
-  name: Check external email after summarization
+  name: "Check external email after summarization"
   entry: check
   steps:
     - step:
         id: check
-        name: Evaluate transfer restrictions
+        name: "Evaluate transfer restrictions"
         type: ruleset
         ruleset: transfer_restrictions
         next: end
   decision:
-    - when: results.transfer_restrictions.signal != "pass"
-      results:
-        outcome: decline
-        reasons:
-          # Destination, authority, scan or source classification failed policy.
-          - code: TRANSFER_POLICY_FAILED
-            visibility: internal
-    - when: facts.sensitive_content
+    - when: results.transfer_restrictions.signal == "pass" && facts.sensitive_content
       results:
         outcome: hold
         reasons:
@@ -28,7 +21,7 @@ pipeline:
           - code: REDACTION_REQUIRED
             visibility: internal
         actions: [REQUIRE_REDACTION]
-    - when: facts.source_class == "confidential" && facts.release_verified == false
+    - when: results.transfer_restrictions.signal == "pass" && facts.source_class == "confidential" && facts.release_verified == false
       results:
         outcome: hold
         reasons:
@@ -36,7 +29,7 @@ pipeline:
           - code: SOURCE_RELEASE_REQUIRED
             visibility: internal
         actions: [REQUEST_RELEASE_APPROVAL]
-    - when: facts.confirmed == false
+    - when: results.transfer_restrictions.signal == "pass" && facts.confirmed == false
       results:
         outcome: hold
         reasons:
@@ -55,6 +48,6 @@ pipeline:
       results:
         outcome: decline
         reasons:
-          # Transfer clearance could not be established.
-          - code: TRANSFER_NOT_CLEARED
+          # Destination, authority, scan or source classification failed policy.
+          - code: TRANSFER_POLICY_FAILED
             visibility: internal

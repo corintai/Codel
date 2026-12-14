@@ -1,6 +1,6 @@
 rule:
   id: tenant_boundary
-  name: Reject empty or mismatched tenant identities
+  name: "Reject empty or mismatched tenant identities"
   when:
     any:
       - facts.subject_tenant == ""

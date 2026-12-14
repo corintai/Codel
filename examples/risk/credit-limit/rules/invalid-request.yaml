@@ -1,6 +1,6 @@
 rule:
   id: invalid_request
-  name: Reject invalid amount or score
+  name: "Reject invalid amount or score"
   when:
     any:
       - facts.requested_cents <= 0

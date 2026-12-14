@@ -21,8 +21,8 @@ object or a nonempty sequence of complete objects.
 
 ```yaml
 rule:
-  - {id: blocked, name: Blocked, when: facts.blocked}
-  - {id: expired, name: Expired, when: facts.expired}
+  - {id: blocked, name: "Blocked", when: facts.blocked}
+  - {id: expired, name: "Expired", when: facts.expired}
 ruleset:
   id: admission
   mode: veto
@@ -138,8 +138,10 @@ a State step's `state` selector. In the [ingestion example](../../examples/agent
 the Pipeline and Rule both import the Graph and Content definitions.
 Only the Rule imports the Model. Only the Pipeline imports State.
 
-Imports supply no credentials or provider bindings. A provider-only
-[List](list.md) has no file to import.
+All external references require source declarations. This includes a List
+whose data comes entirely from the host. Resolve the declaration before
+binding. If a reachable declaration lacks a required direct import, report
+`E_IMPORT_REQUIRED`. A name absent from the resolved set is unresolved.
 
 | Limit | Maximum |
 |---|---|
@@ -160,8 +162,7 @@ Shared paths count once toward file and byte limits.
 | Repeated label in the supplied source collection | `E_DUPLICATE_SOURCE` |
 | Conflicting resource IDs or multiple Registries | `E_DUPLICATE_ID` |
 | Missing cross-file import declaration | `E_IMPORT_REQUIRED` |
-| Missing resource reference during source validation | `E_UNRESOLVED_REFERENCE` |
-| Missing resource reference in a normalized Codel bundle | `E_UNRESOLVED_REF` |
+| Missing or wrong-kind resource target in source or normalized policy | `E_UNRESOLVED_REFERENCE` |
 
 Dependency failures and cycles identify the import chain. After normalization, resource
 errors retain the original source label and a field pointer into the normalized document.

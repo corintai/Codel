@@ -1,0 +1,6 @@
+{
+  "operation": "claim_coupon",
+  "already_claimed": false,
+  "device_blocked": false,
+  "accounts_24h": 3
+}

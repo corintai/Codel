@@ -1,0 +1,10 @@
+{
+  "outcome": "decline",
+  "reasons": [
+    {
+      "code": "NO_ELIGIBLE_RISK_BAND",
+      "visibility": "internal"
+    }
+  ],
+  "actions": []
+}

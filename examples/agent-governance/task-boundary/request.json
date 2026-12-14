@@ -1,0 +1,8 @@
+{
+  "operation": "task.step",
+  "task_active": true,
+  "granted_dataset": "sales_december",
+  "requested_dataset": "sales_december",
+  "proposed_action": "email.send",
+  "completed_steps": 3
+}

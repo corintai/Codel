@@ -1,0 +1,6 @@
+name: "promotion-abuse"
+fields:
+  operation: {type: string, required: true}
+  already_claimed: {type: boolean, required: true}
+  device_blocked: {type: boolean, required: true}
+  accounts_24h: {type: integer, required: true}

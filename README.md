@@ -87,8 +87,8 @@ Follow the [developer tutorial](docs/guides/policy-authoring.md) to change
 a threshold and add a pricing tier.
 
 Use `.yaml` for new policies, examples, and test fixtures. Codel also accepts
-`.cdl` by default, with the same YAML syntax and validation. Both extensions
-can appear in one policy set. Imports must match the actual filenames.
+`.cdl` and `.yml`. All three follow the [same YAML rules](spec/0.2/overall.md#yaml-source)
+and can appear in one policy set. Imports must match the actual filenames.
 
 Keep policy resources under a policy root such as [examples/fraud/payment](examples/fraud/payment/).
 Keep system settings in a separate `config/` directory using `.yaml`.
@@ -118,7 +118,7 @@ evidence and data provenance. It shows how to divide the work between a
 policy and its host.
 
 Browse the [scenario catalog](examples/README.md) by area. Each scenario
-has its own Registry and import root.
+has its own Registry, import root, input contract, sample request and expected result.
 
 - [Risk management](examples/README.md#risk-management)
 - [Fraud prevention](examples/README.md#fraud-prevention)

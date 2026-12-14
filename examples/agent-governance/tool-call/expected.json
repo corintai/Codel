@@ -1,0 +1,12 @@
+{
+  "outcome": "hold",
+  "reasons": [
+    {
+      "code": "PUBLICATION_CONFIRMATION_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "REQUEST_USER_CONFIRMATION"
+  ]
+}
