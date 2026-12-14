@@ -274,7 +274,9 @@ impl Run<'_> {
                     Err(err("E_STATE_COMMIT", "provider did not confirm commit"))
                 }
             });
-            self.event("commit", json!(result.is_ok()));
+            if self.trace {
+                self.event("commit", json!(result.is_ok()));
+            }
             result.map_err(|e| {
                 if matches!(
                     e.code.as_str(),
@@ -313,7 +315,9 @@ impl Run<'_> {
     fn choose<'b>(&mut self, rows: &'b [V]) -> Result<Option<&'b V>> {
         for (i, r) in rows.iter().enumerate() {
             if self.when(&r["when"])? {
-                self.event("row", json!(i));
+                if self.trace {
+                    self.event("row", json!(i));
+                }
                 return Ok(Some(r));
             }
         }
@@ -322,7 +326,9 @@ impl Run<'_> {
     fn rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let r = self.p.get("rule", id)?;
         let matched = self.when(&r["when"])?;
-        self.event("rule", json!({"id":id,"matched":matched}));
+        if self.trace {
+            self.event("rule", json!({"id":id,"matched":matched}));
+        }
         if matched {
             let score = if scored {
                 r["score"].as_f64().unwrap_or_default() as i32
@@ -333,14 +339,17 @@ impl Run<'_> {
                 .total
                 .checked_add(score)
                 .ok_or_else(|| err("E_SCORE_OVERFLOW", "Ruleset total overflow"))?;
-            let values = self.values(&r["set"])?;
-            for (k, v) in pairs(&values) {
-                self.vars[&k[5..]] = v.clone();
+            if let Some(set) = r.get("set") {
+                // Evaluate the entire assignment against the pre-rule snapshot.
+                let mut values = self.values(set)?;
+                for (k, v) in values.as_object_mut().unwrap() {
+                    self.vars[&k[5..]] = if self.trace { v.clone() } else { v.take() };
+                }
+                if self.trace {
+                    self.event("assigned", values)
+                }
             }
-            if !r["set"].is_null() {
-                self.event("assigned", values)
-            }
-            if scored && !r["score"].is_null() {
+            if self.trace && scored && !r["score"].is_null() {
                 self.event("score", json!({"id":id,"points":score,"total":total}));
             }
             self.total = total;
@@ -353,7 +362,9 @@ impl Run<'_> {
         self.total = 0;
         for name in items(&rs["rules"]) {
             if self.rule(text(name), !veto)? && veto {
-                self.event("veto", name.clone());
+                if self.trace {
+                    self.event("veto", name.clone());
+                }
                 return Ok(json!("decline"));
             }
         }
@@ -370,7 +381,7 @@ impl Run<'_> {
         let old_service = std::mem::replace(&mut self.service, json!({}));
         let old_results = std::mem::replace(&mut self.results, json!({}));
         self.stack.push(id.into());
-        let result = self.run_steps(p).map_err(|e| {
+        let result = self.run_steps(id, p).map_err(|e| {
             e.at(
                 &self.p.origins[&("pipeline".into(), id.into())],
                 "/pipeline",
@@ -381,25 +392,28 @@ impl Run<'_> {
         self.results = old_results;
         result
     }
-    fn run_steps(&mut self, p: &V) -> Result<Option<V>> {
+    fn run_steps(&mut self, pipeline: &str, p: &V) -> Result<Option<V>> {
         if !self.when(&p["when"])? {
-            self.event("skipped", V::Null);
+            if self.trace {
+                self.event("skipped", V::Null);
+            }
             return Ok(None);
         }
-        let steps: BTreeMap<_, _> = items(&p["steps"])
-            .iter()
-            .map(|w| {
-                let s = &w["step"];
-                (text(&s["id"]), s)
-            })
-            .collect();
+        let steps = self.p.steps.get(pipeline);
+        let rows = items(&p["steps"]);
         let mut next = p["entry"].as_str().unwrap_or("end");
         while next != "end" {
-            let step = steps.get(next).ok_or_else(|| failure("invalid step"))?;
+            let step = steps
+                .and_then(|m| m.get(next))
+                .and_then(|i| rows.get(*i))
+                .and_then(|w| w.get("step"))
+                .ok_or_else(|| failure("invalid step"))?;
             let kind = text(&step["type"]);
             let id = text(&step[kind]);
             let run = self.when(&step["when"])?;
-            self.event(if run { "step" } else { "skipped" }, json!(next));
+            if self.trace {
+                self.event(if run { "step" } else { "skipped" }, json!(next));
+            }
             if kind == "router" {
                 let r = if run {
                     self.choose(items(&step["routes"]))?
@@ -407,7 +421,9 @@ impl Run<'_> {
                     None
                 };
                 next = r.map_or_else(|| text(&step["default"]), |x| text(&x["next"]));
-                self.event("edge", json!(next));
+                if self.trace {
+                    self.event("edge", json!(next));
+                }
                 continue;
             }
             next = text(&step["next"]);

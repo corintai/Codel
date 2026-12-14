@@ -163,7 +163,11 @@ impl Run<'_> {
                 }
                 let v = match a[0].as_str() {
                     "total_score" => return Ok(json!(self.total)),
-                    "facts" => return self.fact(&a.join(".")),
+                    "facts" => {
+                        return lookup(&self.record.facts, &a[1..])?
+                            .cloned()
+                            .ok_or_else(|| err("E_MISSING_INPUT", a.join(".")))
+                    }
                     "vars" => lookup(&self.vars, &a[1..])?.cloned(),
                     "results" => lookup(&self.results, &a[1..])?.cloned(),
                     "service" => lookup(&self.service, &a[1..])?.cloned(),

@@ -1,7 +1,6 @@
 # Codel packages
 
-The five Rust packages build as a standalone workspace. Java, Python and
-TypeScript integrations are planned. The last column lists internal dependencies.
+The Rust workspace includes a [C ABI](codel-ffi/README.md) shared by four language bindings. The last column lists internal dependencies.
 
 | Package | Responsibility | Direct dependencies |
 |---|---|---|
@@ -10,9 +9,11 @@ TypeScript integrations are planned. The last column lists internal dependencies
 | [codel-engine](codel-engine/) | Policy evaluation, provider calls, tracing and replay | `codel-lang` |
 | [codel-sdk-rust](codel-sdk-rust/) | Public Rust crate named `codel` | `codel-compiler`, `codel-engine` |
 | [codel-cli](codel-cli/) | Command-line interface | Rust SDK |
-| [codel-sdk-java](codel-sdk-java/) | Java integration | Rust SDK |
-| [codel-sdk-python](codel-sdk-python/) | Python integration | Rust SDK |
-| [codel-sdk-typescript](codel-sdk-typescript/) | TypeScript integration | Rust SDK |
+| [codel-ffi](codel-ffi/) | Shared library and C header | Rust SDK |
+| [codel-sdk-go](codel-sdk-go/) | Go integration | C ABI |
+| [codel-sdk-java](codel-sdk-java/) | Java integration | C ABI |
+| [codel-sdk-python](codel-sdk-python/) | Python integration | C ABI |
+| [codel-sdk-typescript](codel-sdk-typescript/) | TypeScript integration | C ABI |
 
 ## Working on packages
 

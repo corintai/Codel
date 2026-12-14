@@ -12,6 +12,7 @@ operations. Check the relevant package before proposing executable code.
 | Rust | [Rust SDK](../../../packages/codel-sdk-rust/README.md) | Use the public `codel` crate. Load a Registry with `Policy::load` or use `Policy::from_sources` for in-memory files. Keep compiler and engine internals behind the SDK. |
 | Java | [Java SDK](../../../packages/codel-sdk-java/README.md) | Preserve structured compilation diagnostics at the JVM boundary. |
 | Python | [Python SDK](../../../packages/codel-sdk-python/README.md) | Preserve absent optional inputs separately from explicit nulls. |
+| Go | [Go SDK](../../../packages/codel-sdk-go/README.md) | Compile with cgo and release policy handles with Close. |
 | TypeScript | [TypeScript SDK](../../../packages/codel-sdk-typescript/README.md) | Keep required outcomes distinct from optional response fields. |
 
 If a binding is planned or only a scaffold, describe the integration with
@@ -51,3 +52,10 @@ For a discrepancy across bindings or with the [CLI](cli.md), first compare
 the policy revision, entry, language version, input schema, serialized facts,
 provider observations and evaluation time. Identify the earliest stage where
 they differ. A successful package build alone says nothing about the policy.
+
+Use the original serialized record for cross-language replay. In Node.js,
+persist `record.raw` and pass the original string to `replay`. Parsing the
+record as a JavaScript object can change the numeric tokens. Batch execution
+stops on the first error and preserves all preceding State commits. The evaluation
+error message starts with the zero-based request index, such as `batch[1]`. Wait for
+asynchronous calls before closing handles.

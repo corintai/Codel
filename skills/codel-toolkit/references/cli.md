@@ -53,3 +53,19 @@ state which references or input types could not be checked.
 - Report the command and scope, including skipped files, unchecked references,
   absent input contracts or untested execution. Passing static checks does
   not establish provider availability, data freshness or business behavior.
+
+## Starting a new local policy
+
+With CLI 0.2.0+, use `codel init --root <new-directory>` to create a self-contained
+example. For an existing policy keep the current root and edit in place. Run
+`codel test --root <directory>` against the updated request and expected files.
+
+## Compare an edit
+
+For this checkout run `lint` and `fmt --check` with the intended root.
+Use `test --coverage` with aligned request and expectation files. Inspect
+missed branches and add cases for any changed decision path. Use
+`diff --root <before> --against <after> --facts requests.json` for local
+policies with shared inputs. Review changes to set fields, actions and reasons
+even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
+for sampling limits and benchmark scope.

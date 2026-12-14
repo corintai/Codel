@@ -19,7 +19,7 @@ technical abbreviation.
 | Directory | Contents |
 |---|---|
 | [`spec/`](spec/README.md) | Language definitions, version rules and [JSON schemas](spec/0.2/schema/) |
-| [`packages/`](packages/README.md) | Rust workspace members and SDK packages for Java, Python and TypeScript |
+| [`packages/`](packages/README.md) | Rust workspace members and SDK packages for Java, Python, Go and TypeScript |
 | [`examples/`](examples/README.md) | Independent policy scenarios with sample facts and expected decisions |
 | [`tests/`](tests/README.md) | Scenario tests, SQLite fixtures and controlled provider responses |
 | [`docs/`](docs/README.md) | Getting started, domain modeling and development kit architecture |
@@ -30,14 +30,14 @@ technical abbreviation.
 
 The [Cargo workspace](Cargo.toml) builds the compiler, engine, Rust SDK
 and command-line tool described in the [architecture](docs/architecture.md).
-Java, Python and TypeScript bindings are planned.
+Java, Python, Go and TypeScript share the [native library](packages/codel-ffi/README.md).
 
 | Component | Responsibility |
 |---|---|
 | **Codel** | Defines the syntax and semantics of each language version. |
 | **Codel Compiler** | Validates policies, resolves references and compiles each policy for its declared version. |
 | **Codel Engine** | Executes compiled policies and implements every released version's semantics, including external calls and evaluation. |
-| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Rust is available. Java, Python and TypeScript are planned. |
+| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
 ## Running Codel policies

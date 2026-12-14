@@ -98,6 +98,8 @@ pub struct Program {
     pub expressions: BTreeMap<String, Expression>,
     pub templates: BTreeMap<String, Vec<Part>>,
     pub patterns: BTreeMap<String, regex::Regex>,
+    /// Offsets into each validated Pipeline's immutable steps array.
+    pub steps: BTreeMap<String, BTreeMap<String, usize>>,
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {

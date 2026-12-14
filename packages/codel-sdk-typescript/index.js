@@ -1,0 +1,98 @@
+'use strict'
+const koffi = require('koffi')
+if (!process.env.CODEL_LIBRARY) throw new Error('Set CODEL_LIBRARY to the codel-ffi shared library')
+const lib = koffi.load(process.env.CODEL_LIBRARY)
+const callback = koffi.proto('void CodelCallback(uintptr_t ctx, const char *call, void *sink)')
+const invoke = lib.func('void *codel_invoke(const char *request, CodelCallback *cb, uintptr_t ctx)')
+const reply = lib.func('void codel_reply(void *sink, const char *response)')
+const release = lib.func('void codel_free(void *response)')
+
+class CodelError extends Error {
+  constructor(diagnostic) {
+    super(diagnostic.message)
+    this.diagnostic = diagnostic
+  }
+}
+class StateConflict extends Error {}
+function encode(value) {
+  return JSON.stringify(value, (_, item) => {
+    if (typeof item === 'number' && !Number.isFinite(item)) throw new TypeError('nonfinite number')
+    return item
+  })
+}
+function adapter(provider) {
+  return (_, call, sink) => {
+    try {
+      const result = provider(JSON.parse(call))
+      if (result && typeof result.then === 'function') throw new TypeError('synchronous provider required')
+      reply(sink, encode({ ok: result }))
+    } catch (error) {
+      reply(sink, encode({ error: error instanceof StateConflict ? 'E_STATE_CONFLICT' : 'E_PROVIDER' }))
+    }
+  }
+}
+function request(args, provider) {
+  return decode(invoke(encode(args), provider ? adapter(provider) : null, 0))
+}
+function decode(ptr) {
+  try {
+    const response = JSON.parse(koffi.decode(ptr, 'char', -1))
+    if (response.error) throw new CodelError(response.error)
+    return response.ok
+  } finally {
+    release(ptr)
+  }
+}
+// Preserve numeric tokens (including 325.0 and -0.0) across the JS boundary.
+// Parsed fields are read-only views. Replay always checks the original bytes.
+class CodelRecord {
+  constructor(raw) {
+    if (typeof raw !== 'string') throw new TypeError('expected serialized Codel record')
+    const data = JSON.parse(raw)
+    if (!data || typeof data.revision !== 'string' || !Array.isArray(data.trace)) {
+      throw new TypeError('invalid Codel record')
+    }
+    this.raw = raw
+    Object.freeze(this)
+  }
+  get trace() { return JSON.parse(this.raw).trace }
+  get revision() { return JSON.parse(this.raw).revision }
+  get result() { return JSON.parse(this.raw).result }
+  get observations() { return JSON.parse(this.raw).observations }
+  get facts() { return JSON.parse(this.raw).facts }
+  get as_of() { return JSON.parse(this.raw).as_of }
+  get limits() { return JSON.parse(this.raw).limits }
+  toJSON() { return this.raw }
+}
+class Policy {
+  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml') {
+    const result = request({ op: 'compile', root, entry, input })
+    this.handle = result.handle
+    this.revision = result.revision
+    this.provider = provider
+  }
+  execute(facts, asOf) {
+    return request({ op: 'execute', handle: this.handle, facts, as_of: asOf }, this.provider)
+  }
+  executeBatch(requests, asOf) {
+    return request({ op: 'execute_batch', handle: this.handle, facts: requests, as_of: asOf }, this.provider)
+  }
+  async executeAsync(facts, asOf) {
+    const wire = encode({ op: 'execute', handle: this.handle, facts, as_of: asOf })
+    const cb = this.provider ? koffi.register(adapter(this.provider), koffi.pointer(callback)) : null
+    try {
+      const ptr = await new Promise((resolve, reject) => {
+        invoke.async(wire, cb, 0, (err, value) => err ? reject(err) : resolve(value))
+      })
+      return decode(ptr)
+    } finally {
+      if (cb) koffi.unregister(cb)
+    }
+  }
+  record(facts, asOf) {
+    return new CodelRecord(request({ op: 'record_json', handle: this.handle, facts, as_of: asOf }, this.provider))
+  }
+  replay(record) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record }) }
+  close() { request({ op: 'close', handle: this.handle }) }
+}
+module.exports = { Policy, CodelRecord, CodelError, StateConflict, validate: source => request({ op: 'validate', source }) }

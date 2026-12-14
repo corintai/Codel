@@ -1,11 +1,13 @@
 # Codel Java SDK
 
-**Status** · Planned. No package is available from this checkout yet.
+Use the [shared native library](../codel-ffi/README.md) for your platform.
+Build with Maven and JDK 11 or later. Include the JAR, JNA and Gson versions
+from [pom.xml](pom.xml) in your application. Use
+`try (Policy p = new Policy(root, provider)) { ... }` with
+`ai.corint.codel.Policy`. The callback receives a Gson JsonObject and returns a
+JsonElement. The [contract test](../../tests/bindings/Contract.java) demonstrates
+execution, diagnostics and replay.
 
-Expose policy loading, provider registration and evaluation to JVM
-applications. Keep structured diagnostics available to Java callers when
-a policy fails to compile.
-
-Use the [Rust SDK](../codel-sdk-rust/README.md) for compilation and execution.
-Keep Java build files and integration tests in this package. Compare
-behavior against the [shared SDK contract](../../docs/architecture.md#codel-sdk).
+Use `executeBatch(JsonArray requests, long asOf)` for ordered execution.
+`executeAsync(facts, asOf, executor)` returns a CompletableFuture and uses
+the supplied executor. Keep the policy open until completion.

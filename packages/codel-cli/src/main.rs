@@ -1,9 +1,20 @@
+mod tools;
 use clap::{Parser, ValueEnum};
 use codel::{Policy, Record, Unbound, Value};
 use serde_json::json;
 use std::{fs, path::PathBuf};
 #[derive(ValueEnum, Clone)]
 enum Operation {
+    /// Create a new runnable policy directory, refusing to overwrite any existing path.
+    Init,
+    /// Normalize YAML whitespace in linked policy sources without changing parsed values.
+    Fmt,
+    /// Report unused rules and shadowed conditions.
+    Lint,
+    /// Compare decisions against a second policy on the same request(s).
+    Diff,
+    /// Measure warm execution latency.
+    Bench,
     Validate,
     Resolve,
     Compile,
@@ -14,6 +25,7 @@ enum Operation {
 }
 /// Validate, compile and run a Codel policy under a single root.
 #[derive(Parser)]
+#[command(version)]
 struct Args {
     op: Operation,
     #[arg(long, default_value = ".")]
@@ -31,6 +43,17 @@ struct Args {
     /// Evaluation time in UTC seconds from the Unix epoch.
     #[arg(long)]
     as_of: Option<i64>,
+    /// Candidate policy root for diff.
+    #[arg(long)]
+    against: Option<PathBuf>,
+    /// Include rule and branch coverage in the test report.
+    #[arg(long)]
+    coverage: bool,
+    /// Fail on formatting changes without writing.
+    #[arg(long)]
+    check: bool,
+    #[arg(long, default_value_t=1000,value_parser=clap::value_parser!(u32).range(1..=1000000))]
+    iterations: u32,
 }
 fn main() {
     let a = Args::parse();
@@ -48,6 +71,51 @@ fn main() {
 }
 fn run(a: Args) -> Result<Value, Box<dyn std::error::Error>> {
     use Operation::*;
+    if a.coverage && !matches!(a.op, Test)
+        || a.check && !matches!(a.op, Fmt)
+        || a.against.is_some() && !matches!(a.op, Diff)
+    {
+        return Err("use --coverage with test, --check with fmt and --against with diff".into());
+    }
+    if matches!(a.op, Fmt) {
+        return tools::format_sources(&a);
+    }
+    if matches!(a.op, Init) {
+        // Always use the canonical filenames under a fresh directory.
+        let policy = r#"codel: "0.2"
+registry:
+  - pipeline: review
+    when: "true"
+---
+pipeline:
+  id: review
+  name: "Review large amounts"
+  decision:
+    - when: facts.amount >= 100
+      results: {outcome: review}
+    - default: true
+      results: {outcome: approve}
+"#;
+        fs::create_dir(&a.root)?;
+        for (name, text) in [
+            ("registry.yaml", policy),
+            (
+                "input-schema.yaml",
+                "name: purchase\nfields: {amount: {type: integer, required: true}}\n",
+            ),
+            ("request.json", "{\"amount\":100}\n"),
+            ("expected.json", "{\"outcome\":\"review\"}\n"),
+        ] {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(a.root.join(name))?
+                .write_all(text.as_bytes())?;
+        }
+        let p = Policy::load(&a.root, "registry.yaml", "input-schema.yaml")?;
+        return Ok(json!({"revision":p.revision(),"root":a.root}));
+    }
     if matches!(a.op, Validate) {
         let src = codel::read_source(&a.root, &a.entry)?;
         return Ok(json!({"documents":codel::validate(&src)?.len()}));
@@ -56,6 +124,9 @@ fn run(a: Args) -> Result<Value, Box<dyn std::error::Error>> {
         return Ok(codel::resolve(&a.root, &a.entry)?);
     }
     let p = Policy::load(&a.root, &a.entry, &a.input)?;
+    if matches!(a.op, Lint) {
+        return Ok(tools::lint(&p));
+    }
     if matches!(a.op, Compile) {
         return Ok(json!({"revision":p.revision()}));
     }
@@ -63,13 +134,19 @@ fn run(a: Args) -> Result<Value, Box<dyn std::error::Error>> {
         let rec: Record = serde_json::from_slice(&fs::read(a.record.ok_or("--record required")?)?)?;
         return Ok(p.replay(&rec)?.result?);
     }
-    let facts: Value = serde_json::from_slice(&fs::read(a.root.join(a.facts))?)?;
+    let facts: Value = serde_json::from_slice(&fs::read(a.root.join(&a.facts))?)?;
     let now = a.as_of.unwrap_or_else(|| {
         std::time::UNIX_EPOCH
             .elapsed()
             .unwrap_or_default()
             .as_secs() as i64
     });
+    match a.op {
+        Diff => return tools::diff(&a, &p, facts, now),
+        Bench => return tools::bench(&p, facts, now, a.iterations),
+        Test => return tools::test(&a, &p, facts, now),
+        _ => {}
+    }
     if matches!(a.op, Explain) {
         let rec = p.record(facts, now, &Unbound);
         if let Some(path) = a.record {
@@ -79,12 +156,5 @@ fn run(a: Args) -> Result<Value, Box<dyn std::error::Error>> {
         return Ok(json!(rec));
     }
     let value = p.execute(facts, now, &Unbound)?;
-    if matches!(a.op, Test) {
-        let expected: Value = serde_json::from_slice(&fs::read(a.root.join(a.expected))?)?;
-        let diff = codel::compare(&value, &expected, &Value::Null);
-        if !diff.is_empty() {
-            return Err(format!("unexpected fields {diff:?}").into());
-        }
-    }
     Ok(value)
 }

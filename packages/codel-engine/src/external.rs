@@ -181,12 +181,16 @@ impl Run<'_> {
     pub(super) fn observe(&mut self, k: &str, id: &str) -> Result<V> {
         let key = format!("{k}.{id}");
         if let Some(v) = self.cache.get(&key).cloned() {
-            self.event("reuse", json!(key));
+            if self.trace {
+                self.event("reuse", json!(key));
+            }
             return Ok(v);
         }
         let d = self.p.get(k, id)?;
         let binding = text(&d["provider"]);
-        self.event("observe", json!(key));
+        if self.trace {
+            self.event("observe", json!(key));
+        }
         let result = match k {
             "feature" => self.feature(id, d)?,
             "model" => {
@@ -265,7 +269,9 @@ impl Run<'_> {
         self.cache
             .insert(format!("state.{id}"), json!({"found":true,"value":value}));
         self.writes.insert(id.into(), value);
-        self.event("staged", json!(id));
+        if self.trace {
+            self.event("staged", json!(id));
+        }
         Ok(())
     }
 }
@@ -275,7 +281,28 @@ impl Run<'_> {
 #[serde(try_from = "Vec<V>")]
 pub struct StaticList {
     entries: Vec<V>,
-    patterns: std::sync::OnceLock<Result<Vec<regex::Regex>>>,
+    exact: std::sync::OnceLock<std::collections::HashSet<ScalarKey>>,
+    prefixes: std::sync::OnceLock<Vec<usize>>,
+    patterns: std::sync::OnceLock<Result<Patterns>>,
+}
+#[derive(PartialEq, Eq, Hash)]
+enum ScalarKey {
+    Text(String),
+    Boolean(bool),
+    Number(u64),
+}
+fn index_key(value: &V) -> ScalarKey {
+    if let Some(x) = value.as_f64() {
+        ScalarKey::Number(if x == 0.0 { 0 } else { x.to_bits() })
+    } else if let Some(x) = value.as_bool() {
+        ScalarKey::Boolean(x)
+    } else {
+        ScalarKey::Text(text(value).to_owned())
+    }
+}
+enum Patterns {
+    Set(regex::RegexSet),
+    Individual(Vec<regex::Regex>),
 }
 impl TryFrom<Vec<V>> for StaticList {
     type Error = Error;
@@ -293,8 +320,21 @@ impl StaticList {
         }
         Ok(Self {
             entries,
+            exact: Default::default(),
+            prefixes: Default::default(),
             patterns: Default::default(),
         })
+    }
+    fn exact(&self) -> &std::collections::HashSet<ScalarKey> {
+        self.exact
+            .get_or_init(|| self.entries.iter().map(index_key).collect())
+    }
+    pub fn validate_mode(&self, mode: &str) -> Result<()> {
+        if matches!(mode, "exact" | "") {
+            self.exact();
+            return Ok(());
+        }
+        self.matches(mode, &json!("")).map(|_| ())
     }
     pub fn matches(&self, mode: &str, key: &V) -> Result<bool> {
         scalar(key)?;
@@ -302,32 +342,57 @@ impl StaticList {
             equal(key, first)?;
         }
         match mode {
-            "exact" | "" => {
-                for entry in &self.entries {
-                    if equal(key, entry)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            }
+            "exact" | "" => Ok(self.exact().contains(&index_key(key))),
             "prefix" | "regex" => {
                 let s = key
                     .as_str()
                     .ok_or_else(|| failure("List requires string"))?;
                 if mode == "prefix" {
-                    return Ok(self.entries.iter().any(|e| s.starts_with(text(e))));
+                    // Drop descendants of shorter prefixes. Only the immediate
+                    // predecessor in the remaining sorted set can match.
+                    let names = self.prefixes.get_or_init(|| {
+                        let mut order: Vec<usize> = (0..self.entries.len()).collect();
+                        order.sort_unstable_by_key(|i| text(&self.entries[*i]));
+                        let mut kept: Vec<usize> = Vec::new();
+                        for i in order {
+                            if !kept.last().is_some_and(|&k| {
+                                text(&self.entries[i]).starts_with(text(&self.entries[k]))
+                            }) {
+                                kept.push(i);
+                            }
+                        }
+                        kept
+                    });
+                    let index = names.partition_point(|&i| text(&self.entries[i]) <= s);
+                    return Ok(index > 0 && s.starts_with(text(&self.entries[names[index - 1]])));
                 }
                 let patterns = self
                     .patterns
                     .get_or_init(|| {
-                        self.entries
-                            .iter()
-                            .map(|e| compile_regex(text(e)))
-                            .collect()
+                        for entry in &self.entries {
+                            compile_regex(text(entry))?;
+                        }
+                        // A combined automaton can exceed the builder limit even
+                        // when every individual expression is valid.
+                        match regex::RegexSetBuilder::new(self.entries.iter().map(text))
+                            .nest_limit(64)
+                            .build()
+                        {
+                            Ok(set) => Ok(Patterns::Set(set)),
+                            Err(_) => self
+                                .entries
+                                .iter()
+                                .map(|x| compile_regex(text(x)))
+                                .collect::<Result<Vec<_>>>()
+                                .map(Patterns::Individual),
+                        }
                     })
                     .as_ref()
                     .map_err(Clone::clone)?;
-                Ok(patterns.iter().any(|p| p.is_match(s)))
+                Ok(match patterns {
+                    Patterns::Set(set) => set.is_match(s),
+                    Patterns::Individual(xs) => xs.iter().any(|p| p.is_match(s)),
+                })
             }
             _ => Err(err("E_BINDING", "unknown list mode")),
         }
@@ -340,4 +405,27 @@ fn static_list_validates_all_patterns_before_matching() {
     assert!(list.matches("prefix", &json!("acct-1")).unwrap());
     assert!(list.matches("exact", &json!(2)).is_err());
     assert!(StaticList::new(vec![json!(1), json!("1")]).is_err());
+}
+
+#[test]
+fn list_indexes_preserve_membership() {
+    let numbers = StaticList::new(vec![json!(1), json!(-0.0)]).unwrap();
+    for key in [json!(1.0), json!(0)] {
+        assert!(numbers.matches("exact", &key).unwrap());
+    }
+    assert!(numbers.matches("exact", &json!(true)).is_err());
+    let keys = ["abc", "a", "aa", "ac", "你好", "你好呀", "你好", "abc"];
+    let list = StaticList::new(keys.iter().map(|s| json!(s)).collect()).unwrap();
+    for key in ["", "a", "aaz", "abc", "az", "b", "你好世界", "你"] {
+        for mode in ["exact", "prefix", "regex"] {
+            assert_eq!(
+                list.matches(mode, &json!(key)).unwrap(),
+                keys.iter().any(|k| match mode {
+                    "exact" => key == *k,
+                    "prefix" => key.starts_with(k),
+                    _ => key.contains(k),
+                })
+            );
+        }
+    }
 }

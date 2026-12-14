@@ -5,7 +5,7 @@
 The [specification](../spec/README.md) defines the language. The
 [Rust packages](../packages/README.md) implement the compiler, evaluation,
 replay, embedded API and command-line tool. The design also describes release
-requirements and planned language bindings. The project
+requirements and language bindings. The project
 uses the [Apache License, Version 2.0](../LICENSE).
 
 ## Goals
@@ -21,12 +21,12 @@ and diagnostics for the same policy, facts and provider responses.
 | **Codel** | Defines versioned syntax, semantics and conformance cases. |
 | **Codel Compiler** | Parses sources, resolves imports, checks types and control flow, and compiles policies. |
 | **Codel Engine** | Executes compiled policies and implements all semantics of each released version, including external calls and failures. |
-| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Planned languages include Rust, Java, Python and TypeScript. |
+| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
 ## Proposal
 
-The [Cargo workspace](../Cargo.toml) contains five Rust packages.
+The [Cargo workspace](../Cargo.toml) includes the C ABI and a separate scenario test package.
 `codel-lang` supplies the syntax tree and shared types to `codel-compiler`
 and `codel-engine`. The Rust SDK coordinates compilation and execution.
 The CLI and the other language SDKs call that same Rust API.
@@ -47,7 +47,7 @@ flowchart TB
     Custom --> SDK
     Corint --> SDK
     subgraph Codel[Codel development kit]
-        Bindings[Java, Python or TypeScript SDK] --> SDK[Rust SDK]
+        Bindings[Java, Python, Go or TypeScript SDK] --> FFI[C ABI] --> SDK[Rust SDK]
         CLI[Codel CLI] --> SDK
         SDK --> Compiler[Codel Compiler]
         SDK --> Engine[Codel Engine]
@@ -64,7 +64,7 @@ service account or running decision service.
 ## Codel SDK
 
 The SDK is the primary integration point for application developers.
-Planned APIs include Rust, Java, Python and TypeScript. Each API should
+The SDK supports Rust, Java, Python, Go and TypeScript. Each API should
 follow its language's conventions for types, errors and provider registration
 while preserving the same Codel behavior. The [Rust SDK](../packages/codel-sdk-rust/)
 uses the crate name `codel`. When an application loads policy source,
@@ -155,6 +155,7 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-14 | Add the shared ABI and language bindings. |
 | 2026-12-14 | Document the standalone Rust implementation and SDK integration. |
 | 2026-12-14 | Separate host binding configuration, execution budgets and replay diagnostics from language rules. |
 | 2026-12-14 | Define Registry-based language selection and inheritance. |

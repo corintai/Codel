@@ -1,11 +1,20 @@
 # Codel Python SDK
 
-**Status** · Planned. No package is available from this checkout yet.
+Use the [shared native library](../codel-ffi/README.md) for your platform.
+Install the local wheel with `python3 -m pip install dist/*.whl`.
+Use a context manager to release the policy handle.
 
-Expose policy loading and decision evaluation to Python applications.
-Preserve the difference between a missing optional field and an explicit
-null when passing request data to the engine.
+```python
+from codel import Policy
 
-Use the [Rust SDK](../codel-sdk-rust/README.md) for compilation and execution.
-Keep Python build files and integration tests in this package. Compare
-behavior against the [shared SDK contract](../../docs/architecture.md#codel-sdk).
+with Policy("examples/risk/risk-pricing") as policy:
+    facts = {"operation": "credit.quote", "grade": "B", "term_months": 24}
+    print(policy.execute(facts, 1767225600)["set"])
+```
+
+Pass a synchronous callable as `provider=`. Raise `StateConflict` for a
+definitive conflict. See the [contract test](../../tests/bindings/contract.py).
+
+Use `policy.execute_batch(requests, as_of)` for ordered requests. Use
+`await policy.execute_async(facts, as_of)` on Python 3.9+ with a thread-safe
+provider. Wait for completion before leaving the context manager.

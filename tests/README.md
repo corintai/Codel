@@ -61,3 +61,18 @@ inject errors at the SDK provider boundary. They do not contact external
 services or test network transports. The [shared runner](support/mod.rs)
 serializes the record and replays it without a live provider. State tests
 check the database after replay to catch duplicate writes.
+
+## Engine benchmark
+
+Run `cargo bench --locked -p codel-tests --bench engine` on an idle machine.
+CSV columns report compile time, single-thread request latency percentiles in
+nanoseconds and throughput with four threads sharing immutable policies.
+For the 10,000-rule workload each iteration runs four independent 2,500-rule
+roots. A single expanded root is limited to 4,096 nodes by Codel 0.2.
+Compilation includes source decoding and validation. The first compile also
+initializes the schema validators. Warm runs exclude compilation and disk I/O.
+Compare multiple runs on the same machine. HTTP transport and external calls
+need separate measurements.
+
+`language.rs` uses deterministic expression and source mutation cases. Reproduce
+a failure with `cargo test -p codel-tests language --locked`.

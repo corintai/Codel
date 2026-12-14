@@ -59,3 +59,12 @@ Authenticate stored records separately if tamper resistance is required.
 Use `Policy::record_with` to set `ExecutionLimits` and disable trace events while
 retaining the observations needed for replay. Defaults allow 1,000,000 expression
 node evaluations and 1,024 provider calls per request. Replay uses the same budgets.
+
+Use `execute_batch(requests, as_of, provider)` to run a vector in order.
+Each evaluation commits independently. A failed evaluation prefixes its
+diagnostic message with the zero-based request index, such as `batch[1]`.
+A failure ends the batch and preserves earlier commits. Enable the optional `tokio` feature for
+`execute_async(facts, as_of, Arc::new(provider)).await`. It runs the engine
+on the current Tokio blocking pool. Bound concurrent calls in the host.
+`requirements()` exposes referenced resources by kind and ID. A true flag
+indicates a State writer.
