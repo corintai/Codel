@@ -1,0 +1,60 @@
+codel: "0.2"
+registry:
+  - when: facts.operation == "case.review"
+    pipeline: review_case
+---
+state:
+  id: attempts
+  provider: case_store
+  key: facts.case_id
+  value_type: integer
+---
+state:
+  id: last_severity
+  provider: case_store
+  key: facts.case_id
+  value_type: string
+---
+pipeline:
+  id: review_case
+  name: "Route case reviews and record accepted submissions"
+  entry: authorize
+  steps:
+    - step:
+        id: authorize
+        name: "Reject unassigned or invalid cases before any writes"
+        type: router
+        routes:
+          - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
+            next: end
+        default: count
+    - step:
+        id: count
+        name: "Count this review"
+        type: state
+        state: attempts
+        operation: increment
+        value: 1
+        next: classify
+    - step:
+        id: classify
+        name: "Save the latest severity"
+        type: state
+        state: last_severity
+        operation: set
+        value: ${facts.severity}
+        next: end
+  decision:
+    - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
+      results:
+        outcome: decline
+        reasons: [{code: CASE_INELIGIBLE, visibility: internal}]
+    - when: facts.severity == "urgent" || facts.age_hours >= 24 || (state.attempts.found && state.attempts.value >= 3)
+      results:
+        outcome: review
+        reasons: [{code: ESCALATE_CASE, visibility: internal}]
+        actions: [NOTIFY_SUPERVISOR]
+    - default: true
+      results:
+        outcome: approve
+        actions: [QUEUE_REVIEW]

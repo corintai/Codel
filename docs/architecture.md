@@ -3,9 +3,9 @@
 ## Background
 
 The [specification](../spec/README.md) defines the language. The
-[packages](../packages/README.md) will implement it. The Rust workspace
-currently records the package boundaries and dependencies. The following
-design describes the intended behavior after implementation. The project
+[Rust packages](../packages/README.md) implement the compiler, evaluation,
+replay, embedded API and command-line tool. The design also describes release
+requirements and planned language bindings. The project
 uses the [Apache License, Version 2.0](../LICENSE).
 
 ## Goals
@@ -155,6 +155,7 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-14 | Document the standalone Rust implementation and SDK integration. |
 | 2026-12-14 | Separate host binding configuration, execution budgets and replay diagnostics from language rules. |
 | 2026-12-14 | Define Registry-based language selection and inheritance. |
 | 2026-12-14 | Specify the SDK evaluation time, replay inputs and shared diagnostics. |

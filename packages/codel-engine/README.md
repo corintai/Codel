@@ -1,16 +1,14 @@
 # Codel Engine
 
-**Status** · [Workspace scaffold](../README.md). Implementation pending.
-
-The engine will evaluate compiled policies against request facts and
+The engine evaluates compiled policies against request facts and
 registered providers. Tests belong here for short-circuiting, Ruleset
 totals, shared variables and [decision results](../../spec/0.2/overall.md#decision-results).
 
 ## Trace and replay
 
 The engine owns trace recording and the format of replay records. The SDK
-will let applications enable tracing, retrieve a trace and request replay.
-The CLI will use the SDK to explain a decision. The host controls access,
+lets applications enable tracing, retrieve a trace and request replay.
+The CLI uses the SDK to explain a decision. The host controls access,
 redaction, retention and storage. Policies cannot read trace data.
 
 ### Recording an execution

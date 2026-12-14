@@ -13,6 +13,14 @@ policy checks, use a compatible [SDK](sdk.md) if present or perform the
 available [source checks](policy-authoring.md#check-the-source). Mark the
 remaining stages unverified. Never invent flags from operation names.
 
+## Run from a Codel checkout
+
+Use `cargo run --locked -p codel-cli -- compile --root <policy-root>` with a
+Registry and input schema. Use `--entry` and `--input` for nondefault paths.
+Run `test` against separate request and expectation files. The local CLI uses
+`Unbound` for live evaluations. Use a controlled SDK provider to test policies
+that read external data or write State. A replay uses only its recorded observations.
+
 ## Choose the operation
 
 These are tasks in the [toolchain design](../../../docs/architecture.md#codel-sdk).

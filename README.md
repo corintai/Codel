@@ -21,27 +21,42 @@ technical abbreviation.
 | [`spec/`](spec/README.md) | Language definitions, version rules and [JSON schemas](spec/0.2/schema/) |
 | [`packages/`](packages/README.md) | Rust workspace members and SDK packages for Java, Python and TypeScript |
 | [`examples/`](examples/README.md) | Independent policy scenarios with sample facts and expected decisions |
+| [`tests/`](tests/README.md) | Scenario tests, SQLite fixtures and controlled provider responses |
 | [`docs/`](docs/README.md) | Getting started, domain modeling and development kit architecture |
 | [`skills/`](skills/codel-toolkit/SKILL.md) | Agent guidance for the Codel language, SDK and CLI |
 | [`assets/`](assets/) | [Brand artwork](assets/brand/) |
 
 ## Codel development kit
 
-The [target architecture](docs/architecture.md) describes the planned
-development kit. The [Cargo workspace](Cargo.toml) currently defines the
-Rust packages and their dependencies. The implementation is pending.
+The [Cargo workspace](Cargo.toml) builds the compiler, engine, Rust SDK
+and command-line tool described in the [architecture](docs/architecture.md).
+Java, Python and TypeScript bindings are planned.
 
 | Component | Responsibility |
 |---|---|
 | **Codel** | Defines the syntax and semantics of each language version. |
 | **Codel Compiler** | Validates policies, resolves references and compiles each policy for its declared version. |
 | **Codel Engine** | Executes compiled policies and implements every released version's semantics, including external calls and evaluation. |
-| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Planned languages include Rust, Java, Python and TypeScript. |
+| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Rust is available. Java, Python and TypeScript are planned. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
 ## Running Codel policies
 
-With the planned [Codel SDK](docs/architecture.md#codel-sdk), you can compile policies,
+From the repository root, run a [pricing decision](examples/risk/risk-pricing/)
+and compare it with the expected result.
+
+```sh
+cargo run --locked -p codel-cli -- test --root examples/risk/risk-pricing
+cargo test --workspace --locked
+```
+
+The [CLI](packages/codel-cli/README.md) executes local policies with no live
+bindings. The [Rust SDK](packages/codel-sdk-rust/README.md) accepts a host
+provider. Run the [scenario tests](tests/README.md) with
+`cargo test --locked -p codel-tests` to exercise SQLite-backed data and mocked external calls.
+Passing the example suite alone does not establish full release conformance.
+
+With the [Codel SDK](docs/architecture.md#codel-sdk), you can compile policies,
 register data providers and run decisions directly in your application.
 If you want to expose decisions through a service, you have two options.
 

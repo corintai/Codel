@@ -9,7 +9,7 @@ operations. Check the relevant package before proposing executable code.
 
 | Application | Package reference | Integration check |
 |---|---|---|
-| Rust | [Rust SDK](../../../packages/codel-sdk-rust/README.md) | Use the public `codel` crate when implemented. Keep compiler and engine internals behind the SDK. |
+| Rust | [Rust SDK](../../../packages/codel-sdk-rust/README.md) | Use the public `codel` crate. Load a Registry with `Policy::load` or use `Policy::from_sources` for in-memory files. Keep compiler and engine internals behind the SDK. |
 | Java | [Java SDK](../../../packages/codel-sdk-java/README.md) | Preserve structured compilation diagnostics at the JVM boundary. |
 | Python | [Python SDK](../../../packages/codel-sdk-python/README.md) | Preserve absent optional inputs separately from explicit nulls. |
 | TypeScript | [TypeScript SDK](../../../packages/codel-sdk-typescript/README.md) | Keep required outcomes distinct from optional response fields. |

@@ -1,9 +1,7 @@
 # Codel packages
 
-These directories reserve the implementation locations. The five Rust
-workspace members currently contain crate documentation and dependency
-declarations only. The Java, Python and TypeScript directories describe
-planned SDKs. No compiler, runtime or command-line executable ships here yet.
+The five Rust packages build as a standalone workspace. Java, Python and
+TypeScript integrations are planned. The last column lists internal dependencies.
 
 | Package | Responsibility | Direct dependencies |
 |---|---|---|
@@ -23,7 +21,7 @@ Run these checks at the repository root after changing the workspace.
 
 ```sh
 cargo metadata --format-version 1 --no-deps
-cargo check --workspace
+cargo test --workspace --locked
 ```
 
 Each other SDK owns its build and packaging files. Keep implementation

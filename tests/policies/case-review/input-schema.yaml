@@ -1,0 +1,7 @@
+name: "case-review"
+fields:
+  operation: {type: string, required: true}
+  case_id: {type: string, required: true}
+  assigned: {type: boolean, required: true}
+  severity: {type: string, required: true}
+  age_hours: {type: integer, required: true}

@@ -1,0 +1,42 @@
+{
+  "account-takeover": [
+    {"name":"only_new_device","changes":{"failures_10m":4},"expected":{"outcome":"approve","reasons":[{"code":"LOGIN_LOW_RISK","visibility":"internal"}],"actions":[]}},
+    {"name":"challenge_boundary","changes":{"new_device":false},"expected":{"outcome":"review","reasons":[{"code":"ACCOUNT_CHALLENGE_REQUIRED","visibility":"internal"}],"actions":["REQUIRE_MFA"]}},
+    {"name":"confirmed_link","changes":{"new_device":false,"failures_10m":0,"linked_to_fraud":true},"expected":{"outcome":"decline","reasons":[{"code":"LOGIN_DENIED","visibility":"internal"}],"actions":["BLOCK_LOGIN"]}}
+  ],
+  "fraud-ring": [
+    {"name":"clear","changes":{"linked_fraud_accounts_2hops":1,"shares_payout_instrument":false},"expected":{"outcome":"approve","reasons":[{"code":"NETWORK_RISK_LOW","visibility":"internal"}],"actions":[]}},
+    {"name":"partial_coverage","changes":{"linked_fraud_accounts_2hops":0,"shares_payout_instrument":false,"graph_complete":false},"expected":{"outcome":"review","reasons":[{"code":"INVESTIGATION_REQUIRED","visibility":"internal"}],"actions":["REVIEW_NETWORK"]}},
+    {"name":"two_links_only","changes":{"shares_payout_instrument":false},"expected":{"outcome":"review","reasons":[{"code":"INVESTIGATION_REQUIRED","visibility":"internal"}],"actions":["REVIEW_NETWORK"]}},
+    {"name":"partial_but_high_risk","changes":{"graph_complete":false},"expected":{"outcome":"decline","reasons":[{"code":"NETWORK_RISK_HIGH","visibility":"internal"}],"actions":["BLOCK_PAYOUT"]}}
+  ],
+  "identity-fraud": [
+    {"name":"both_match","changes":{"face_status":"match"},"expected":{"outcome":"approve","reasons":[{"code":"IDENTITY_VERIFIED","visibility":"internal"}],"actions":[]}},
+    {"name":"revoked_overrides_match","changes":{"face_status":"match","document_revoked":true},"expected":{"outcome":"decline","reasons":[{"code":"IDENTITY_CONFLICT","visibility":"internal"}],"actions":[]}},
+    {"name":"face_mismatch","changes":{"face_status":"mismatch"},"expected":{"outcome":"decline","reasons":[{"code":"IDENTITY_CONFLICT","visibility":"internal"}],"actions":[]}},
+    {"name":"unknown_state","changes":{"face_status":"pending"},"expected":{"outcome":"decline","reasons":[{"code":"UNSUPPORTED_VERIFICATION_STATE","visibility":"internal"}],"actions":[]}}
+  ],
+  "promotion-abuse": [
+    {"name":"two_accounts","changes":{"accounts_24h":2},"expected":{"outcome":"approve","reasons":[{"code":"CLAIM_ELIGIBLE","visibility":"internal"}],"actions":[]}},
+    {"name":"repeat_claim","changes":{"already_claimed":true},"expected":{"outcome":"decline","reasons":[{"code":"CAMPAIGN_EXCLUSION","visibility":"internal"}],"actions":[]}},
+    {"name":"blocked","changes":{"device_blocked":true},"expected":{"outcome":"decline","reasons":[{"code":"CAMPAIGN_EXCLUSION","visibility":"internal"}],"actions":[]}},
+    {"name":"negative_count","changes":{"accounts_24h":-1},"expected":{"outcome":"decline","reasons":[{"code":"INVALID_ACCOUNT_COUNT","visibility":"internal"}],"actions":[]}}
+  ],
+  "transfer-verification": [
+    {"name":"below_threshold","changes":{"fraud_probability":0.7999},"expected":{"outcome":"approve","reasons":[{"code":"TRANSFER_VERIFIED","visibility":"internal"}],"actions":[]}},
+    {"name":"at_threshold","changes":{"fraud_probability":0.8},"expected":{"outcome":"hold","reasons":[{"code":"SENDER_VERIFICATION_REQUIRED","visibility":"internal"}],"actions":["REQUEST_VERIFICATION"]}},
+    {"name":"verified","changes":{"fraud_probability":0.9499,"verification":"verified"},"expected":{"outcome":"approve","reasons":[{"code":"TRANSFER_VERIFIED","visibility":"internal"}],"actions":[]}},
+    {"name":"verification_cannot_override","changes":{"fraud_probability":0.95,"verification":"verified"},"expected":{"outcome":"decline","reasons":[{"code":"TRANSFER_RISK_HIGH","visibility":"internal"}],"actions":[]}},
+    {"name":"check_unavailable","changes":{"verification":"unavailable"},"expected":{"outcome":"review","reasons":[{"code":"VERIFICATION_UNAVAILABLE","visibility":"internal"}],"actions":["OPEN_MANUAL_REVIEW"]}},
+    {"name":"invalid_probability","changes":{"fraud_probability":-0.001},"expected":{"outcome":"decline","reasons":[{"code":"TRANSFER_RISK_HIGH","visibility":"internal"}],"actions":[]}}
+  ],
+  "payment": [
+    {"name":"blocked_before_child","changes":{"evidence":{"blocked_email":true,"provider_available":false}},"expected":{"outcome":"decline","reasons":[{"code":"BLOCKLIST_HIT","visibility":"internal"}],"actions":["BLOCK_PAYMENT"]}},
+    {"name":"required_child_skipped","changes":{"evidence":{"provider_available":false}},"expected":{"outcome":"hold","reasons":[{"code":"PROVIDER_UNAVAILABLE","visibility":"internal"}],"actions":["REQUEST_IDENTITY_CHECK"]}},
+    {"name":"optional_child_skipped","changes":{"amount_cents":100000,"evidence":{"provider_required":false,"provider_score":95}},"expected":{"outcome":"approve","reasons":[{"code":"PAYMENT_CLEARED","visibility":"internal"}],"actions":[]}},
+    {"name":"child_reason_is_local","changes":{"amount_cents":100000,"evidence":{"provider_score":70}},"expected":{"outcome":"review","reasons":[{"code":"PROVIDER_REVIEW","visibility":"internal"}],"actions":["OPEN_REVIEW"]}},
+    {"name":"combined_points","changes":{"evidence":{"provider_score":70}},"expected":{"outcome":"decline","reasons":[{"code":"PAYMENT_RISK_HIGH","visibility":"internal"}],"actions":["BLOCK_PAYMENT"]}},
+    {"name":"loyalty_credit","changes":{"evidence":{"loyal_customer":true}},"expected":{"outcome":"approve","reasons":[{"code":"PAYMENT_CLEARED","visibility":"internal"}],"actions":[]}},
+    {"name":"loyalty_does_not_override_two_hits","changes":{"device":{"id":"emulator-123"},"evidence":{"loyal_customer":true}},"expected":{"outcome":"decline","reasons":[{"code":"PAYMENT_RISK_HIGH","visibility":"internal"}],"actions":["BLOCK_PAYMENT"]}}
+  ]
+}

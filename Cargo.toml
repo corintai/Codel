@@ -6,6 +6,7 @@ members = [
     "packages/codel-engine",
     "packages/codel-sdk-rust",
     "packages/codel-cli",
+    "tests",
 ]
 
 [workspace.package]
@@ -18,3 +19,7 @@ codel-lang = { path = "packages/codel-lang" }
 codel-compiler = { path = "packages/codel-compiler" }
 codel-engine = { path = "packages/codel-engine" }
 codel = { path = "packages/codel-sdk-rust" }
+serde = {version = "1", features = ["derive"]}
+serde_json = {version = "1", features = ["float_roundtrip"]}
+regex = "1"
+sha2 = "0.10"
