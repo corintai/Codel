@@ -1,0 +1,8 @@
+[package]
+name = "codel-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+codel.workspace = true

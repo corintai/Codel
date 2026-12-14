@@ -1,0 +1,4 @@
+rule:
+  id: invalid_step_count
+  name: Reject invalid task counters
+  when: facts.completed_steps < 0 || facts.completed_steps % 1 != 0

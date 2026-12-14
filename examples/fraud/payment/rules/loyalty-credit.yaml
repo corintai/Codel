@@ -1,0 +1,10 @@
+rule:
+  id: loyalty_credit
+  name: Loyalty credit
+  # A provider review or the two payment hits together prevent the deduction.
+  when:
+    all:
+      - facts.evidence.loyal_customer
+      - '!exists(vars.provider_high)'
+      - '!(exists(vars.velocity_hit) && exists(vars.device_hit))'
+  score: -20

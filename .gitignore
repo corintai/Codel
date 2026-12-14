@@ -2,3 +2,5 @@
 .env
 .env.local
 __pycache__/
+
+/target/

@@ -1,0 +1,19 @@
+import:
+  rules:
+    - rules/connected-accounts.yaml
+    - rules/shared-instrument.yaml
+    - rules/rapid-device-changes.yaml
+ruleset:
+  id: ring_risk
+  mode: all
+  rules:
+    - connected_accounts
+    - shared_instrument
+    - rapid_device_changes
+  conclusion:
+    - when: total_score >= 90
+      signal: decline
+    - when: total_score >= 40
+      signal: review
+    - default: true
+      signal: approve

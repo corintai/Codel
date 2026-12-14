@@ -1,0 +1,16 @@
+# Host facts come from a single graph snapshot. Count distinct accounts, not graph paths.
+# facts:
+#   operation: payout.screen
+#   graph_complete: true
+#   linked_fraud_accounts_2hops: 2
+#   shares_payout_instrument: true
+#   devices_24h: 1
+# Expected: 40 + 50 = 90 and decline. Without the shared instrument, review at 40.
+# Incomplete graph coverage sends the case to review even when observed counts are zero.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/fraud-ring.yaml
+registry:
+  - pipeline: fraud_ring
+    when: facts.operation == "payout.screen"

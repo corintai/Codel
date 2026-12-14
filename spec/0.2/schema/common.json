@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel 0.2 shared definitions",
+  "definitions": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "id": {"allOf": [{"$ref": "#/definitions/identifier"}, {"not": {"const": "end"}}]},
+    "text": {"type": "string", "pattern": "\\S"},
+    "int32": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "timeout": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+    "signal": {"enum": ["approve", "decline", "review", "hold", "pass"]},
+    "condition": {
+      "oneOf": [
+        {"$ref": "#/definitions/text"},
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "all": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/condition"}},
+            "any": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/condition"}},
+            "not": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 1,
+              "items": {"$ref": "#/definitions/condition"}
+            }
+          }
+        }
+      ]
+    },
+    "value": {
+      "oneOf": [{"type": ["number", "boolean", "string"]}, {"$ref": "#/definitions/expressionValue"}]
+    },
+    "scalarType": {"enum": ["integer", "number", "string", "boolean"]},
+    "factPath": {"type": "string", "pattern": "^facts(\\.[A-Za-z_][A-Za-z0-9_]*)+$"},
+    "expressionValue": {
+      "type": "object",
+      "required": ["expr"],
+      "additionalProperties": false,
+      "properties": {"expr": {"$ref": "#/definitions/text"}}
+    }
+  }
+}

@@ -1,0 +1,18 @@
+# The host resolves the tool, arguments and target before checking the delegation chain.
+# facts:
+#   operation: tool.invoke
+#   tool: report.publish
+#   user_permitted: true
+#   agent_permitted: true
+#   delegation_current: true
+#   arguments_in_scope: true
+#   confirmed: false
+# Expected: hold for confirmation. A scope violation declines even when confirmed.
+# Only report.read and report.publish are eligible. Publishing is to the internal workspace.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/tool-call.yaml
+registry:
+  - pipeline: tool_call
+    when: facts.operation == "tool.invoke"

@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel 0.2 request input schema",
+  "description": "Describes the request object bound to facts. The compiler checks field names, paths, numeric bounds and units.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "fields"],
+  "properties": {
+    "name": {"$ref": "common.json#/definitions/text"},
+    "description": {"type": "string"},
+    "fields": {
+      "type": "object",
+      "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+      "additionalProperties": {"$ref": "#/definitions/field"}
+    }
+  },
+  "definitions": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "field_type", "required"],
+      "properties": {
+        "name": {"$ref": "common.json#/definitions/identifier"},
+        "description": {"type": "string"},
+        "required": {"type": "boolean"},
+        "unit": {"$ref": "common.json#/definitions/text"},
+        "field_type": {
+          "oneOf": [
+            {"$ref": "common.json#/definitions/scalarType"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["array"],
+              "properties": {
+                "array": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["item_type"],
+                  "properties": {
+                    "item_type": {"$ref": "common.json#/definitions/scalarType"}
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["object"],
+              "properties": {
+                "object": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["schema"],
+                  "properties": {"schema": {"$ref": "#"}}
+                }
+              }
+            }
+          ]
+        }
+      },
+      "if": {"required": ["unit"]},
+      "then": {"properties": {"field_type": {"enum": ["number", "integer"]}}}
+    }
+  }
+}

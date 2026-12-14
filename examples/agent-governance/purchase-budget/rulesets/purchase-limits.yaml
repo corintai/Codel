@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/invalid-purchase.yaml
+    - rules/budget-exceeded.yaml
+ruleset:
+  id: purchase_limits
+  mode: veto
+  rules:
+    - invalid_purchase
+    - budget_exceeded

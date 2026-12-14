@@ -1,0 +1,12 @@
+import:
+  rules:
+    - rules/invalid-request.yaml
+    - rules/overdue-debt.yaml
+    - rules/below-minimum.yaml
+ruleset:
+  id: credit_eligibility
+  mode: veto
+  rules:
+    - invalid_request
+    - overdue_debt
+    - below_minimum

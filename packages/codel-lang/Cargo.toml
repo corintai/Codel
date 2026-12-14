@@ -1,0 +1,5 @@
+[package]
+name = "codel-lang"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true

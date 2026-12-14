@@ -1,0 +1,14 @@
+rule:
+  id: suspicious_device
+  name: Suspicious device identifier
+  when:
+    all:
+      - exists(facts.device.id)
+      - any:
+          - all:
+              - facts.device.id starts_with "emulator-"
+              - facts.device.id regex "^emulator-[0-9]+$"
+          - facts.device.id contains "proxy"
+  score: 25
+  set:
+    vars.device_hit: true

@@ -1,0 +1,7 @@
+rule:
+  id: unverified_source
+  name: Require a complete scan and a permitted source classification
+  when:
+    any:
+      - facts.scan_complete == false
+      - facts.source_class not in ["public", "confidential"]

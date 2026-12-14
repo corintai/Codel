@@ -1,0 +1,32 @@
+import:
+  rulesets:
+    - rulesets/price-offer.yaml
+pipeline:
+  id: risk_pricing
+  name: Select an illustrative annual rate
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: Evaluate price offer
+        type: ruleset
+        ruleset: price_offer
+        next: end
+  decision:
+    - when: results.price_offer.signal == "approve" && exists(vars.rate_bps)
+      results:
+        outcome: approve
+        reasons:
+          # The annual quote is available in vars.rate_bps.
+          - code: QUOTE_AVAILABLE
+            visibility: internal
+        set:
+          rate_bps: {expr: vars.rate_bps}
+        actions: [PRESENT_QUOTE]
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # The grade or term has no price.
+          - code: NO_PRICE
+            visibility: internal

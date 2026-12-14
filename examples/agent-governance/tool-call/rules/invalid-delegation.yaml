@@ -1,0 +1,7 @@
+rule:
+  id: invalid_delegation
+  name: Require a current delegation covering the tool and arguments
+  when:
+    any:
+      - facts.delegation_current == false
+      - facts.arguments_in_scope == false

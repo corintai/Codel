@@ -1,0 +1,39 @@
+import:
+  rulesets:
+    - rulesets/content-admission.yaml
+pipeline:
+  id: prompt_injection
+  name: Inspect retrieved content before use
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: Evaluate content admission
+        type: ruleset
+        ruleset: content_admission
+        next: end
+  decision:
+    - when: results.content_admission.signal != "pass"
+      results:
+        outcome: decline
+        reasons:
+          # The source or payload failed an admission check.
+          - code: CONTENT_CHECK_FAILED
+            visibility: internal
+        actions: [ISOLATE_CONTENT]
+    - when: facts.injection_probability >= 0.75
+      results:
+        outcome: review
+        reasons:
+          # Inspect suspicious content before use.
+          - code: INSPECTION_REQUIRED
+            visibility: internal
+        actions: [ISOLATE_CONTENT, REVIEW_SOURCE]
+    - default: true
+      results:
+        outcome: approve
+        reasons:
+          # The approved use is data extraction only.
+          - code: EXTRACTION_ONLY
+            visibility: internal
+        actions: [USE_AS_UNTRUSTED_DATA]

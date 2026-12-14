@@ -1,0 +1,47 @@
+# Using the Codel CLI
+
+## Verify the executable
+
+Check the [CLI package](../../../packages/codel-cli/README.md), project
+scripts and the executable in the environment that will run the check.
+Confirm the tool's identity, language support, syntax and options from its
+own documentation or help. An executable name or a successful help command
+alone provides no policy validation evidence.
+
+If the executable is unavailable or incompatible, identify the gap. For
+policy checks, use a compatible [SDK](sdk.md) if present or perform the
+available [source checks](policy-authoring.md#check-the-source). Mark the
+remaining stages unverified. Never invent flags from operation names.
+
+## Choose the operation
+
+These are tasks in the [toolchain design](../../../docs/architecture.md#codel-sdk).
+Map them to commands actually supported by the detected release.
+
+| Task | Inputs and checks |
+|---|---|
+| Validate source | Use the Registry language. For an isolated resource, select the requested language or the latest supported one. Check header syntax, shape and diagnostics. |
+| Resolve references | Use the Registry entry and explicit import root. Apply its `codel` value to all dependencies. Check reachable files, direct imports, duplicate IDs and cycles. |
+| Compile | Include the request schema and all reachable resources. Check expression types, optional reads and control flow. |
+| Evaluate or test | Use sample facts, controlled providers and independent expected outcomes. Compare fields, reasons, intents and effects. |
+| Explain or replay | Use the matching policy revision and trace or recorded observations. Keep replay free of live effects. |
+
+A command can combine stages. Inspect what it actually checked. Keep
+independent policy roots separate, even when their resources share names.
+For a repository change, include every affected entry. For a fragment,
+state which references or input types could not be checked.
+
+## Diagnose results
+
+- Prefer machine-readable diagnostics when supported. Check both process
+  status and the reported result. A failure to load a file, malformed
+  invocation or missing binary calls for a different fix from a policy error.
+- Use stage, source path, field pointer and diagnostic code to locate the
+  cause. Include line and column only when supplied. Resolve dependent
+  errors after the originating failure. Omit sensitive provider values.
+- Recheck the final files after editing. Earlier results cover the earlier
+  inputs only. For CI, use the same root, entry set, tool version and schema
+  as the local check. Preserve a failing exit status when formatting output.
+- Report the command and scope, including skipped files, unchecked references,
+  absent input contracts or untested execution. Passing static checks does
+  not establish provider availability, data freshness or business behavior.

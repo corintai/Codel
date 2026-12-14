@@ -1,0 +1,16 @@
+# The host supplies a model probability and the verification state for this transfer.
+# facts:
+#   operation: transfer.submit
+#   fraud_probability: 0.82
+#   verification: not_requested
+# Expected: hold and REQUEST_VERIFICATION. At 0.80 the same requirement applies.
+# The host may call the identity service, bind its result to the unchanged transfer and retry.
+# A verified result can release the hold. An outage requires review. A mismatch declines.
+# Scores at or above 0.95 always decline, even after successful verification.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/transfer-verification.yaml
+registry:
+  - pipeline: transfer_verification
+    when: facts.operation == "transfer.submit"

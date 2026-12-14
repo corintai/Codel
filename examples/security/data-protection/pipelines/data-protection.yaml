@@ -1,0 +1,38 @@
+import:
+  rulesets:
+    - rulesets/response-controls.yaml
+pipeline:
+  id: data_protection
+  name: Control sensitive fields in a support response
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: Evaluate response controls
+        type: ruleset
+        ruleset: response_controls
+        next: end
+  decision:
+    - when: results.response_controls.signal != "pass"
+      results:
+        outcome: decline
+        reasons:
+          # The case or payload failed a mandatory check.
+          - code: RESPONSE_BLOCKED
+            visibility: internal
+        actions: [BLOCK_RESPONSE]
+    - when: facts.unmasked_personal_data
+      results:
+        outcome: hold
+        reasons:
+          # Inspect the masked payload before attempting delivery again.
+          - code: MASKING_REQUIRED
+            visibility: internal
+        actions: [MASK_AND_RESCAN]
+    - default: true
+      results:
+        outcome: approve
+        reasons:
+          # The inspected response satisfies case and data controls.
+          - code: RESPONSE_CLEARED
+            visibility: internal

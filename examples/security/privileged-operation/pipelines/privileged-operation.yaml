@@ -1,0 +1,44 @@
+import:
+  rulesets:
+    - rulesets/change-authority.yaml
+pipeline:
+  id: privileged_operation
+  name: Authorize a temporary privileged change
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: Evaluate change authority
+        type: ruleset
+        ruleset: change_authority
+        next: end
+  decision:
+    - when: results.change_authority.signal != "pass"
+      results:
+        outcome: decline
+        reasons:
+          # Privilege grant or independent approval is missing.
+          - code: CHANGE_UNAUTHORIZED
+            visibility: internal
+    - when: facts.mfa_age_seconds < 0
+      results:
+        outcome: decline
+        reasons:
+          # Inconsistent authentication timestamp.
+          - code: INVALID_AUTH_TIME
+            visibility: internal
+    - when: facts.mfa_verified == false || facts.mfa_age_seconds >= 300
+      results:
+        outcome: hold
+        reasons:
+          # Verify the operator again before changing the role.
+          - code: REAUTHENTICATION_REQUIRED
+            visibility: internal
+        actions: [REQUIRE_MFA]
+    - default: true
+      results:
+        outcome: approve
+        reasons:
+          # Independent approval and fresh authentication cover this change.
+          - code: CHANGE_AUTHORIZED
+            visibility: internal

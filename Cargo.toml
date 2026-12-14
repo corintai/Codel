@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "packages/codel-lang",
+    "packages/codel-compiler",
+    "packages/codel-engine",
+    "packages/codel-sdk-rust",
+    "packages/codel-cli",
+]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+codel-lang = { path = "packages/codel-lang" }
+codel-compiler = { path = "packages/codel-compiler" }
+codel-engine = { path = "packages/codel-engine" }
+codel = { path = "packages/codel-sdk-rust" }

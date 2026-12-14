@@ -1,0 +1,4 @@
+rule:
+  id: budget_exceeded
+  name: Account for completed and pending purchases
+  when: facts.amount_cents > facts.budget_cents - facts.spent_cents - facts.reserved_cents

@@ -1,0 +1,12 @@
+import:
+  rules:
+    - rules/tenant-boundary.yaml
+    - rules/missing-grant.yaml
+    - rules/restricted-document.yaml
+ruleset:
+  id: document_access
+  mode: veto
+  rules:
+    - tenant_boundary
+    - missing_grant
+    - restricted_document

@@ -1,0 +1,4 @@
+rule:
+  id: repeat_claim
+  name: Account already claimed this campaign reward
+  when: facts.already_claimed

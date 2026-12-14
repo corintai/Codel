@@ -1,0 +1,15 @@
+# The host counts distinct accounts on this device in the preceding 24 hours.
+# facts:
+#   operation: claim_coupon
+#   already_claimed: false
+#   device_blocked: false
+#   accounts_24h: 3
+# Expected: review. Two accounts allow a claim. A repeat claim or blocked device declines.
+# After approval, the issuer must atomically enforce one coupon per account and campaign.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/promotion-abuse.yaml
+registry:
+  - pipeline: promotion_abuse
+    when: facts.operation == "claim_coupon"

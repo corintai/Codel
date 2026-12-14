@@ -1,0 +1,7 @@
+rule:
+  id: excessive_lifetime
+  name: Limit the child grant to the remaining parent lifetime
+  when:
+    any:
+      - facts.child_lifetime_seconds <= 0
+      - facts.child_lifetime_seconds > facts.parent_remaining_seconds

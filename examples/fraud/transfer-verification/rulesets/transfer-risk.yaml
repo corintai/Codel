@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/invalid-evidence.yaml
+    - rules/hard-stop.yaml
+ruleset:
+  id: transfer_risk
+  mode: veto
+  rules:
+    - invalid_evidence
+    - hard_stop

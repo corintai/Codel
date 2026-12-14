@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codel Toolkit"
+  short_description: "Write Codel policies, integrate the SDK, and use the CLI"
+  default_prompt: "Use $codel-toolkit to review my policy, check it with the available CLI, and explain how to load it through the SDK."

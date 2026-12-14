@@ -1,0 +1,33 @@
+import:
+  rulesets:
+    - rulesets/document-access.yaml
+pipeline:
+  id: resource_access
+  name: Authorize reading one document
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: Evaluate document access
+        type: ruleset
+        ruleset: document_access
+        next: end
+  decision:
+    - when:
+        all:
+          - results.document_access.signal == "pass"
+          - facts.classification in ["public", "internal", "confidential"]
+      results:
+        outcome: approve
+        reasons:
+          # The grant, tenant and document classification permit reading.
+          - code: DOCUMENT_READ_ALLOWED
+            visibility: internal
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # Access denied or classification unknown.
+          - code: DOCUMENT_READ_DENIED
+            visibility: internal
+        actions: [BLOCK_READ]

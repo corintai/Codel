@@ -1,0 +1,45 @@
+import:
+  rulesets:
+    - rulesets/ring-risk.yaml
+pipeline:
+  id: fraud_ring
+  name: Assess links to a known fraud network
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: Evaluate ring risk
+        type: ruleset
+        ruleset: ring_risk
+        next: end
+  decision:
+    - when: results.ring_risk.signal == "decline"
+      results:
+        outcome: decline
+        reasons:
+          # Multiple independent network indicators exceeded the blocking threshold.
+          - code: NETWORK_RISK_HIGH
+            visibility: internal
+        actions: [BLOCK_PAYOUT]
+    - when: facts.graph_complete == false || results.ring_risk.signal == "review"
+      results:
+        outcome: review
+        reasons:
+          # Network links or incomplete coverage require investigation.
+          - code: INVESTIGATION_REQUIRED
+            visibility: internal
+        actions: [REVIEW_NETWORK]
+    - when: results.ring_risk.signal == "approve"
+      results:
+        outcome: approve
+        reasons:
+          # Complete graph snapshot and low observed network risk.
+          - code: NETWORK_RISK_LOW
+            visibility: internal
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # Unrecognized assessment.
+          - code: UNKNOWN_ASSESSMENT
+            visibility: internal

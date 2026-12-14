@@ -1,0 +1,16 @@
+# Each request submits one document for inclusion in a retrieval index.
+# facts:
+#   operation: knowledge.ingest
+#   author_id: author_42
+#   text: "Release notes for the updated client."
+#   link_count: 2
+# Assume both checks complete, no content match, one linked account and
+# a flagged model prediction. With two prior flags the new total is three.
+# Expect decline. The host filters duplicate requests before evaluation.
+# With incomplete coverage, expect review and no State write.
+codel: "0.2"
+import:
+  pipelines: [pipelines/ingest.yaml]
+registry:
+  - pipeline: ingest_document
+    when: facts.operation == "knowledge.ingest"

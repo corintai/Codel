@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/missing-case-access.yaml
+    - rules/unsafe-payload.yaml
+ruleset:
+  id: response_controls
+  mode: veto
+  rules:
+    - missing_case_access
+    - unsafe_payload

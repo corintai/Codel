@@ -1,0 +1,4 @@
+rule:
+  id: restricted_document
+  name: Confidential documents require an administrator
+  when: facts.classification == "confidential" && facts.security_admin == false

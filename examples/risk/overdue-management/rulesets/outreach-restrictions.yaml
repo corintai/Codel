@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/disputed-balance.yaml
+    - rules/contact-restricted.yaml
+ruleset:
+  id: outreach_restrictions
+  mode: veto
+  rules:
+    - disputed_balance
+    - contact_restricted

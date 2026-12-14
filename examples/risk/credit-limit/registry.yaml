@@ -1,0 +1,15 @@
+# Synthetic credit policy using integer CNY cents and an illustrative score of 0 to 1000.
+# facts:
+#   operation: credit_limit_request
+#   overdue: false
+#   credit_score: 700
+#   requested_cents: 800000
+# Expected: approve at the upper tier limit. One cent more requires manual review.
+# At score 699 the cap is 500000. Overdue debt takes precedence over both tiers.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/credit-limit.yaml
+registry:
+  - pipeline: credit_limit
+    when: facts.operation == "credit_limit_request"

@@ -1,0 +1,18 @@
+rule:
+  id: payment_velocity
+  name: Large payment with unusual velocity
+  when:
+    all:
+      - facts.amount_cents > 100000
+      - facts.currency in ["USD", "EUR", "GBP"]
+      - any:
+          - facts.evidence.payment_count_1h >= 3
+          - all:
+              - exists(facts.evidence.average_amount_cents)
+              - facts.evidence.average_amount_cents > 0
+              - facts.amount_cents / facts.evidence.average_amount_cents >= 3
+      - not:
+          - facts.type != "payment"
+  score: 50
+  set:
+    vars.velocity_hit: true

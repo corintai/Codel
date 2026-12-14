@@ -1,0 +1,16 @@
+# Disjoint balances in whole CNY cents from one counterparty ledger snapshot.
+# facts:
+#   operation: exposure.reserve
+#   limit_cents: 1000000
+#   outstanding_cents: 800000
+#   pending_cents: 50000
+#   requested_cents: 150000
+# Expected: review at exactly the limit. One cent more declines.
+# An approved reservation must recheck the current ledger and commit atomically.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/exposure-control.yaml
+registry:
+  - pipeline: exposure_control
+    when: facts.operation == "exposure.reserve"

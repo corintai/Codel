@@ -1,0 +1,21 @@
+pipeline:
+  id: unhandled_event
+  name: Non-payment event
+  entry: finish
+  steps:
+    - step:
+        id: finish
+        name: Finish without scoring
+        type: router
+        routes:
+          - when: facts.type != "payment"
+            next: end
+        default: end
+  decision:
+    - default: true
+      results:
+        outcome: pass
+        reasons:
+          # This policy only reviews payments.
+          - code: NON_PAYMENT
+            visibility: internal

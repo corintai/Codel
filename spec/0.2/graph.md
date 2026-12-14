@@ -1,0 +1,64 @@
+# Codel Graph
+
+A Graph counts distinct matching nodes reachable from a starting node
+within a bounded number of hops.
+
+## Declaration
+
+Use one `graph` object. Required fields include a [resource ID](overall.md#document-and-resource-constraints)
+unique within this kind and a nonblank `provider` binding name.
+`description` is an optional string. For cross-file references use
+[`import.graphs`](import.md#2-import-groups) in each referring file.
+
+```yaml
+graph:
+  id: authors
+  provider: account_network
+  start: facts.author_id
+  relation: shares_device
+  target: blocked_account
+  hops: 2
+```
+
+The [Graph definition](schema/external.json#/definitions/graph)
+also requires these fields.
+
+| Field | Contract |
+|---|---|
+| `start` | Fact path to a string or integer node ID. |
+| `relation` | Nonblank name of the edge relation to follow in its defined direction. |
+| `target` | Nonblank name of the provider's predicate on destination nodes. |
+| `hops` | Positive [exact integer](context.md#numeric-values). Reject unsupported depths. Never silently lower the bound. |
+
+## Traversal and coverage
+
+Use one provider snapshot. Follow the relation for one through `hops`
+edges. Apply `target` to candidate nodes without pruning intermediate
+nodes. Exclude the start even on cycles. Count each node ID once across
+all paths and depths. In this example two paths to the same blocked
+account contribute one.
+
+Read `graph.<id>.complete` first. Only a complete traversal exposes
+`graph.<id>.count`, a nonnegative exact integer. A complete empty result
+has count zero. Truncation or incomplete coverage yields `complete: false`
+with no count. A provider failure raises an error. See
+[guard requirements](context.md#external-reads).
+
+### Using a count
+
+This decision fragment assumes required `facts.author_id`. Its Pipeline
+imports `graphs/authors.yaml` under `import.graphs`. A complete graph with
+fewer than two matches passes. Incomplete coverage goes to review.
+
+```yaml
+decision:
+  - when: graph.authors.complete && graph.authors.count < 2
+    results: {outcome: pass}
+  - default: true
+    results: {outcome: review}
+```
+
+Reject `hops: 0`, `start: vars.author` and an unguarded
+`graph.authors.count == 0`. Checking the count first can read an
+unavailable value. Increasing `hops` can change both the count and
+whether the provider can finish the traversal.

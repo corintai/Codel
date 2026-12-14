@@ -1,0 +1,9 @@
+rule:
+  id: invalid_financials
+  name: Require positive income and whole nonnegative debt payments
+  when:
+    any:
+      - facts.verified_income_cents <= 0
+      - facts.verified_income_cents % 1 != 0
+      - facts.projected_debt_cents < 0
+      - facts.projected_debt_cents % 1 != 0

@@ -1,0 +1,14 @@
+# The host supplies a credit grade and term for an eligible loan. Rates use basis points.
+# facts:
+#   operation: credit.quote
+#   grade: B
+#   term_months: 24
+# Expected: approve and return rate_bps of 650 (550 base plus 100 for terms over 12 months).
+# At 12 months grade B gets 550. Unknown grades and unsupported terms produce no quote.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/risk-pricing.yaml
+registry:
+  - pipeline: risk_pricing
+    when: facts.operation == "credit.quote"

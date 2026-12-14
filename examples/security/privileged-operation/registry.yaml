@@ -1,0 +1,18 @@
+# The host checks a signed change request bound to the target account and proposed role.
+# facts:
+#   operation: admin.role_change
+#   grant_current: true
+#   approved_change: true
+#   requester_id: admin_a
+#   approver_id: admin_b
+#   mfa_verified: true
+#   mfa_age_seconds: 300
+# Expected: hold for a fresh MFA challenge at 300 seconds. At 299 seconds the change qualifies.
+# An expired grant or self-approval always declines, even with fresh MFA.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/privileged-operation.yaml
+registry:
+  - pipeline: privileged_operation
+    when: facts.operation == "admin.role_change"

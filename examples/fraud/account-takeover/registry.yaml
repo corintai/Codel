@@ -1,0 +1,15 @@
+# Synthetic input for a login attempt. Count prior failures in [as_of - 10 min, as_of).
+# facts:
+#   operation: login
+#   new_device: true
+#   failures_10m: 5
+#   linked_to_fraud: false
+# Expected: 70 points, review and REQUIRE_MFA. Four failures give 30 and approve.
+# A confirmed fraud link alone gives 100 and decline. Never treat a failed lookup as false.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/account-takeover.yaml
+registry:
+  - pipeline: account_takeover
+    when: facts.operation == "login"

@@ -1,0 +1,5 @@
+rule:
+  id: rapid_device_changes
+  name: Three or more distinct devices in one day
+  when: facts.devices_24h >= 3
+  score: 20

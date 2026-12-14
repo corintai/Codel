@@ -1,0 +1,39 @@
+name: payment-preparation
+fields:
+  type: {name: type, field_type: string, required: true}
+  amount_cents: {name: amount_cents, field_type: integer, required: true}
+  currency: {name: currency, field_type: string, required: true}
+  customer:
+    name: customer
+    required: true
+    field_type:
+      object:
+        schema:
+          name: customer-input
+          fields:
+            id: {name: id, field_type: string, required: true}
+            email: {name: email, field_type: string, required: true}
+  device:
+    name: device
+    required: false
+    field_type:
+      object:
+        schema:
+          name: device-input
+          fields:
+            id: {name: id, field_type: string, required: true}
+  request_id: {name: request_id, field_type: string, required: true}
+  review_note: {name: review_note, field_type: string, required: true}
+  settled_statuses:
+    name: settled_statuses
+    field_type: {array: {item_type: string}}
+    required: true
+  config:
+    name: config
+    required: true
+    field_type:
+      object:
+        schema:
+          name: payment-config
+          fields:
+            max_score: {name: max_score, field_type: integer, required: true}

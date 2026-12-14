@@ -1,0 +1,18 @@
+# Each approval must cover this requester, record set, destination and content digest.
+# facts:
+#   operation: customer.export
+#   export_permitted: true
+#   managed_device: true
+#   record_count: 5000
+#   sensitive: true
+#   security_approved: false
+#   manager_approved: false
+# Expected: request security approval, then manager approval on re-evaluation.
+# Both approvals allow this export. Even with both, 100001 records are prohibited.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/data-export.yaml
+registry:
+  - pipeline: data_export
+    when: facts.operation == "customer.export"

@@ -1,0 +1,15 @@
+# The host supplies days past due at the servicing cutoff and current contact restrictions.
+# facts:
+#   operation: arrears.route
+#   days_past_due: 30
+#   disputed: false
+#   contact_restricted: false
+# Expected: manual review at 30 days. At 29 days a reminder is eligible.
+# A dispute or contact restriction suspends automated outreach regardless of age.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/overdue-management.yaml
+registry:
+  - pipeline: overdue_management
+    when: facts.operation == "arrears.route"

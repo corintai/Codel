@@ -1,0 +1,8 @@
+rule:
+  id: task_scope
+  name: Require an active task and the exact granted dataset
+  when:
+    any:
+      - facts.task_active == false
+      - facts.granted_dataset == ""
+      - facts.granted_dataset != facts.requested_dataset

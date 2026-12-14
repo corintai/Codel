@@ -1,0 +1,7 @@
+{
+  "latest_supported": "0.2",
+  "unlisted_status": "deprecated",
+  "versions": {
+    "0.2": { "status": "released" }
+  }
+}

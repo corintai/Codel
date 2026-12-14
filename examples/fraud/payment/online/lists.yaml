@@ -1,0 +1,7 @@
+lists:
+  - id: blocked_emails
+    backend: memory
+    initial_values: ["blocked@example.test"]
+  - id: trusted_customers
+    backend: memory
+    initial_values: ["trusted/001"]

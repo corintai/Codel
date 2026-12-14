@@ -1,0 +1,5 @@
+rule:
+  id: repeated_lateness
+  name: Two or more late payments in twelve months
+  when: facts.late_payments_12m >= 2
+  score: 45
