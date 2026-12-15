@@ -72,19 +72,19 @@ jobs:
           ./scripts/package.sh
           ./scripts/package-bindings.sh
           ./scripts/release/check-install.sh
-          mkdir assets
-          cp dist/*.tar.gz dist/*.whl dist/corint-codel-*-*.tgz assets/
+          mkdir dist/upload
+          cp dist/*.tar.gz dist/*.whl dist/corint-codel-*-*.tgz dist/upload/
       - if: matrix.os == 'ubuntu-22.04'
         name: Package shared npm entry point and all four crates once
         run: |
-          cp "dist/corint-codel-$EXPECTED_VERSION.tgz" assets/
+          cp "dist/corint-codel-$EXPECTED_VERSION.tgz" dist/upload/
           cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel
-          cp target/package/*.crate assets/
-          CODEL_DIST=assets ./scripts/release/check-rust.sh
+          cp target/package/*.crate dist/upload/
+          CODEL_DIST=dist/upload ./scripts/release/check-rust.sh
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.os }}
-          path: assets/
+          path: dist/upload/
           if-no-files-found: error
           retention-days: 3
 
