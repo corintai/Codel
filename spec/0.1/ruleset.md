@@ -5,7 +5,7 @@ local signal. File and import order have no effect.
 
 | Field | Type and presence |
 |---|---|
-| `id` | Required [ID](overall.md#document-and-resource-constraints) unique across Rules, Rulesets and Pipelines |
+| `id` | Required [ID](overall.md#document-and-resource-constraints) unique across Rules, Rulesets, Tables and Pipelines |
 | `name`, `description` | Optional nonblank name and optional string description |
 | `mode` | Required `ALL` or `VETO` |
 | `rules` | Required nonempty sequence of unique Rule IDs |

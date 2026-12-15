@@ -91,3 +91,21 @@ fn mutated_documents_never_panic_or_change_between_runs() {
         }
     }
 }
+
+#[test]
+fn public_arithmetic_preserves_signed_remainders_and_binary64_division() {
+    let doc = source("true").replace(
+        "outcome: APPROVE",
+        "outcome: APPROVE, set: {rem: \"${facts.n % 3}\", quotient: \"${8 / facts.n}\"}",
+    );
+    let p = compile(&doc).unwrap();
+    let negative = run(&p, json!({"n":-7}), &Unbound).result.unwrap();
+    assert_eq!(negative["set"]["rem"], -1);
+    let positive = p.execute(json!({"n":2}), AS_OF, &Unbound).unwrap();
+    assert_eq!(positive["set"]["quotient"], json!(4.0));
+    assert!(positive["set"]["quotient"].is_f64());
+    assert_eq!(
+        p.execute(json!({"n":0}), AS_OF, &Unbound).unwrap_err().code,
+        "E_DIVISION_BY_ZERO"
+    );
+}

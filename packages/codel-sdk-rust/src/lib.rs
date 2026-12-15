@@ -158,6 +158,60 @@ impl Policy {
         }
         shadowed
     }
+    /// Conclusion rows excluded even by the widest possible local score
+    /// interval. Rule dependencies can narrow this interval further.
+    pub fn impossible_score_rows(&self, id: &str) -> Vec<usize> {
+        use codel_lang::{text, Expression as E, Operator as Op, UnaryOperator};
+        let Ok(set) = self.0.get("ruleset", id) else {
+            return Vec::new();
+        };
+        let (mut min, mut max) = (0i64, 0i64);
+        for name in items(&set["rules"]) {
+            let score = self.0.resources["rule"][text(name)]["score"]
+                .as_i64()
+                .unwrap_or(0);
+            min += score.min(0);
+            max += score.max(0);
+        }
+        let lo = min.max(i32::MIN as i64) as f64;
+        let hi = max.min(i32::MAX as i64) as f64;
+        items(&set["conclusion"])
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| {
+                let E::Binary(l, op, r) = self.0.expressions.get(row["when"].as_str()?)? else {
+                    return None;
+                };
+                let (x, y, reverse) = if matches!(**l, E::FieldAccess(_)) {
+                    (&**l, &**r, false)
+                } else {
+                    (&**r, &**l, true)
+                };
+                if !matches!(x, E::FieldAccess(path) if path == &["total_score"]) {
+                    return None;
+                }
+                let n = match y {
+                    E::Literal(v) => v.as_f64()?,
+                    E::Unary(UnaryOperator::Negate, inner) => {
+                        let E::Literal(v) = &**inner else { return None };
+                        -v.as_f64()?
+                    }
+                    _ => return None,
+                };
+                let impossible = match (op, reverse) {
+                    (Op::Ge, false) | (Op::Le, true) => hi < n,
+                    (Op::Gt, false) | (Op::Lt, true) => hi <= n,
+                    (Op::Le, false) | (Op::Ge, true) => lo > n,
+                    (Op::Lt, false) | (Op::Gt, true) => lo >= n,
+                    (Op::Eq, _) => n < lo || n > hi || n.fract() != 0.0,
+                    (Op::Ne, _) => lo == hi && n == lo,
+                    _ => false,
+                };
+                impossible.then_some(i)
+            })
+            .collect()
+    }
+
     pub fn revision(&self) -> &str {
         &self.0.revision
     }

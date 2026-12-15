@@ -193,6 +193,14 @@ For example, JSON Schema can accept `1.0` as integral. The compiler must
 reject it as a [State increment](state.md#writes) while applying the explicit
 [score normalization](rule.md#fields) to a Rule score.
 
+For integer configuration fields, accept integral numeric spellings
+such as `2`, `2.0` and `2e0` within the field's bounds. Normalize Rule
+`score`, Graph `hops`, List `cache_ttl` and `reload_interval`, aggregation
+`percentile`, Temporal `fallback` and every Service `timeout_ms` to
+integers. Reject fractions. This exception excludes State values, Service
+payloads and other policy data. [Request numbers](context.md#facts-and-results)
+are decoded separately.
+
 Tools may combine operations. Execution performs no source discovery.
 An unhandled evaluation error stops the decision without returning action intents.
 Use [diagnostics](errors.md) to report failures.
@@ -312,9 +320,22 @@ field, calling path and expected values where applicable.
 - Resolve [external reads](context.md#external-reads) by kind and ID.
   Verify fact paths, model field names, coverage guards and State value
   types. Reject `INCREMENT` on non-integer State, even in skipped steps.
-- Require one final default in each `routes`, `decision`, `table.rows` and `conclusion` list. Report shadowed
-  rows, impossible score ranges and untested reachable cases separately.
-  Identify uncertain coverage explicitly.
+- Require one final default in each `routes`, `decision`, `table.rows` and `conclusion` list.
+
+### Advisory checks
+
+Keep these reports separate from compilation errors. `codel lint`
+reports provably shadowed rows as `unreachable_row`. For a scored ALL
+Ruleset, bound the final score by the sum of negative scores and the sum
+of positive scores, clipped to the signed 32-bit range. For a simple
+comparison between `total_score` and a numeric literal, report
+`impossible_score_range` when no integer in the interval can satisfy it.
+A single 10-point Rule cannot reach `total_score >= 30`. Compound
+conditions can remain undecided.
+
+`codel test --coverage` reports unobserved targets under `missed`.
+It marks their reachability as `uncertain` in `missed_reachability`.
+A missing test alone cannot establish that a row is unreachable.
 
 ## Worked example
 
@@ -419,8 +440,9 @@ return the limit in fen as `credit_limit` and request `CREATE_OFFER`.
 
 ## Ruleset modes
 
-The credit example uses `VETO` to stop on a hit, then `ALL` to apply a limit
-table. Only an `ALL` [Ruleset](ruleset.md) with a scored Rule has a local
+The credit example uses a `VETO` Ruleset, then calls a Decision Table
+after clearance. The separate payment example below uses `ALL`.
+Only an `ALL` [Ruleset](ruleset.md) with a scored Rule has a local
 total. In the following example, the threshold belongs to the conclusion.
 A Pipeline can use the resulting signal without knowing the threshold.
 
@@ -527,7 +549,7 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | Matching Rules add 2147483647, 1 and −1 | Fail on the second addition with `E_SCORE_OVERFLOW`. |
 | `facts.n` is integer 7 and the values are `${facts.n}`, `"${facts.n}"` and `"n=${facts.n}"` | Return integer 7, integer 7 and string `"n=7"` respectively. |
 | `set: {vars.n: "${facts.n}"}` | Same value as a block assignment. A bare path in a value field is text. |
-| An expression is empty, unclosed or nested, or `when` wraps its condition in `${...}` | Reject during compilation, including on a skipped path. |
+| An expression is empty, unclosed or nested, or `when` wraps its condition in `${...}` | Reject with `E_INVALID_EXPRESSION` during validation or compilation, including on a skipped path. |
 | A string contains `$${facts.n}` or a fact returns the string `${facts.n}` | Both produce literal `${facts.n}` without another evaluation. |
 | A [literal block](#writing-strings) contains only an integer substitution and a final newline | Stripping the newline preserves the integer. Retaining it produces text. |
 | A Rule writes two variables and one expression fails | Commit neither assignment. |
@@ -563,6 +585,12 @@ the external calls that actually occurred.
 | A null Feature is read in `feature.score != null && feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
 | A mapped field is null, a Service is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
+| An INTEGER request contains `100000`, `100000.0` or `1e5` | Every SDK evaluates the same integer. A fractional value fails before routing. |
+| A Lookup or Temporal query has a fallback | Recover from query, transport and timeout failures. Propagate historical snapshot, binding and budget failures without returning a decision. |
+| A Feature filter uses `status != null` | Match a string, skip a missing field and skip a null. |
+| A Temporal observation precedes the cutoff by 59.1 seconds | Return zero whole minutes. |
+| Three rows contain `1e16`, `1.0` and `-1e16` | Every row permutation gives SUM 1.0 and identical AVG and STDDEV results. |
+| A direct Rule writes on a hit or every APPROVE Table row writes the same variable | Allow the corresponding match or signal guard. Reject if a matching Table row omits the only write. |
 | A window ends at a fixed cutoff and a child reads elapsed days | Include the lower boundary, exclude the upper one and use the same cutoff for elapsed time. |
 | A zero-point veto hit precedes another Rule | Signal `DECLINE` and skip the following Rule. |
 | A List stores `"abc"` and receives `"abcd"` | Exact matching misses. Prefix and regex search hit. |

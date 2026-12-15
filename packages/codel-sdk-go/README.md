@@ -16,6 +16,7 @@ before closing. Keep replay data as `json.RawMessage`.
 `ExecuteContext(ctx, facts, asOf)` checks cancellation before issuing
 additional calls. Share the context with the provider for in-flight I/O.
 Return `context.DeadlineExceeded` or `ErrTransport` for Service failures.
+Return `ErrAsOfUnavailable` when the requested historical snapshot is unavailable.
 
 With `ExecuteContext`, independent GETs in an explicit `parallel` group may overlap.
 Use a provider that supports concurrent calls. The engine consumes replies in

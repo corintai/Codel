@@ -146,15 +146,42 @@ fn read_batch_requires_ordered_replies_and_never_writes() {
             .unwrap();
         assert_eq!(results[0].as_ref().unwrap()["outcome"], "APPROVE");
         assert_eq!(results[1].as_ref().unwrap()["outcome"], "REVIEW");
-        assert!(p
-            .execute_read_batch(vec![input()], 0, |_| async { vec![] })
+        for n in [0, 2] {
+            let error = p
+                .execute_read_batch(vec![input()], 0, |_| async { vec![Ok(valid()); n] })
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "E_SDK");
+            assert!(error.message.contains("number of provider replies"));
+        }
+        let mixed = p
+            .execute_read_batch(vec![input(), json!({}), input()], 0, |calls| async move {
+                assert_eq!(calls.len(), 2);
+                vec![Ok(valid()), Err(err("E_BINDING", "missing"))]
+            })
             .await
-            .is_err());
+            .unwrap();
+        assert_eq!(mixed[0].as_ref().unwrap()["outcome"], "APPROVE");
+        assert_eq!(mixed[1].as_ref().unwrap_err().code, "E_INPUT_SCHEMA");
+        assert_eq!(mixed[2].as_ref().unwrap_err().code, "E_BINDING");
         let post = compile(&DOC.replace("GET", "POST")).unwrap();
-        assert!(post
-            .execute_read_batch(vec![input()], 0, |_| async { panic!() })
-            .await
-            .is_err());
+        let state = Policy::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/policies/case-review"),
+            "registry.yaml",
+            "input-schema.yaml",
+        )
+        .unwrap();
+        for writes in [post, state] {
+            let error = writes
+                .execute_read_batch(vec![input()], 0, |_| async {
+                    panic!("write-capable policy reached provider")
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "E_SDK");
+            assert!(error.message.contains("read batch excludes"));
+        }
         let result = p
             .execute_with_async_provider(input(), 0, |_| async {
                 tokio::task::yield_now().await;
@@ -261,4 +288,40 @@ fn service_selector_and_parameter_overrides() {
         let e = compile(&DOC.replace("scoring.lookup", unresolved)).unwrap_err();
         assert_eq!(e.code, "E_UNRESOLVED_REFERENCE");
     }
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn commit_deadline_withholds_the_decision_and_never_retries() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::time::{Duration, Instant};
+    let p = Policy::compile(
+        &["registry.yaml"],
+        include_str!("../../../tests/policies/case-review/input-schema.yaml"),
+        |_| Ok(include_str!("../../../tests/policies/case-review/registry.yaml").into()),
+    )
+    .unwrap();
+    let commits = AtomicUsize::new(0);
+    let facts = serde_json::from_str(include_str!("../../../tests/bindings/request.json")).unwrap();
+    let e = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            p.execute_until(facts, 0, Instant::now() + Duration::from_millis(100), |c| {
+                let commits = &commits;
+                async move {
+                    if c.kind == "commit" {
+                        commits.fetch_add(1, Ordering::SeqCst);
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(json!({"found":false}))
+                }
+            })
+            .await
+            .unwrap_err()
+        });
+    assert_eq!(commits.load(Ordering::SeqCst), 1);
+    assert_eq!(e.code, "E_STATE_COMMIT");
+    assert!(e.message.contains("commit outcome unknown"));
 }

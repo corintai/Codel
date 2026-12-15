@@ -311,3 +311,65 @@ fn init_uses_the_released_language_from_the_manifest_and_schema() {
     );
     cli(&root, &["compile"], true);
 }
+
+#[test]
+fn score_lint_distinguishes_impossible_thresholds_from_untested_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("input-schema.yaml"), "name: demo\nfields: {}\n").unwrap();
+    fs::write(
+        root.join("registry.yaml"),
+        r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: "Score"
+  steps: [{id: score, ruleset: pricing, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+ruleset:
+  id: pricing
+  mode: ALL
+  rules: [add, subtract]
+  conclusion:
+    - {when: total_score >= 30, signal: REVIEW}
+    - {when: -5 > total_score, signal: DECLINE}
+    - {when: total_score >= 10, signal: PASS}
+    - {default: true, signal: HOLD}
+rule:
+  - {id: add, name: "Add", when: "true", score: 10}
+  - {id: subtract, name: "Subtract", when: "false", score: -5}
+"#,
+    )
+    .unwrap();
+    let report = cli(root, &["lint"], true);
+    let indexes: Vec<_> = report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["code"] == "impossible_score_range")
+        .map(|w| w["index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(indexes, vec![0, 1]);
+    fs::write(root.join("request.json"), "{}").unwrap();
+    fs::write(root.join("expected.json"), r#"{"outcome":"PASS"}"#).unwrap();
+    let report = cli(root, &["test", "--coverage"], true);
+    assert_eq!(report["missed_reachability"], "uncertain");
+}
+
+#[test]
+fn registry_scope_violation_returns_a_compiler_diagnostic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = include_str!("../../../tests/policies/case-review/registry.yaml")
+        .replace("facts.operation == \"case.review\"", "state.attempts.found");
+    fs::write(tmp.path().join("registry.yaml"), src).unwrap();
+    fs::write(
+        tmp.path().join("input-schema.yaml"),
+        include_str!("../../../tests/policies/case-review/input-schema.yaml"),
+    )
+    .unwrap();
+    let diagnostic = cli(tmp.path(), &["compile"], false);
+    assert_eq!(diagnostic["operation"], "compile");
+    assert_eq!(diagnostic["code"], "E_INVALID_REF");
+    assert_eq!(diagnostic["source"], "registry.yaml");
+    assert_eq!(diagnostic["field"], "/registry/0/when");
+}

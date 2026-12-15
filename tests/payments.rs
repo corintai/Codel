@@ -306,6 +306,25 @@ pipeline:
             json!({"outcome":"HOLD"})
         };
         expect(method, &rec, &empty);
+        let rows = |amount: Value| {
+            run(&p, request(), &|c: &Call| {
+                let mut values = db.call(c)?;
+                for row in values.as_array_mut().unwrap() {
+                    row["amount_cents"] = amount.clone();
+                }
+                Ok(values)
+            })
+        };
+        let all_null = rows(Value::Null);
+        if method == "COUNT" {
+            assert_eq!(all_null.result.unwrap()["set"]["metric"], 3);
+        } else {
+            expect(method, &all_null, &empty);
+        }
+        if !matches!(method, "COUNT" | "DISTINCT") {
+            let invalid = rows(json!(9007199254740993_i64));
+            assert_eq!(invalid.result.unwrap_err().code, "E_PROVIDER", "{method}");
+        }
     }
 }
 

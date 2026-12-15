@@ -25,6 +25,7 @@ import (
 
 type Provider func(json.RawMessage) (any, error)
 
+var ErrAsOfUnavailable = errors.New("historical snapshot unavailable")
 var ErrTransport = errors.New("transport failure")
 var ErrStateConflict = errors.New("state conflict")
 
@@ -50,7 +51,9 @@ func respond(h C.uintptr_t, call *C.char, sink unsafe.Pointer) {
 		C.codel_reply(sink, wire)
 	}()
 	result, err := cgo.Handle(h).Value().(Provider)(json.RawMessage(C.GoString(call)))
-	if errors.Is(err, ErrStateConflict) {
+	if errors.Is(err, ErrAsOfUnavailable) {
+		data = []byte(`{"error":"E_AS_OF_UNAVAILABLE"}`)
+	} else if errors.Is(err, ErrStateConflict) {
 		data = []byte("{\"error\":\"E_STATE_CONFLICT\"}")
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		data = []byte(`{"error":"E_TIMEOUT"}`)
@@ -210,6 +213,8 @@ func (p *Policy) reply(call json.RawMessage) (response map[string]any) {
 		switch {
 		case err == nil:
 			response = map[string]any{"ok": value}
+		case errors.Is(err, ErrAsOfUnavailable):
+			response["error"] = "E_AS_OF_UNAVAILABLE"
 		case errors.Is(err, ErrStateConflict):
 			response["error"] = "E_STATE_CONFLICT"
 		case errors.Is(err, context.DeadlineExceeded):

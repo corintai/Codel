@@ -18,6 +18,16 @@ optional string descriptions. Use `BOOLEAN`, `STRING`, `INTEGER`, `NUMBER`,
 `ARRAY` with a scalar `items` type, or `OBJECT` with nested `fields`.
 Only arrays declare `items` and only objects declare nested `fields`.
 
+Use the declared type to decode request numbers, including array items
+and nested fields. For `INTEGER`, accept an integral decoded numeric value
+within the [exact range](#numeric-values), including `100000`, `100000.0`
+and `1e5`. Store it as an integer. Reject fractions and out-of-range values.
+For `NUMBER`, use finite binary64. Normalize negative zero to zero.
+Integer tokens must fit the exact range before conversion. Quoted numbers
+remain strings. Record and replay the typed facts. These rules apply at the
+request boundary only. They do not permit narrowing a computed number or
+changing the type of a policy literal.
+
 ```yaml
 name: "credit-request"
 fields:
@@ -85,6 +95,9 @@ response, including an object. Nested paths are read-only. A write
 replaces the previous value and invalidates all previous proofs about
 its fields. Skips preserve the previous value and prove no fresh write.
 
+Collect writer types across the entire policy, including Service outputs
+to `vars`, before checking any caller. A dynamic writer cannot erase a known
+type constraint. Declaration alone gives no guarantee of presence.
 Reject unknown variables, incompatible known writer types and traversal
 of a known scalar. For an object mapping, check the first field against
 its declared keys. For raw responses or unknown field types, check the
@@ -124,6 +137,14 @@ branches, including identical `all`, `any` and `not` groups. Drop a proof when a
 written on only one incoming path needs a fresh presence test unless
 the current guard excludes all other paths. Where proof is unavailable,
 report `E_INVALID_REF` at the read.
+
+For a completed direct Rule call, a true `results.check.matched` proves
+the presence of each root in that Rule's `set`. For a completed Table
+call, `results.price.signal == "APPROVE"` proves only the writes shared
+by **every** APPROVE row. Include the default when its signal matches,
+and treat omitted signals as PASS. Check completion before using either
+proof. A later overwrite preserves root presence but changes the value
+and invalidates previous field guarantees.
 
 ## Evaluation scope
 

@@ -12,6 +12,9 @@ An invocation returns one object with either `ok` or `error`. Release it with
 `codel_free`. A callback must reply synchronously with `codel_reply` using
 `{"ok": value}` or `{"error":"E_PROVIDER"}`. Return `E_STATE_CONFLICT` only
 when a State batch was definitively rejected. No exceptions may cross the ABI.
+If the requested historical snapshot is unavailable, return
+`{"error":"E_AS_OF_UNAVAILABLE"}` through the callback or `resume`.
+This stops execution even when the Feature defines a fallback.
 
 | Operation | Input | Successful value |
 |---|---|---|
@@ -21,6 +24,11 @@ when a State batch was definitively rejected. No exceptions may cross the ABI.
 | record | handle, facts, as_of | Record with result, trace and observations |
 | replay | handle, record | Reproduced decision without live callbacks |
 | close | handle | null |
+
+A `resume` request consumes its pending token once. Supply exactly one
+`response` envelope for the current call or a `responses` array for all
+remaining calls in declaration order. Each envelope contains either
+`ok` or a nonempty string `error`. A malformed request returns `E_SDK`.
 
 Pass the operation name in `op` and UTC Unix seconds in `as_of`.
 Compilation resolves imports and validates against the selected input contract.

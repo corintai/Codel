@@ -49,6 +49,14 @@ matching mode and the query key to `matches`. Record the resulting Boolean.
 Providers must honor `Call.as_of` and report `E_AS_OF_UNAVAILABLE` when they
 cannot reproduce historical visibility.
 
+## State commit failures
+
+A conflict returns `E_STATE_CONFLICT` with no writes. For `E_STATE_COMMIT`,
+the diagnostic distinguishes a commit that was never attempted, an explicit
+rejection and an unknown outcome. If the message contains `commit outcome unknown`,
+reconcile with the store before retrying. A timeout can occur after a successful
+write. The engine withholds the decision and does not retry the commit.
+
 ## Replay
 
 `Policy::record` captures facts, evaluation time, ordered provider interactions,

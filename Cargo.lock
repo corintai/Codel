@@ -245,6 +245,9 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "codel-lang",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "regex",
  "serde",
  "serde_json",

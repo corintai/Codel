@@ -102,6 +102,9 @@ pub fn lint(p: &Policy) -> Value {
     }
     for (id, set) in p.resources("ruleset") {
         used.extend(rows(&set["rules"]).iter().map(text));
+        for index in p.impossible_score_rows(id) {
+            warnings.push(json!({"code":"impossible_score_range","at":format!("ruleset/{id}/conclusion"),"index":index}));
+        }
         conditions(
             p,
             &format!("ruleset/{id}/conclusion"),
@@ -157,7 +160,17 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
         }
     }
     if include_coverage {
-        return Ok(json!({"cases":inputs.len(),"coverage":coverage(p,&hits)}));
+        let coverage = coverage(p, &hits);
+        let missed = coverage
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|group| group["covered"] != group["total"]);
+        let mut report = json!({"cases":inputs.len(),"coverage":coverage});
+        if missed {
+            report["missed_reachability"] = json!("uncertain");
+        }
+        return Ok(report);
     }
     if facts.is_array() {
         return Ok(json!({"cases":inputs.len()}));

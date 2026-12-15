@@ -46,7 +46,17 @@ class StateConflict(Exception):
     """The provider definitively rejected the batch without any writes."""
 
 
+class AsOfUnavailable(Exception):
+    """The provider cannot honor the requested historical snapshot."""
+
+
 def _failure(exc):
+    if isinstance(exc, AsOfUnavailable):
+        return {"error": "E_AS_OF_UNAVAILABLE"}
+    code = exc.diagnostic.get("code") if isinstance(exc, CodelError) else getattr(exc, "code", None)
+    if code in ("E_AS_OF_UNAVAILABLE", "E_BINDING", "E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE",
+                "E_TIMEOUT", "E_TRANSPORT"):
+        return {"error": code}
     if isinstance(exc, StateConflict):
         return {"error": "E_STATE_CONFLICT"}
     if isinstance(exc, TimeoutError):

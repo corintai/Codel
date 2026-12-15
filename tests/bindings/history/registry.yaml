@@ -1,0 +1,24 @@
+codel: "0.1"
+registry: [{when: "true", pipeline: inspect}]
+features:
+  - name: score
+    datasource: profiles
+    type: LOOKUP
+    lookup: {method: GET, query_key: sample}
+    fallback: 7
+  - name: later
+    datasource: profiles
+    type: LOOKUP
+    lookup: {method: GET, query_key: later}
+  - name: total
+    type: EXPRESSION
+    expression: "feature.score + feature.later"
+pipeline:
+  id: inspect
+  name: "Read a historical score"
+  decision:
+    - default: true
+      results:
+        outcome: PASS
+        set: {score: "${feature.total}"}
+        actions: [PUBLISH_SCORE]

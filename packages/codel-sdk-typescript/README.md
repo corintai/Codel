@@ -14,7 +14,8 @@ Async execution accepts a Promise-returning provider and an optional third
 `AbortSignal` argument passed through to the provider. Native work runs off
 the event loop. Set the Koffi async stack to at least 2 MiB before native
 initialization if the host configures Koffi itself. Provider errors can carry
-`code` equal to `E_TIMEOUT` or `E_TRANSPORT`. Await outstanding calls
+`code` equal to `E_TIMEOUT` or `E_TRANSPORT`. Use `E_AS_OF_UNAVAILABLE`
+when the requested historical snapshot is unavailable. Await outstanding calls
 before closing. The returned `CodelRecord` exposes decoded views for inspection.
 Store `record.raw` as UTF-8 and pass that string to `replay`. Stringifying
 the wrapper produces a JSON string containing the original record.

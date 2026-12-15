@@ -27,4 +27,4 @@ node tests/bindings/contract.js >/dev/null
 java -cp "$out:$cp" Contract >/dev/null
 "$out/go-test" >/dev/null
 for lang in node java go; do cmp "$out/python" "$out/$lang"; done
-echo "Python, Node, Java and Go agree on $(cat "$out/python")"
+echo "Python, Node, Java and Go passed shared contracts and 16 numeric replay checks for $(cat "$out/python")"

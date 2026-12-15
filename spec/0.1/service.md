@@ -80,6 +80,22 @@ including keys mapped to null. An absent or null fallback disables recovery.
 | Omitted or empty | Any JSON value. Check raw field presence at runtime. |
 | Nonempty | The Schema requires a nonempty object. The compiler requires exactly the mapping's output keys, regardless of order. |
 
+For optional fields in a raw response, an ordinary missing read raises
+`E_RESULT_UNAVAILABLE`. `exists` accepts only facts and variables. For a
+parallel member named `lookup`, use the operation's mapping to read an
+optional array element safely.
+
+```yaml
+response:
+  mapping: {score: "items[0].score"}
+```
+
+Then `service.lookup.score != null` is false for an empty array, missing
+score or explicit null, and true for a score of zero. If missing and null
+must be distinguished, a standalone step can write the raw response to
+`output: vars.lookup` and use `exists(vars.lookup.items[0].score)` before
+comparing the value. Parallel members cannot specify `output`.
+
 Check dynamic types at consumption. For `mapping: {risk: data.risk}`,
 `fallback: {risk: 0}` is valid. Reject `0`, `{other: 0}` and `{risk: 0, extra: 1}`.
 
@@ -100,6 +116,8 @@ referenced Feature. Resolve all references and syntax even for overridden
 defaults. Check the effective expressions for type and availability
 at every use in the caller's Pipeline scope, under the step guard.
 An unused default cannot require a particular caller's local output.
+Reject unknown namespaces, forbidden references and intrinsically invalid
+expressions such as `${1 + true}` even in overridden defaults.
 
 Merge by name with step values taking precedence. Evaluate only the
 winning parameters, once each in ascending ASCII name order. A missing
@@ -175,7 +193,9 @@ In `request_body`, `name` refers only to a resolved parameter. Do not
 parse policy expressions there. Both `${name}` and `"${name}"` insert a complete JSON
 value with its type and escaping intact. Reject partial interpolation,
 placeholders in keys, missing parameters, malformed placeholders and
-invalid JSON before sending. Never rescan inserted data.
+invalid JSON before sending. Never rescan inserted data. To send literal
+`${name}` text, put `label: "$${name}"` in `params` and insert the whole
+`${label}` value in the body. The body itself has no `$$` escape.
 
 ## HTTP response mapping
 
@@ -194,6 +214,8 @@ A plain non-null fallback covers `HTTP_ERROR` and `INVALID_RESPONSE`.
 The key `on` in a fallback object selects the explicit form below. List
 one or more distinct categories. Return `value` unchanged, without another
 mapping pass. The same output key and type requirements apply to both forms.
+When a mapped field is named `on`, write the explicit form, for example
+`fallback: {on: [HTTP_ERROR, INVALID_RESPONSE], value: {on: false}}`.
 
 ```yaml
 response:

@@ -48,6 +48,7 @@ pub fn read(root: &Path, path: &str) -> Result<String> {
 pub struct Graph {
     pub program: Program,
     bytes: usize,
+    heights: BTreeMap<String, usize>,
     pub imports: BTreeMap<String, V>,
     pub files: BTreeMap<String, String>,
 }
@@ -55,7 +56,7 @@ impl Graph {
     fn visit(
         &mut self,
         label_: &str,
-        load: &impl Fn(&str) -> Result<String>,
+        load: &mut impl FnMut(&str) -> Result<(String, Vec<V>)>,
         chain: &mut Vec<String>,
         bytes: &mut usize,
     ) -> Result<()> {
@@ -67,15 +68,28 @@ impl Graph {
         if chain.len() >= 32 {
             return Err(err("E_IMPORT_LIMIT", "import depth exceeded").stage("resolve"));
         }
-        if self.files.contains_key(label_) {
+        if let Some(height) = self.heights.get(label_) {
+            // Caching the document must not bypass constraints on this import path.
+            if !chain.is_empty()
+                && self
+                    .program
+                    .origins
+                    .get(&("registry".into(), String::new()))
+                    .is_some_and(|src| src == label_)
+            {
+                return Err(import_error("imported Registry"));
+            }
+            if chain.len() + height > 32 {
+                return Err(err("E_IMPORT_LIMIT", "import depth exceeded").stage("resolve"));
+            }
             return Ok(());
         }
-        let src = load(label_).map_err(|e| e.at(label_, ""))?;
+        let (src, docs) = load(label_).map_err(|e| e.at(label_, ""))?;
         *bytes += src.len();
         if *bytes > 16 << 20 || self.files.len() >= 512 {
             return Err(err("E_IMPORT_LIMIT", "source set exceeds limits").stage("resolve"));
         }
-        let docs = validate(&src).map_err(|mut e| {
+        let docs = source::validate_documents(docs).map_err(|mut e| {
             e.source = label_.into();
             e
         })?;
@@ -144,6 +158,7 @@ impl Graph {
             .insert(label_.into(), format!("{:x}", Sha256::digest(src)));
         self.imports
             .insert(label_.into(), docs[0]["import"].clone());
+        let mut height = 1;
         chain.push(label_.into());
         for (group, paths) in pairs(&docs[0]["import"]) {
             let k = group.trim_end_matches('s');
@@ -153,6 +168,7 @@ impl Graph {
                     e.message = format!("{label_} -> {}", e.message);
                     e
                 })?;
+                height = height.max(1 + self.heights[name]);
                 if !self
                     .program
                     .origins
@@ -164,17 +180,18 @@ impl Graph {
                 }
             }
         }
+        self.heights.insert(label_.into(), height);
         chain.pop();
         Ok(())
     }
     pub(crate) fn reference(&self, from: &str, k: &str, id: &str) -> Result<&V> {
         let v = self.program.get(k, id)?;
         let to = &self.program.origins[&(k.into(), id.into())];
-        if to != from
-            && !items(&self.imports[from][format!("{k}s")])
-                .iter()
-                .any(|x| x == to)
-        {
+        let imports = self
+            .imports
+            .get(from)
+            .ok_or_else(|| err("E_INVALID_REF", "reference outside a source file"))?;
+        if to != from && !items(&imports[format!("{k}s")]).iter().any(|x| x == to) {
             return Err(err(
                 "E_IMPORT_REQUIRED",
                 format!("{from} needs import.{k}s for {to}"),
@@ -189,13 +206,34 @@ pub fn resolve(entries: &[&str], load: impl Fn(&str) -> Result<String>) -> Resul
         return Err(err("E_IMPORT_LIMIT", "expected 1–256 entries").stage("resolve"));
     }
     let mut g = Graph::default();
-    let mut unique = BTreeSet::new();
+    // Decode supplied roots once. Choose the version before validating
+    // resource shapes, even when a root is also imported by another root.
+    let mut roots = BTreeMap::new();
+    let mut root_bytes = 0;
+    let read_docs = |path: &str| {
+        let src = load(path)?;
+        let docs = decode(&src)?;
+        Ok((src, docs))
+    };
+    for &path in entries {
+        if !label(path) {
+            return Err(import_error("invalid entry path"));
+        }
+        if roots.contains_key(path) {
+            return Err(err("E_DUPLICATE_SOURCE", path).stage("resolve"));
+        }
+        let (src, docs) = read_docs(path).map_err(|e: Error| e.at(path, ""))?;
+        root_bytes += src.len();
+        if root_bytes > 16 << 20 {
+            return Err(err("E_IMPORT_LIMIT", "source set exceeds limits").stage("resolve"));
+        }
+        source::check_versions(&docs).map_err(|e| e.at(path, ""))?;
+        roots.insert(path, (src, docs));
+    }
+    let mut cached = |path: &str| roots.remove(path).map_or_else(|| read_docs(path), Ok);
     let mut bytes = 0;
     for path in entries {
-        if !unique.insert(path) {
-            return Err(err("E_DUPLICATE_SOURCE", *path).stage("resolve"));
-        }
-        g.visit(path, &load, &mut vec![], &mut bytes)?
+        g.visit(path, &mut cached, &mut vec![], &mut bytes)?
     }
     if g.program.registry.is_null() {
         return Err(err("E_INVALID_VERSION", "missing Registry entry").stage("validate"));
