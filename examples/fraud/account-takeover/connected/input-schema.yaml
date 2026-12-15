@@ -1,0 +1,6 @@
+name: account_takeover
+fields:
+  operation: {type: STRING, required: true}
+  user_id: {type: STRING, required: true}
+  device_id: {type: STRING, required: true}
+  new_device: {type: BOOLEAN, required: true}

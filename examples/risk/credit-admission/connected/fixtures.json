@@ -1,0 +1,48 @@
+{
+  "responses": {"list.defaults": ["borrower_2"], "model.affordability": {"probability": 0.12}},
+  "calls": ["list.defaults", "model.affordability"],
+  "cases": [
+    {
+      "name": "default bypasses model",
+      "responses": {"list.defaults": ["borrower_7"]},
+      "calls": ["list.defaults"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "ADMISSION_FAILED", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "ratio just above forty percent",
+      "facts": {"debt_cents": 400001},
+      "calls": ["list.defaults"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "probability boundary",
+      "responses": {"model.affordability": {"probability": 0.2}},
+      "calls": ["list.defaults", "model.affordability"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "invalid prediction type",
+      "responses": {"model.affordability": {"probability": "low"}},
+      "calls": ["list.defaults", "model.affordability"],
+      "error": "E_PROVIDER"
+    },
+    {
+      "name": "over half of income bypasses inference",
+      "facts": {"debt_cents": 500001},
+      "calls": ["list.defaults"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "DEBT_EXCESSIVE", "visibility": "INTERNAL"}]
+      }
+    }
+  ]
+}

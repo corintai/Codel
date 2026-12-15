@@ -1,0 +1,6 @@
+{
+  "operation": "exposure.reserve",
+  "account_id": "acct_4",
+  "limit_cents": 1000000,
+  "requested_cents": 150000
+}

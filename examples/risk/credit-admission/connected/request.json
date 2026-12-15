@@ -1,0 +1,6 @@
+{
+  "operation": "loan.apply",
+  "applicant_id": "borrower_7",
+  "income_cents": 1000000,
+  "debt_cents": 400000
+}

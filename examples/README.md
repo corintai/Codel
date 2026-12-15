@@ -1,6 +1,6 @@
 # Codel policy examples
 
-Explore 23 scenarios written for [Codel 0.2](../spec/0.2/overall.md).
+Explore 23 scenarios written for [Codel 0.1](../spec/0.1/overall.md).
 For a first example, [trace a rate quote](../docs/getting-started.md) from
 request facts to the selected decision.
 
@@ -13,6 +13,60 @@ The [domain modeling guide](../docs/domain-modeling.md) shows how to express
 business requirements with these resources and which checks belong to the host.
 Each scenario has its own Registry. Follow its imports to the Pipeline,
 Ruleset and Rules. The thresholds are synthetic.
+
+## Examples with external providers
+
+Ten scenarios include a second, self-contained policy under `connected/`.
+Compare its input schema with the one in the parent directory. For example,
+the basic login policy receives a failure count. The connected policy receives
+a user ID and computes the count from timestamped attempts. The thresholds
+and outcomes illustrate different policy choices across variants.
+
+| Connected entry | Resources | Experiment |
+|---|---|---|
+| [Credit admission](risk/credit-admission/connected/registry.yaml) | List, Model | An active default skips prediction. A mistyped prediction fails evaluation. |
+| [Credit limit](risk/credit-limit/connected/registry.yaml) | Service, parallel, Table | Fetch income and credit in parallel. Lower income by one cent to select the next [offer band](risk/credit-limit/connected/limits.yaml). |
+| [Exposure control](risk/exposure-control/connected/registry.yaml) | Feature | Combine a balance lookup and a filtered sum. An empty reservation set contributes zero. A missing balance puts the request on hold. |
+| [Account takeover](fraud/account-takeover/connected/registry.yaml) | List, Feature, Ruleset | Block a known device before querying history. Advance the clock one second to move a failure outside the ten-minute window. |
+| [Fraud ring](fraud/fraud-ring/connected/registry.yaml) | Graph, List, Feature | Compare two hops of account links, a shared payout instrument and distinct devices. Incomplete coverage prevents approval. |
+| [Transfer verification](fraud/transfer-verification/connected/registry.yaml) | Model, Service | Only probabilities in `[0.80, 0.95)` trigger the POST. Simulate a timeout or a missing verification status. |
+| [Resource access](security/resource-access/connected/registry.yaml) | Service, List | A tenant mismatch skips the directory. A confidential document requires both a read grant and administrator membership. |
+| [Data export](security/data-export/connected/registry.yaml) | List, Content | Inspect the entire export before considering approvals. A truncated scan requires a rescan. |
+| [Prompt injection](agent-governance/prompt-injection/connected/registry.yaml) | List, Content, Model | Check the source and scan coverage before running inference. Even a low-risk result permits data extraction only. |
+| [Purchase budget](agent-governance/purchase-budget/connected/registry.yaml) | List, State | Reserve the exact remaining budget. Compare pending confirmation, a one-cent excess and a revision conflict. |
+
+### Run the examples locally
+
+From the repository root, compile one policy and run the SDK example suite.
+
+```sh
+cargo run --locked -p codel-cli -- compile --root examples/risk/credit-limit/connected
+cargo test --locked -p codel --test scenarios
+```
+
+The [SDK test](../packages/codel-sdk-rust/tests/scenarios.rs) supplies mock
+providers and checks the decision, provider calls and replay for each case.
+The CLI can compile these policies. The SDK test supplies the bindings needed
+to execute them. No live service, credentials or external writes are required.
+
+1. Start with `request.json` and `expected.json` in a connected directory.
+2. Open `fixtures.json`. Its `responses` map supplies synthetic provider replies.
+   Keys identify the call, for example `service.records.income`, `lookup.outstanding`
+   or `feature.pending`. A reply such as `{"error":"E_TIMEOUT"}` simulates a failure.
+3. Each row in `cases` starts from the original request and responses. It may
+   replace individual top-level facts, whole provider replies or `as_of`
+   (Unix seconds, default `1767225600`, 2026-01-01 00:00 UTC).
+   Set either `expected` for a decision or `error` for a diagnostic.
+4. Check `calls` in recorded order, including skipped work via an empty list.
+   Parallel replies follow declaration order. Optional `check_args` assertions
+   verify selected request fields. The [budget fixtures](agent-governance/purchase-budget/connected/fixtures.json)
+   simulate a commit conflict. A successful reservation is checked against
+   `state_after`. The host must deduplicate real purchases before reserving funds.
+
+For example, in the [transfer cases](fraud/transfer-verification/connected/fixtures.json)
+change the model probability from `0.80` to `0.79`. Both can approve, but
+only the first needs a verification request. A change in calls can matter
+even when the final outcome stays the same.
 
 ## Risk management
 
@@ -94,9 +148,9 @@ for one author. Each row below follows the previous request.
 
 The [payment project](fraud/payment/guide.md) includes a prepared
 request schema and a separate online preparation Registry. Resolve each
-Registry independently. Each Registry declares `codel: "0.2"` once. Its
+Registry independently. Each Registry declares `codel: "0.1"` once. Its
 Pipelines, Rulesets, Rules and external resources inherit that version.
-For all 23 scenarios, check the [source](../spec/0.2/schema/authoring.json),
+For all 34 Registry entries across the 23 scenarios, check the [source](../spec/0.1/schema/authoring.json),
 follow imports from the scenario root, and check each normalized resource.
 Schema checks alone cannot establish expression safety or runtime results.
 

@@ -1,0 +1,8 @@
+{
+  "operation": "document.read",
+  "subject_tenant": "t1",
+  "resource_tenant": "t1",
+  "subject": "user/7",
+  "document": "report_2",
+  "classification": "confidential"
+}

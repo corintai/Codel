@@ -1,0 +1,6 @@
+{
+  "operation": "transfer.submit",
+  "transfer_id": "tx/7",
+  "sender_id": "u1",
+  "amount_cents": 125000
+}

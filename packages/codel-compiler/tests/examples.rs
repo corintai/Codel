@@ -37,6 +37,6 @@ fn all_examples_compile() {
                 .join("../../examples")
                 .as_path()
         ),
-        24
+        34
     )
 }

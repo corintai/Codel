@@ -1,0 +1,49 @@
+codel: "0.1"
+registry:
+  - pipeline: resource_access
+    when: facts.operation == "document.read"
+---
+service:
+  name: directory
+  operations:
+    grant:
+      method: GET
+      path: "/tenants/{tenant}/documents/{document}/grant"
+      query_params: [subject]
+      response:
+        mapping: {allowed: permissions.read}
+        fallback: {on: [TIMEOUT, TRANSPORT_ERROR], value: {allowed: null}}
+lists:
+  - {id: administrators, datasource: security_admins}
+---
+pipeline:
+  id: resource_access
+  name: "Check tenant isolation before querying a document grant"
+  steps:
+    - id: grant
+      service: directory.grant
+      when: facts.subject_tenant != "" && facts.subject_tenant == facts.resource_tenant
+      params:
+        tenant: ${facts.subject_tenant}
+        document: ${facts.document}
+        subject: ${facts.subject}
+      output: vars.grant
+      next: end
+  decision:
+    - when: facts.subject_tenant == "" || facts.subject_tenant != facts.resource_tenant
+      results:
+        outcome: DECLINE
+        reasons: [{code: TENANT_BOUNDARY, visibility: INTERNAL}]
+    - when: "!exists(vars.grant.allowed) || vars.grant.allowed == null"
+      results:
+        outcome: HOLD
+        reasons: [{code: GRANT_UNKNOWN, visibility: INTERNAL}]
+    - when: vars.grant.allowed == true && (facts.classification == "internal" || (facts.classification == "confidential" && facts.subject in list.administrators))
+      results:
+        outcome: APPROVE
+        reasons: [{code: READ_ALLOWED, visibility: INTERNAL}]
+        actions: [READ_DOCUMENT]
+    - default: true
+      results:
+        outcome: DECLINE
+        reasons: [{code: ACCESS_DENIED, visibility: INTERNAL}]

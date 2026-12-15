@@ -1,0 +1,42 @@
+{
+  "responses": {
+    "lookup.outstanding": {"found": true, "value": 800000},
+    "feature.pending": [
+      {"account_id": "acct_4", "amount_cents": 50000, "status": "pending"},
+      {"account_id": "acct_4", "amount_cents": 600000, "status": "released"},
+      {"account_id": "other", "amount_cents": 400000, "status": "pending"}
+    ]
+  },
+  "calls": ["feature.pending", "lookup.outstanding"],
+  "cases": [
+    {
+      "name": "one cent over the ceiling",
+      "facts": {"requested_cents": 150001},
+      "calls": ["feature.pending", "lookup.outstanding"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "CEILING_EXCEEDED", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "empty reservations",
+      "facts": {"requested_cents": 50000},
+      "responses": {"feature.pending": []},
+      "calls": ["feature.pending", "lookup.outstanding"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [{"code": "HEADROOM_AVAILABLE", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "missing balance",
+      "responses": {"lookup.outstanding": {"found": false}},
+      "calls": ["feature.pending", "lookup.outstanding"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [{"code": "BALANCE_UNKNOWN", "visibility": "INTERNAL"}]
+      }
+    }
+  ],
+  "check_args": {"lookup.outstanding": {"key": "acct_4"}, "feature.pending": {"dimension": "acct_4"}}
+}

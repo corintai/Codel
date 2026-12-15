@@ -1,0 +1,6 @@
+{
+  "outcome": "APPROVE",
+  "reasons": [{"code": "LIMIT_ASSIGNED", "visibility": "INTERNAL"}],
+  "actions": ["CREATE_OFFER"],
+  "set": {"limit_cents": 800000}
+}

@@ -1,0 +1,58 @@
+{
+  "responses": {
+    "list.export_targets": ["vault_a", "vault_b"],
+    "content.export": {"complete": true, "matched": false}
+  },
+  "calls": ["list.export_targets", "content.export"],
+  "cases": [
+    {
+      "name": "outside trusted destinations",
+      "facts": {"target": "public"},
+      "calls": ["list.export_targets"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "unmanaged device skips both providers",
+      "facts": {"managed_device": false},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "truncated scan blocks even with approvals",
+      "facts": {"manager_approved": true},
+      "responses": {"content.export": {"complete": false}},
+      "calls": ["list.export_targets", "content.export"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [{"code": "INSPECTION_INCOMPLETE", "visibility": "INTERNAL"}],
+        "actions": ["RESCAN_EXPORT"]
+      }
+    },
+    {
+      "name": "security review takes precedence",
+      "facts": {"security_approved": false, "text": "Synthetic personal identifier ID-42"},
+      "responses": {"content.export": {"complete": true, "matched": true}},
+      "calls": ["list.export_targets", "content.export"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "SECURITY_APPROVAL_REQUIRED", "visibility": "INTERNAL"}],
+        "actions": ["REQUEST_SECURITY_APPROVAL"]
+      }
+    },
+    {
+      "name": "approved export",
+      "facts": {"manager_approved": true},
+      "calls": ["list.export_targets", "content.export"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [{"code": "EXPORT_APPROVED", "visibility": "INTERNAL"}]
+      }
+    }
+  ]
+}
