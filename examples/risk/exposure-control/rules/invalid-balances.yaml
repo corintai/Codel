@@ -1,0 +1,9 @@
+rule:
+  id: invalid_balances
+  name: "Require nonnegative balances and a positive request and limit"
+  when:
+    any:
+      - facts.limit_cents <= 0
+      - facts.outstanding_cents < 0
+      - facts.pending_cents < 0
+      - facts.requested_cents <= 0

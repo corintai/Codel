@@ -1,0 +1,37 @@
+import:
+  rulesets:
+    - rulesets/repayment-risk.yaml
+pipeline:
+  id: credit_scoring
+  name: "Score repayment risk"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate repayment risk"
+        type: ruleset
+        ruleset: repayment_risk
+        next: end
+  decision:
+    - when: results.repayment_risk.signal == "approve"
+      results:
+        outcome: approve
+        reasons:
+          # Low repayment risk on this scorecard.
+          - code: REPAYMENT_RISK_LOW
+            visibility: internal
+    - when: results.repayment_risk.signal == "review"
+      results:
+        outcome: review
+        reasons:
+          # Intermediate repayment risk.
+          - code: REPAYMENT_RISK_INTERMEDIATE
+            visibility: internal
+        actions: [REVIEW_REPAYMENT_HISTORY]
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # No eligible repayment risk band.
+          - code: NO_ELIGIBLE_RISK_BAND
+            visibility: internal

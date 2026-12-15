@@ -1,0 +1,10 @@
+name: "data-transfer"
+fields:
+  operation: {type: string, required: true}
+  delegation_valid: {type: boolean, required: true}
+  all_recipients_allowed: {type: boolean, required: true}
+  source_class: {type: string, required: true}
+  scan_complete: {type: boolean, required: true}
+  sensitive_content: {type: boolean, required: true}
+  release_verified: {type: boolean, required: true}
+  confirmed: {type: boolean, required: true}

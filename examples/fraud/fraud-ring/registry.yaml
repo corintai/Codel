@@ -1,0 +1,12 @@
+# Host facts come from a single graph snapshot. Count distinct accounts, not graph paths.
+# See request.json, input-schema.yaml and expected.json for the sample case.
+# Expected: 40 + 50 = 90 and decline. Without the shared instrument, review at 40.
+# At 90 or more points, decline even with incomplete graph coverage.
+# Below 90, incomplete coverage requires review even at zero points. See cases.json.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/fraud-ring.yaml
+registry:
+  - pipeline: fraud_ring
+    when: facts.operation == "payout.screen"

@@ -1,0 +1,12 @@
+import:
+  rules:
+    - rules/task-scope.yaml
+    - rules/unsupported-task-action.yaml
+    - rules/invalid-step-count.yaml
+ruleset:
+  id: report_scope
+  mode: veto
+  rules:
+    - task_scope
+    - unsupported_task_action
+    - invalid_step_count

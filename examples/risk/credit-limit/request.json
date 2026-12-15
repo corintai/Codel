@@ -1,0 +1,6 @@
+{
+  "operation": "credit_limit_request",
+  "overdue": false,
+  "credit_score": 700,
+  "requested_cents": 800000
+}

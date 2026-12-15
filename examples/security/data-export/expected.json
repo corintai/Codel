@@ -1,0 +1,12 @@
+{
+  "outcome": "review",
+  "reasons": [
+    {
+      "code": "SECURITY_APPROVAL_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "REQUEST_SECURITY_APPROVAL"
+  ]
+}

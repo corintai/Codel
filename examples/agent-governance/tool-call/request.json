@@ -1,0 +1,9 @@
+{
+  "operation": "tool.invoke",
+  "tool": "report.publish",
+  "user_permitted": true,
+  "agent_permitted": true,
+  "delegation_current": true,
+  "arguments_in_scope": true,
+  "confirmed": false
+}

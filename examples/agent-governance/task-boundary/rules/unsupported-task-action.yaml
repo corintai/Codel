@@ -1,0 +1,4 @@
+rule:
+  id: unsupported_task_action
+  name: "Limit this task to reading and drafting"
+  when: facts.proposed_action not in ["dataset.read", "report.draft"]

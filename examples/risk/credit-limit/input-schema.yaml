@@ -1,0 +1,6 @@
+name: "credit-limit"
+fields:
+  operation: {type: string, required: true}
+  overdue: {type: boolean, required: true}
+  credit_score: {type: integer, required: true}
+  requested_cents: {type: integer, required: true}

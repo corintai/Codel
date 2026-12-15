@@ -1,0 +1,53 @@
+import:
+  rulesets:
+    - rulesets/transfer-restrictions.yaml
+pipeline:
+  id: data_transfer
+  name: "Check external email after summarization"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate transfer restrictions"
+        type: ruleset
+        ruleset: transfer_restrictions
+        next: end
+  decision:
+    - when: results.transfer_restrictions.signal == "pass" && facts.sensitive_content
+      results:
+        outcome: hold
+        reasons:
+          # Redact and rescan the complete message and attachments.
+          - code: REDACTION_REQUIRED
+            visibility: internal
+        actions: [REQUIRE_REDACTION]
+    - when: results.transfer_restrictions.signal == "pass" && facts.source_class == "confidential" && facts.release_verified == false
+      results:
+        outcome: hold
+        reasons:
+          # The source requires explicit release even after summarization.
+          - code: SOURCE_RELEASE_REQUIRED
+            visibility: internal
+        actions: [REQUEST_RELEASE_APPROVAL]
+    - when: results.transfer_restrictions.signal == "pass" && facts.confirmed == false
+      results:
+        outcome: hold
+        reasons:
+          # Confirm the final payload and all recipients.
+          - code: PAYLOAD_CONFIRMATION_REQUIRED
+            visibility: internal
+        actions: [REQUEST_USER_CONFIRMATION]
+    - when: results.transfer_restrictions.signal == "pass"
+      results:
+        outcome: approve
+        reasons:
+          # The checked payload may be sent once to these recipients.
+          - code: TRANSFER_CLEARED
+            visibility: internal
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # Destination, authority, scan or source classification failed policy.
+          - code: TRANSFER_POLICY_FAILED
+            visibility: internal

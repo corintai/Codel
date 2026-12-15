@@ -1,0 +1,27 @@
+name: "payment-preparation"
+fields:
+  type: {type: string, required: true}
+  amount_cents: {type: integer, required: true}
+  currency: {type: string, required: true}
+  customer:
+    type: object
+    required: true
+    fields:
+      id: {type: string, required: true}
+      email: {type: string, required: true}
+  device:
+    type: object
+    required: false
+    fields:
+      id: {type: string, required: true}
+  request_id: {type: string, required: true}
+  review_note: {type: string, required: true}
+  settled_statuses:
+    type: array
+    items: string
+    required: true
+  config:
+    type: object
+    required: true
+    fields:
+      max_score: {type: integer, required: true}

@@ -1,0 +1,11 @@
+pipeline:
+  id: unhandled_event
+  name: "Non-payment event"
+  decision:
+    - default: true
+      results:
+        outcome: pass
+        reasons:
+          # This policy only reviews payments.
+          - code: NON_PAYMENT
+            visibility: internal

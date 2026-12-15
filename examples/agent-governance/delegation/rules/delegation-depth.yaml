@@ -1,0 +1,8 @@
+rule:
+  id: delegation_depth
+  name: "Allow at most two delegation edges"
+  when:
+    any:
+      - facts.proposed_depth < 1
+      - facts.proposed_depth > 2
+      - facts.proposed_depth % 1 != 0

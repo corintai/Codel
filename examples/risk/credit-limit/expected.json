@@ -1,0 +1,10 @@
+{
+  "outcome": "approve",
+  "reasons": [
+    {
+      "code": "UPPER_TIER_ELIGIBLE",
+      "visibility": "internal"
+    }
+  ],
+  "actions": []
+}

@@ -1,0 +1,4 @@
+rule:
+  id: blocked_device
+  name: "Device is on the campaign blocklist"
+  when: facts.device_blocked

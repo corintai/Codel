@@ -1,0 +1,19 @@
+{
+  "outcome": "pass",
+  "reasons": [
+    {
+      "code": "FACTS_READY",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [],
+  "set": {
+    "blocked_email": false,
+    "loyal_customer": false,
+    "explanation_present": true,
+    "provider_available": true,
+    "provider_score": 20,
+    "payment_count_1h": 3,
+    "average_amount_cents": 80000
+  }
+}

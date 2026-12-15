@@ -1,0 +1,7 @@
+rule:
+  id: excessive_debt
+  name: "Check current default and the hard debt service ceiling"
+  when:
+    any:
+      - facts.active_default
+      - facts.projected_debt_cents * 2 > facts.verified_income_cents

@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/repeat-claim.yaml
+    - rules/blocked-device.yaml
+ruleset:
+  id: coupon_exclusions
+  mode: veto
+  rules:
+    - repeat_claim
+    - blocked_device

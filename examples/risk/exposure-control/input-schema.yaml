@@ -1,0 +1,7 @@
+name: "exposure-control"
+fields:
+  operation: {type: string, required: true}
+  limit_cents: {type: integer, required: true}
+  outstanding_cents: {type: integer, required: true}
+  pending_cents: {type: integer, required: true}
+  requested_cents: {type: integer, required: true}

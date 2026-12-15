@@ -1,0 +1,428 @@
+use super::*;
+use Expression as E;
+use Operator as Op;
+pub(crate) fn graph(msg: &str) -> Error {
+    err("E_INVALID_GRAPH", msg)
+}
+pub(crate) fn bad(msg: &str) -> Error {
+    err("E_INVALID_STRUCTURE", msg)
+}
+pub(crate) fn invalid(msg: &str) -> Error {
+    err("E_INVALID_REF", msg)
+}
+pub(crate) fn ty(msg: &str) -> Error {
+    err("E_TYPE", msg)
+}
+pub fn link(g: &Graph) -> Result<()> {
+    let p = &g.program;
+    for ((kind, id), f) in &p.origins {
+        let get = |k: &str, x: &V| {
+            g.reference(f, k, text(x))
+                .map_err(|e| e.at(f, &format!("/{kind}/{id}")))
+        };
+        match kind.as_str() {
+            "registry" => {
+                for row in items(&p.registry) {
+                    get("pipeline", &row["pipeline"])?;
+                }
+            }
+            "ruleset" => {
+                for name in items(&p.get(kind, id)?["rules"]) {
+                    get("rule", name)?;
+                }
+            }
+            "pipeline" => {
+                for w in items(&p.get(kind, id)?["steps"]) {
+                    let s = &w["step"];
+                    let k = text(&s["type"]);
+                    if k != "router" {
+                        let target = get(k, &s[k])?;
+                        if k == "service"
+                            && target["operations"].get(text(&s["operation"])).is_none()
+                        {
+                            return Err(err("E_UNRESOLVED_REFERENCE", "unknown Service operation")
+                                .at(f, "/pipeline/steps"));
+                        }
+                    }
+                }
+            }
+            "feature" => {
+                for dep in items(&p.get(kind, id)?["dependencies"]) {
+                    get("feature", dep)?;
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+pub(crate) fn steps(v: &V) -> Result<Vec<&V>> {
+    let mut map = BTreeMap::new();
+    let mut calls = BTreeSet::new();
+    for w in items(&v["steps"]) {
+        let s = &w["step"];
+        let k = text(&s["type"]);
+        if map.insert(text(&s["id"]), s).is_some() {
+            return Err(graph("duplicate step"));
+        }
+        if matches!(k, "pipeline" | "rule" | "ruleset") && !calls.insert(text(&s[k])) {
+            return Err(graph("duplicate direct call"));
+        }
+    }
+    let mut incoming = BTreeMap::new();
+    let mut edges = BTreeMap::new();
+    for (&id, &s) in &map {
+        let targets = if s["type"] == "router" {
+            items(&s["routes"])
+                .iter()
+                .map(|r| text(&r["next"]))
+                .chain([text(&s["default"])])
+                .collect()
+        } else {
+            vec![text(&s["next"])]
+        };
+        for &t in &targets {
+            if t != "end" && !map.contains_key(t) {
+                return Err(graph("missing step target"));
+            }
+            *incoming.entry(t).or_insert(0usize) += 1;
+        }
+        edges.insert(id, targets);
+    }
+    let mut queue = vec![];
+    let mut order = vec![];
+    if let Some(start) = v["entry"].as_str() {
+        if !map.contains_key(start) || incoming.contains_key(start) {
+            return Err(graph("invalid entry"));
+        }
+        queue.push(start)
+    }
+    while let Some(id) = queue.pop() {
+        order.push(map[id]);
+        for &t in &edges[id] {
+            let n = incoming.get_mut(t).unwrap();
+            *n -= 1;
+            if *n == 0 && t != "end" {
+                queue.push(t)
+            }
+        }
+    }
+    if order.len() != map.len() {
+        return Err(graph("cycle or unreachable step"));
+    }
+    Ok(order)
+}
+fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()> {
+    if depth > 16 {
+        return Err(graph("recursive or deep Pipeline calls"));
+    }
+    let q = p.get("pipeline", id)?;
+    *nodes += 1 + items(&q["steps"]).len();
+    for w in items(&q["steps"]) {
+        let s = &w["step"];
+        match text(&s["type"]) {
+            "pipeline" => expansion(p, text(&s["pipeline"]), depth + 1, nodes)?,
+            "ruleset" => {
+                *nodes += 1 + items(&p.get("ruleset", text(&s["ruleset"]))?["rules"]).len()
+            }
+            "rule" => *nodes += 1,
+            _ => (),
+        }
+        if *nodes > 4096 {
+            return Err(graph("expanded graph exceeds 4096 nodes"));
+        }
+    }
+    Ok(())
+}
+#[derive(Default)]
+struct Code {
+    expr: BTreeMap<String, E>,
+    tpl: BTreeMap<String, Vec<Part>>,
+    patterns: BTreeMap<String, regex::Regex>,
+    deps: BTreeMap<String, Vec<String>>,
+}
+impl Code {
+    fn collect(
+        &mut self,
+        g: &Graph,
+        f: &str,
+        e: &E,
+        mut formula: Option<&mut Vec<String>>,
+    ) -> Result<()> {
+        match e {
+            E::FieldAccess(a) => {
+                let k = a[0].as_str();
+                // Resolve fact names even in defaults overridden at every call site.
+                if k == "facts" && a.len() > 1 {
+                    let mut field = &g.program.input;
+                    for part in &a[1..] {
+                        field = field["fields"]
+                            .get(part)
+                            .ok_or_else(|| invalid(&a.join(".")))?;
+                    }
+                }
+                if let Some(ds) = formula {
+                    if k == "facts" && a.len() > 1 {
+                        return Ok(());
+                    }
+                    if a.len() != 1 && !(k == "feature" && a.len() == 2) {
+                        return Err(invalid("invalid formula reference"));
+                    }
+                    let name = a.last().unwrap();
+                    g.reference(f, "feature", name)?;
+                    ds.push(name.clone());
+                } else if matches!(
+                    k,
+                    "feature" | "model" | "content" | "state" | "graph" | "list"
+                ) {
+                    let name = if k == "list" {
+                        a[1..].join(".")
+                    } else {
+                        a.get(1).cloned().unwrap_or_default()
+                    };
+                    g.reference(f, k, &name)?;
+                }
+            }
+            E::Binary(l, op, r) => {
+                if formula.is_some()
+                    && !matches!(op, Op::Add | Op::Sub | Op::Div | Op::Mod | Op::Mul)
+                {
+                    return Err(ty("arithmetic required"));
+                }
+                self.collect(g, f, l, formula.as_deref_mut())?;
+                self.collect(g, f, r, formula)?;
+                if *op == Op::Regex {
+                    let E::Literal(V::String(s)) = r.as_ref() else {
+                        return Err(err("E_INVALID_REGEX", "literal pattern required"));
+                    };
+                    self.patterns.insert(s.clone(), compile_regex(s)?);
+                }
+            }
+            E::Call(name, args) => {
+                if formula.is_some() {
+                    let arity = match name.as_str() {
+                        "max" | "min" => 2,
+                        "sqrt" | "abs" | "ceil" | "round" | "floor" => 1,
+                        _ => return Err(invalid("unknown formula function")),
+                    };
+                    if args.len() != arity {
+                        return Err(ty("invalid function arity"));
+                    }
+                } else if name != "exists" || args.len() != 1 {
+                    return Err(invalid("expected exists(path)"));
+                }
+                for x in args {
+                    self.collect(g, f, x, formula.as_deref_mut())?
+                }
+            }
+            E::Unary(op, x) => {
+                if formula.is_some() && *op != UnaryOperator::Negate {
+                    return Err(ty("arithmetic required"));
+                }
+                self.collect(g, f, x, formula)?
+            }
+            E::Literal(v) if formula.is_some() && !v.is_number() => {
+                return Err(ty("numeric literal required"))
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    fn expr(&mut self, g: &Graph, f: &str, s: &str) -> Result<()> {
+        let ast = ExpressionParser::parse(s)?;
+        self.collect(g, f, &ast, None)?;
+        self.expr.insert(s.into(), ast);
+        Ok(())
+    }
+    fn condition(&mut self, g: &Graph, f: &str, v: &V) -> Result<()> {
+        if let Some(s) = v.as_str() {
+            self.expr(g, f, s)?
+        } else {
+            for (_, xs) in pairs(v) {
+                for x in items(xs) {
+                    self.condition(g, f, x)?
+                }
+            }
+        }
+        Ok(())
+    }
+    fn value(&mut self, g: &Graph, f: &str, v: &V) -> Result<()> {
+        if let Some(s) = v.as_str() {
+            let parts = template(s)?;
+            for part in &parts {
+                if let Part::Expr(x) = part {
+                    self.expr(g, f, x)?
+                }
+            }
+            self.tpl.insert(s.into(), parts);
+        }
+        if v.is_number() && !matches_type(v, "number") {
+            return Err(ty("unsafe integer"));
+        }
+        Ok(())
+    }
+    fn object(&mut self, g: &Graph, f: &str, x: &V) -> Result<()> {
+        self.condition(g, f, &x["when"])?;
+        for key in ["set", "params"] {
+            for (_, v) in pairs(&x[key]) {
+                self.value(g, f, v)?
+            }
+        }
+        if let Some(v) = x.get("value") {
+            self.value(g, f, v)?
+        }
+        for key in ["decision", "conclusion", "routes"] {
+            let rows = items(&x[key]);
+            for (i, row) in rows.iter().enumerate() {
+                if key != "routes" && (row["default"] == true) != (i + 1 == rows.len()) {
+                    return Err(bad("require one final default"));
+                }
+                self.condition(g, f, &row["when"])?;
+                let mut codes = BTreeSet::new();
+                for r in items(&row["results"]["reasons"]) {
+                    if !codes.insert(text(&r["code"])) {
+                        return Err(bad("duplicate reason code"));
+                    }
+                }
+                for (_, v) in pairs(&row["results"]["set"]) {
+                    self.value(g, f, v)?
+                }
+            }
+        }
+        for w in items(&x["steps"]) {
+            self.object(g, f, &w["step"])?
+        }
+        Ok(())
+    }
+    fn resource(&mut self, g: &Graph, f: &str, k: &str, id: &str, v: &V) -> Result<()> {
+        match k {
+            "pipeline" | "rule" | "ruleset" => {
+                self.object(g, f, v)?;
+                if k == "pipeline" {
+                    steps(v)?;
+                    expansion(&g.program, id, 1, &mut 0)?
+                }
+            }
+            "service" => {
+                for (_, op) in pairs(&v["operations"]) {
+                    self.object(g, f, op)?;
+                    let r = &op["response"];
+                    let fb = &r["fallback"];
+                    if pairs(&r["mapping"]).next().is_some()
+                        && !fb.is_null()
+                        && (pairs(&r["mapping"]).count() != pairs(fb).count()
+                            || pairs(&r["mapping"]).any(|(k, _)| fb.get(k).is_none()))
+                    {
+                        return Err(bad("fallback keys differ from mapping"));
+                    }
+                    check_path(text(&op["path"]))?;
+                }
+            }
+            "feature" => {
+                let mut deps: Vec<_> = items(&v["dependencies"])
+                    .iter()
+                    .map(|v| text(v).to_string())
+                    .collect();
+                if let Some(s) = v["expression"].as_str() {
+                    let ast = ExpressionParser::parse(s)?;
+                    self.collect(g, f, &ast, Some(&mut deps))?;
+                    self.expr.insert(s.into(), ast);
+                }
+                let mut seen = BTreeSet::new();
+                deps.retain(|d| seen.insert(d.clone()));
+                self.deps.insert(id.into(), deps);
+                if let Some(s) = v["window"].as_str() {
+                    window_seconds(s)?;
+                }
+                let q = &v["lookup"]["query_key"];
+                if v["lookup"]["method"] == "select"
+                    && v["lookup"]["field"].is_null()
+                    && id.len() > 63
+                {
+                    return Err(bad("SQL field exceeds 63 bytes"));
+                }
+                self.value(g, f, &v["dimension_value"])?;
+                self.value(g, f, q)?;
+                for (_, x) in pairs(q) {
+                    self.value(g, f, x)?
+                }
+                for filter in filters(v) {
+                    let s = text(filter);
+                    let e = ExpressionParser::predicate(s)?;
+                    let E::Binary(l, op, r) = &e else {
+                        return Err(invalid("invalid row predicate"));
+                    };
+                    if !matches!(**l, E::FieldAccess(_))
+                        || !matches!(
+                            op,
+                            Op::Eq
+                                | Op::Ne
+                                | Op::Gt
+                                | Op::Ge
+                                | Op::Lt
+                                | Op::Le
+                                | Op::In
+                                | Op::NotIn
+                        ) && !(v["type"] == "aggregation"
+                            && matches!(
+                                op,
+                                Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex
+                            ))
+                    {
+                        return Err(invalid("invalid row filter"));
+                    }
+                    if !matches!(**r, E::Literal(_))
+                        && !matches!(&**r,E::FieldAccess(a) if a[0]=="facts")
+                    {
+                        return Err(invalid("invalid predicate operand"));
+                    }
+                    if *op == Op::Regex {
+                        if let E::Literal(V::String(pattern)) = &**r {
+                            compile_regex(pattern)?;
+                        }
+                    }
+                    self.expr.insert(s.into(), e);
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+}
+fn check_path(path: &str) -> Result<()> {
+    let placeholder = regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}").unwrap();
+    if placeholder.replace_all(path, "").contains(['{', '}']) {
+        return Err(bad("invalid Service placeholder"));
+    }
+    if path.contains(['?', '#', '\\'])
+        || path.contains("://")
+        || path.starts_with("//")
+        || path.chars().any(char::is_control)
+        || path
+            .to_ascii_lowercase()
+            .replace("%2e", ".")
+            .split('/')
+            .any(|v| matches!(v, "." | ".."))
+    {
+        return Err(bad("invalid Service path"));
+    }
+    Ok(())
+}
+pub fn compile(g: &mut Graph) -> Result<()> {
+    let mut c = Code::default();
+    for row in items(&g.program.registry) {
+        c.condition(g, "", &row["when"])?
+    }
+    for ((k, id), f) in &g.program.origins {
+        if k != "registry" {
+            c.resource(g, f, k, id, g.program.get(k, id)?)
+                .map_err(|e| e.at(f, &format!("/{k}/{id}")))?
+        }
+    }
+    let p = &mut g.program;
+    p.expressions = c.expr;
+    p.templates = c.tpl;
+    p.patterns = c.patterns;
+    p.dependencies = c.deps;
+    super::flow::verify(p)
+}

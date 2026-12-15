@@ -1,0 +1,6 @@
+name: "credit-admission"
+fields:
+  operation: {type: string, required: true}
+  verified_income_cents: {type: integer, required: true}
+  projected_debt_cents: {type: integer, required: true}
+  active_default: {type: boolean, required: true}

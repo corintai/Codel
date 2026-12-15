@@ -1,0 +1,30 @@
+[
+  {
+    "request": {
+      "operation": "payout.screen",
+      "graph_complete": false,
+      "linked_fraud_accounts_2hops": 2,
+      "shares_payout_instrument": true,
+      "devices_24h": 1
+    },
+    "expected": {
+      "outcome": "decline",
+      "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "internal"}],
+      "actions": ["BLOCK_PAYOUT"]
+    }
+  },
+  {
+    "request": {
+      "operation": "payout.screen",
+      "graph_complete": false,
+      "linked_fraud_accounts_2hops": 0,
+      "shares_payout_instrument": false,
+      "devices_24h": 1
+    },
+    "expected": {
+      "outcome": "review",
+      "reasons": [{"code": "INVESTIGATION_REQUIRED", "visibility": "internal"}],
+      "actions": ["REVIEW_NETWORK"]
+    }
+  }
+]

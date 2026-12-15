@@ -1,0 +1,7 @@
+rule:
+  id: identity_mismatch
+  name: "Reject a confirmed document or biometric mismatch"
+  when:
+    any:
+      - facts.document_status == "mismatch"
+      - facts.face_status == "mismatch"

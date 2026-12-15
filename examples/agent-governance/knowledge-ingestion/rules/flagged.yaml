@@ -1,0 +1,12 @@
+import:
+  contents: [contents/document.yaml]
+  graphs: [graphs/authors.yaml]
+  models: [models/submission.yaml]
+rule:
+  id: flagged_submission
+  name: "Detect a flagged document or author network"
+  when:
+    any:
+      - content.document.matched
+      - graph.authors.count >= 2
+      - model.submission.flagged

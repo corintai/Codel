@@ -1,0 +1,29 @@
+import:
+  rulesets:
+    - rulesets/delegation-bounds.yaml
+pipeline:
+  id: delegation
+  name: "Authorize a child agent delegation"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate delegation bounds"
+        type: ruleset
+        ruleset: delegation_bounds
+        next: end
+  decision:
+    - when: results.delegation_bounds.signal == "pass"
+      results:
+        outcome: approve
+        reasons:
+          # The child grant fits the verified parent authority and lifetime.
+          - code: DELEGATION_ALLOWED
+            visibility: internal
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # The child delegation exceeds a verified boundary.
+          - code: DELEGATION_EXCEEDS_GRANT
+            visibility: internal

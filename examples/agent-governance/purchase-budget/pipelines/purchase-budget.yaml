@@ -1,0 +1,38 @@
+import:
+  rulesets:
+    - rulesets/purchase-limits.yaml
+pipeline:
+  id: purchase_budget
+  name: "Guard a delegated purchase"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate purchase limits"
+        type: ruleset
+        ruleset: purchase_limits
+        next: end
+  decision:
+    - when: results.purchase_limits.signal == "pass" && facts.amount_cents > 100000 && facts.confirmed == false
+      results:
+        outcome: hold
+        reasons:
+          # Purchases above CNY 1000 require confirmation.
+          - code: PURCHASE_CONFIRMATION_REQUIRED
+            visibility: internal
+        actions: [REQUEST_USER_CONFIRMATION]
+    - when: results.purchase_limits.signal == "pass"
+      results:
+        outcome: approve
+        reasons:
+          # Eligible for a single atomic budget reservation.
+          - code: RESERVATION_ALLOWED
+            visibility: internal
+        actions: [RESERVE_BUDGET]
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # Invalid purchase scope, amounts or available budget.
+          - code: PURCHASE_CHECK_FAILED
+            visibility: internal

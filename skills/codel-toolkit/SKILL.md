@@ -1,0 +1,82 @@
+---
+name: codel-toolkit
+description: Explain Codel decision language semantics, create or edit YAML and .cdl policies, integrate the Codel SDK into applications, and use or troubleshoot the Codel CLI. Use for Codel language and tool usage, including imports, validation, testing, and replay.
+---
+
+# Codel Toolkit
+
+## Select the task
+
+| Request | Read | Focus |
+|---|---|---|
+| Explain an expression, resource or decision | The relevant versioned specification below | Trace the smallest example that answers the question. |
+| Generate, change or review policies | [Policy authoring](references/policy-authoring.md) | Reuse resources, follow dependencies and verify the resulting behavior. |
+| Embed Codel or diagnose an application integration | [SDK usage](references/sdk.md) | Match the application binding, load policies, bind providers and handle results. |
+| Check policies locally or in CI, run tests or diagnose commands | [CLI usage](references/cli.md) | Confirm supported commands, inputs, diagnostics and check coverage. |
+
+Combine routes only as needed. A question about a policy can be answered
+without editing it. Keep provider provisioning, data publication, managed
+repository operations and service deployment in the host's own workflow.
+
+For Codel 0.2 edits, use the [authoring checklist](references/policy-authoring.md#codel-02-authoring-checklist)
+before writing YAML. Use [`${...}` for values](../../spec/0.2/expression.md#value-expressions-and-interpolation)
+and bare expressions for conditions. Follow the [string conventions](../../spec/0.2/overall.md#writing-strings)
+for quoted text and multiline blocks. Keep validation, compilation and execution distinct.
+Respect a request to defer checks and identify unverified work.
+
+## Locate the contract
+
+Find [spec/versions.json](../../spec/versions.json) relative to the real path
+of this skill. For a standalone installation, locate the Codel checkout in
+the workspace or use the one supplied by the user. Keep the specification
+directory, application project and policy import root distinct.
+
+For language-dependent work, follow the [version manifest](../../spec/README.md).
+
+- **Existing policy** — Locate the Registry entry and read the top-level
+  `codel` string beside `registry`. Follow that version across the entire
+  import graph. Report missing, misplaced or unlisted declarations. Never
+  infer a complete policy's language from a tool default or policy revision.
+- **New policy** — Use the requested listed version or the released entry
+  named by `latest_supported`. If there is no supported release, establish
+  the target with the user. Use drafts only when requested. Write the exact
+  quoted value once, for example `codel: "0.2"` in the Registry document.
+  Omit it from imported resources, separate import headers and input schemas.
+- **Standalone resource** — Use the owning Registry when available. For an
+  isolated check use the requested language or `latest_supported` without
+  adding a declaration to the resource. If neither is available, ask for
+  the target version.
+
+Read the relevant sections of `spec/<version>/overall.md` and the topic
+files in that same directory. Use the specification for semantics, its
+schemas for document shapes and [examples](../../examples/README.md) for
+illustrations. Select topics by the requested change.
+
+| Topic | Files |
+|---|---|
+| Entries, calls, routes, decisions | `registry.md`, `pipeline.md` |
+| Conditions, assignments, scoring, conclusions | `rule.md`, `ruleset.md` |
+| Expressions, type checks, visibility | `expression.md`, `context.md` |
+| File boundaries and direct imports | `import.md` |
+| Language diagnostics | `errors.md` |
+| Trace and replay | [Codel Engine design](../../packages/codel-engine/README.md#trace-and-replay) |
+| External resources | Matching `feature.md`, `list.md`, `service.md`, `model.md`, `state.md`, `graph.md` or `content.md` |
+
+## Verify the result
+
+A released language version does not establish tool availability. Consult
+[package status](../../packages/README.md) and the actual SDK or CLI in the
+target project. Use documented, version-compatible interfaces. Label design
+examples and pseudocode clearly if implementation is pending.
+
+For policy changes, validate the final files, resolve imports and compile
+against the supplied input contract when supported. If a stage is unavailable,
+perform the remaining checks and identify what is still unverified. Distinguish
+schema validation, manual tracing, compilation and actual execution.
+Use the [stage checklist](../../spec/0.2/overall.md#from-sources-to-a-decision)
+to report which checks ran and which provider observations were simulated.
+
+Fix the source of a diagnostic and rerun affected checks after each change.
+Preserve legitimate guards, input constraints and expected outcomes. When
+a problem persists, report the file, field, stage and diagnostic code where
+available. Summarize the behavior change, assumptions and checks actually run.

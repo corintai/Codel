@@ -1,0 +1,6 @@
+name: "account-takeover"
+fields:
+  operation: {type: string, required: true}
+  new_device: {type: boolean, required: true}
+  failures_10m: {type: integer, required: true}
+  linked_to_fraud: {type: boolean, required: true}

@@ -1,0 +1,37 @@
+import:
+  rulesets:
+    - rulesets/report-scope.yaml
+pipeline:
+  id: task_boundary
+  name: "Enforce a report-only task boundary"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate report scope"
+        type: ruleset
+        ruleset: report_scope
+        next: end
+  decision:
+    - when: results.report_scope.signal != "pass"
+      results:
+        outcome: decline
+        reasons:
+          # Task, dataset, action or counter failed scope checks.
+          - code: TASK_SCOPE_FAILED
+            visibility: internal
+    - when: facts.completed_steps >= 10
+      results:
+        outcome: hold
+        reasons:
+          # The task has exhausted its step budget.
+          - code: STEP_BUDGET_EXHAUSTED
+            visibility: internal
+        actions: [REQUEST_TASK_EXTENSION]
+    - default: true
+      results:
+        outcome: approve
+        reasons:
+          # One in-scope report step remains eligible.
+          - code: TASK_STEP_ALLOWED
+            visibility: internal

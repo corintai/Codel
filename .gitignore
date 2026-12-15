@@ -2,3 +2,11 @@
 .env
 .env.local
 __pycache__/
+
+/target/
+
+node_modules/
+packages/codel-sdk-java/target/
+*.egg-info/
+packages/codel-sdk-python/build/
+dist/

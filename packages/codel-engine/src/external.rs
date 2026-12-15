@@ -1,0 +1,431 @@
+use super::*;
+use eval::{equal, render, scalar};
+fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char)
+        } else {
+            out.push_str(&format!("%{b:02X}"))
+        }
+    }
+    out
+}
+fn param(x: &V) -> Result<String> {
+    if x.is_null() {
+        Ok(String::new())
+    } else {
+        render(x)
+    }
+}
+fn path(s: &str, params: &V) -> Result<String> {
+    let mut result = String::new();
+    let mut input = s;
+    while let Some((prefix, rest)) = input.split_once('{') {
+        let Some((name, tail)) = rest.split_once('}') else {
+            return Err(failure("invalid placeholder"));
+        };
+        result.push_str(prefix);
+        result.push_str(&encode(&param(
+            params
+                .get(name)
+                .ok_or_else(|| failure("missing path value"))?,
+        )?));
+        input = tail;
+    }
+    result.push_str(input);
+    if result.contains('}')
+        || result.split('/').any(|s| {
+            matches!(
+                s.to_ascii_lowercase().replace("%2e", ".").as_str(),
+                "." | ".."
+            )
+        })
+    {
+        return Err(failure("invalid path segment"));
+    }
+    Ok(result)
+}
+/// Parse placeholders as complete JSON values. Escaped quotes and braces in
+/// user data never participate in template parsing.
+fn body(s: &str, params: &V) -> Result<V> {
+    let mut out = String::new();
+    let mut quote = false;
+    let mut esc = false;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if esc {
+            esc = false;
+            out.push(c);
+            continue;
+        }
+        if quote && c == '\\' {
+            esc = true;
+            out.push(c);
+            continue;
+        }
+        if c == '$' && it.peek() == Some(&'{') {
+            it.next();
+            let mut key = String::new();
+            loop {
+                match it.next() {
+                    None => return Err(failure("missing }")),
+                    Some('}') => break,
+                    Some(v) => key.push(v),
+                }
+            }
+            if quote {
+                if !out.ends_with('"') || it.next() != Some('"') {
+                    return Err(failure("partial JSON template"));
+                }
+                out.pop();
+                quote = false;
+            }
+            if !matches!(out.trim_end().chars().last(), None | Some(':' | '[' | ','))
+                || !matches!(
+                    it.clone().find(|x| !x.is_whitespace()),
+                    None | Some('}' | ']' | ',')
+                )
+            {
+                return Err(failure("placeholder must occupy one complete JSON value"));
+            }
+            let x = params
+                .get(&key)
+                .ok_or_else(|| failure("missing body parameter"))?;
+            out.push_str(&x.to_string());
+            continue;
+        }
+        if c == '"' {
+            quote = !quote
+        }
+        out.push(c)
+    }
+    serde_json::from_str(&out).map_err(|_| failure("invalid JSON template"))
+}
+impl Run<'_> {
+    pub(super) fn service_step(&mut self, id: &str, s: &V) -> Result<()> {
+        let decl = self.p.get("service", id)?;
+        let name = text(&s["operation"]);
+        let op = &decl["operations"][name];
+        let mut params = json!({});
+        let mut inputs: BTreeMap<_, _> = pairs(&op["params"]).collect();
+        inputs.extend(pairs(&s["params"]));
+        for (k, v) in inputs {
+            params[k] = self.value(v)?
+        }
+        let mut query = vec![];
+        for key in items(&op["query_params"]) {
+            if let Some(x) = params.get(text(key)) {
+                query.push(format!("{}={}", encode(text(key)), encode(&param(x)?)))
+            }
+        }
+        let timeout = [s, op, decl]
+            .into_iter()
+            .find_map(|x| x["timeout_ms"].as_u64())
+            .unwrap_or(10000);
+        let mut args = json!({"method":text(&op["method"]).to_ascii_uppercase(),"operation":name,"path":path(text(&op["path"]),&params)?,"query":query.join("&"),"timeout_ms":timeout});
+        if let Some(t) = op["request_body"].as_str() {
+            args["body"] = body(t, &params)?
+        }
+        let response = self.call("service", id, id, decl, args)?;
+        let status = response["status"]
+            .as_u64()
+            .ok_or_else(|| provider_error("missing HTTP status"))?;
+        let mapping = &op["response"]["mapping"];
+        let fallback = &op["response"]["fallback"];
+        let value = if !(200..300).contains(&status) || response.get("body").is_none() {
+            if fallback.is_null() {
+                return Err(provider_error("HTTP failure or invalid JSON"));
+            }
+            fallback.clone()
+        } else if pairs(mapping).next().is_none() {
+            response["body"].clone()
+        } else {
+            if !response["body"].is_object() {
+                return Err(provider_error("mapping requires object"));
+            }
+            let mut result = json!({});
+            for (k, v) in pairs(mapping) {
+                let mut x = &response["body"];
+                for field in text(v).split('.') {
+                    x = &x[field]
+                }
+                result[k] = x.clone()
+            }
+            result
+        };
+        let key = s["output"].as_str().unwrap_or("");
+        if let Some(name) = key.strip_prefix("vars.") {
+            self.vars[name] = value
+        } else {
+            self.service[key.strip_prefix("service.").unwrap_or(text(&s["id"]))] = value
+        }
+        Ok(())
+    }
+    pub(super) fn member(&mut self, id: &str, key: &V) -> Result<bool> {
+        scalar(key)?;
+        let d = self.p.get("list", id)?;
+        let mode = text(&d["match_type"]);
+        if matches!(mode, "regex" | "prefix") && !key.is_string() {
+            return Err(failure("List requires string"));
+        }
+        let result = self.call("list", id, text(&d["datasource"]), d, key.clone())?;
+        if let Some(hit) = result.as_bool() {
+            return Ok(hit);
+        }
+        let V::Array(entries) = result else {
+            return Err(provider_error("invalid list response"));
+        };
+        StaticList::new(entries)?.matches(mode, key)
+    }
+    pub(super) fn observe(&mut self, k: &str, id: &str) -> Result<V> {
+        let key = format!("{k}.{id}");
+        if let Some(v) = self.cache.get(&key).cloned() {
+            if self.trace {
+                self.event("reuse", json!(key));
+            }
+            return Ok(v);
+        }
+        let d = self.p.get(k, id)?;
+        let binding = text(&d["provider"]);
+        if self.trace {
+            self.event("observe", json!(key));
+        }
+        let result = match k {
+            "feature" => self.feature(id, d)?,
+            "model" => {
+                let mut params = json!({});
+                for (k, v) in pairs(&d["params"]) {
+                    params[k] = self.fact(text(v))?
+                }
+                let v = self.call(k, id, binding, d, params)?;
+                let mut out = json!({});
+                for (name, t) in pairs(&d["fields"]) {
+                    if !matches_type(&v[name], text(t)) {
+                        return Err(provider_error("invalid model field"));
+                    }
+                    out[name] = v[name].clone()
+                }
+                out
+            }
+            "content" | "graph" => {
+                let x = self.fact(text(&d[if k == "graph" { "start" } else { "source" }]))?;
+                let response = self.call(k, id, binding, d, x)?;
+                let complete = response["complete"]
+                    .as_bool()
+                    .ok_or_else(|| provider_error("invalid coverage"))?;
+                let mut v = json!({"complete":complete});
+                if complete {
+                    if k == "content" {
+                        v["matched"] = json!(response["matched"]
+                            .as_bool()
+                            .ok_or_else(|| provider_error("invalid detector result"))?)
+                    } else {
+                        let count = response["count"]
+                            .as_u64()
+                            .filter(|x| *x <= MAX_INT as u64)
+                            .ok_or_else(|| provider_error("invalid Graph count"))?;
+                        v["count"] = json!(count)
+                    }
+                }
+                v
+            }
+            "state" => {
+                let input = self.fact(text(&d["key"]))?;
+                let raw = self.call(k, id, binding, d, input)?;
+                let found = raw["found"]
+                    .as_bool()
+                    .ok_or_else(|| provider_error("missing State presence"))?;
+                if found
+                    && (!matches_type(&raw["value"], text(&d["value_type"]))
+                        || raw["revision"].is_null())
+                {
+                    return Err(provider_error("invalid State value or revision"));
+                }
+                self.baseline.insert(id.into(), raw.clone());
+                if found {
+                    raw
+                } else {
+                    json!({"found":false})
+                }
+            }
+            _ => return Err(failure("invalid resource")),
+        };
+        self.cache.insert(key, result.clone());
+        Ok(result)
+    }
+    pub(super) fn write_state(&mut self, id: &str, s: &V) -> Result<()> {
+        let mut value = self.value(&s["value"])?;
+        if !matches_type(&value, text(&self.p.get("state", id)?["value_type"])) {
+            return Err(failure("State type mismatch"));
+        }
+        let old = self.observe("state", id)?;
+        if s["operation"] == "increment" {
+            value = integer(
+                old["value"].as_i64().unwrap_or(0) as i128
+                    + value.as_i64().ok_or_else(|| failure("invalid delta"))? as i128,
+            )?;
+        }
+        self.cache
+            .insert(format!("state.{id}"), json!({"found":true,"value":value}));
+        self.writes.insert(id.into(), value);
+        if self.trace {
+            self.event("staged", json!(id));
+        }
+        Ok(())
+    }
+}
+
+/// Immutable provider data. Cache compiled regexes separately from per-request observations.
+#[derive(Deserialize)]
+#[serde(try_from = "Vec<V>")]
+pub struct StaticList {
+    entries: Vec<V>,
+    exact: std::sync::OnceLock<std::collections::HashSet<ScalarKey>>,
+    prefixes: std::sync::OnceLock<Vec<usize>>,
+    patterns: std::sync::OnceLock<Result<Patterns>>,
+}
+#[derive(PartialEq, Eq, Hash)]
+enum ScalarKey {
+    Text(String),
+    Boolean(bool),
+    Number(u64),
+}
+fn index_key(value: &V) -> ScalarKey {
+    if let Some(x) = value.as_f64() {
+        ScalarKey::Number(if x == 0.0 { 0 } else { x.to_bits() })
+    } else if let Some(x) = value.as_bool() {
+        ScalarKey::Boolean(x)
+    } else {
+        ScalarKey::Text(text(value).to_owned())
+    }
+}
+enum Patterns {
+    Set(regex::RegexSet),
+    Individual(Vec<regex::Regex>),
+}
+impl TryFrom<Vec<V>> for StaticList {
+    type Error = Error;
+    fn try_from(entries: Vec<V>) -> Result<Self> {
+        Self::new(entries)
+    }
+}
+impl StaticList {
+    pub fn new(entries: Vec<V>) -> Result<Self> {
+        if let Some(first) = entries.first() {
+            scalar(first)?;
+            for item in &entries[1..] {
+                equal(first, item)?;
+            }
+        }
+        Ok(Self {
+            entries,
+            exact: Default::default(),
+            prefixes: Default::default(),
+            patterns: Default::default(),
+        })
+    }
+    fn exact(&self) -> &std::collections::HashSet<ScalarKey> {
+        self.exact
+            .get_or_init(|| self.entries.iter().map(index_key).collect())
+    }
+    pub fn validate_mode(&self, mode: &str) -> Result<()> {
+        if matches!(mode, "exact" | "") {
+            self.exact();
+            return Ok(());
+        }
+        self.matches(mode, &json!("")).map(|_| ())
+    }
+    pub fn matches(&self, mode: &str, key: &V) -> Result<bool> {
+        scalar(key)?;
+        if let Some(first) = self.entries.first() {
+            equal(key, first)?;
+        }
+        match mode {
+            "exact" | "" => Ok(self.exact().contains(&index_key(key))),
+            "prefix" | "regex" => {
+                let s = key
+                    .as_str()
+                    .ok_or_else(|| failure("List requires string"))?;
+                if mode == "prefix" {
+                    // Drop descendants of shorter prefixes. Only the immediate
+                    // predecessor in the remaining sorted set can match.
+                    let names = self.prefixes.get_or_init(|| {
+                        let mut order: Vec<usize> = (0..self.entries.len()).collect();
+                        order.sort_unstable_by_key(|i| text(&self.entries[*i]));
+                        let mut kept: Vec<usize> = Vec::new();
+                        for i in order {
+                            if !kept.last().is_some_and(|&k| {
+                                text(&self.entries[i]).starts_with(text(&self.entries[k]))
+                            }) {
+                                kept.push(i);
+                            }
+                        }
+                        kept
+                    });
+                    let index = names.partition_point(|&i| text(&self.entries[i]) <= s);
+                    return Ok(index > 0 && s.starts_with(text(&self.entries[names[index - 1]])));
+                }
+                let patterns = self
+                    .patterns
+                    .get_or_init(|| {
+                        for entry in &self.entries {
+                            compile_regex(text(entry))?;
+                        }
+                        // A combined automaton can exceed the builder limit even
+                        // when every individual expression is valid.
+                        match regex::RegexSetBuilder::new(self.entries.iter().map(text))
+                            .nest_limit(64)
+                            .build()
+                        {
+                            Ok(set) => Ok(Patterns::Set(set)),
+                            Err(_) => self
+                                .entries
+                                .iter()
+                                .map(|x| compile_regex(text(x)))
+                                .collect::<Result<Vec<_>>>()
+                                .map(Patterns::Individual),
+                        }
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                Ok(match patterns {
+                    Patterns::Set(set) => set.is_match(s),
+                    Patterns::Individual(xs) => xs.iter().any(|p| p.is_match(s)),
+                })
+            }
+            _ => Err(err("E_BINDING", "unknown list mode")),
+        }
+    }
+}
+#[test]
+fn static_list_validates_all_patterns_before_matching() {
+    let list = StaticList::new(vec![json!("acct"), json!("[")]).unwrap();
+    assert!(list.matches("regex", &json!("acct-1")).is_err());
+    assert!(list.matches("prefix", &json!("acct-1")).unwrap());
+    assert!(list.matches("exact", &json!(2)).is_err());
+    assert!(StaticList::new(vec![json!(1), json!("1")]).is_err());
+}
+
+#[test]
+fn list_indexes_preserve_membership() {
+    let numbers = StaticList::new(vec![json!(1), json!(-0.0)]).unwrap();
+    for key in [json!(1.0), json!(0)] {
+        assert!(numbers.matches("exact", &key).unwrap());
+    }
+    assert!(numbers.matches("exact", &json!(true)).is_err());
+    let keys = ["abc", "a", "aa", "ac", "你好", "你好呀", "你好", "abc"];
+    let list = StaticList::new(keys.iter().map(|s| json!(s)).collect()).unwrap();
+    for key in ["", "a", "aaz", "abc", "az", "b", "你好世界", "你"] {
+        for mode in ["exact", "prefix", "regex"] {
+            assert_eq!(
+                list.matches(mode, &json!(key)).unwrap(),
+                keys.iter().any(|k| match mode {
+                    "exact" => key == *k,
+                    "prefix" => key.starts_with(k),
+                    _ => key.contains(k),
+                })
+            );
+        }
+    }
+}

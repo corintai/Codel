@@ -1,0 +1,4 @@
+rule:
+  id: blocklisted_email
+  name: "Blocklisted email"
+  when: facts.evidence.blocked_email

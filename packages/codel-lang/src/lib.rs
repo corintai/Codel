@@ -1,0 +1,210 @@
+//! Codel 0.2 expression tree, compiled data and diagnostics.
+use serde::{Deserialize, Serialize};
+pub use serde_json::{json, Value as V};
+use std::collections::BTreeMap;
+pub mod expression;
+pub use expression::*;
+pub type Result<T> = std::result::Result<T, Error>;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Error {
+    pub operation: String,
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub source: String,
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub field: String,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {} {}{} {}",
+            self.operation, self.code, self.source, self.field, self.message
+        )
+    }
+}
+impl std::error::Error for Error {}
+pub fn err(code: &str, msg: impl Into<String>) -> Error {
+    Error {
+        operation: "compile".into(),
+        code: code.into(),
+        message: msg.into(),
+        source: String::new(),
+        field: String::new(),
+    }
+}
+impl Error {
+    pub fn stage(mut self, s: &str) -> Self {
+        self.operation = s.into();
+        self
+    }
+    pub fn at(mut self, s: &str, p: &str) -> Self {
+        if self.source.is_empty() {
+            self.source = s.into();
+            self.field = p.into()
+        }
+        self
+    }
+}
+pub const MAX_INT: i64 = 9007199254740991;
+pub fn integer(n: i128) -> Result<V> {
+    if n.unsigned_abs() > MAX_INT as u128 {
+        Err(err("E_NUMBER_OVERFLOW", "integer exceeds exact range"))
+    } else {
+        Ok(json!(n as i64))
+    }
+}
+pub fn number(n: f64) -> Result<V> {
+    serde_json::Number::from_f64(n)
+        .map(V::Number)
+        .ok_or_else(|| err("E_NUMBER_OVERFLOW", "nonfinite number"))
+}
+pub fn scalar_type(x: &V) -> &'static str {
+    match x {
+        V::Null => "null",
+        V::Bool(_) => "boolean",
+        V::String(_) => "string",
+        V::Object(_) => "object",
+        V::Array(_) => "array",
+        V::Number(n) if n.is_f64() => "number",
+        _ => "integer",
+    }
+}
+pub fn matches_type(x: &V, t: &str) -> bool {
+    (scalar_type(x) == t || (t == "number" && x.is_number()))
+        && (!x.is_number()
+            || x.is_f64()
+            || x.as_i64()
+                .is_some_and(|i| i.unsigned_abs() <= MAX_INT as u64))
+}
+pub fn text(v: &V) -> &str {
+    v.as_str().unwrap_or_default()
+}
+pub fn items(v: &V) -> &[V] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+pub fn pairs(v: &V) -> impl Iterator<Item = (&String, &V)> {
+    v.as_object().into_iter().flatten()
+}
+pub type Resources = BTreeMap<String, BTreeMap<String, V>>;
+#[derive(Debug, Clone, Default)]
+pub struct Program {
+    pub resources: Resources,
+    pub origins: BTreeMap<(String, String), String>,
+    pub registry: V,
+    pub input: V,
+    pub revision: String,
+    pub expressions: BTreeMap<String, Expression>,
+    pub templates: BTreeMap<String, Vec<Part>>,
+    pub patterns: BTreeMap<String, regex::Regex>,
+    /// Offsets into each validated Pipeline's immutable steps array.
+    pub steps: BTreeMap<String, BTreeMap<String, usize>>,
+    pub dependencies: BTreeMap<String, Vec<String>>,
+}
+impl Program {
+    pub fn get(&self, k: &str, id: &str) -> Result<&V> {
+        self.resources
+            .get(k)
+            .and_then(|v| v.get(id))
+            .ok_or_else(|| err("E_UNRESOLVED_REFERENCE", format!("unknown {k} {id}")))
+    }
+    pub fn all(&self, k: &str) -> impl Iterator<Item = (&String, &V)> {
+        self.resources.get(k).into_iter().flatten()
+    }
+}
+pub fn compile_regex(s: &str) -> Result<regex::Regex> {
+    if s.len() > 4096 {
+        return Err(err("E_INVALID_REGEX", "pattern exceeds 4096 bytes"));
+    }
+    regex::RegexBuilder::new(s)
+        .nest_limit(64)
+        .build()
+        .map_err(|_| err("E_INVALID_REGEX", "invalid pattern"))
+}
+#[derive(Debug, Clone)]
+pub enum Part {
+    Literal(String),
+    Expr(String),
+}
+pub fn template(s: &str) -> Result<Vec<Part>> {
+    let mut parts = vec![];
+    let mut lit = String::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '$' && chars.peek() == Some(&'$') && chars.clone().nth(1) == Some('{') {
+            chars.next();
+            chars.next();
+            lit.push_str("${");
+            continue;
+        }
+        if c != '$' || chars.peek() != Some(&'{') {
+            lit.push(c);
+            continue;
+        }
+        chars.next();
+        if !lit.is_empty() {
+            parts.push(Part::Literal(std::mem::take(&mut lit)))
+        }
+        let mut buf = String::new();
+        let mut quote = None;
+        loop {
+            let c = chars
+                .next()
+                .ok_or_else(|| err("E_INVALID_EXPRESSION", "unclosed substitution"))?;
+            if let Some(q) = quote {
+                if c == '\\' {
+                    buf.push(c);
+                    buf.push(
+                        chars
+                            .next()
+                            .ok_or_else(|| err("E_INVALID_EXPRESSION", "invalid escape"))?,
+                    );
+                    continue;
+                }
+                if c == q {
+                    quote = None
+                }
+            } else if matches!(c, '\'' | '"') {
+                quote = Some(c)
+            } else if c == '}' {
+                break;
+            } else if c == '{' {
+                return Err(err("E_INVALID_EXPRESSION", "nested expression"));
+            }
+            buf.push(c)
+        }
+        parts.push(Part::Expr(buf.trim().to_owned()));
+    }
+    if !lit.is_empty() || parts.is_empty() {
+        parts.push(Part::Literal(lit))
+    }
+    Ok(parts)
+}
+
+pub fn filters(v: &V) -> &[V] {
+    let w = &v["when"];
+    if w.is_string() {
+        std::slice::from_ref(w)
+    } else {
+        items(&w["all"])
+    }
+}
+pub fn window_seconds(s: &str) -> Result<i64> {
+    let s = s.strip_prefix("last_").unwrap_or(s);
+    let (n, u) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
+    let mult = match u {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        "w" => 604800,
+        "mo" => 2592000,
+        _ => 0,
+    };
+    n.parse::<i64>()
+        .ok()
+        .and_then(|i| i.checked_mul(mult))
+        .filter(|x| *x > 0)
+        .ok_or_else(|| err("E_INVALID_STRUCTURE", "invalid time window"))
+}

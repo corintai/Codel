@@ -1,0 +1,12 @@
+{
+  "outcome": "decline",
+  "reasons": [
+    {
+      "code": "NETWORK_RISK_HIGH",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "BLOCK_PAYOUT"
+  ]
+}

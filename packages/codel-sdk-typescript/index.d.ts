@@ -1,0 +1,29 @@
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+export type Data = { [key: string]: Json }
+export type Provider = (call: Data) => Json
+export class CodelError extends Error { readonly diagnostic: Data }
+export class StateConflict extends Error {}
+export function validate(source: string): number
+export class CodelRecord {
+  constructor(raw: string)
+  readonly raw: string
+  readonly trace: Json[]
+  readonly revision: string
+  readonly result: Data
+  readonly observations: Json[]
+  readonly facts: Data
+  readonly as_of: number
+  readonly limits: Data
+  toJSON(): string
+}
+export class Policy {
+  constructor(root: string, provider?: Provider, entry?: string, input?: string)
+  readonly revision: string
+  provider?: Provider
+  execute(facts: Data, asOf: number): Data
+  executeBatch(requests: Data[], asOf: number): Data[]
+  executeAsync(facts: Data, asOf: number): Promise<Data>
+  record(facts: Data, asOf: number): CodelRecord
+  replay(record: CodelRecord | string | Data): Data
+  close(): void
+}

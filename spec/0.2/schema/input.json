@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel 0.2 request input schema",
+  "description": "Closed request contract. The host normalizes business units before evaluation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "fields"],
+  "properties": {
+    "name": {"$ref": "common.json#/definitions/text"},
+    "description": {"type": "string"},
+    "fields": {"$ref": "#/definitions/fields"}
+  },
+  "definitions": {
+    "fields": {
+      "type": "object",
+      "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+      "additionalProperties": {"$ref": "#/definitions/field"}
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "required"],
+      "properties": {
+        "type": {"enum": ["boolean", "string", "integer", "number", "array", "object"]},
+        "required": {"type": "boolean"},
+        "description": {"type": "string"},
+        "items": {"$ref": "common.json#/definitions/scalarType"},
+        "fields": {"$ref": "#/definitions/fields"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {"const": "array"}
+            }
+          },
+          "then": {"required": ["items"]},
+          "else": {
+            "not": {"required": ["items"]}
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {"const": "object"}
+            }
+          },
+          "then": {"required": ["fields"]},
+          "else": {
+            "not": {"required": ["fields"]}
+          }
+        }
+      ]
+    }
+  }
+}

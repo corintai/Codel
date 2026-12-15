@@ -1,0 +1,8 @@
+name: "task-boundary"
+fields:
+  operation: {type: string, required: true}
+  task_active: {type: boolean, required: true}
+  granted_dataset: {type: string, required: true}
+  requested_dataset: {type: string, required: true}
+  proposed_action: {type: string, required: true}
+  completed_steps: {type: integer, required: true}

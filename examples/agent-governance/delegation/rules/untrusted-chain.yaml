@@ -1,0 +1,8 @@
+rule:
+  id: untrusted_chain
+  name: "Require a valid chain with explicit delegation rights"
+  when:
+    any:
+      - facts.chain_valid == false
+      - facts.may_delegate == false
+      - facts.scope_subset == false

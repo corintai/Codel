@@ -1,0 +1,12 @@
+{
+  "outcome": "review",
+  "reasons": [
+    {
+      "code": "ACCOUNT_CHALLENGE_REQUIRED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "REQUIRE_MFA"
+  ]
+}

@@ -1,0 +1,38 @@
+import:
+  rulesets:
+    - rulesets/exposure-ceiling.yaml
+pipeline:
+  id: exposure_control
+  name: "Enforce a counterparty exposure limit"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate exposure ceiling"
+        type: ruleset
+        ruleset: exposure_ceiling
+        next: end
+  decision:
+    - when: results.exposure_ceiling.signal != "pass"
+      results:
+        outcome: decline
+        reasons:
+          # Invalid exposure data or insufficient headroom.
+          - code: EXPOSURE_CHECK_FAILED
+            visibility: internal
+    - when: (facts.outstanding_cents + facts.pending_cents + facts.requested_cents) * 10 >= facts.limit_cents * 9
+      results:
+        outcome: review
+        reasons:
+          # Proposed utilization reaches at least ninety percent.
+          - code: CONCENTRATION_REVIEW_REQUIRED
+            visibility: internal
+        actions: [REVIEW_CONCENTRATION]
+    - default: true
+      results:
+        outcome: approve
+        reasons:
+          # Below the concentration review threshold.
+          - code: EXPOSURE_CLEARED
+            visibility: internal
+        actions: [RESERVE_EXPOSURE]

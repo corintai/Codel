@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/invalid-balances.yaml
+    - rules/over-ceiling.yaml
+ruleset:
+  id: exposure_ceiling
+  mode: veto
+  rules:
+    - invalid_balances
+    - over_ceiling

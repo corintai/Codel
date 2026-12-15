@@ -1,0 +1,10 @@
+{
+  "outcome": "approve",
+  "reasons": [
+    {
+      "code": "DELEGATION_ALLOWED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": []
+}

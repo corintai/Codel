@@ -1,0 +1,6 @@
+{
+  "operation": "identity.verify",
+  "document_status": "match",
+  "face_status": "unavailable",
+  "document_revoked": false
+}

@@ -1,0 +1,6 @@
+rule:
+  id: grade_b_rate
+  name: "Set the grade B base rate"
+  when: facts.grade == "B" && facts.term_months in [6, 12, 24]
+  set:
+    vars.rate_bps: 550

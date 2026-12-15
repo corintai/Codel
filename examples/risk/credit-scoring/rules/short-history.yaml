@@ -1,0 +1,5 @@
+rule:
+  id: short_history
+  name: "Less than six months of repayment history"
+  when: facts.history_months < 6
+  score: 20

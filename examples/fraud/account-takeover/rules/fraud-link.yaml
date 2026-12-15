@@ -1,0 +1,5 @@
+rule:
+  id: fraud_link
+  name: "Device linked to a confirmed fraud account"
+  when: facts.linked_to_fraud
+  score: 100

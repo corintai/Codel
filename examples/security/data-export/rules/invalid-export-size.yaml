@@ -1,0 +1,8 @@
+rule:
+  id: invalid_export_size
+  name: "Allow one to one hundred thousand whole records"
+  when:
+    any:
+      - facts.record_count < 1
+      - facts.record_count > 100000
+      - facts.record_count % 1 != 0

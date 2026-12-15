@@ -1,0 +1,207 @@
+name: Codel Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable product version
+        required: true
+        type: string
+      build:
+        description: Shanghai build ID (yyyyMMddHHmm)
+        required: true
+        type: string
+      commit:
+        description: Full release commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: codel-release
+  cancel-in-progress: false
+env:
+  EXPECTED_VERSION: ${{ inputs.version }}
+  EXPECTED_BUILD: ${{ inputs.build }}
+  EXPECTED_SHA: ${{ inputs.commit }}
+  GH_REPO: corintai/Codel
+
+jobs:
+  guard:
+    if: github.repository == 'corintai/Codel' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write # inspect unpublished drafts
+    outputs:
+      reuse: ${{ steps.check.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        run: python3 scripts/release/artifacts.py guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: guard
+    if: needs.guard.outputs.reuse == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: python3 -m pip install auditwheel patchelf
+      - name: Build CLI and embedded SDKs
+        run: |
+          ./scripts/package.sh
+          ./scripts/package-bindings.sh
+          ./scripts/release/check-install.sh
+          mkdir assets
+          cp dist/*.tar.gz dist/*.whl dist/corint-codel-*-*.tgz assets/
+      - if: matrix.os == 'ubuntu-22.04'
+        name: Package shared npm entry point and all four crates once
+        run: |
+          cp "dist/corint-codel-$EXPECTED_VERSION.tgz" assets/
+          cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel
+          cp target/package/*.crate assets/
+          CODEL_DIST=assets ./scripts/release/check-rust.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.os }}
+          path: assets/
+          if-no-files-found: error
+          retention-days: 3
+
+  draft:
+    needs: [guard, build]
+    if: >-
+      !cancelled() && needs.guard.result == 'success' &&
+      (needs.build.result == 'success' || needs.guard.outputs.reuse == 'true')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: needs.guard.outputs.reuse == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - if: needs.guard.outputs.reuse == 'false'
+        run: python3 scripts/release/artifacts.py draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Verify uploaded assets and freeze the publication inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir downloaded
+          if test -f dist/SHA256SUMS; then
+            cmp dist/SHA256SUMS downloaded/SHA256SUMS
+            mv dist built
+          fi
+          mv downloaded dist
+          python3 scripts/release/artifacts.py verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-release
+          path: dist/
+          overwrite: true
+          retention-days: 3
+
+  publish:
+    needs: draft
+    if: "!cancelled() && needs.draft.result == 'success'"
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HAS_CARGO_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+          path: dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: env.HAS_CARGO_TOKEN == 'false'
+        id: crates
+        uses: rust-lang/crates-io-auth-action@v1
+      - name: Publish Rust crates in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates.outputs.token }}
+        run: python3 scripts/release/publish.py rust
+      - name: Publish npm runtime packages before the SDK
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: python3 scripts/release/publish.py npm
+      - id: wheels
+        run: python3 scripts/release/publish.py python
+      - if: steps.wheels.outputs.pending != '0'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: pending-wheels/
+      - run: python3 scripts/release/publish.py verify-python
+
+  finalize:
+    needs: publish
+    if: "!cancelled() && needs.publish.result == 'success'"
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install and run from public registries
+        run: |
+          ./scripts/release/check-install.sh --registry
+          ./scripts/release/check-rust.sh --registry
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+          path: dist
+      - name: Publish the verified GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release/artifacts.py guard
+          gh release download "$GITHUB_REF_NAME" --dir final
+          diff -qr dist final
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

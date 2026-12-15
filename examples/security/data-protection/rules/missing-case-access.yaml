@@ -1,0 +1,4 @@
+rule:
+  id: missing_case_access
+  name: "Require the operator to have access to this case"
+  when: facts.case_access == false

@@ -1,0 +1,45 @@
+import:
+  rulesets:
+    - rulesets/export-restrictions.yaml
+pipeline:
+  id: data_export
+  name: "Control customer data exports"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate export restrictions"
+        type: ruleset
+        ruleset: export_restrictions
+        next: end
+  decision:
+    - when: results.export_restrictions.signal == "pass" && facts.sensitive && facts.security_approved == false
+      results:
+        outcome: review
+        reasons:
+          # Security must approve sensitive data exports.
+          - code: SECURITY_APPROVAL_REQUIRED
+            visibility: internal
+        actions: [REQUEST_SECURITY_APPROVAL]
+    - when: results.export_restrictions.signal == "pass" && facts.record_count > 1000 && facts.manager_approved == false
+      results:
+        outcome: review
+        reasons:
+          # More than one thousand records require manager approval.
+          - code: MANAGER_APPROVAL_REQUIRED
+            visibility: internal
+        actions: [REQUEST_MANAGER_APPROVAL]
+    - when: results.export_restrictions.signal == "pass"
+      results:
+        outcome: approve
+        reasons:
+          # All required approvals cover this export.
+          - code: EXPORT_APPROVED
+            visibility: internal
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # An approval cannot override export restrictions.
+          - code: EXPORT_RESTRICTED
+            visibility: internal

@@ -1,0 +1,12 @@
+import:
+  rules:
+    - rules/untrusted-chain.yaml
+    - rules/excessive-lifetime.yaml
+    - rules/delegation-depth.yaml
+ruleset:
+  id: delegation_bounds
+  mode: veto
+  rules:
+    - untrusted_chain
+    - excessive_lifetime
+    - delegation_depth

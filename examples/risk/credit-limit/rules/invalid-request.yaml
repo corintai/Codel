@@ -1,0 +1,10 @@
+rule:
+  id: invalid_request
+  name: "Reject invalid amount or score"
+  when:
+    any:
+      - facts.requested_cents <= 0
+      - facts.requested_cents % 1 != 0
+      - facts.credit_score < 0
+      - facts.credit_score > 1000
+      - facts.credit_score % 1 != 0

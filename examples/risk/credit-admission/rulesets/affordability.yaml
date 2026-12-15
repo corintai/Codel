@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/invalid-financials.yaml
+    - rules/excessive-debt.yaml
+ruleset:
+  id: affordability
+  mode: veto
+  rules:
+    - invalid_financials
+    - excessive_debt

@@ -1,0 +1,11 @@
+# Integer CNY cents. Spent and reserved are disjoint. Reserved excludes this request.
+# See request.json, input-schema.yaml and expected.json for the sample case.
+# Expected: hold. Confirmed, the purchase fits exactly. One cent more always declines.
+# An approval requires an atomic reservation against the latest budget before spending.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/purchase-budget.yaml
+registry:
+  - pipeline: purchase_budget
+    when: facts.operation == "purchase.submit"

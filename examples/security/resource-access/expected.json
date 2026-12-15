@@ -1,0 +1,12 @@
+{
+  "outcome": "decline",
+  "reasons": [
+    {
+      "code": "DOCUMENT_READ_DENIED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": [
+    "BLOCK_READ"
+  ]
+}

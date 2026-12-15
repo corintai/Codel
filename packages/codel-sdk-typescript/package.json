@@ -1,0 +1,13 @@
+{
+  "name": "@corint/codel",
+  "version": "0.1.0",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "dependencies": {
+    "koffi": "3.5.0"
+  }
+}

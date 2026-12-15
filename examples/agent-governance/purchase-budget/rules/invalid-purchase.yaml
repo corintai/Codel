@@ -1,0 +1,15 @@
+rule:
+  id: invalid_purchase
+  name: "Reject invalid scope and amounts outside the example range"
+  when:
+    any:
+      - facts.scope_valid == false
+      - facts.budget_cents < 0
+      - facts.budget_cents > 100000000
+      - facts.budget_cents % 1 != 0
+      - facts.amount_cents <= 0
+      - facts.amount_cents % 1 != 0
+      - facts.spent_cents < 0
+      - facts.spent_cents % 1 != 0
+      - facts.reserved_cents < 0
+      - facts.reserved_cents % 1 != 0

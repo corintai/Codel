@@ -1,0 +1,33 @@
+# Agent Reading Index
+
+## Policy modeling
+
+Use when a task touches policy authoring, host responsibilities or example decisions.
+
+- skills/codel-toolkit/SKILL.md
+- docs/getting-started.md
+- docs/domain-modeling.md
+- spec/0.2/overall.md
+- examples/README.md
+
+## Language and implementation
+
+Use when a task touches the specification, compiler, engine, SDK or CLI.
+
+- spec/README.md
+- spec/0.2/overall.md
+- docs/architecture.md
+- packages/README.md
+
+Add when the task involves SDK or CLI usage in an application or workflow.
+
+- skills/codel-toolkit/SKILL.md
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-12-14 | Route policy, SDK and CLI usage to Codel Toolkit. |
+| 2026-12-14 | Route policy authoring tasks to the repository skill. |
+| 2026-12-14 | Add the policy authoring guide to policy modeling. |
+| 2026-12-14 | Point policy and implementation readers to the versioned 0.2 specification. |

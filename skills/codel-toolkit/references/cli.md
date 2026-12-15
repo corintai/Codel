@@ -1,0 +1,71 @@
+# Using the Codel CLI
+
+## Verify the executable
+
+Check the [CLI package](../../../packages/codel-cli/README.md), project
+scripts and the executable in the environment that will run the check.
+Confirm the tool's identity, language support, syntax and options from its
+own documentation or help. An executable name or a successful help command
+alone provides no policy validation evidence.
+
+If the executable is unavailable or incompatible, identify the gap. For
+policy checks, use a compatible [SDK](sdk.md) if present or perform the
+available [source checks](policy-authoring.md#check-the-source). Mark the
+remaining stages unverified. Never invent flags from operation names.
+
+## Run from a Codel checkout
+
+Use `cargo run --locked -p codel-cli -- compile --root <policy-root>` with a
+Registry and input schema. Use `--entry` and `--input` for nondefault paths.
+Run `test` against separate request and expectation files. The local CLI uses
+`Unbound` for live evaluations. Use a controlled SDK provider to test policies
+that read external data or write State. A replay uses only its recorded observations.
+
+## Choose the operation
+
+These are tasks in the [toolchain design](../../../docs/architecture.md#codel-sdk).
+Map them to commands actually supported by the detected release.
+
+| Task | Inputs and checks |
+|---|---|
+| Validate source | Use the Registry language. For an isolated resource, select the requested language or the latest supported one. Check scalar decoding, header syntax, shape and diagnostics. |
+| Resolve references | Use the Registry entry and explicit import root. Apply its `codel` value to all dependencies. Check reachable files, direct imports, duplicate IDs and cycles. Distinguish missing imports from unresolved targets using the operation and code. |
+| Compile | Include the request schema and all reachable resources. Check expression types, optional reads and control flow. |
+| Evaluate or test | Use sample facts, controlled providers and independent expected outcomes. Compare fields, reasons, intents and effects. |
+| Explain or replay | Use the matching policy revision and trace or recorded observations. Keep replay free of live effects. |
+
+A command can combine stages. Inspect what it actually checked. Keep
+independent policy roots separate, even when their resources share names.
+For a repository change, include every affected entry. For a fragment,
+state which references or input types could not be checked.
+
+## Diagnose results
+
+- Prefer machine-readable diagnostics when supported. Check both process
+  status and the reported result. A failure to load a file, malformed
+  invocation or missing binary calls for a different fix from a policy error.
+- Use stage, source path, field pointer and diagnostic code to locate the
+  cause. Include line and column only when supplied. Resolve dependent
+  errors after the originating failure. Omit sensitive provider values.
+- Recheck the final files after editing. Earlier results cover the earlier
+  inputs only. For CI, use the same root, entry set, tool version and schema
+  as the local check. Preserve a failing exit status when formatting output.
+- Report the command and scope, including skipped files, unchecked references,
+  absent input contracts or untested execution. Passing static checks does
+  not establish provider availability, data freshness or business behavior.
+
+## Starting a new local policy
+
+With CLI 0.1.0+, use `codel init --root <new-directory>` to create a self-contained
+example. For an existing policy keep the current root and edit in place. Run
+`codel test --root <directory>` against the updated request and expected files.
+
+## Compare an edit
+
+For this checkout run `lint` and `fmt --check` with the intended root.
+Use `test --coverage` with aligned request and expectation files. Inspect
+missed branches and add cases for any changed decision path. Use
+`diff --root <before> --against <after> --facts requests.json` for local
+policies with shared inputs. Review changes to set fields, actions and reasons
+even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
+for sampling limits and benchmark scope.

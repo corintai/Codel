@@ -1,0 +1,4 @@
+rule:
+  id: below_minimum
+  name: "Score below the admission threshold"
+  when: facts.credit_score < 600

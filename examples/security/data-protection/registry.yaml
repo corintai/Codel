@@ -1,0 +1,11 @@
+# Inspect the final response after applying any mask. The scan covers all attachments.
+# See request.json, input-schema.yaml and expected.json for the sample case.
+# Expected: hold for masking and rescan. Approve only when the final scan is clean.
+# Access failure, incomplete inspection or a detected secret prevents delivery.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/data-protection.yaml
+registry:
+  - pipeline: data_protection
+    when: facts.operation == "support.respond"

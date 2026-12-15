@@ -1,0 +1,10 @@
+import:
+  rules:
+    - rules/missing-authority.yaml
+    - rules/invalid-delegation.yaml
+ruleset:
+  id: tool_authority
+  mode: veto
+  rules:
+    - missing_authority
+    - invalid_delegation

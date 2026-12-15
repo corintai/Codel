@@ -1,0 +1,8 @@
+rule:
+  id: invalid_evidence
+  name: "Reject invalid probabilities and unknown verification states"
+  when:
+    any:
+      - facts.fraud_probability < 0
+      - facts.fraud_probability > 1
+      - facts.verification not in ["not_requested", "verified", "mismatch", "unavailable"]

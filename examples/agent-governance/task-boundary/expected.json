@@ -1,0 +1,10 @@
+{
+  "outcome": "decline",
+  "reasons": [
+    {
+      "code": "TASK_SCOPE_FAILED",
+      "visibility": "internal"
+    }
+  ],
+  "actions": []
+}

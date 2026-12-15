@@ -1,0 +1,11 @@
+# The host compares a proposed action with the issued task and dataset grant.
+# See request.json, input-schema.yaml and expected.json for the sample case.
+# Expected: decline external delivery. Replacing email.send with report.draft permits drafting.
+# At ten completed steps suspend further eligible work. A dataset change requires a new grant.
+codel: "0.2"
+import:
+  pipelines:
+    - pipelines/task-boundary.yaml
+registry:
+  - pipeline: task_boundary
+    when: facts.operation == "task.step"

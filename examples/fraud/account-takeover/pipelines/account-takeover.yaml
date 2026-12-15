@@ -1,0 +1,38 @@
+import:
+  rulesets:
+    - rulesets/login-risk.yaml
+pipeline:
+  id: account_takeover
+  name: "Assess account takeover risk"
+  entry: check
+  steps:
+    - step:
+        id: check
+        name: "Evaluate login risk"
+        type: ruleset
+        ruleset: login_risk
+        next: end
+  decision:
+    - when: results.login_risk.signal == "review"
+      results:
+        outcome: review
+        reasons:
+          # Verify the account holder before opening a session.
+          - code: ACCOUNT_CHALLENGE_REQUIRED
+            visibility: internal
+        actions: [REQUIRE_MFA]
+    - when: results.login_risk.signal == "approve"
+      results:
+        outcome: approve
+        reasons:
+          # Login risk is below the challenge threshold.
+          - code: LOGIN_LOW_RISK
+            visibility: internal
+    - default: true
+      results:
+        outcome: decline
+        reasons:
+          # Fraud link or unrecognized risk outcome.
+          - code: LOGIN_DENIED
+            visibility: internal
+        actions: [BLOCK_LOGIN]
