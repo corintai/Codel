@@ -104,6 +104,14 @@ This keeps the original tag, build and notes. A complete draft is reused
 and matching registry files are skipped. A different checksum stops the
 run. Never replace an uploaded version or move a published tag.
 
+**What if publication tooling needs a fix after an upload?** Keep the tag
+and packages intact. Merge only the release scripts, workflow and runbook
+fixes into `main`. After CI passes, run
+`./scripts/release.sh --resume --use-main-workflow`. This requires a frozen
+draft with `SHA256SUMS` and a release environment that permits `main`.
+The workflow rechecks both commits and the draft, skips rebuilding and
+runs the corrected publication scripts against the original tagged source.
+
 **What if upload stopped before SHA256SUMS?** The workflow checks partial
 draft assets against the rebuild before adding missing files. Investigate
 any differences before retrying. Registry uploads only begin after the
@@ -113,6 +121,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Document how to resume a verified draft after a publishing fix. |
 | 2026-12-15 | Set the initial product version to 0.1.0 for Codel language 0.2. |
 | 2026-12-15 | Use the `@corint` npm scope for the SDK and its runtime packages. |
 | 2026-12-15 | Document the post-merge release workflow, installation tests and recovery. |

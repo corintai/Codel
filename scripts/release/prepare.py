@@ -150,7 +150,7 @@ def sync():
     return git("rev-parse", "HEAD")
 
 
-def dispatch(tag, sha, data):
+def dispatch(tag, sha, data, *, workflow_ref=None):
     print(f"Waiting for CI on {sha}. After an interruption run ./scripts/release.sh --resume")
     green(sha, wait=True)
     require(git("rev-parse", f"refs/tags/{tag}^{{commit}}") == sha, "Tag moved")
@@ -163,7 +163,7 @@ def dispatch(tag, sha, data):
             "-R",
             REPO,
             "--ref",
-            tag,
+            workflow_ref or tag,
             "-f",
             f"version={data['version']}",
             "-f",
@@ -181,8 +181,13 @@ def main():
     modes.add_argument("--preview", action="store_true", help="generate notes and a recommendation")
     modes.add_argument("--dry-run", action="store_true", help="review the plan without committing")
     modes.add_argument("--resume", action="store_true", help="retry the pending tagged release")
+    parser.add_argument(
+        "--use-main-workflow", action="store_true",
+        help="resume a verified draft with repaired publication tooling on green main",
+    )
     parser.add_argument("--notes-file", type=Path)
     args = parser.parse_args()
+    require(not args.use_main_workflow or args.resume, "--use-main-workflow requires --resume")
     for key in ("url", "pushurl"):
         remote = git("remote", "get-url", *(["--push"] if key == "pushurl" else []), "origin")
         require(
@@ -200,8 +205,12 @@ def main():
         ref = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
         git("merge-base", "--is-ancestor", ref, sha)
         require(json.loads(git("show", f"{ref}:version.json")) == current, "Tag metadata mismatch")
-        if input(f"Resume {tag} at {ref}? [y/N] ").lower() == "y":
-            dispatch(tag, ref, current)
+        source = ""
+        if args.use_main_workflow:
+            green(sha)
+            source = f" with publication tools from main ({sha})"
+        if input(f"Resume {tag} at {ref}{source}? [y/N] ").lower() == "y":
+            dispatch(tag, ref, current, workflow_ref="main" if args.use_main_workflow else tag)
         return
     require(
         current == previous if last else current["build"] == 0,

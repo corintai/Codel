@@ -24,15 +24,32 @@ def digest(path):
 def guard(data, sha):
     validate(data)
     tag = "v" + data["version"]
+    recovery = os.environ["GITHUB_REF"] == "refs/heads/main"
+    if recovery:
+        require(sha == git("rev-parse", "origin/main"), "Recovery must use current main")
+        green(sha)
+        sha = os.environ["EXPECTED_SHA"]
+    else:
+        require(os.environ["GITHUB_REF"] == "refs/tags/" + tag, "Unexpected release ref")
     require(
-        os.environ["GITHUB_REF"] == "refs/tags/" + tag
-        and git("rev-parse", f"refs/tags/{tag}^{{commit}}") == sha == os.environ["EXPECTED_SHA"]
+        git("rev-parse", f"refs/tags/{tag}^{{commit}}") == sha == os.environ["EXPECTED_SHA"]
         and data["version"] == os.environ["EXPECTED_VERSION"]
         and str(data["build"]) == os.environ["EXPECTED_BUILD"],
         "Mismatched release inputs",
     )
     git("merge-base", "--is-ancestor", sha, "origin/main")
+    require(json.loads(git("show", f"{sha}:version.json")) == data, "Tag metadata mismatch")
     require(json.loads(git("show", "origin/main:version.json")) == data, "Superseded release")
+    if recovery:
+        changes = git("diff", "--name-only", "--no-renames", sha, "origin/main").splitlines()
+        require(
+            all(
+                path.startswith("scripts/release/")
+                or path in {".github/workflows/release.yml", "docs/runbooks/releasing.md"}
+                for path in changes
+            ),
+            "Recovery permits only changes to publication tooling and its runbook",
+        )
     previous = baseline(latest(), sha)
     if previous:
         require(
@@ -48,6 +65,7 @@ def guard(data, sha):
         # A failed initial upload has no checksum marker. No registry job has run yet.
         assets = json.loads(output("gh", "release", "view", tag, "-R", REPO, "--json", "assets"))
         reuse = any(a["name"] == SUMS.name for a in assets["assets"])
+    require(not recovery or reuse, "Recovery requires a draft with SHA256SUMS")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("reuse=" + str(reuse).lower(), file=out)
 

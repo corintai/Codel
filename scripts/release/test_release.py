@@ -168,7 +168,10 @@ class Sandbox(unittest.TestCase):
                 [call.args[0] for call in fetch.call_args_list],
                 [f"{registry}-{platform}" for platform in PLATFORMS] + [registry],
             )
-            self.assertEqual([c.args[0][2].name for c in command.call_args_list], names)
+            self.assertEqual(
+                [c.args[0][2] for c in command.call_args_list],
+                [(d / name).resolve() for name in names],
+            )
             command.reset_mock()
             output = Path("target/package")
             output.mkdir(parents=True)
@@ -185,6 +188,43 @@ class Sandbox(unittest.TestCase):
             ):
                 publish.rust("0.2.0")
                 command.assert_not_called()
+
+    def test_main_recovery_requires_frozen_draft(self):
+        git = github.git
+        git("init", "-q", "-b", "main")
+        data = version.metadata("0.1.0", NOTES, 0)
+        version.VERSION.write_text(json.dumps(data))
+        git("add", "version.json")
+        git("commit", "-qm", "release")
+        git("tag", "v0.1.0")
+        sha = git("rev-parse", "HEAD")
+        Path("scripts/release").mkdir(parents=True)
+        Path("scripts/release/publish.py").touch()
+        git("add", ".")
+        git("commit", "-qm", "repair")
+        head = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", head)
+        env = dict(GITHUB_REF="refs/heads/main", EXPECTED_SHA=sha, EXPECTED_VERSION="0.1.0",
+                   EXPECTED_BUILD=str(data["build"]), GITHUB_OUTPUT="outputs")
+        draft = json.dumps([{"tagName": "v0.1.0", "isDraft": True}])
+        frozen = json.dumps({"assets": [{"name": "SHA256SUMS"}]})
+        with (
+            patch.dict(os.environ, env),
+            patch.object(artifacts, "latest", return_value=None),
+            patch.object(artifacts, "green") as ci,
+            patch.object(artifacts, "output", side_effect=["[]", draft, frozen]),
+        ):
+            with self.assertRaisesRegex(SystemExit, "draft"):
+                artifacts.guard(data, head)
+            artifacts.guard(data, head)
+            self.assertEqual(Path("outputs").read_text(), "reuse=true\n")
+            self.assertEqual([c.args[0] for c in ci.call_args_list], [head, sha, head, sha])
+            Path("product.rs").touch()
+            git("add", "product.rs")
+            git("commit", "-qm", "unrelated")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            with self.assertRaisesRegex(SystemExit, "publication tooling"):
+                artifacts.guard(data, git("rev-parse", "HEAD"))
 
     def test_local_release_cycle(self):
         git = github.git
@@ -257,9 +297,12 @@ class Sandbox(unittest.TestCase):
             invoke()
         invoke("--resume", answers=["y"])
         self.assertEqual(dispatch.call_args.args, (tag, sha, data))
+        self.assertEqual(dispatch.call_args.kwargs["workflow_ref"], tag)
+        invoke("--resume", "--use-main-workflow", answers=["y"])
+        self.assertEqual(dispatch.call_args.kwargs["workflow_ref"], "main")
         latest.return_value = tag
         invoke()
-        self.assertEqual(dispatch.call_count, 2)
+        self.assertEqual(dispatch.call_count, 3)
         git("commit", "-qm", "feat: second release", "--allow-empty")
         Path("feature").touch()
         git("add", "feature")
