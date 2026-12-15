@@ -164,13 +164,10 @@ jobs:
         id: crates
         uses: rust-lang/crates-io-auth-action@v1
       - name: Publish Rust crates in dependency order
+        id: rust
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.crates.outputs.token }}
         run: python3 "$RUNNER_TEMP/release-tools/publish.py" rust
-      - name: Publish npm runtime packages before the SDK
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: python3 "$RUNNER_TEMP/release-tools/publish.py" npm
       - id: wheels
         run: python3 "$RUNNER_TEMP/release-tools/publish.py" python
       - if: steps.wheels.outputs.pending != '0'
@@ -178,6 +175,12 @@ jobs:
         with:
           packages-dir: pending-wheels/
       - run: python3 "$RUNNER_TEMP/release-tools/publish.py" verify-python
+      - name: Publish npm runtime packages before the SDK
+        # A PyPI failure must not skip npm. Either failure still blocks finalization.
+        if: "!cancelled() && steps.rust.outcome == 'success'"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: python3 "$RUNNER_TEMP/release-tools/publish.py" npm
 
   finalize:
     needs: publish
