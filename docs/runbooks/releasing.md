@@ -70,7 +70,9 @@ archives, the notes, version, manifest and SHA256SUMS. Rust publishes
 npm publishes `@corint/codel-linux-x64`, `@corint/codel-linux-arm64`,
 `@corint/codel-darwin-x64` and `@corint/codel-darwin-arm64` before the
 main SDK `@corint/codel`. Use `corintai/Codel` as the GitHub source for
-all five npm trusted publishers. PyPI receives the platform wheels.
+all five npm trusted publishers. PyPI receives the platform wheels. After the Rust packages are verified,
+PyPI and npm uploads can succeed independently. Both must pass before
+finalization.
 Registry installation tests must pass before the
 workflow exposes the GitHub release.
 
@@ -121,6 +123,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Clarify independent PyPI and npm uploads. |
 | 2026-12-15 | Document how to resume a verified draft after a publishing fix. |
 | 2026-12-15 | Set the initial product version to 0.1.0 for Codel language 0.2. |
 | 2026-12-15 | Use the `@corint` npm scope for the SDK and its runtime packages. |
