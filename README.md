@@ -95,18 +95,37 @@ Add `~/.local/bin` to your shell profile to keep `codel` on your PATH.
 ### One-line installers
 
 Homebrew installs the latest release from the [Corint tap](https://github.com/corintai/homebrew-tap).
-The curl and npm commands are pending their first rollout. You can also run
+The npm command is pending its first rollout. You can also run
 `bash scripts/install.sh` from a checkout containing the [installer](scripts/install.sh).
 
 | Method | Command |
 |---|---|
-| curl | `curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh \| bash` |
+| curl | `curl -fsSL https://corint.ai/codel/install \| bash` |
 | Homebrew | `brew install corintai/tap/codel` |
 | npm (Node.js 18+) | `npm install -g @corint/codel-cli` |
 
 The Bash installer checks SHA-256 and defaults to `~/.local/bin`. Keep npm
-optional dependencies enabled to install the correct executable. See the
-[CLI guide](packages/codel-cli/README.md) for upgrades and version pinning.
+optional dependencies enabled to install the correct executable.
+
+### Upgrade the CLI
+
+```sh
+codel upgrade --check        # Show the installed and latest builds
+codel upgrade                # Review the changes and confirm
+codel upgrade --check --json # Check from a script
+```
+
+Background update checks are off by default. Set `CODEL_UPDATE_CHECK=1`
+to enable reminders. Only an explicit upgrade command can install a release.
+
+The original 0.1.0 binary predates this command. Once a release includes
+`upgrade`, use your [original installation method](packages/codel-cli/README.md#installation)
+once to get it.
+
+Standalone installations verify the download and keep one backup for
+`codel upgrade --rollback`. Homebrew and global npm installations use their
+package manager. See the [CLI guide](packages/codel-cli/README.md#upgrade)
+for version selection, unattended upgrades and update reminders.
 
 ## Run your first decision
 

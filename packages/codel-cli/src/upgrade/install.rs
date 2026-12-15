@@ -1,0 +1,244 @@
+//! Keep package managers in control of their installations. Standalone updates
+//! stage and verify the replacement on the same filesystem as the running CLI.
+use super::{Release, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+const CARGO_GUIDANCE: &str = "Cargo manages this executable. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --force";
+const FORMULA: &str = "corintai/tap/codel";
+const INSTALLER: &str = include_str!("../../../../scripts/install.sh");
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Method {
+    Standalone,
+    Brew,
+    Npm,
+    Cargo,
+}
+
+impl Method {
+    pub fn detect(exe: &Path) -> Self {
+        let dir = exe.parent().expect("executable directory");
+        if exe.ancestors().any(|p| p.ends_with("Cellar/codel")) {
+            return Self::Brew;
+        }
+        if exe.ancestors().any(|p| p.ends_with("node_modules")) {
+            return Self::Npm;
+        }
+        let custom_cargo = env::var_os("CARGO_HOME").map(PathBuf::from);
+        let custom_target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+        if dir.ends_with(".cargo/bin")
+            || dir.join("../.crates2.json").is_file()
+            || custom_cargo
+                .is_some_and(|home| home.join("bin").canonicalize().is_ok_and(|p| p == dir))
+            || exe
+                .ancestors()
+                .any(|p| p.ends_with("target") || custom_target.as_deref() == Some(p))
+        {
+            return Self::Cargo;
+        }
+        Self::Standalone
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Brew => "homebrew",
+            Self::Npm => "npm",
+            Self::Cargo => "cargo",
+        }
+    }
+
+    pub fn restriction(self, pin: Option<&str>) -> Option<&'static str> {
+        match self {
+            Self::Cargo => Some(CARGO_GUIDANCE),
+            Self::Brew if pin.is_some() => Some("Homebrew only supports the latest formula. Use a standalone installation to select a version."),
+            _ => None,
+        }
+    }
+
+    pub fn install(self, exe: &Path, current: &Release, target: &Release) -> Result<()> {
+        match self {
+            Self::Standalone => standalone(exe, current, target),
+            Self::Brew => {
+                let prefix = command_path("brew", &["--prefix", FORMULA])?;
+                if prefix.join("bin/codel").canonicalize()? != exe {
+                    return Err("brew on PATH manages a different Codel installation".into());
+                }
+                invoke(Command::new("brew").arg("update"))?;
+                invoke(Command::new("brew").args(["upgrade", FORMULA]))?;
+                let installed = command_path("brew", &["--prefix", FORMULA])?.join("bin/codel");
+                verify(Command::new(installed), target)
+            }
+            Self::Npm => {
+                let root = command_path("npm", &["root", "-g"])?.canonicalize()?;
+                let package = root.join("@corint/codel-cli");
+                let platform = exe.parent().unwrap();
+                let scope = platform.parent().ok_or("invalid npm installation path")?;
+                let owned =
+                    scope == root.join("@corint") || scope == package.join("node_modules/@corint");
+                if !owned
+                    || !platform
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.starts_with("codel-cli-"))
+                    || !package.join("codel.cjs").is_file()
+                {
+                    return Err("this is not the active global npm installation. Update @corint/codel-cli in the project that owns it".into());
+                }
+                // Pin the version we actually showed, even if latest moves during confirmation.
+                invoke(Command::new("npm").args([
+                    "install",
+                    "-g",
+                    "--include=optional",
+                    &format!("@corint/codel-cli@{}", target.version),
+                ]))?;
+                let mut launcher = Command::new("node");
+                launcher.arg(package.join("codel.cjs"));
+                verify(launcher, target)
+            }
+            Self::Cargo => Err(CARGO_GUIDANCE.into()),
+        }
+    }
+}
+
+fn invoke(cmd: &mut Command) -> Result<Vec<u8>> {
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", cmd.get_program().to_string_lossy()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{} failed ({}): {}",
+            cmd.get_program().to_string_lossy(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .into());
+    }
+    Ok(out.stdout)
+}
+
+fn command_path(program: &str, args: &[&str]) -> Result<PathBuf> {
+    let output = invoke(Command::new(program).args(args))?;
+    let path = PathBuf::from(std::str::from_utf8(&output)?.trim());
+    if !path.is_absolute() {
+        return Err(format!("invalid {program} installation path").into());
+    }
+    Ok(path)
+}
+
+fn verify(mut cmd: Command, target: &Release) -> Result<()> {
+    let bytes = invoke(cmd.args(["version", "--json"]))?;
+    if !Release::parse(&bytes)?.same(target) {
+        return Err("installed CLI version or build differs from the selected release".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Backup {
+    pub release: Release,
+    sha256: String,
+}
+
+fn backup_dir(exe: &Path) -> PathBuf {
+    exe.with_file_name(format!(
+        ".{}.rollback",
+        exe.file_name().unwrap().to_string_lossy()
+    ))
+}
+
+fn digest(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+pub(super) fn backup(exe: &Path, method: Method) -> Result<Backup> {
+    if method != Method::Standalone {
+        return Err("rollback is only available for standalone installations".into());
+    }
+    let dir = backup_dir(exe);
+    if dir.is_symlink() || !dir.is_dir() {
+        return Err("no standalone backup available".into());
+    }
+    let info: Backup = serde_json::from_slice(&fs::read(dir.join("backup.json"))?)?;
+    info.release.validate()?;
+    let binary = dir.join("codel");
+    if !binary.symlink_metadata()?.is_file() || digest(&binary)? != info.sha256 {
+        return Err("backup checksum mismatch".into());
+    }
+    Ok(info)
+}
+
+pub(super) fn lock(exe: &Path) -> Result<fs::File> {
+    let file = fs::File::open(exe)?;
+    file.try_lock()
+        .map_err(|_| "another Codel upgrade is running")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if file.metadata()?.ino() != fs::metadata(exe)?.ino() {
+            return Err("installation changed during upgrade, run the command again".into());
+        }
+    }
+    Ok(file)
+}
+
+fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
+    let work = tempfile::Builder::new()
+        .prefix(".codel-upgrade-")
+        .tempdir_in(exe.parent().unwrap())?;
+    // Execute the installer embedded at build time, never a remote shell script.
+    invoke(
+        Command::new("bash")
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                INSTALLER,
+                "codel-install",
+                "--version",
+                &target.version,
+            ])
+            .env_remove("BASH_ENV")
+            .env("CODEL_INSTALL_DIR", work.path()),
+    )?;
+    let staged = work.path().join("codel");
+    verify(Command::new(&staged), target)?;
+
+    let dir = backup_dir(exe);
+    let old = work.path().join("previous");
+    fs::copy(exe, &old)?;
+    let info = serde_json::json!({"release":current,"sha256":digest(&old)?});
+    let manifest = work.path().join("backup.json");
+    fs::write(&manifest, serde_json::to_vec(&info)?)?;
+    if dir.try_exists()? {
+        if dir.is_symlink() || !dir.join("backup.json").is_file() {
+            return Err(format!("unexpected backup directory: {}", dir.display()).into());
+        }
+    } else {
+        fs::create_dir(&dir)?;
+    }
+    fs::rename(old, dir.join("codel"))?;
+    fs::rename(manifest, dir.join("backup.json"))?;
+    fs::rename(staged, exe)?;
+    Ok(())
+}
+
+pub(super) fn restore(exe: &Path, target: &Release) -> Result<()> {
+    if !backup(exe, Method::Standalone)?.release.same(target) {
+        return Err("backup changed during confirmation".into());
+    }
+    let dir = backup_dir(exe);
+    fs::rename(dir.join("codel"), exe)?;
+    let _ = fs::remove_file(dir.join("backup.json"));
+    let _ = fs::remove_dir(dir);
+    Ok(())
+}

@@ -6,7 +6,7 @@ See the [three installation methods](../../README.md#install-the-cli).
 For a specific release, pass its product version to the installer or npm.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh | bash -s -- --version 0.1.0
+curl -fsSL https://corint.ai/codel/install | bash -s -- --version 0.1.0
 # Or use npm
 npm install -g @corint/codel-cli@0.1.0
 ```
@@ -15,12 +15,15 @@ To inspect the installer before running it or choose a different directory,
 download it first.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh -o install.sh
+curl -fsSL https://corint.ai/codel/install -o install.sh
 less install.sh
 CODEL_INSTALL_DIR="$HOME/bin" bash install.sh
 ```
 
-| Method | Upgrade | Remove |
+Use these manual upgrade commands if your CLI predates `codel upgrade`
+(including the original 0.1.0 release).
+
+| Method | Manual upgrade | Remove |
 |---|---|---|
 | curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.local/bin`) |
 | Homebrew | `brew update && brew upgrade corintai/tap/codel` | `brew uninstall corintai/tap/codel` |
@@ -28,6 +31,45 @@ CODEL_INSTALL_DIR="$HOME/bin" bash install.sh
 
 Run `command -v codel` to check which installation your shell uses.
 The Bash installer leaves your shell profiles unchanged.
+
+## Upgrade
+
+```sh
+codel upgrade --check        # Compare builds without installing
+codel upgrade                # Show the changelog and ask for confirmation
+codel upgrade --version X.Y.Z # Select an exact stable release, even an older one
+codel upgrade --rollback     # Restore the previous standalone binary offline
+```
+
+The CLI uses `curl` to fetch `version.json` from GitHub Releases. By default
+it installs only a newer integer build. Use `--version` with a product version
+such as `0.1.0`, optionally prefixed with `v`. Press Enter to cancel a change.
+
+| Installation | What happens after confirmation |
+|---|---|
+| Standalone (curl or archive) | The embedded Bash installer verifies SHA-256. The CLI verifies the version and build, saves the current executable in `.codel.rollback/` beside `codel`, then atomically replaces it. Rollback verifies and consumes this backup. |
+| Homebrew | Runs `brew update` and `brew upgrade corintai/tap/codel`. Only the latest formula is available. |
+| Global npm | Installs the selected `@corint/codel-cli` version with optional dependencies enabled. Manage project-local packages in their project. |
+| Cargo or source build | Shows rebuild instructions. From an updated checkout, run `cargo install --locked --path packages/codel-cli --force`. |
+
+Package managers can lag behind GitHub Releases. If the installed build
+differs from the selected one, the CLI reports an error. Use the package
+manager to recover. If you select an older standalone release without
+`upgrade`, use the manual installation commands to update again.
+
+For automation, run `codel upgrade --check --json` and read `update_available`.
+A successful check exits 0 even when an update is available. The report
+includes `status`, `install_method`, `path`, `platform`, `current` and `target`.
+Use `codel upgrade --yes --json` to install without prompting. Changes in
+non-interactive or JSON mode require `--yes`. Runtime errors exit 1 and go
+to stderr as JSON when requested.
+
+Background checks and reminders are off by default. Use `codel upgrade --check`
+at any time to check manually. Set `CODEL_UPDATE_CHECK=1` to let interactive
+help and version commands check in the background at most once per 24 hours.
+A later invocation can show a cached reminder. These checks never install
+updates. `CODEL_NO_UPDATE_CHECK=1` overrides the opt-in. CI, redirected
+streams, JSON output and policy operations skip background checks.
 
 ## Discover commands
 

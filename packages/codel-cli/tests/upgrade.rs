@@ -1,0 +1,353 @@
+//! Exercise the real CLI and embedded installer against a local release fixture.
+//! Each test runs a private executable, never the developer's installed binary.
+#![cfg(unix)]
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const VERSION: &str = "99.1.2";
+const BUILD: u64 = 209901010001;
+
+fn script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn hash(path: &Path) -> String {
+    format!("{:x}", Sha256::digest(fs::read(path).unwrap()))
+}
+
+fn ok(out: Output) -> Value {
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn error(out: Output, detail: &str) {
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let e: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert!(e["error"].as_str().unwrap().contains(detail), "{e}");
+}
+
+fn release() -> Value {
+    json!({"version":VERSION, "build":BUILD, "changelog":["First line", "Second line"]})
+}
+
+struct Fixture {
+    root: tempfile::TempDir,
+    exe: PathBuf,
+}
+
+impl Fixture {
+    fn new(relative: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let exe = dir.join(relative);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_codel"), &exe).unwrap();
+        fs::write(dir.join("version.json"), release().to_string()).unwrap();
+        script(
+            &dir.join("curl"),
+            r#"
+echo "$*" >> "$FIXTURE/requests"
+out=
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = -o ]; then out=$2; shift; fi
+  shift
+done
+case "$1" in
+  https://github.com/corintai/Codel/releases/*) ;;
+  *) exit 17 ;;
+esac
+if [ -n "$out" ]; then cp "$FIXTURE/${1##*/}" "$out"; else cat "$FIXTURE/${1##*/}"; fi
+"#,
+        );
+        Self { root, exe }
+    }
+
+    fn standalone() -> Self {
+        Self::new("user bin/codel")
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let mut paths = vec![self.root.path().to_owned()];
+        paths.extend(env::split_paths(&env::var_os("PATH").unwrap()));
+        Command::new(&self.exe)
+            .arg("upgrade")
+            .args(args)
+            .env("FIXTURE", self.root.path())
+            .env("HOME", self.root.path())
+            .env("CARGO_HOME", self.file(".cargo"))
+            .env_remove("CARGO_TARGET_DIR")
+            .env("PATH", env::join_paths(paths).unwrap())
+            .output()
+            .unwrap()
+    }
+
+    fn archive(&self, build: u64) {
+        let platform = match env::consts::OS {
+            "macos" => "darwin",
+            "linux" => "linux",
+            _ => panic!(),
+        };
+        let arch = match env::consts::ARCH {
+            "aarch64" => "arm64",
+            "x86_64" => "x64",
+            _ => panic!(),
+        };
+        let name = format!("codel-cli-{VERSION}-{platform}-{arch}");
+        let archive = format!("{name}.tar.gz");
+        fs::create_dir_all(self.file(&name)).unwrap();
+        let mut info = release();
+        info["build"] = json!(build);
+        script(
+            &self.file(&name).join("codel"),
+            &format!(
+                r#"
+case "$*" in
+  --version) echo 'codel-cli {VERSION}' ;;
+  'version --json') echo '{info}' ;;
+  *) exit 1 ;;
+esac"#
+            ),
+        );
+        assert!(Command::new("tar")
+            .current_dir(self.root.path())
+            .args(["-czf", &archive, &name])
+            .status()
+            .unwrap()
+            .success());
+        let digest = hash(&self.file(&archive));
+        fs::write(self.file("SHA256SUMS"), format!("{digest}  {archive}\n")).unwrap();
+    }
+}
+
+#[test]
+fn check_compares_builds_and_never_downloads_a_binary() {
+    let f = Fixture::standalone();
+    let report = ok(f.run(&["--check", "--json"]));
+    assert_eq!(report["status"], "update_available");
+    assert_eq!(report["target"], release());
+    assert_eq!(report["install_method"], "standalone");
+    assert_eq!(report["update_available"], true);
+    assert!(fs::read_to_string(f.file("requests"))
+        .unwrap()
+        .contains("/latest/download/version.json"));
+    fs::write(f.file("version.json"), codel::VERSION_JSON).unwrap();
+    let same = ok(f.run(&["--check", "--json"]));
+    assert_eq!(same["status"], "up_to_date");
+    assert_eq!(same["update_available"], false);
+    let mut older = release();
+    older["build"] = json!(200001010000_u64);
+    fs::write(f.file("version.json"), older.to_string()).unwrap();
+    assert_eq!(ok(f.run(&["--yes", "--json"]))["status"], "up_to_date");
+    let pin = ok(f.run(&["--check", "--version", VERSION, "--json"]));
+    assert_eq!(pin["status"], "different_version");
+    assert_eq!(pin["update_available"], false);
+    assert!(!fs::read_to_string(f.file("requests"))
+        .unwrap()
+        .contains("SHA256SUMS"));
+}
+
+#[test]
+fn invalid_versions_and_conflicting_flags_fail_before_network_access() {
+    let f = Fixture::standalone();
+    for args in [
+        &["--version", "../main"][..],
+        &["--version", "v1.02.3"],
+        &["--version", "1.2.3-beta"],
+        &["--rollback", "--version", "1.2.3"],
+        &["--rollback", "--check"],
+        &["--check", "--yes"],
+    ] {
+        assert_eq!(f.run(args).status.code(), Some(2), "{args:?}");
+    }
+    let invalid = f.run(&["--json", "--check", "--rollback"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(serde_json::from_slice::<Value>(&invalid.stderr).unwrap()["error"].is_string());
+    assert!(!f.file("requests").exists());
+}
+
+#[test]
+fn concurrent_upgrade_cannot_replace_the_same_executable() {
+    let f = Fixture::standalone();
+    let guard = fs::File::open(&f.exe).unwrap();
+    guard.try_lock().unwrap();
+    error(f.run(&["--yes", "--json"]), "another Codel upgrade");
+    assert!(!f.file("requests").exists());
+    assert_eq!(
+        ok(f.run(&["--check", "--json"]))["status"],
+        "update_available"
+    );
+}
+
+#[test]
+fn refuse_unconfirmed_or_inconsistent_updates() {
+    let f = Fixture::standalone();
+    error(f.run(&["--json"]), "--yes");
+    error(
+        f.run(&["--version", "1.2.3", "--yes", "--json"]),
+        "does not match",
+    );
+    for bad in [
+        json!({"version":VERSION,"build":1,"changelog":[]}),
+        json!({"version":VERSION,"build":209902290001_u64,"changelog":[]}),
+        json!({"version":"../../bad","build":BUILD,"changelog":[]}),
+    ] {
+        fs::write(f.file("version.json"), bad.to_string()).unwrap();
+        error(f.run(&["--json", "--yes"]), "invalid release");
+    }
+    fs::remove_file(f.file("version.json")).unwrap();
+    error(f.run(&["--check", "--json"]), "cannot fetch");
+    assert!(!fs::read_to_string(f.file("requests"))
+        .unwrap()
+        .contains("SHA256SUMS"));
+}
+
+#[test]
+fn pinned_standalone_upgrade_verifies_and_backs_up_the_original() {
+    let f = Fixture::standalone();
+    f.archive(BUILD);
+    let original = hash(&f.exe);
+    let report = ok(f.run(&["--version", "v99.1.2", "--yes", "--json"]));
+    assert_eq!(report["status"], "installed");
+    assert_eq!(report["target"], release());
+    assert_ne!(hash(&f.exe), original);
+    assert_eq!(hash(&f.file("user bin/.codel.rollback/codel")), original);
+    let requests = fs::read_to_string(f.file("requests")).unwrap();
+    assert_eq!(requests.lines().count(), 3);
+    assert!(requests
+        .lines()
+        .all(|line| line.contains("/download/v99.1.2/")));
+    assert!(requests.contains("SHA256SUMS"));
+}
+
+#[test]
+fn corrupt_archive_or_wrong_build_leaves_the_executable_untouched() {
+    let f = Fixture::standalone();
+    let original = hash(&f.exe);
+    f.archive(BUILD + 1);
+    error(f.run(&["--yes", "--json"]), "build differs");
+    let sums = fs::read_to_string(f.file("SHA256SUMS")).unwrap();
+    fs::write(
+        f.file("SHA256SUMS"),
+        sums.replacen(&sums[..64], &"0".repeat(64), 1),
+    )
+    .unwrap();
+    error(f.run(&["--yes", "--json"]), "SHA-256 mismatch");
+    assert_eq!(hash(&f.exe), original);
+    assert_eq!(fs::read_dir(f.exe.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn rollback_is_offline_and_rejects_tampered_backups() {
+    let f = Fixture::standalone();
+    error(
+        f.run(&["--rollback", "--yes", "--json"]),
+        "no standalone backup",
+    );
+    let backup = f.file("user bin/.codel.rollback");
+    fs::create_dir(&backup).unwrap();
+    let old = backup.join("codel");
+    script(&old, "echo old");
+    let digest = hash(&old);
+    fs::write(
+        backup.join("backup.json"),
+        json!({"release":release(),"sha256":digest}).to_string(),
+    )
+    .unwrap();
+    script(&old, "echo changed");
+    error(
+        f.run(&["--rollback", "--yes", "--json"]),
+        "checksum mismatch",
+    );
+    script(&old, "echo old");
+    assert_eq!(
+        ok(f.run(&["--rollback", "--yes", "--json"]))["status"],
+        "rolled_back"
+    );
+    assert_eq!(hash(&f.exe), digest);
+    assert!(!f.file("requests").exists());
+    assert!(!backup.exists());
+}
+
+#[test]
+fn cargo_and_local_npm_binaries_are_never_overwritten() {
+    let cargo = Fixture::new(".cargo/bin/codel");
+    error(cargo.run(&["--yes", "--json"]), "cargo install");
+    error(
+        cargo.run(&["--rollback", "--json"]),
+        "only available for standalone",
+    );
+    let local = Fixture::new("project/node_modules/@corint/codel-cli-linux-x64/codel");
+    fs::create_dir(local.file("global")).unwrap();
+    script(
+        &local.file("npm"),
+        r#"[ "$*" = 'root -g' ] && echo "$FIXTURE/global""#,
+    );
+    error(local.run(&["--yes", "--json"]), "not the active global");
+}
+
+#[test]
+fn global_npm_delegates_the_confirmed_version_and_checks_the_launcher() {
+    let f = Fixture::new("node_modules/@corint/codel-cli-darwin-arm64/codel");
+    fs::create_dir(f.file("node_modules/@corint/codel-cli")).unwrap();
+    fs::write(f.file("node_modules/@corint/codel-cli/codel.cjs"), "").unwrap();
+    script(
+        &f.file("npm"),
+        r#"
+if [ "$*" = "root -g" ]; then echo "$FIXTURE/node_modules"; else echo "$*" > "$FIXTURE/command"; fi"#,
+    );
+    script(
+        &f.file("node"),
+        r#"[ "$2 $3" = "version --json" ]; cat "$FIXTURE/version.json""#,
+    );
+    let report = ok(f.run(&["--yes", "--json"]));
+    assert_eq!(report["install_method"], "npm");
+    assert_eq!(
+        fs::read_to_string(f.file("command")).unwrap().trim(),
+        "install -g --include=optional @corint/codel-cli@99.1.2"
+    );
+}
+
+#[test]
+fn homebrew_uses_the_installed_formula_and_propagates_failure() {
+    let f = Fixture::new("Cellar/codel/0.1.0/bin/codel");
+    script(
+        &f.file("brew"),
+        r#"
+echo "$*" >> "$FIXTURE/brew.log"
+case "$1" in
+ --prefix) if [ -f "$FIXTURE/done" ]; then echo "$FIXTURE/latest"; else echo "$FIXTURE/Cellar/codel/0.1.0"; fi ;;
+ update) ;;
+ upgrade) [ ! -e "$FIXTURE/fail" ] || exit 5; touch "$FIXTURE/done" ;;
+ *) exit 2 ;;
+esac"#,
+    );
+    fs::create_dir_all(f.file("latest/bin")).unwrap();
+    script(
+        &f.file("latest/bin/codel"),
+        r#"cat "$FIXTURE/version.json""#,
+    );
+    error(
+        f.run(&["--version", VERSION, "--json", "--yes"]),
+        "only supports the latest",
+    );
+    fs::write(f.file("fail"), "").unwrap();
+    error(f.run(&["--json", "--yes"]), "brew failed");
+    fs::remove_file(f.file("fail")).unwrap();
+    assert_eq!(ok(f.run(&["--yes", "--json"]))["status"], "installed");
+    let log = fs::read_to_string(f.file("brew.log")).unwrap();
+    assert!(log.contains("update\nupgrade corintai/tap/codel"));
+}

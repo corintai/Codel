@@ -43,6 +43,7 @@ fn help_lists_only_applicable_options() {
         ("lint", "--input", "--check"),
         ("diff", "--against", "--iterations"),
         ("bench", "--iterations", "--against"),
+        ("upgrade", "--rollback", "--root"),
         ("version", "--json", "--root"),
     ] {
         assert!(top
