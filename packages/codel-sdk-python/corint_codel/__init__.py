@@ -29,7 +29,7 @@ def _invoke(op, provider=None, **args):
         try:
             wire = json.dumps({"ok": provider(json.loads(call))}, allow_nan=False).encode()
         except BaseException as exc:
-            wire = b'{"error":"E_STATE_CONFLICT"}' if isinstance(exc, StateConflict) else b'{"error":"E_PROVIDER"}'
+            wire = json.dumps(_failure(exc)).encode()
         _lib.codel_reply(sink, wire)
     ptr = _lib.codel_invoke(json.dumps(dict(op=op, **args), allow_nan=False).encode(),
                             callback if provider else _callback(), 0)
@@ -44,6 +44,16 @@ def _invoke(op, provider=None, **args):
 
 class StateConflict(Exception):
     """The provider definitively rejected the batch without any writes."""
+
+
+def _failure(exc):
+    if isinstance(exc, StateConflict):
+        return {"error": "E_STATE_CONFLICT"}
+    if isinstance(exc, TimeoutError):
+        return {"error": "E_TIMEOUT"}
+    if isinstance(exc, ConnectionError):
+        return {"error": "E_TRANSPORT"}
+    return {"error": "E_PROVIDER"}
 
 
 def validate(source):
@@ -65,7 +75,53 @@ class Policy:
 
     async def execute_async(self, facts, as_of):
         import asyncio
-        return await asyncio.to_thread(self.execute, facts, as_of)
+        import inspect
+
+        provider = self.provider
+        is_async = (inspect.iscoroutinefunction(provider) or
+                    inspect.iscoroutinefunction(getattr(provider, "__call__", None)))
+
+        async def invoke(call):
+            if provider is None:
+                return {"error": "E_BINDING"}
+            try:
+                value = await provider(call) if is_async else await asyncio.to_thread(provider, call)
+                return {"ok": value}
+            except Exception as exc:
+                return _failure(exc)
+
+        handle = self._handle
+
+        def discard(step):
+            if "pending" in step:
+                try:
+                    _invoke("cancel", handle=handle, pending=step["pending"])
+                except CodelError:
+                    pass  # Already closed or consumed.
+
+        async def advance(op, **kwargs):
+            task = asyncio.create_task(asyncio.to_thread(_invoke, op, handle=handle, **kwargs))
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # Polling native code cannot be interrupted. Release a late continuation.
+                task.add_done_callback(lambda t: discard(t.result()) if not t.cancelled() and not t.exception() else None)
+                raise
+
+        step = await advance("start", facts=facts, as_of=as_of)
+        while "pending" in step:
+            try:
+                if "siblings" in step:
+                    calls = [step["call"], *step["siblings"]]
+                    responses = await asyncio.gather(*(invoke(call) for call in calls))
+                    step = await advance("resume", pending=step["pending"], responses=responses)
+                else:
+                    response = await invoke(step["call"])
+                    step = await advance("resume", pending=step["pending"], response=response)
+            except BaseException:
+                discard(step)
+                raise
+        return step["result"]
 
     def record(self, facts, as_of):
         return _invoke("record", self.provider, handle=self._handle, facts=facts, as_of=as_of)

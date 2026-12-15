@@ -1,76 +1,183 @@
+mod history;
 mod tools;
-use clap::{Parser, ValueEnum};
+
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use codel::{Policy, Record, Unbound, Value};
 use serde_json::json;
 use std::{fs, path::PathBuf};
-#[derive(ValueEnum, Clone)]
-enum Operation {
-    /// Print the product version and build, or complete metadata with --json.
-    Version,
-    /// Create a new runnable policy directory, refusing to overwrite any existing path.
-    Init,
-    /// Normalize YAML whitespace in linked policy sources without changing parsed values.
-    Fmt,
-    /// Report unused rules and shadowed conditions.
-    Lint,
-    /// Compare decisions against a second policy on the same request(s).
-    Diff,
-    /// Measure warm execution latency.
-    Bench,
-    Validate,
-    Resolve,
-    Compile,
-    Execute,
-    Test,
-    Explain,
-    Replay,
-}
-/// Validate, compile and run a Codel policy under a single root.
+
+type Report = Result<Value, Box<dyn std::error::Error>>;
+
 #[derive(Parser)]
-#[command(version)]
-struct Args {
-    op: Operation,
-    #[arg(long)]
-    json: bool,
+#[command(
+    version,
+    bin_name = "codel",
+    about = concat!("Codel ", env!("CARGO_PKG_VERSION"), "\nWrite, test and run decision policies in YAML."),
+    after_help = "Getting started:\n  codel init --root demo\n  codel test --root demo\n  codel execute --root demo\n\nRun 'codel <COMMAND> --help' for command options."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create a runnable example in a new directory.
+    Init {
+        /// Directory to create. The path must not already exist.
+        #[arg(long)]
+        root: PathBuf,
+    },
+    /// Validate the registry file without following imports.
+    Validate(Source),
+    /// Resolve the registry and its imports.
+    Resolve(Source),
+    /// Compile a policy and print its revision.
+    Compile(PolicyArgs),
+    /// Run a policy on a request and print the decision.
+    Execute {
+        #[command(flatten)]
+        evaluation: Evaluation,
+        /// Read offline provider observations from a JSON array.
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+    },
+    /// Compare decisions with expected results.
+    Test {
+        #[command(flatten)]
+        evaluation: Evaluation,
+        /// Expected decision or array of decisions, relative to the policy root.
+        #[arg(long, default_value = "expected.json")]
+        expected: PathBuf,
+        /// Include rule and branch coverage in the report.
+        #[arg(long)]
+        coverage: bool,
+    },
+    /// Explain a decision and optionally save a replay record.
+    Explain {
+        #[command(flatten)]
+        evaluation: Evaluation,
+        /// Write the record to this path, relative to the working directory.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Read offline provider observations from a JSON array.
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+    },
+    /// Replay a saved decision using recorded observations.
+    Replay {
+        #[command(flatten)]
+        policy: PolicyArgs,
+        /// Read the record from this path, relative to the working directory.
+        #[arg(long)]
+        record: PathBuf,
+    },
+    /// Format policy files and the input schema.
+    Fmt {
+        #[command(flatten)]
+        policy: PolicyArgs,
+        /// Fail if formatting would change files, without writing them.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Report unused rules and unreachable conditions.
+    Lint(PolicyArgs),
+    /// Compare two policies on the same requests.
+    Diff {
+        #[command(flatten)]
+        evaluation: Evaluation,
+        /// Candidate policy directory to compare with the baseline.
+        #[arg(long)]
+        against: PathBuf,
+        /// Compare using a baseline Record, array or directory of JSON records.
+        #[arg(long, conflicts_with_all=["facts","as_of"])]
+        records: Option<PathBuf>,
+        /// Write a new report file relative to the working directory.
+        #[arg(long)]
+        report: Option<PathBuf>,
+    },
+    /// Measure execution latency after warmup.
+    Bench {
+        #[command(flatten)]
+        evaluation: Evaluation,
+        /// Number of timed evaluations (1 to 1000000).
+        #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000000))]
+        iterations: u32,
+    },
+    /// Print the CLI version and build ID.
+    Version {
+        /// Print release metadata including the changelog as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+struct Source {
+    /// Policy directory.
     #[arg(long, default_value = ".")]
     root: PathBuf,
+    /// Registry file relative to the policy root.
     #[arg(long, default_value = "registry.yaml")]
     entry: String,
+}
+
+#[derive(Args)]
+struct PolicyArgs {
+    #[command(flatten)]
+    source: Source,
+    /// Input schema relative to the policy root.
     #[arg(long, default_value = "input-schema.yaml")]
     input: String,
+}
+
+impl PolicyArgs {
+    fn load(&self) -> Result<Policy, codel::Error> {
+        Policy::load(&self.source.root, &self.source.entry, &self.input)
+    }
+}
+
+#[derive(Args)]
+struct Evaluation {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Request JSON file relative to the policy root.
     #[arg(long, default_value = "request.json")]
     facts: PathBuf,
-    #[arg(long, default_value = "expected.json")]
-    expected: PathBuf,
-    #[arg(long)]
-    record: Option<PathBuf>,
-    /// Evaluation time in UTC seconds from the Unix epoch.
+    /// Evaluation time in Unix seconds (defaults to the current time).
     #[arg(long)]
     as_of: Option<i64>,
-    /// Candidate policy root for diff.
-    #[arg(long)]
-    against: Option<PathBuf>,
-    /// Include rule and branch coverage in the test report.
-    #[arg(long)]
-    coverage: bool,
-    /// Fail on formatting changes without writing.
-    #[arg(long)]
-    check: bool,
-    #[arg(long, default_value_t=1000,value_parser=clap::value_parser!(u32).range(1..=1000000))]
-    iterations: u32,
 }
-fn main() {
-    let a = Args::parse();
-    if matches!(a.op, Operation::Version) && !a.json {
+
+impl Evaluation {
+    fn load(&self) -> Result<(Policy, Value, i64), Box<dyn std::error::Error>> {
+        let policy = self.policy.load()?;
+        let facts = serde_json::from_slice(&fs::read(self.policy.source.root.join(&self.facts))?)?;
+        let now = self.as_of.unwrap_or_else(|| {
+            std::time::UNIX_EPOCH
+                .elapsed()
+                .unwrap_or_default()
+                .as_secs() as i64
+        });
+        Ok((policy, facts, now))
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    if std::env::args_os().len() == 1 {
+        return Cli::command().print_help();
+    }
+    let command = Cli::parse().command;
+    if let Command::Version { json: false } = command {
         let metadata: Value = serde_json::from_str(codel::VERSION_JSON).expect("version.json");
         println!(
             "Codel {} (build {})",
             env!("CARGO_PKG_VERSION"),
             metadata["build"]
         );
-        return;
+        return Ok(());
     }
-    match run(a) {
+    match run(command) {
         Ok(v) => println!("{v}"),
         Err(e) => {
             if let Some(d) = e.downcast_ref::<codel::Error>() {
@@ -81,27 +188,95 @@ fn main() {
             std::process::exit(1)
         }
     }
+    Ok(())
 }
-fn run(a: Args) -> Result<Value, Box<dyn std::error::Error>> {
-    use Operation::*;
-    if matches!(a.op, Version) {
-        return Ok(serde_json::from_str(codel::VERSION_JSON)?);
+
+fn run(command: Command) -> Report {
+    match command {
+        Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
+        Command::Init { root } => init(root),
+        Command::Validate(source) => {
+            let src = codel::read_source(&source.root, &source.entry)?;
+            Ok(json!({"documents":codel::validate(&src)?.len()}))
+        }
+        Command::Resolve(source) => Ok(codel::resolve(&source.root, &source.entry)?),
+        Command::Compile(policy) => Ok(json!({"revision":policy.load()?.revision()})),
+        Command::Execute {
+            evaluation,
+            fixture,
+        } => {
+            let (policy, facts, now) = evaluation.load()?;
+            if let Some(path) = fixture {
+                return Ok(history::simulate(&policy, facts, now, &path)?.result?);
+            }
+            Ok(policy.execute(facts, now, &Unbound)?)
+        }
+        Command::Test {
+            evaluation,
+            expected,
+            coverage,
+        } => {
+            let (policy, facts, now) = evaluation.load()?;
+            let path = evaluation.policy.source.root.join(expected);
+            let expected = serde_json::from_slice(&fs::read(path)?)?;
+            tools::test(&policy, facts, now, expected, coverage)
+        }
+        Command::Explain {
+            evaluation,
+            record,
+            fixture,
+        } => {
+            let (policy, facts, now) = evaluation.load()?;
+            let rec = if let Some(path) = fixture {
+                history::simulate(&policy, facts, now, &path)?
+            } else {
+                policy.record(facts, now, &Unbound)
+            };
+            if let Some(path) = record {
+                fs::write(path, serde_json::to_vec(&rec)?)?;
+            }
+            rec.result.as_ref().map_err(Clone::clone)?;
+            Ok(json!(rec))
+        }
+        Command::Replay { policy, record } => {
+            let policy = policy.load()?;
+            let rec: Record = serde_json::from_slice(&fs::read(record)?)?;
+            Ok(policy.replay(&rec)?.result?)
+        }
+        Command::Fmt { policy, check } => tools::format_sources(&policy, check),
+        Command::Lint(policy) => Ok(tools::lint(&policy.load()?)),
+        Command::Diff {
+            evaluation,
+            against,
+            records,
+            report,
+        } => {
+            let candidate = Policy::load(
+                &against,
+                &evaluation.policy.source.entry,
+                &evaluation.policy.input,
+            )?;
+            let data = if let Some(path) = records {
+                history::compare(&evaluation.policy.load()?, &candidate, &path)?
+            } else {
+                let (policy, facts, now) = evaluation.load()?;
+                tools::diff(&policy, &candidate, facts, now)?
+            };
+            history::save(report.as_deref(), data)
+        }
+        Command::Bench {
+            evaluation,
+            iterations,
+        } => {
+            let (policy, facts, now) = evaluation.load()?;
+            tools::bench(&policy, facts, now, iterations)
+        }
     }
-    if a.json {
-        return Err("use --json with version".into());
-    }
-    if a.coverage && !matches!(a.op, Test)
-        || a.check && !matches!(a.op, Fmt)
-        || a.against.is_some() && !matches!(a.op, Diff)
-    {
-        return Err("use --coverage with test, --check with fmt and --against with diff".into());
-    }
-    if matches!(a.op, Fmt) {
-        return tools::format_sources(&a);
-    }
-    if matches!(a.op, Init) {
-        // Always use the canonical filenames under a fresh directory.
-        let policy = r#"codel: "0.2"
+}
+
+fn init(root: PathBuf) -> Report {
+    // Always use the canonical filenames under a fresh directory.
+    let policy = r#"codel: "0.1"
 registry:
   - pipeline: review
     when: "true"
@@ -115,65 +290,23 @@ pipeline:
     - default: true
       results: {outcome: APPROVE}
 "#;
-        fs::create_dir(&a.root)?;
-        for (name, text) in [
-            ("registry.yaml", policy),
-            (
-                "input-schema.yaml",
-                "name: purchase\nfields: {amount: {type: INTEGER, required: true}}\n",
-            ),
-            ("request.json", "{\"amount\":100}\n"),
-            ("expected.json", "{\"outcome\":\"REVIEW\"}\n"),
-        ] {
-            use std::io::Write;
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(a.root.join(name))?
-                .write_all(text.as_bytes())?;
-        }
-        let p = Policy::load(&a.root, "registry.yaml", "input-schema.yaml")?;
-        return Ok(json!({"revision":p.revision(),"root":a.root}));
+    fs::create_dir(&root)?;
+    for (name, text) in [
+        ("registry.yaml", policy),
+        (
+            "input-schema.yaml",
+            "name: purchase\nfields: {amount: {type: INTEGER, required: true}}\n",
+        ),
+        ("request.json", "{\"amount\":100}\n"),
+        ("expected.json", "{\"outcome\":\"REVIEW\"}\n"),
+    ] {
+        use std::io::Write;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join(name))?
+            .write_all(text.as_bytes())?;
     }
-    if matches!(a.op, Validate) {
-        let src = codel::read_source(&a.root, &a.entry)?;
-        return Ok(json!({"documents":codel::validate(&src)?.len()}));
-    }
-    if matches!(a.op, Resolve) {
-        return Ok(codel::resolve(&a.root, &a.entry)?);
-    }
-    let p = Policy::load(&a.root, &a.entry, &a.input)?;
-    if matches!(a.op, Lint) {
-        return Ok(tools::lint(&p));
-    }
-    if matches!(a.op, Compile) {
-        return Ok(json!({"revision":p.revision()}));
-    }
-    if matches!(a.op, Replay) {
-        let rec: Record = serde_json::from_slice(&fs::read(a.record.ok_or("--record required")?)?)?;
-        return Ok(p.replay(&rec)?.result?);
-    }
-    let facts: Value = serde_json::from_slice(&fs::read(a.root.join(&a.facts))?)?;
-    let now = a.as_of.unwrap_or_else(|| {
-        std::time::UNIX_EPOCH
-            .elapsed()
-            .unwrap_or_default()
-            .as_secs() as i64
-    });
-    match a.op {
-        Diff => return tools::diff(&a, &p, facts, now),
-        Bench => return tools::bench(&p, facts, now, a.iterations),
-        Test => return tools::test(&a, &p, facts, now),
-        _ => {}
-    }
-    if matches!(a.op, Explain) {
-        let rec = p.record(facts, now, &Unbound);
-        if let Some(path) = a.record {
-            fs::write(path, serde_json::to_vec(&rec)?)?
-        }
-        rec.result.as_ref().map_err(Clone::clone)?;
-        return Ok(json!(rec));
-    }
-    let value = p.execute(facts, now, &Unbound)?;
-    Ok(value)
+    let p = Policy::load(&root, "registry.yaml", "input-schema.yaml")?;
+    Ok(json!({"revision":p.revision(),"root":root}))
 }

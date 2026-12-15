@@ -73,17 +73,17 @@ fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
     }
 }
 impl Run<'_> {
-    pub(super) fn feature(&mut self, id: &str, d: &V) -> Result<V> {
+    pub(super) async fn feature(&mut self, id: &str, d: &V) -> Result<V> {
         if d["enabled"] == false {
             return Ok(V::Null);
         }
         for key in &self.p.dependencies[id] {
-            self.observe("feature", key)?;
+            self.observe("feature", key).await?;
         }
         let kind = text(&d["type"]);
         if kind == "EXPRESSION" {
             let old = std::mem::replace(&mut self.formula, true);
-            let value = self.eval(&self.p.expressions[text(&d["expression"])]);
+            let value = self.eval(&self.p.expressions[text(&d["expression"])]).await;
             self.formula = old;
             let x = value?;
             if !x.is_null() && !matches_type(&x, "NUMBER") {
@@ -104,16 +104,19 @@ impl Run<'_> {
             let lookup = &d["lookup"];
             let q = &lookup["query_key"];
             let key = if q.is_object() {
-                self.values(q)?
+                self.values(q).await?
             } else {
-                let key = self.value(q)?;
+                let key = self.value(q).await?;
                 if text(&key).is_empty() {
                     return Err(failure("invalid Redis key"));
                 }
                 key
             };
             let field = lookup["field"].as_str().unwrap_or(id);
-            let raw = match self.call("lookup", id, binding, d, json!({"key":key,"field":field})) {
+            let raw = match self
+                .call("lookup", id, binding, d, json!({"key":key,"field":field}))
+                .await
+            {
                 Ok(x) => x,
                 Err(e) => return fallback(e),
             };
@@ -126,7 +129,7 @@ impl Run<'_> {
                 None => Err(provider_error("invalid lookup result")),
             };
         }
-        let dimension = self.value(&d["dimension_value"])?;
+        let dimension = self.value(&d["dimension_value"]).await?;
         scalar(&dimension)?;
         let mut conditions = vec![];
         for fil in filters(d) {
@@ -136,7 +139,7 @@ impl Run<'_> {
             let E::FieldAccess(path) = &**l else {
                 return Err(failure("bad row field"));
             };
-            let operand = self.eval(r)?;
+            let operand = Box::pin(self.eval(r)).await?;
             let pattern = if *op == Operator::Regex {
                 Some(compile_regex(
                     operand
@@ -155,7 +158,7 @@ impl Run<'_> {
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
         let args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
-        let v = match self.call("feature", id, binding, d, args) {
+        let v = match self.call("feature", id, binding, d, args).await {
             Err(e) if kind == "TEMPORAL" => return fallback(e),
             result => result?,
         };

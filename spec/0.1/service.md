@@ -36,10 +36,22 @@ headers belong to that binding. Reject an invalid binding with `E_BINDING`.
 
 ## Service invocation in a Pipeline
 
+For independent read-only GETs, a [parallel step](pipeline.md#25-parallel-reads)
+uses the same request, timeout, mapping and fallback rules per member.
+
 A [Service step](pipeline.md#2-supported-steps) requires `id`,
-`service`, `operation` and `next`. The `service` and `operation`
-identifiers must match the declaration and one of its operation keys exactly.
-Optional fields are `name`, `params`, `when`, a positive `timeout_ms` and `output`.
+`service: <name>.<operation>` and `next`. Both identifiers are
+case-sensitive. Resolve the first against the Service name and the second
+against its `operations` map. Reject a bare name or a separate `operation`
+field. A parallel member uses the same selector and inherits the group's
+control flow.
+
+Put `params` beside `service` on the step or individual parallel member.
+Values override [operation defaults](#operation-defaults) by name.
+The operation controls which parameters enter the URL path, query string
+and JSON request body.
+
+Optional fields on a standalone step are `name`, `params`, `when`, a positive `timeout_ms` and `output`.
 Evaluate the guard in Pipeline scope before resolving parameters. A false
 guard follows `next` without a call, output write or `results` entry.
 
@@ -63,7 +75,7 @@ A matching immutable guard can establish which write ran.
 A successful mapped object contains every key,
 including keys mapped to null. An absent or null fallback disables recovery.
 
-| `response.mapping` | Non-null `response.fallback` |
+| `response.mapping` | Non-null fallback value (plain or explicit) |
 |---|---|
 | Omitted or empty | Any JSON value. Check raw field presence at runtime. |
 | Nonempty | The Schema requires a nonempty object. The compiler requires exactly the mapping's output keys, regardless of order. |
@@ -107,6 +119,8 @@ service:
     stock:
       method: GET
       path: "/items/{item_id}"
+      params: {warehouse: "central"}
+      query_params: [warehouse]
       response:
         mapping: {available: stock.available}
         fallback: {available: false}
@@ -116,9 +130,10 @@ pipeline:
   steps:
     - id: lookup
       name: "Check availability"
-      service: catalog
-      operation: stock
-      params: {item_id: "${facts.item_id}"}
+      service: catalog.stock
+      params:
+        item_id: ${facts.item_id}
+        warehouse: "east"
       next: end
   decision:
     - when: service.lookup.available != null && service.lookup.available
@@ -126,6 +141,10 @@ pipeline:
     - default: true
       results: {outcome: HOLD}
 ```
+
+For `facts.item_id` equal to `"A/42"`, this call requests
+`GET /items/A%2F42?warehouse=east`. Omit `warehouse` at the call site to
+use `central`. The response is available at `service.lookup`.
 
 An unavailable item, a mapped null and the configured fallback all select
 `HOLD`. Without the null guard, using null as a Boolean raises `E_TYPE`.
@@ -163,14 +182,40 @@ invalid JSON before sending. Never rescan inserted data.
 Read the entire response before parsing JSON. Without a nonempty
 `response.mapping`, return the parsed value unchanged. With a mapping,
 require a JSON object or raise `E_PROVIDER`. Return only the mapped keys. Output keys are literal.
-Source paths traverse dot-separated object fields. Array indexes and JSONPath
-are unsupported. A missing field or non-object intermediate yields null for
-that key without triggering fallback.
+Paths traverse object fields separated by dots. Use zero-based unsigned
+decimal indices such as `items[0].scores[1]` with no leading zeros (maximum
+4294967295). A missing field, out-of-range index or wrong intermediate
+container yields null for that key. Reject wildcards, expressions and
+malformed indices at compilation. The top-level mapped body must be an object.
 
-| Condition | Result |
+### Selective fallback
+
+A plain non-null fallback covers `HTTP_ERROR` and `INVALID_RESPONSE`.
+The key `on` in a fallback object selects the explicit form below. List
+one or more distinct categories. Return `value` unchanged, without another
+mapping pass. The same output key and type requirements apply to both forms.
+
+```yaml
+response:
+  mapping:
+    score: items[0].score
+  fallback:
+    on: [TIMEOUT, TRANSPORT_ERROR]
+    value: {score: null}
+```
+
+| Category | Trigger |
 |---|---|
-| Final non-2xx status or invalid JSON after a complete read | Return a non-null `response.fallback` unchanged, bypassing mapping. Otherwise fail. |
-| Invalid parameters, request construction error, connection failure, truncated body, timeout or other adapter failure | Fail without fallback. |
+| `TIMEOUT` | The host reports `E_TIMEOUT` for this operation. |
+| `TRANSPORT_ERROR` | The host reports `E_TRANSPORT` for a connection failure or interrupted transfer. |
+| `HTTP_ERROR` | A final HTTP status is outside 200–299. |
+| `INVALID_RESPONSE` | A successful response has no decoded body or a mapped body is not an object. |
+
+Propagate unselected errors. Invalid requests, missing bindings, malformed
+provider envelopes, global budget failures and unknown State commit outcomes
+cannot use Service fallback. A mapped null is a successful read. Make the
+decision for unavailable data explicit. A timeout may leave a remote effect
+unconfirmed. Recovery neither retries the operation nor proves it had no effect.
 
 Timeouts are positive unsigned 64-bit millisecond values. Precedence is
 step, operation, then Service (default 10000 ms).

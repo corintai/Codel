@@ -1,6 +1,6 @@
 # Payment fraud screening with Codel
 
-The [Codel 0.2 example](../../../spec/0.2/overall.md) uses two requests. The first
+The [Codel 0.1 example](../../../spec/0.1/overall.md) uses two requests. The first
 prepares facts through Feature, List and Service bindings. The second applies
 the payment policy to immutable facts. With the supplied data, the Ruleset
 scores **50 locally**. The final decision is **`REVIEW`** with the internal
@@ -9,7 +9,7 @@ reason `PAYMENT_PATTERN_REVIEW` and the intent `OPEN_REVIEW`.
 ## 1. Two entry points
 
 Resolve each entry separately with this directory as the policy root.
-Both `online/registry.yaml` and `registry.yaml` declare `codel: "0.2"`
+Both `online/registry.yaml` and `registry.yaml` declare `codel: "0.1"`
 because each starts its own policy. Their imports inherit the selection.
 Import paths start here, including paths inside `online/`.
 
@@ -169,8 +169,8 @@ These failures stop evaluation before a business outcome can be returned.
 
 ## 7. Validation scope
 
-Validate the [sources](../../../spec/0.2/schema/authoring.json), [normalized
-resources](../../../spec/0.2/schema/language.json) and [request contract](../../../spec/0.2/schema/input.json)
-separately. The table gives expected outcomes for Codel 0.2. Runtime
+Validate the [sources](../../../spec/0.1/schema/authoring.json), [normalized
+resources](../../../spec/0.1/schema/language.json) and [request contract](../../../spec/0.1/schema/input.json)
+separately. The table gives expected outcomes for Codel 0.1. Runtime
 verification requires a compatible compiler, engine and controlled
 provider bindings.

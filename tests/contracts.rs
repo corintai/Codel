@@ -31,8 +31,8 @@ fn flat_steps_expose_service_and_state_requirements() {
 #[test]
 fn invalid_edits_fail_before_execution() {
     for (from, to, code) in [
-        ("codel: \"0.2\"", "codel: \"0.1\"", "E_INVALID_VERSION"),
-        ("codel: \"0.2\"", "codel: 0.2", "E_INVALID_VERSION"),
+        ("codel: \"0.1\"", "codel: \"0.2\"", "E_INVALID_VERSION"),
+        ("codel: \"0.1\"", "codel: 0.1", "E_INVALID_VERSION"),
         (
             "id: count",
             "id: count\n      id: repeated",
@@ -105,7 +105,7 @@ fn policy_roots_reject_import_cycles_and_escaping_paths() {
         ("/outside.yaml", "E_INVALID_IMPORT"),
         ("missing.yaml", "E_INVALID_IMPORT"),
     ] {
-        let entry=format!("codel: \"0.2\"\nimport: {{pipelines: [{path}]}}\nregistry: [{{when: 'true', pipeline: p}}]");
+        let entry=format!("codel: \"0.1\"\nimport: {{pipelines: [{path}]}}\nregistry: [{{when: 'true', pipeline: p}}]");
         let e = Policy::from_sources(
             &["registry.yaml"],
             INPUT,

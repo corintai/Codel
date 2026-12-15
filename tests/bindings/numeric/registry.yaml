@@ -1,4 +1,4 @@
-codel: "0.2"
+codel: "0.1"
 registry: [{pipeline: quote, when: "true"}]
 ---
 pipeline:

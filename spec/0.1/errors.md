@@ -45,14 +45,16 @@ source and normalized policies. The operation identifies the stage.
 | `E_LIST_UNAVAILABLE` | Missing List or unavailable List binding during lookup. |
 | `E_BINDING` | Other missing, ambiguous or incompatible provider binding. |
 | `E_AS_OF_UNAVAILABLE` | The binding cannot honor required historical visibility. |
-| `E_PROVIDER` | Unhandled external operation failure, timeout or invalid provider response. |
+| `E_PROVIDER` | Unhandled external operation failure or invalid provider response. |
+| `E_TIMEOUT` | The provider exceeded its operation deadline. |
+| `E_TRANSPORT` | Connection or transfer failed. |
 | `E_STATE_CONFLICT` | State revision or absence changed before commit. No writes applied. |
 | `E_STATE_COMMIT` | Other commit failure, multiple write providers or uncertain commit. Indicate whether the commit outcome is unknown. |
 
 Apply the resource's explicit fallback rules before reporting an unhandled
 provider failure. A successful [Service mapping](service.md#http-response-mapping)
 that yields null is a value. Using it as a Boolean raises `E_TYPE`.
-A timeout still fails even inside `service.lookup.score == null` because
+An unhandled timeout still fails even inside `service.lookup.score == null` because
 the call must have completed before the expression can run.
 
 On failure discard uncommitted [State writes](state.md#commit-and-retries).

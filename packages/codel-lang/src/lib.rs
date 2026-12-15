@@ -1,4 +1,4 @@
-//! Codel 0.2 expression tree, compiled data and diagnostics.
+//! Codel 0.1 expression tree, compiled data and diagnostics.
 use serde::{Deserialize, Serialize};
 pub use serde_json::{json, Value as V};
 use std::collections::BTreeMap;
@@ -80,14 +80,23 @@ pub fn matches_type(x: &V, t: &str) -> bool {
 }
 /// The step schema requires exactly one selector. Routes have no resource ID.
 pub fn step_kind(step: &V) -> Result<&'static str> {
-    let mut selectors = ["rule", "ruleset", "pipeline", "service", "state", "routes"]
-        .into_iter()
-        .filter(|key| step.get(*key).is_some());
+    let mut selectors = [
+        "rule", "ruleset", "table", "parallel", "pipeline", "service", "state", "routes",
+    ]
+    .into_iter()
+    .filter(|key| step.get(*key).is_some());
     match (selectors.next(), selectors.next()) {
         (Some("routes"), None) => Ok("router"),
         (Some(key), None) => Ok(key),
         _ => Err(err("E_INVALID_STRUCTURE", "expected one step selector")),
     }
+}
+/// Split the schema-validated Service selector into a binding and operation key.
+pub fn service_target(step: &V) -> Result<(&str, &str)> {
+    text(&step["service"])
+        .split_once('.')
+        .filter(|(id, op)| !id.is_empty() && !op.is_empty() && !op.contains('.'))
+        .ok_or_else(|| err("E_INVALID_STRUCTURE", "expected service: name.operation"))
 }
 pub fn text(v: &V) -> &str {
     v.as_str().unwrap_or_default()
@@ -120,6 +129,7 @@ pub struct Program {
     pub expressions: BTreeMap<String, Expression>,
     pub templates: BTreeMap<String, Vec<Part>>,
     pub patterns: BTreeMap<String, regex::Regex>,
+    pub table_rows: BTreeMap<String, Vec<V>>,
     pub steps: BTreeMap<String, StepPlan>,
     pub dependencies: BTreeMap<String, Vec<String>>,
 }

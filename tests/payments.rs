@@ -252,7 +252,7 @@ fn all_nine_aggregates_and_their_empty_sets() {
         ("PERCENTILE", 70000.0),
         ("STDDEV", (800000000.0_f64 / 3.0).sqrt()),
     ] {
-        let source = r#"codel: "0.2"
+        let source = r#"codel: "0.1"
 registry: [{when: "true", pipeline: measure}]
 features:
   - name: payment_amount_1h

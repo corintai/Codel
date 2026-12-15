@@ -1,12 +1,10 @@
-use super::{Args, Policy, Unbound, Value};
+use super::{Policy, PolicyArgs, Report, Unbound, Value};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     time::Instant,
 };
 
-type Report = Result<Value, Box<dyn std::error::Error>>;
 fn rows(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
@@ -19,12 +17,7 @@ fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
-pub fn diff(a: &Args, p: &Policy, facts: Value, now: i64) -> Report {
-    let other = Policy::load(
-        a.against.as_deref().ok_or("--against required")?,
-        &a.entry,
-        &a.input,
-    )?;
+pub fn diff(p: &Policy, other: &Policy, facts: Value, now: i64) -> Report {
     let batch = cases(&facts);
     if batch.is_empty() {
         return Err("empty request set".into());
@@ -39,7 +32,7 @@ pub fn diff(a: &Args, p: &Policy, facts: Value, now: i64) -> Report {
                 .map_err(|e| format!("case {index}, revision {}: {e}", policy.revision()))
         };
         let before = run(p)?;
-        let after = run(&other)?;
+        let after = run(other)?;
         if before != after {
             changed += 1;
             let transition = format!(
@@ -82,12 +75,17 @@ pub fn bench(p: &Policy, facts: Value, now: i64, iterations: u32) -> Report {
     )
 }
 
-fn conditions(at: &str, rows: &[Value], warnings: &mut Vec<Value>) {
+fn conditions(p: &Policy, at: &str, rows: &[Value], warnings: &mut Vec<Value>) {
     let mut seen = BTreeSet::new();
     let mut closed = false;
+    let covered: BTreeSet<_> = p.shadowed_thresholds(rows).into_iter().collect();
     for (i, row) in rows.iter().enumerate() {
         let when = &row["when"];
-        if closed || when == "false" || (!when.is_null() && !seen.insert(when.to_string())) {
+        if closed
+            || covered.contains(&i)
+            || when == "false"
+            || (!when.is_null() && !seen.insert(when.to_string()))
+        {
             warnings.push(json!({"code":"unreachable_row","at":at,"index":i}));
         }
         closed |= when == "true" || row["default"] == true;
@@ -96,10 +94,16 @@ fn conditions(at: &str, rows: &[Value], warnings: &mut Vec<Value>) {
 pub fn lint(p: &Policy) -> Value {
     let mut warnings = Vec::new();
     let mut used = BTreeSet::new();
-    conditions("registry", p.registry(), &mut warnings);
+    conditions(p, "registry", p.registry(), &mut warnings);
+    for (id, _) in p.resources("table") {
+        if let Some(rows) = p.table_rows(id) {
+            conditions(p, &format!("table/{id}/rows"), rows, &mut warnings);
+        }
+    }
     for (id, set) in p.resources("ruleset") {
         used.extend(rows(&set["rules"]).iter().map(text));
         conditions(
+            p,
             &format!("ruleset/{id}/conclusion"),
             rows(&set["conclusion"]),
             &mut warnings,
@@ -107,6 +111,7 @@ pub fn lint(p: &Policy) -> Value {
     }
     for (id, pipe) in p.resources("pipeline") {
         conditions(
+            p,
             &format!("pipeline/{id}/decision"),
             rows(&pipe["decision"]),
             &mut warnings,
@@ -116,6 +121,7 @@ pub fn lint(p: &Policy) -> Value {
                 used.insert(text(rule));
             }
             conditions(
+                p,
                 &format!("pipeline/{id}/{}", text(&step["id"])),
                 rows(&step["routes"]),
                 &mut warnings,
@@ -130,8 +136,7 @@ pub fn lint(p: &Policy) -> Value {
     json!({"revision":p.revision(),"warnings":warnings})
 }
 
-pub fn test(a: &Args, p: &Policy, facts: Value, now: i64) -> Report {
-    let expected: Value = serde_json::from_slice(&fs::read(a.root.join(&a.expected))?)?;
+pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverage: bool) -> Report {
     let inputs = cases(&facts);
     if inputs.is_empty() || inputs.len() != cases(&expected).len() {
         return Err("provide one expected decision per input".into());
@@ -139,7 +144,7 @@ pub fn test(a: &Args, p: &Policy, facts: Value, now: i64) -> Report {
     let mut hits = BTreeSet::new();
     let mut last = Value::Null;
     for (index, (f, want)) in inputs.iter().zip(cases(&expected)).enumerate() {
-        last = if a.coverage {
+        last = if include_coverage {
             let rec = p.record(f.clone(), now, &Unbound);
             collect(&rec.trace, &mut hits);
             rec.result?
@@ -151,7 +156,7 @@ pub fn test(a: &Args, p: &Policy, facts: Value, now: i64) -> Report {
             return Err(format!("case {index}: unexpected fields {fields:?}").into());
         }
     }
-    if a.coverage {
+    if include_coverage {
         return Ok(json!({"cases":inputs.len(),"coverage":coverage(p,&hits)}));
     }
     if facts.is_array() {
@@ -211,7 +216,11 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
             .or_default()
             .push(format!("rule/{id}"));
     }
-    for (kind, field) in [("pipeline", "decision"), ("ruleset", "conclusion")] {
+    for (kind, field) in [
+        ("pipeline", "decision"),
+        ("ruleset", "conclusion"),
+        ("table", "rows"),
+    ] {
         for (id, obj) in p.resources(kind) {
             for i in 0..rows(&obj[field]).len() {
                 targets
@@ -284,10 +293,11 @@ fn normalized(src: &str) -> Result<String, codel::Error> {
     Ok(src.to_owned())
 }
 
-pub fn format_sources(a: &Args) -> Report {
+pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
+    let a = &policy.source;
     let graph = codel::resolve(&a.root, &a.entry)?;
     let mut names: BTreeSet<_> = graph["files"].as_object().unwrap().keys().collect();
-    names.insert(&a.input);
+    names.insert(&policy.input);
     let mut changes = Vec::new();
     for name in names {
         let src = codel::read_source(&a.root, name)?;
@@ -297,7 +307,7 @@ pub fn format_sources(a: &Args) -> Report {
         }
     }
     let paths: Vec<_> = changes.iter().map(|(name, ..)| *name).collect();
-    if a.check && !paths.is_empty() {
+    if check && !paths.is_empty() {
         return Err(format!("format required: {paths:?}").into());
     }
     for (name, original, out) in &changes {

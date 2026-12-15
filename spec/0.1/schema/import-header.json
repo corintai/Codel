@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Codel 0.2 import header",
+  "title": "Codel 0.1 import header",
   "type": "object",
   "additionalProperties": false,
   "required": ["import"],
@@ -11,6 +11,7 @@
       "additionalProperties": false,
       "properties": {
         "rules": {"$ref": "#/definitions/paths"},
+        "tables": {"$ref": "#/definitions/paths"},
         "rulesets": {"$ref": "#/definitions/paths"},
         "pipelines": {"$ref": "#/definitions/paths"},
         "features": {"$ref": "#/definitions/paths"},

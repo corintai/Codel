@@ -16,7 +16,7 @@ when every file is valid YAML.
 
 ### 1. Write a batch review policy
 
-Copy the two YAML blocks from the [minimal policy](../../spec/0.2/overall.md#minimal-policy)
+Copy the two YAML blocks from the [minimal policy](../../spec/0.1/overall.md#minimal-policy)
 into separate files. Save the policy as `triage.yaml` and its request
 schema as `input-schema.yaml`. Keep `codel` next to `registry` in the policy.
 It selects the language for the entire policy. The application supplies a request such
@@ -43,7 +43,7 @@ validation before the Registry runs.
 
 ### 2. Follow the names across files
 
-If you [split the policy](../../spec/0.2/import.md#moving-a-rule-to-a-new-file),
+If you [split the policy](../../spec/0.1/import.md#moving-a-rule-to-a-new-file),
 keep `codel` in `registry.yaml` and omit it from the Pipeline and Rule files.
 The Pipeline also needs the path to the Rule file. The step, the Rule and
 the file each have a different name. What changes if you rename one?
@@ -52,10 +52,10 @@ the file each have a different name. What changes if you rename one?
 |---|---|---|
 | Step `check` | Local `id`, incoming edges and `results.check.matched` | `rule: large_batch` |
 | Rule `large_batch` | Definition, step selectors and Ruleset lists | Local step IDs, result reads and filenames |
-| File `rules/large-batch.yaml` after [splitting](../../spec/0.2/import.md#moving-a-rule-to-a-new-file) | Direct import paths from every caller | All IDs and result reads |
+| File `rules/large-batch.yaml` after [splitting](../../spec/0.1/import.md#moving-a-rule-to-a-new-file) | Direct import paths from every caller | All IDs and result reads |
 
 A Service step also controls its default `service.<step_id>` path.
-Follow [explicit outputs](../../spec/0.2/service.md#service-invocation-in-a-pipeline)
+Follow [explicit outputs](../../spec/0.1/service.md#service-invocation-in-a-pipeline)
 before renaming references. Review string literals separately from expressions.
 
 ### 3. Add a pricing tier
@@ -155,7 +155,7 @@ the string `"Amount: 120"`. A bare `facts.amount` in a value field would
 store the path as text. To display the literal text `${facts.amount}`,
 write `"$${facts.amount}"`.
 
-For a multiline message, use a [YAML block](../../spec/0.2/overall.md#writing-strings).
+For a multiline message, use a [YAML block](../../spec/0.1/overall.md#writing-strings).
 This example keeps the line break between the two lines and omits the
 final newline. Change `|-` to `|` to keep it.
 
@@ -168,7 +168,7 @@ set:
 
 In a flow mapping, quote the expression as in
 `set: {vars.amount: "${facts.amount}"}`. YAML quoting preserves the
-expression's result type. The [same value rules](../../spec/0.2/expression.md#value-expressions-and-interpolation)
+expression's result type. The [same value rules](../../spec/0.1/expression.md#value-expressions-and-interpolation)
 apply to Service parameters, State writes and returned fields. A field
 that requires a path, such as a State key, still takes `facts.id` directly.
 
@@ -178,7 +178,7 @@ output untouched. Store the whole response at `vars.review_note` and use
 `exists(vars.review_note.text)` to check that particular field before
 reading it. The application binds the Service address and credentials.
 
-Write a [step](../../spec/0.2/pipeline.md#2-supported-steps) directly in
+Write a [step](../../spec/0.1/pipeline.md#2-supported-steps) directly in
 `steps`. For example, `- {id: check, rule: large_batch, next: end}` calls the
 Rule and then evaluates the Pipeline decision. Add a display `name` if it
 helps explain the call. Keep the reserved target `end` lowercase.
@@ -218,12 +218,48 @@ can then distinguish an absent average from a measured zero.
 To explain a decision, follow the [engine trace](../../packages/codel-engine/README.md#trace-and-replay)
 to the selected row. Keep customer-facing codes under `results.reasons`
 with `visibility: PUBLIC`. A hit in a Rule never publishes a reason by itself.
-If execution failed, start with the [diagnostic code](../../spec/0.2/errors.md).
+If execution failed, start with the [diagnostic code](../../spec/0.1/errors.md).
+
+## Express a threshold matrix
+
+Use a [decision table](../../spec/0.1/table.md) when several thresholds use
+the same inputs. Here both facts are required integers. Put specific cases
+first. Check the boundary at 750 and incomes immediately below and above 20000.
+
+```yaml
+table:
+  id: limits
+  columns: [facts.score, facts.income]
+  rows:
+    - conditions: [">= 750", ">= 20000"]
+      signal: APPROVE
+      set: {vars.limit: 500000}
+    - conditions: [">= 650", ">= 10000"]
+      signal: APPROVE
+      set: {vars.limit: 100000}
+    - default: true
+      signal: REVIEW
+      set: {vars.limit: 0}
+```
+
+Call it with `- {id: price, table: limits, next: end}`. Check
+`results.price.signal == "APPROVE"` in the Pipeline decision and return
+`set: {limit: "${vars.limit}"}` on approval. If the data comes from two
+independent GETs, use the [parallel example](../../tests/policies/parallel-table/registry.yaml)
+and [its table](../../tests/policies/parallel-table/limits.yaml). Keep a
+dependent request in a later step. Verify that skipped groups make no calls
+and reversed completion order produces the same decision.
+
+The first matching row wins. A Ruleset in `ALL` mode evaluates every Rule.
+Keep scoring in the Ruleset. Use `lint` to find repeated rows and simple
+shadowed bounds. Test compound conditions explicitly and review a
+[historical diff](../../packages/codel-cli/README.md#compare-historical-records-offline)
+before deploying a change.
 
 ## FAQ
 
 **Which schema should I use?** Use `authoring.json` for `triage.yaml` and
-`input.json` for `input-schema.yaml`. The [schema reference](../../spec/0.2/overall.md#schemas)
+`input.json` for `input-schema.yaml`. The [schema reference](../../spec/0.1/overall.md#schemas)
 explains why `language.json` applies to individual normalized resources.
 
 **Can I check a Rule on its own?** Select a language version in the SDK
@@ -233,7 +269,7 @@ relying on the result.
 
 **Can a valid document still be wrong?** Yes. A schema can accept a reference
 to a missing Rule or a decision with a misplaced default. Follow the
-[validation stages](../../spec/0.2/overall.md#from-sources-to-a-decision)
+[validation stages](../../spec/0.1/overall.md#from-sources-to-a-decision)
 and [check each scenario](../../examples/README.md#checking-a-scenario)
 with a conforming implementation. The [package index](../../packages/README.md)
 records current availability. Until the engine is available, you can use
@@ -243,6 +279,7 @@ the expected results above to trace each example by hand.
 
 | Date | Changes |
 |---|---|
+| 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Explain Registry language selection and standalone resource checks. |
 | 2026-12-14 | Add scalar membership, nullable Feature results and decision explanations. |
 | 2026-12-14 | Walk developers through a threshold change and a multi-file pricing edit. |

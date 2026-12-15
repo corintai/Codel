@@ -15,14 +15,17 @@ static char *request(const char *wire,uintptr_t h){return codel_invoke(wire,h?ca
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"runtime/cgo"
+	"sync"
 	"unsafe"
 )
 
 type Provider func(json.RawMessage) (any, error)
 
+var ErrTransport = errors.New("transport failure")
 var ErrStateConflict = errors.New("state conflict")
 
 type Diagnostic struct{ Code, Message, Source, Field, Operation string }
@@ -49,6 +52,10 @@ func respond(h C.uintptr_t, call *C.char, sink unsafe.Pointer) {
 	result, err := cgo.Handle(h).Value().(Provider)(json.RawMessage(C.GoString(call)))
 	if errors.Is(err, ErrStateConflict) {
 		data = []byte("{\"error\":\"E_STATE_CONFLICT\"}")
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		data = []byte(`{"error":"E_TIMEOUT"}`)
+	} else if errors.Is(err, ErrTransport) {
+		data = []byte(`{"error":"E_TRANSPORT"}`)
 	} else if err == nil {
 		if out, e := json.Marshal(map[string]any{"ok": result}); e == nil {
 			data = out
@@ -128,11 +135,95 @@ func (p *Policy) ExecuteAsync(facts any, asOf int64) <-chan Result {
 	}
 	go func() {
 		defer close(out)
-		reply, err := p.Execute(json.RawMessage(data), asOf)
+		reply, err := p.ExecuteContext(context.Background(), json.RawMessage(data), asOf)
 		out <- Result{reply, err}
 	}()
 	return out
 }
+
+// ExecuteContext releases the native call stack before invoking a Provider.
+// The caller should also pass ctx to its own I/O operations.
+func (p *Policy) ExecuteContext(ctx context.Context, facts any, asOf int64) (decision json.RawMessage, failure error) {
+	var token uint64
+	defer func() {
+		if recover() != nil {
+			decision, failure = nil, &Diagnostic{Code: "E_PROVIDER", Message: "provider panic"}
+		}
+		if token != 0 {
+			_, _ = invoke(map[string]any{"op": "cancel", "handle": p.handle, "pending": token}, nil)
+		}
+	}()
+	req := map[string]any{"op": "start", "handle": p.handle, "facts": facts, "as_of": asOf}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := invoke(req, nil)
+		if err != nil {
+			return nil, err
+		}
+		var step struct {
+			Pending  uint64
+			Call     json.RawMessage
+			Siblings []json.RawMessage
+			Result   json.RawMessage
+		}
+		if err := json.Unmarshal(data, &step); err != nil {
+			return nil, err
+		}
+		token = step.Pending
+		if token == 0 {
+			return step.Result, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(step.Siblings) > 0 {
+			calls := append([]json.RawMessage{step.Call}, step.Siblings...)
+			replies := make([]map[string]any, len(calls))
+			var group sync.WaitGroup
+			group.Add(len(calls))
+			for i, call := range calls {
+				go func(index int, request json.RawMessage) {
+					defer group.Done()
+					replies[index] = p.reply(request)
+				}(i, call)
+			}
+			group.Wait()
+			req = map[string]any{"op": "resume", "handle": p.handle, "pending": token, "responses": replies}
+			continue
+		}
+		response := p.reply(step.Call)
+		req = map[string]any{"op": "resume", "handle": p.handle, "pending": token, "response": response}
+	}
+}
+
+func (p *Policy) reply(call json.RawMessage) (response map[string]any) {
+	defer func() {
+		if recover() != nil {
+			response = map[string]any{"error": "E_PROVIDER"}
+		}
+	}()
+	response = map[string]any{"error": "E_BINDING"}
+	if p.provider != nil {
+		value, err := p.provider(call)
+		switch {
+		case err == nil:
+			response = map[string]any{"ok": value}
+		case errors.Is(err, ErrStateConflict):
+			response["error"] = "E_STATE_CONFLICT"
+		case errors.Is(err, context.DeadlineExceeded):
+			response["error"] = "E_TIMEOUT"
+		case errors.Is(err, ErrTransport):
+			response["error"] = "E_TRANSPORT"
+		default:
+			response["error"] = "E_PROVIDER"
+		}
+	}
+
+	return response
+}
+
 func (p *Policy) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, error) {
 	if requests == nil {
 		requests = []any{}

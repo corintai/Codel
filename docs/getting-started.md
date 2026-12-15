@@ -9,7 +9,7 @@ decision by reading its YAML files. No SDK or CLI installation is needed.
 
 The [risk pricing example](../examples/risk/risk-pricing/) selects an
 illustrative annual rate from a credit grade and a loan term. Follow the
-request through the [0.2 specification](../spec/0.2/overall.md) using
+request through the [0.1 specification](../spec/0.1/overall.md) using
 **Facts → Variables → Results**. The expected outcomes below can be checked
 by hand while the engine is under development.
 
@@ -17,7 +17,7 @@ by hand while the engine is under development.
 
 1. Open the [Registry](../examples/risk/risk-pricing/registry.yaml). Use
    `examples/risk/risk-pricing/` as the root for all imports in this policy.
-   Its `codel: "0.2"` declaration selects the language for every imported
+   Its `codel: "0.1"` declaration selects the language for every imported
    resource. A request with `operation: credit.quote` selects `risk_pricing`.
 2. Follow the import to the [Pipeline](../examples/risk/risk-pricing/pipelines/risk-pricing.yaml).
    Its entry step calls the `price_offer` Ruleset.
@@ -58,13 +58,14 @@ The premium Rule checks `exists(vars.rate_bps)` before reading it, so
 the Ruleset and Pipeline both select their defaults.
 
 **How do I check another policy?** Choose a [scenario](../examples/README.md)
-and follow its own Registry imports. The [schema index](../spec/0.2/overall.md#schemas)
-lists structural checks. Execution requires a Codel 0.2 implementation.
+and follow its own Registry imports. The [schema index](../spec/0.1/overall.md#schemas)
+lists structural checks. Execution requires a Codel 0.1 implementation.
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Show the expression used for the term premium. |
 | 2026-12-14 | Link the request contract and expected pricing result. |
 | 2026-12-14 | Trace the grade B rate calculation and two variations. |

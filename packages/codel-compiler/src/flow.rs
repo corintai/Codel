@@ -212,7 +212,11 @@ impl Check<'_> {
         if !path.starts_with("facts.") {
             return Err(invalid(path));
         }
-        for k in path.split('.').skip(1) {
+        let mut parts = path.split('.').skip(1).peekable();
+        while let Some(k) = parts.next() {
+            if k.starts_with('[') && field["type"] == "ARRAY" && parts.peek().is_none() {
+                return Ok(text(&field["items"]).into());
+            }
             field = &field["fields"][k];
             part.push('.');
             part.push_str(k);
@@ -285,7 +289,7 @@ impl Check<'_> {
                 a[2].as_str(),
             ) {
                 (Some("rule"), "matched") => Ok("BOOLEAN".into()),
-                (Some("pipeline" | "ruleset"), "signal") => Ok("STRING".into()),
+                (Some("pipeline" | "ruleset" | "table"), "signal") => Ok("STRING".into()),
                 _ => Err(issue()),
             };
         }
@@ -499,6 +503,9 @@ impl Check<'_> {
                                     "signal" if k == "pipeline" => items(&res["decision"])
                                         .iter()
                                         .any(|x| x["results"]["outcome"] == *s),
+                                    "signal" if k == "table" => items(&res["rows"])
+                                        .iter()
+                                        .any(|x| x.get("signal").map_or(s == "PASS", |v| v == s)),
                                     "signal" if res["mode"] == "VETO" => {
                                         s == "PASS" || s == "DECLINE"
                                     }
@@ -590,6 +597,36 @@ impl Check<'_> {
         }
         Ok(())
     }
+    fn table(&mut self, id: &str, b: &mut Proof) -> Result<()> {
+        self.visited.insert(id.into());
+        self.scope = "rule";
+        let p = self.p.unwrap();
+        let mut exits: Option<Proof> = None;
+        for row in &p.table_rows[id] {
+            self.cond(&row["when"], b)?;
+            let mut hit = b.clone();
+            refine(p, &mut hit, &row["when"], true);
+            let mut writes = Vec::new();
+            for (key, val) in pairs(&row["set"]) {
+                let t = self.value(val, &hit)?;
+                scalar(&t)?;
+                writes.push((key, t));
+            }
+            for (key, t) in writes {
+                self.writer(key, t)?;
+                hit.mappings.remove(key);
+                hit.retain(|x| !x.starts_with(&format!("{key}.")));
+                hit.insert(key.clone());
+            }
+            match &mut exits {
+                Some(prior) => intersect(prior, &hit),
+                None => exits = Some(hit),
+            }
+            refine(p, b, &row["when"], false);
+        }
+        *b = exits.ok_or_else(|| bad("empty table"))?;
+        Ok(())
+    }
     fn ruleset(&mut self, id: &str, b: &mut Proof) -> Result<()> {
         let p = self.p.unwrap();
         self.visited.insert(id.into());
@@ -678,31 +715,40 @@ impl Check<'_> {
                     merge(&mut incoming, text(&fallback["next"]), env);
                     continue;
                 }
-                "service" => {
+                "parallel" | "service" => {
                     self.scope = "params";
-                    let op = &p.get(k, target)?["operations"][text(&s["operation"])];
-                    let mut params: BTreeMap<_, _> = pairs(&op["params"]).collect();
-                    params.extend(pairs(&s["params"]));
-                    for val in params.values() {
-                        self.value(val, &env)?;
-                    }
-                    let key = s["output"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| format!("service.{}", text(&s["id"])));
-                    let m = &op["response"]["mapping"];
-                    let mapped = pairs(m).next().is_some();
-                    self.writer(&key, if mapped { "OBJECT" } else { "?" }.into())?;
-                    env.retain(|x| !x.starts_with(&format!("{key}.")));
-                    if mapped {
-                        let fields: BTreeSet<_> = pairs(m).map(|(k, _)| k.clone()).collect();
-                        // Keep per-field proofs for reads under the same immutable guard.
-                        env.extend(fields.iter().map(|field| format!("{key}.{field}")));
-                        env.mappings.insert(key.clone(), fields);
+                    let before = env.clone();
+                    let calls = if k == "parallel" {
+                        items(&s[k])
                     } else {
-                        env.mappings.remove(&key);
+                        std::slice::from_ref(s)
+                    };
+                    for s in calls {
+                        let (service, operation) = service_target(s)?;
+                        let op = &p.get("service", service)?["operations"][operation];
+                        let mut params: BTreeMap<_, _> = pairs(&op["params"]).collect();
+                        params.extend(pairs(&s["params"]));
+                        for val in params.values() {
+                            self.value(val, &before)?;
+                        }
+                        let key = s["output"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("service.{}", text(&s["id"])));
+                        let m = &op["response"]["mapping"];
+                        let mapped = pairs(m).next().is_some();
+                        self.writer(&key, if mapped { "OBJECT" } else { "?" }.into())?;
+                        env.retain(|x| !x.starts_with(&format!("{key}.")));
+                        if mapped {
+                            let fields: BTreeSet<_> = pairs(m).map(|(k, _)| k.clone()).collect();
+                            // Keep per-field proofs for reads under the same immutable guard.
+                            env.extend(fields.iter().map(|field| format!("{key}.{field}")));
+                            env.mappings.insert(key.clone(), fields);
+                        } else {
+                            env.mappings.remove(&key);
+                        }
+                        env.insert(key);
                     }
-                    env.insert(key);
                 }
                 "state" => {
                     let v = p.get(k, target)?;
@@ -717,6 +763,7 @@ impl Check<'_> {
                 _ => {
                     match k {
                         "rule" => self.rule(target, &mut env)?,
+                        "table" => self.table(target, &mut env)?,
                         "ruleset" => self.ruleset(target, &mut env)?,
                         "pipeline" => {
                             conditional |= p.get(k, target)?.get("when").is_some();
@@ -830,7 +877,11 @@ pub fn verify(p: &Program) -> Result<()> {
             }
         }
     }
-    for (_, r) in p.all("rule") {
+    for r in p
+        .all("rule")
+        .map(|(_, r)| r)
+        .chain(p.table_rows.values().flatten())
+    {
         for (k, _) in pairs(&r["set"]) {
             c.vars.insert(k.clone(), "?".into());
         }
@@ -849,7 +900,7 @@ pub fn verify(p: &Program) -> Result<()> {
         c.pipeline(id, &mut b)
             .map_err(|e| e.at(&p.origins[&("pipeline".into(), id.into())], "/pipeline"))?
     }
-    for k in ["pipeline", "ruleset", "rule"] {
+    for k in ["pipeline", "ruleset", "rule", "table"] {
         for (id, _) in p.all(k) {
             if !c.visited.contains(id) {
                 let mut b = Proof::new();
@@ -857,6 +908,7 @@ pub fn verify(p: &Program) -> Result<()> {
                 c.vars.clone_from(&declared);
                 match k {
                     "rule" => c.rule(id, &mut b)?,
+                    "table" => c.table(id, &mut b)?,
                     "ruleset" => c.ruleset(id, &mut b)?,
                     _ => c.pipeline(id, &mut b)?,
                 }

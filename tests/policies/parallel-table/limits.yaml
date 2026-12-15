@@ -1,0 +1,13 @@
+table:
+  id: limits
+  columns: [service.bureau.score, service.payroll.monthly]
+  rows:
+    - conditions: [">= 750", ">= 20000"]
+      signal: APPROVE
+      set: {vars.limit: 500000}
+    - conditions: [">= 700", "*"]
+      signal: APPROVE
+      set: {vars.limit: 100000}
+    - default: true
+      signal: REVIEW
+      set: {vars.limit: 0}

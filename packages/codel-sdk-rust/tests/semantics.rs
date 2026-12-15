@@ -6,7 +6,7 @@ fn compile(doc: &str, input: &str) -> Result<Policy> {
 }
 const CONTRACT:&str="name: credit\nfields: {type: {type: STRING, required: true}, credit_score: {type: NUMBER, required: true}, blocked: {type: BOOLEAN, required: false}}";
 fn worked() -> String {
-    let text = include_str!("../../../spec/0.2/overall.md")
+    let text = include_str!("../../../spec/0.1/overall.md")
         .split_once("## Worked example\n")
         .unwrap()
         .1
@@ -54,11 +54,16 @@ fn normative_example_and_presence() {
 }
 #[test]
 fn enums_are_case_sensitive_in_yaml_and_expressions() {
+    for (from, to) in [("mode: ALL", "mode: all"), ("signal: PASS", "signal: pass")] {
+        assert!(DOC.contains(from));
+        assert!(
+            compile(&DOC.replacen(from, to, 1), CONTRACT).is_err(),
+            "{to}"
+        );
+    }
     let source = worked();
     for (from, to) in [
-        ("mode: ALL", "mode: all"),
         ("mode: VETO", "mode: Veto"),
-        ("signal: PASS", "signal: pass"),
         ("outcome: APPROVE", "outcome: approve"),
         ("visibility: INTERNAL", "visibility: internal"),
         (r#"status == "COMPLETED""#, r#"status == "completed""#),
@@ -79,11 +84,15 @@ fn enums_are_case_sensitive_in_yaml_and_expressions() {
 #[test]
 fn reject_cross_version_unguarded_and_invalid_scope() {
     for (from, to) in [
-        ("codel: \"0.2\"", "version: \"0.2\""),
-        ("codel: \"0.2\"", "codel: 0.2"),
+        ("codel: \"0.1\"", "version: \"0.1\""),
+        ("codel: \"0.1\"", "codel: 0.1"),
         ("exists(facts.blocked)", "true"),
-        ("facts.credit_score < 600", "total_score < 600"),
-        ("facts.credit_score < 600", "event.credit_score < 600"),
+        ("when: facts.blocked", "when: total_score < 600"),
+        ("when: facts.blocked", "when: event.credit_score < 600"),
+        (
+            "columns: [facts.credit_score]",
+            "columns: [event.credit_score]",
+        ),
         ("next: calculate", "next: screen"),
         ("results.calculate.signal", "results.calculate.score"),
     ] {
@@ -92,7 +101,7 @@ fn reject_cross_version_unguarded_and_invalid_scope() {
         assert!(compile(&src.replace(from, to), CONTRACT).is_err(), "{to}");
     }
 }
-const DOC: &str = r#"codel: "0.2"
+const DOC: &str = r#"codel: "0.1"
 registry: [{pipeline: quote, when: "true"}]
 pipeline:
   id: quote
@@ -182,7 +191,7 @@ fn simultaneous_assignments_local_score_overflow_and_veto() {
 #[test]
 fn missing_imports_and_cycles_stop_before_execution() {
     for path in ["registry.yaml", "../another.yaml", "missing.yaml"] {
-        let doc=format!("codel: \"0.2\"\nimport: {{pipelines: [{path}]}}\nregistry: [{{when: 'true', pipeline: p}}]");
+        let doc=format!("codel: \"0.1\"\nimport: {{pipelines: [{path}]}}\nregistry: [{{when: 'true', pipeline: p}}]");
         let res = Policy::from_sources(
             &["registry.yaml"],
             CONTRACT,
@@ -472,7 +481,7 @@ fn result_patterns_are_strings_but_membership_checks_whole_signals() {
 
 #[test]
 fn conditional_service_replacement_only_guarantees_shared_fields() {
-    let doc = r#"codel: "0.2"
+    let doc = r#"codel: "0.1"
 registry: [{pipeline: verify, when: "true"}]
 service:
   name: lookup
@@ -489,10 +498,9 @@ pipeline:
   id: verify
   name: Verify
   steps:
-    - {id: first, service: lookup, operation: initial, output: service.data, next: second}
+    - {id: first, service: lookup.initial, output: service.data, next: second}
     - id: second
-      service: lookup
-      operation: refresh
+      service: lookup.refresh
       when: facts.credit_score > 500
       output: service.data
       next: end

@@ -6,11 +6,16 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
-/** A compiled policy. All calls and provider callbacks are synchronous. */
+/** A compiled policy with synchronous and resumable host calls. */
 public final class Policy implements AutoCloseable {
     public interface Provider extends Function<JsonObject, JsonElement> {}
+    public interface AsyncProvider extends Function<JsonObject, CompletionStage<JsonElement>> {}
     public interface CallbackFn extends Callback {
         void invoke(long context, Pointer call, Pointer sink);
     }
@@ -34,16 +39,22 @@ public final class Policy implements AutoCloseable {
     private final Provider provider;
     public final String revision;
 
+    private static String code(Throwable failure) {
+        if (failure instanceof CompletionException) failure = failure.getCause();
+        if (failure instanceof StateConflict) return "E_STATE_CONFLICT";
+        if (failure instanceof TimeoutException || failure instanceof java.net.SocketTimeoutException) return "E_TIMEOUT";
+        if (failure instanceof java.io.IOException) return "E_TRANSPORT";
+        return "E_PROVIDER";
+    }
+
     private static JsonElement request(Map<String, ?> input, Provider provider) {
         CallbackFn cb = (context, call, sink) -> {
             JsonObject response = new JsonObject();
             try {
                 response.add("ok", provider.apply(JsonParser.parseString(call.getString(0, "UTF-8")).getAsJsonObject()));
                 API.codel_reply(sink, JSON.toJson(response));
-            } catch (StateConflict ex) {
-                API.codel_reply(sink, "{\"error\":\"E_STATE_CONFLICT\"}");
             } catch (Throwable ex) {
-                API.codel_reply(sink, "{\"error\":\"E_PROVIDER\"}");
+                API.codel_reply(sink, JSON.toJson(Map.of("error", code(ex))));
             }
         };
         Pointer ptr = API.codel_invoke(JSON.toJson(input), provider == null ? null : cb, 0);
@@ -78,8 +89,76 @@ public final class Policy implements AutoCloseable {
             provider).getAsJsonArray();
     }
     public CompletableFuture<JsonObject> executeAsync(JsonObject facts, long asOf, Executor executor) {
+        if (provider == null) {
+            JsonObject snapshot = facts.deepCopy();
+            return CompletableFuture.supplyAsync(() -> execute(snapshot, asOf), executor);
+        }
+        return executeAsync(facts, asOf, executor, call -> CompletableFuture.supplyAsync(() -> provider.apply(call), executor));
+    }
+    public CompletableFuture<JsonObject> executeAsync(JsonObject facts, long asOf, Executor executor,
+                                                       AsyncProvider handler) {
+        CompletableFuture<JsonObject> result = new CompletableFuture<>();
+        class Driver {
+            final AtomicLong pending = new AtomicLong();
+            void release() {
+                long token = pending.getAndSet(0);
+                if (token == 0) return;
+                try { request(Map.of("op", "cancel", "handle", handle, "pending", token), null); }
+                catch (Diagnostic ignored) { /* Already consumed or closed. */ }
+            }
+            CompletableFuture<JsonObject> invoke(JsonObject call) {
+                CompletionStage<JsonElement> reply;
+                try { reply = handler.apply(call); }
+                catch (RuntimeException ex) { reply = CompletableFuture.failedFuture(ex); }
+                return reply.handle((v, error) -> {
+                    JsonObject answer = new JsonObject();
+                    if (error == null) answer.add("ok", v);
+                    else answer.addProperty("error", code(error));
+                    return answer;
+                }).toCompletableFuture();
+            }
+            void advance(Map<String, ?> input) {
+                try {
+                    JsonObject step = request(input, null).getAsJsonObject();
+                    if (step.has("result")) {
+                        result.complete(step.getAsJsonObject("result"));
+                        return;
+                    }
+                    long token = step.get("pending").getAsLong();
+                    pending.set(token);
+                    if (result.isDone()) {
+                        release();
+                        return;
+                    }
+                    var replies = new java.util.ArrayList<CompletableFuture<JsonObject>>();
+                    replies.add(invoke(step.getAsJsonObject("call")));
+                    if (step.has("siblings")) {
+                        for (JsonElement sibling : step.getAsJsonArray("siblings")) {
+                            replies.add(invoke(sibling.getAsJsonObject()));
+                        }
+                    }
+                    CompletableFuture.allOf(replies.toArray(new CompletableFuture<?>[0])).whenComplete((v, error) -> {
+                        if (result.isDone()) return;
+                        if (error != null) { result.completeExceptionally(error); return; }
+                        JsonArray answers = new JsonArray();
+                        replies.forEach(reply -> answers.add(reply.join()));
+                        boolean batch = replies.size() > 1;
+                        try {
+                            executor.execute(() -> {
+                                if (!result.isDone()) advance(Map.of("op","resume","handle",handle,
+                                    "pending",token,batch ? "responses" : "response",batch ? answers : answers.get(0)));
+                            });
+                        } catch (RuntimeException ex) { result.completeExceptionally(ex); }
+                    });
+                } catch (Throwable ex) { result.completeExceptionally(ex); }
+            }
+        }
         JsonObject snapshot = facts.deepCopy();
-        return CompletableFuture.supplyAsync(() -> execute(snapshot, asOf), executor);
+        Driver driver = new Driver();
+        result.whenComplete((v, e) -> { if (e != null) driver.release(); });
+        executor.execute(() -> driver.advance(Map.of("op","start","handle",handle,
+            "facts",snapshot,"as_of",asOf)));
+        return result;
     }
     public JsonObject record(JsonObject facts, long asOf) {
         return request(Map.of("op", "record", "handle", handle, "facts", facts, "as_of", asOf),

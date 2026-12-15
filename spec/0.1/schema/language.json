@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Codel 0.2 normalized resource",
+  "title": "Codel 0.1 normalized resource",
   "description": "One normalized resource or collection. Source syntax, graph and expression checks are defined in the language reference.",
   "type": "object",
   "additionalProperties": false,
@@ -8,6 +8,7 @@
   "oneOf": [
     {"required": ["registry"]},
     {"required": ["pipeline"]},
+    {"required": ["table"]},
     {"required": ["ruleset"]},
     {"required": ["rule"]},
     {"required": ["features"]},
@@ -20,10 +21,11 @@
   ],
   "properties": {
     "codel": {
-      "const": "0.2",
+      "const": "0.1",
       "description": "Language version for the entire policy. Declare only alongside registry."
     },
     "rule": {"$ref": "#/definitions/rule"},
+    "table": {"$ref": "#/definitions/table"},
     "ruleset": {"$ref": "#/definitions/ruleset"},
     "registry": {
       "type": "array",
@@ -96,6 +98,39 @@
         "not": {"required": ["conclusion"]}
       }
     },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "columns", "rows"],
+      "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
+        "name": {"$ref": "common.json#/definitions/text"},
+        "description": {"type": "string"},
+        "columns": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+(?![\\s\\S])"}
+        },
+        "rows": {
+          "allOf": [{"$ref": "#/definitions/orderedRows"}],
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [{"required": ["conditions"]}, {"required": ["default"]}],
+            "anyOf": [{"required": ["signal"]}, {"required": ["set"]}],
+            "properties": {
+              "conditions": {
+                "type": "array", "minItems": 1,
+                "items": {"type": "string", "pattern": "^(\\*(?![\\s\\S])|(==|!=|>=|<=|>|<)\\s*\\S)"}
+              },
+              "default": {"const": true},
+              "signal": {"$ref": "common.json#/definitions/signal"},
+              "set": {"$ref": "#/definitions/rule/properties/set"}
+            }
+          }
+        }
+      }
+    },
     "orderedRows": {
       "type": "array",
       "contains": {
@@ -153,6 +188,11 @@
       },
       "oneOf": [{"required": ["when"]}, {"required": ["default"]}]
     },
+    "serviceTarget": {
+      "type": "string",
+      "description": "Service name and operation key, separated by one dot.",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"
+    },
     "step": {
       "oneOf": [
         {
@@ -177,6 +217,43 @@
             "ruleset": {"$ref": "common.json#/definitions/id"},
             "next": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "table", "next"],
+          "properties": {
+            "id": {"$ref": "common.json#/definitions/id"},
+            "name": {"$ref": "common.json#/definitions/text"},
+            "table": {"$ref": "common.json#/definitions/id"},
+            "next": {"$ref": "common.json#/definitions/identifier"},
+            "when": {"$ref": "common.json#/definitions/condition"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "parallel", "next"],
+          "properties": {
+            "id": {"$ref": "common.json#/definitions/id"},
+            "name": {"$ref": "common.json#/definitions/text"},
+            "when": {"$ref": "common.json#/definitions/condition"},
+            "next": {"$ref": "common.json#/definitions/identifier"},
+            "parallel": {
+              "type": "array", "minItems": 2, "maxItems": 8,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "service"],
+                "properties": {
+                  "id": {"$ref": "common.json#/definitions/id"},
+                  "service": {"$ref": "#/definitions/serviceTarget"},
+                  "params": {"$ref": "common.json#/definitions/params"},
+                  "timeout_ms": {"$ref": "common.json#/definitions/timeout"}
+                }
+              }
+            }
           }
         },
         {
@@ -208,12 +285,11 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "service", "operation", "next"],
+          "required": ["id", "service", "next"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "service": {"$ref": "common.json#/definitions/identifier"},
-            "operation": {"$ref": "common.json#/definitions/identifier"},
+            "service": {"$ref": "#/definitions/serviceTarget"},
             "next": {"$ref": "common.json#/definitions/identifier"},
             "params": {"$ref": "common.json#/definitions/params"},
             "output": {"type": "string", "pattern": "^(service|vars)\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"},

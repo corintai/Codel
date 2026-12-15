@@ -6,7 +6,7 @@ use serde_json::json;
 const SCHEMA: &str = "name: sample\nfields: {n: {type: INTEGER, required: true}}";
 fn source(when: &str) -> String {
     format!(
-        r#"codel: "0.2"
+        r#"codel: "0.1"
 registry: [{{pipeline: sample, when: 'true'}}]
 ---
 pipeline:

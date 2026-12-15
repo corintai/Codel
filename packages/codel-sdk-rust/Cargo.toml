@@ -13,4 +13,4 @@ codel-compiler.workspace = true
 codel-engine.workspace = true
 serde_json.workspace = true
 codel-lang.workspace = true
-tokio = { version = "1", features = ["rt"], optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }

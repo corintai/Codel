@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: review at exactly the limit. One cent more declines.
 # An approved reservation must recheck the current ledger and commit atomically.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/exposure-control.yaml

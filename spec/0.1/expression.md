@@ -10,7 +10,8 @@ expressions or interpolated strings.
 | Position | Form | Example |
 |---|---|---|
 | Registry, Rule, Pipeline, step, route, conclusion or decision `when` | Bare Boolean expression or condition group | `when: facts.enabled` |
-| Rule `set`, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
+| [Table](table.md) cell | Wildcard or comparison with a scalar literal | `">= 750"` |
+| Rule or Table `set`, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
 | Service operation and step `params` | JSON literal, expression or text | `customer_id: ${facts.customer.id}` |
 | Feature dimension or Lookup key component | Literal or fact substitution subject to [key rules](feature.md#row-filters-and-templates) | `dimension_value: ${facts.id}` |
 | Feature formula or row predicate | [Feature grammar](feature.md#expression) | `when: status in facts.statuses` |
@@ -74,6 +75,20 @@ tag and `when: "true"` for a constant condition. The
 [Service request body](service.md#http-request-mapping) uses resolved
 parameter names in JSON slots and has its own escaping rules.
 
+## Array indices
+
+In expressions, index an array after a named field of `facts`, `vars` or
+`service`. Use an unsigned decimal integer literal from 0 to 4294967295,
+without leading zeros. Reject negative indices, computed indices and wildcards.
+Facts have scalar array elements. Dynamic Service data can contain nested
+arrays and objects, such as `service.lookup.items[0].score`.
+
+Guard optional elements with `exists(facts.scores[0])` or
+`exists(vars.items[0])`. On an out-of-range read, `exists` returns false.
+A direct read raises `E_MISSING_INPUT` for facts and `E_RESULT_UNAVAILABLE`
+for other outputs. Indexing a non-array raises `E_TYPE`. A [Service mapping](service.md#http-response-mapping)
+has its own missing-value rules. Bare binding paths retain their own grammar.
+
 ## Conditions
 
 Use an expression string or a mapping with exactly one operator. `all` and `any` take nonempty sequences
@@ -117,7 +132,8 @@ product    = unary { ("*" | "/" | "%") unary }
 unary      = ("!" | "-") unary | primary
 primary    = number | string | boolean | path | "(" expression ")"
            | "exists" "(" ("facts." | "vars.") path ")"
-path       = identifier { "." identifier }
+path       = identifier { "." identifier | "[" index "]" }
+index      = "0" | nonzero { digit }
 boolean    = "true" | "false"
 number     = ("0" | nonzero {digit}) ["." digits] [("e" | "E") ["+" | "-"] digits]
 ```

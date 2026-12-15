@@ -103,15 +103,53 @@ fn body(s: &str, params: &V) -> Result<V> {
     serde_json::from_str(&out).map_err(|_| failure("invalid JSON template"))
 }
 impl Run<'_> {
-    pub(super) fn service_step(&mut self, id: &str, s: &V) -> Result<()> {
+    pub(super) async fn service_step(&mut self, s: &V) -> Result<()> {
+        let (id, name) = service_target(s)?;
+        let args = self.service_args(id, name, s).await?;
         let decl = self.p.get("service", id)?;
-        let name = text(&s["operation"]);
+        let response = self.call("service", id, id, decl, args).await;
+        self.apply_service(s, response)
+    }
+    pub(super) async fn parallel(&mut self, members: &[V]) -> Result<()> {
+        let mut calls = Vec::with_capacity(members.len());
+        for member in members {
+            let (id, name) = service_target(member)?;
+            calls.push(Call {
+                kind: "service".into(),
+                id: id.into(),
+                binding: id.into(),
+                declaration: self.p.get("service", id)?.clone(),
+                args: self.service_args(id, name, member).await?,
+                as_of: self.record.as_of,
+            });
+        }
+        self.reserve_calls(calls.len() as u64)?;
+        let replies = self.provider.parallel(&calls).await;
+        if replies.len() != calls.len() {
+            return Err(err("E_PROVIDER", "wrong number of parallel replies"));
+        }
+        // Record the entire group before applying fallbacks or returning the first error.
+        if self.trace {
+            for member in members {
+                self.event("parallel_member", member["id"].clone());
+            }
+        }
+        for (call, reply) in calls.into_iter().zip(&replies) {
+            self.record_reply(call, reply)
+        }
+        for (member, reply) in members.iter().zip(replies) {
+            self.apply_service(member, reply)?;
+        }
+        Ok(())
+    }
+    async fn service_args(&mut self, id: &str, name: &str, s: &V) -> Result<V> {
+        let decl = self.p.get("service", id)?;
         let op = &decl["operations"][name];
         let mut params = json!({});
         let mut inputs: BTreeMap<_, _> = pairs(&op["params"]).collect();
         inputs.extend(pairs(&s["params"]));
         for (k, v) in inputs {
-            params[k] = self.value(v)?
+            params[k] = self.value(v).await?
         }
         let mut query = vec![];
         for key in items(&op["query_params"]) {
@@ -127,32 +165,59 @@ impl Run<'_> {
         if let Some(t) = op["request_body"].as_str() {
             args["body"] = body(t, &params)?
         }
-        let response = self.call("service", id, id, decl, args)?;
-        let status = response["status"]
-            .as_u64()
-            .ok_or_else(|| provider_error("missing HTTP status"))?;
+        Ok(args)
+    }
+    fn apply_service(&mut self, s: &V, response: Result<V>) -> Result<()> {
+        let (id, name) = service_target(s)?;
+        let decl = self.p.get("service", id)?;
+        let op = &decl["operations"][name];
         let mapping = &op["response"]["mapping"];
         let fallback = &op["response"]["fallback"];
-        let value = if !(200..300).contains(&status) || response.get("body").is_none() {
-            if fallback.is_null() {
-                return Err(provider_error("HTTP failure or invalid JSON"));
-            }
-            fallback.clone()
-        } else if pairs(mapping).next().is_none() {
-            response["body"].clone()
-        } else {
-            if !response["body"].is_object() {
-                return Err(provider_error("mapping requires object"));
-            }
-            let mut result = json!({});
-            for (k, v) in pairs(mapping) {
-                let mut x = &response["body"];
-                for field in text(v).split('.') {
-                    x = &x[field]
+        let mapped = pairs(mapping).next().is_some();
+        let result = match response {
+            Err(e) => match e.code.as_str() {
+                "E_TIMEOUT" => Err(("TIMEOUT", e)),
+                "E_TRANSPORT" => Err(("TRANSPORT_ERROR", e)),
+                _ => return Err(e),
+            },
+            Ok(wire) => {
+                let status = wire["status"]
+                    .as_u64()
+                    .filter(|s| (100..=599).contains(s))
+                    .ok_or_else(|| provider_error("invalid HTTP status"))?;
+                if !(200..300).contains(&status) {
+                    Err(("HTTP_ERROR", provider_error("HTTP failure")))
+                } else if wire.get("body").is_none() || mapped && !wire["body"].is_object() {
+                    Err(("INVALID_RESPONSE", provider_error("invalid response body")))
+                } else if mapped {
+                    let mut data = json!({});
+                    for (k, v) in pairs(mapping) {
+                        data[k] = mapping_value(&wire["body"], text(v))?.clone();
+                    }
+                    Ok(data)
+                } else {
+                    Ok(wire["body"].clone())
                 }
-                result[k] = x.clone()
             }
-            result
+        };
+        let value = match result {
+            Ok(data) => data,
+            Err((kind, error)) => {
+                let value = if let Some(on) = fallback.get("on") {
+                    if !items(on).iter().any(|v| v == kind) {
+                        return Err(error);
+                    }
+                    &fallback["value"]
+                } else if !fallback.is_null() && matches!(kind, "HTTP_ERROR" | "INVALID_RESPONSE") {
+                    fallback
+                } else {
+                    return Err(error);
+                };
+                if self.trace {
+                    self.event("fallback", json!({"step":s["id"],"reason":kind}));
+                }
+                value.clone()
+            }
         };
         let key = s["output"].as_str().unwrap_or("");
         if let Some(name) = key.strip_prefix("vars.") {
@@ -162,14 +227,16 @@ impl Run<'_> {
         }
         Ok(())
     }
-    pub(super) fn member(&mut self, id: &str, key: &V) -> Result<bool> {
+    pub(super) async fn member(&mut self, id: &str, key: &V) -> Result<bool> {
         scalar(key)?;
         let d = self.p.get("list", id)?;
         let mode = text(&d["match_type"]);
         if matches!(mode, "REGEX" | "PREFIX") && !key.is_string() {
             return Err(failure("List requires string"));
         }
-        let result = self.call("list", id, text(&d["datasource"]), d, key.clone())?;
+        let result = self
+            .call("list", id, text(&d["datasource"]), d, key.clone())
+            .await?;
         if let Some(hit) = result.as_bool() {
             return Ok(hit);
         }
@@ -178,7 +245,7 @@ impl Run<'_> {
         };
         StaticList::new(entries)?.matches(mode, key)
     }
-    pub(super) fn observe(&mut self, k: &str, id: &str) -> Result<V> {
+    pub(super) async fn observe(&mut self, k: &str, id: &str) -> Result<V> {
         let key = format!("{k}.{id}");
         if let Some(v) = self.cache.get(&key).cloned() {
             if self.trace {
@@ -192,13 +259,13 @@ impl Run<'_> {
             self.event("observe", json!(key));
         }
         let result = match k {
-            "feature" => self.feature(id, d)?,
+            "feature" => Box::pin(self.feature(id, d)).await?,
             "model" => {
                 let mut params = json!({});
                 for (k, v) in pairs(&d["params"]) {
                     params[k] = self.fact(text(v))?
                 }
-                let v = self.call(k, id, binding, d, params)?;
+                let v = self.call(k, id, binding, d, params).await?;
                 let mut out = json!({});
                 for (name, t) in pairs(&d["fields"]) {
                     if !matches_type(&v[name], text(t)) {
@@ -210,7 +277,7 @@ impl Run<'_> {
             }
             "content" | "graph" => {
                 let x = self.fact(text(&d[if k == "graph" { "start" } else { "source" }]))?;
-                let response = self.call(k, id, binding, d, x)?;
+                let response = self.call(k, id, binding, d, x).await?;
                 let complete = response["complete"]
                     .as_bool()
                     .ok_or_else(|| provider_error("invalid coverage"))?;
@@ -232,7 +299,7 @@ impl Run<'_> {
             }
             "state" => {
                 let input = self.fact(text(&d["key"]))?;
-                let raw = self.call(k, id, binding, d, input)?;
+                let raw = self.call(k, id, binding, d, input).await?;
                 let found = raw["found"]
                     .as_bool()
                     .ok_or_else(|| provider_error("missing State presence"))?;
@@ -254,12 +321,12 @@ impl Run<'_> {
         self.cache.insert(key, result.clone());
         Ok(result)
     }
-    pub(super) fn write_state(&mut self, id: &str, s: &V) -> Result<()> {
-        let mut value = self.value(&s["value"])?;
+    pub(super) async fn write_state(&mut self, id: &str, s: &V) -> Result<()> {
+        let mut value = self.value(&s["value"]).await?;
         if !matches_type(&value, text(&self.p.get("state", id)?["value_type"])) {
             return Err(failure("State type mismatch"));
         }
-        let old = self.observe("state", id)?;
+        let old = self.observe("state", id).await?;
         if s["operation"] == "INCREMENT" {
             value = integer(
                 old["value"].as_i64().unwrap_or(0) as i128

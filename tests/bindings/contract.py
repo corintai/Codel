@@ -34,6 +34,27 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
         assert e.diagnostic["message"].startswith("batch[1] ")
         assert calls == ["state", "state", "commit"]
     assert asyncio.run(policy.execute_async(facts,0)) == result
+    async def verify_async():
+        async def provide(call):
+            await asyncio.sleep(0)
+            return provider(call)
+        policy.provider = provide
+        assert await asyncio.gather(*(policy.execute_async(facts, 0) for _ in range(2))) == [result, result]
+
+        pending = asyncio.Event()
+        async def pause(call):
+            pending.set()
+            await asyncio.Event().wait()
+        policy.provider = pause
+        task = asyncio.create_task(policy.execute_async(facts, 0))
+        await asyncio.wait_for(pending.wait(), 5)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            return
+        raise AssertionError("missing cancellation")
+    asyncio.run(verify_async())
     print(policy.revision)
 
 import os
@@ -46,3 +67,22 @@ if folder := os.getenv("CODEL_TAPES"):
         else:
             tape=p.record({"amount":650,"label":"审批"},0)
             (Path(folder)/"python.json").write_text(json.dumps(tape))
+
+async def verify_parallel():
+    started = []
+    ready = asyncio.Event()
+
+    async def respond(call):
+        op = call["args"]["operation"]
+        started.append(op)
+        if len(started) == 2:
+            ready.set()
+        await asyncio.wait_for(ready.wait(), timeout=3)
+        body = {"score": 750} if op == "credit" else {"monthly": 20000}
+        return {"status": 200, "body": body}
+
+    with codel.Policy("tests/policies/parallel-table", respond) as p:
+        decision = await p.execute_async({"amount": 10}, 0)
+        assert decision == {"outcome": "APPROVE", "set": {"limit": 500000}}
+
+asyncio.run(verify_parallel())

@@ -11,3 +11,11 @@ execution, diagnostics and replay.
 Use `executeBatch(JsonArray requests, long asOf)` for ordered execution.
 `executeAsync(facts, asOf, executor)` returns a CompletableFuture and uses
 the supplied executor. Keep the policy open until completion.
+
+The four-argument `executeAsync` overload accepts an `AsyncProvider`
+returning a CompletionStage. Complete the stage exceptionally with a
+TimeoutException or IOException to classify a Service failure.
+
+With `executeAsync`, independent GETs in an explicit `parallel` group may overlap.
+Use a provider that supports concurrent calls. The engine consumes replies in
+declaration order. Synchronous ABI callbacks run serially.

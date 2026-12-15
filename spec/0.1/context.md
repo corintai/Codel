@@ -60,7 +60,7 @@ An optional array needs the same presence proof as any optional fact.
 
 Use arrays in [membership](expression.md#membership), [row filters](feature.md#row-filters-and-templates)
 or [Service parameters](service.md#operation-defaults) that accept JSON arrays.
-There is no indexing, iteration or array equality. Rule assignments,
+Read individual items with zero-based [indices](expression.md#array-indices). Iteration and array equality are unsupported. Rule assignments,
 decision fields and State values remain scalar.
 
 ## Numeric values
@@ -68,7 +68,7 @@ decision fields and State values remain scalar.
 Scalars are `BOOLEAN`, `STRING`, finite binary64 `NUMBER` and exact `INTEGER` in the inclusive range
 −9007199254740991 to 9007199254740991. Check every integer operation for
 overflow. Division produces a number. Narrowing a number to integer requires
-an explicit conversion outside Codel 0.2. No implicit parsing or rounding.
+an explicit conversion outside Codel 0.1. No implicit parsing or rounding.
 
 Use integer minor units for amounts and basis points for rates. The
 host and providers agree on business units, conversions and rounding
@@ -79,7 +79,7 @@ currencies from names or detect mixed units. A temporal Feature's
 ## Request variables
 
 Each request starts with empty `vars`. All Pipelines share it. A writer
-replaces exactly one top-level variable. A [Rule](rule.md#assigning-request-variables)
+replaces exactly one top-level variable. A [Rule](rule.md#assigning-request-variables) or selected [Table row](table.md)
 writes a scalar. A [Service](service.md#output-scope) can write a whole
 response, including an object. Nested paths are read-only. A write
 replaces the previous value and invalidates all previous proofs about
@@ -132,7 +132,7 @@ report `E_INVALID_REF` at the read.
 | `facts` | Immutable for the request. The host declares and supplies application context as ordinary input fields. |
 | `vars` | Shared across the request, including child calls. |
 | `results` | Direct calls of this Pipeline invocation only. |
-| `service` | Outputs of this Pipeline invocation only, visible to its steps and the Rules they invoke. |
+| `service` | Outputs of this Pipeline invocation only, visible to its steps and the Rules and Tables they invoke. |
 | `feature`, `model`, `graph`, `content` | One observation per resource per request, shared across callers. |
 | `state` | Shared request view of persistent records, including staged writes. |
 | `list` | Membership operand. Each evaluated lookup follows the List binding and its cache policy. |
@@ -157,13 +157,13 @@ External references use the singular resource kind, as in
 |---|---|
 | Registry | Declared `facts` only. |
 | Pipeline entry guard | Facts, available variables and external references except Service outputs. |
-| Rule condition or assignment | Entry guard scope plus available Service outputs from the invoking Pipeline. |
+| Rule condition or assignment, Table column or assignment | Entry guard scope plus available Service outputs from the invoking Pipeline. |
 | Ruleset conclusion | Facts, available variables and, only for a scored `ALL` invocation, `total_score`. |
 | Pipeline step guard, State value, route, decision or response expression | Rule scope plus [local direct-call results](pipeline.md#32-direct-call-results). |
 | Feature arithmetic | Numeric facts and [Feature dependencies](feature.md#expression). |
 | Service parameters | [Parameter bindings](service.md#operation-defaults) only. |
 
-Reading `service.<step_id>` or a configured output uses an existing value
+Reading `service.<step_id>`, `service.<member_id>` or a configured output uses an existing value
 without invoking a Service. A null comparison cannot prove that a call
 ran. Check reachability first.
 

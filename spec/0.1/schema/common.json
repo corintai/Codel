@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Codel 0.2 shared definitions",
+  "title": "Codel 0.1 shared definitions",
   "description": "Validate decoded YAML values. Codel enums use case-sensitive UPPER_SNAKE_CASE. Use double quotes for single-line text and literal blocks for multiline text. Quote style does not select the result type.",
   "definitions": {
     "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"},

@@ -9,8 +9,7 @@ pipeline:
   steps:
     - id: lookup
       name: "Obtain provider facts"
-      service: customer_risk
-      operation: assess
+      service: customer_risk.assess
       params:
         customer_id: ${facts.customer.id}
         amount_cents: ${facts.amount_cents}
@@ -25,8 +24,7 @@ pipeline:
       next: explain
     - id: explain
       name: "Store a reusable explanation"
-      service: customer_risk
-      operation: explain
+      service: customer_risk.explain
       when:
         all:
           - service.lookup.available != null

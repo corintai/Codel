@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Codel 0.2 external resource definitions",
+  "title": "Codel 0.1 external resource definitions",
   "definitions": {
     "rowFilter": {
       "oneOf": [
@@ -305,7 +305,20 @@
               "propertyNames": {"$ref": "common.json#/definitions/identifier"}
             },
             "fallback": {
-              "description": "Null disables fallback. For a nonempty mapping the compiler requires exactly the mapped keys."
+              "description": "An object with on selects explicit errors. A plain value covers HTTP_ERROR and INVALID_RESPONSE only.",
+              "if": {"type": "object", "required": ["on"]},
+              "then": {
+                "type": "object",
+                "required": ["on", "value"],
+                "additionalProperties": false,
+                "properties": {
+                  "on": {
+                    "type": "array", "minItems": 1, "uniqueItems": true,
+                    "items": {"enum": ["TIMEOUT", "TRANSPORT_ERROR", "HTTP_ERROR", "INVALID_RESPONSE"]}
+                  },
+                  "value": {"not": {"type": "null"}}
+                }
+              }
             }
           },
           "if": {

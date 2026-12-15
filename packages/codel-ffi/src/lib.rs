@@ -11,11 +11,52 @@ use std::{
 struct Handles {
     next: u32,
     policies: BTreeMap<u32, Policy>,
+    next_token: u64,
+    pending: BTreeMap<u64, (u32, bool, codel::Continuation)>,
 }
 static HANDLES: LazyLock<Mutex<Handles>> = LazyLock::new(Default::default);
 type Callback = extern "C" fn(usize, *const c_char, *mut c_void);
 fn bad() -> codel::Error {
     err("E_SDK", "invalid SDK request or closed policy")
+}
+fn answer(mut data: Value, commit: bool) -> Result<Value> {
+    if let Some(value) = data.get_mut("ok") {
+        return Ok(value.take());
+    }
+    match data["error"].as_str() {
+        Some("E_STATE_CONFLICT") if commit => Err(err("E_STATE_CONFLICT", "state conflict")),
+        Some("E_TIMEOUT") => Err(err("E_TIMEOUT", "provider timeout")),
+        Some("E_TRANSPORT") => Err(err("E_TRANSPORT", "transport failure")),
+        Some("E_BINDING") => Err(err("E_BINDING", "provider not registered")),
+        _ => Err(err("E_PROVIDER", "provider failed")),
+    }
+}
+fn emit(id: u32, step: codel::Progress) -> Result<Value> {
+    match step {
+        codel::Progress::Complete(record) => Ok(json!({"result":record.result?})),
+        codel::Progress::Pending(call, next) => {
+            let siblings = next.siblings();
+            let mut table = HANDLES.lock().map_err(|_| bad())?;
+            if !table.policies.contains_key(&id) {
+                return Err(bad());
+            }
+            let token = table
+                .next_token
+                .checked_add(1)
+                .filter(|v| *v < (1_u64 << 53))
+                .ok_or_else(bad)?;
+            table.next_token = token;
+            table
+                .pending
+                .insert(token, (id, call.kind == "commit", next));
+            drop(table);
+            let mut out = json!({"pending":token,"call":call});
+            if !siblings.is_empty() {
+                out["siblings"] = json!(siblings)
+            }
+            Ok(out)
+        }
+    }
 }
 fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Value> {
     let op = req["op"].as_str().ok_or_else(bad)?.to_owned();
@@ -44,10 +85,33 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         let mut table = HANDLES.lock().map_err(|_| bad())?;
         if op == "close" {
             table.policies.remove(&id);
+            table.pending.retain(|_, (owner, _, _)| *owner != id);
             return Ok(Value::Null);
         }
         table.policies.get(&id).cloned().ok_or_else(bad)?
     };
+    if matches!(op.as_str(), "resume" | "cancel") {
+        let token = req["pending"].as_u64().ok_or_else(bad)?;
+        let mut table = HANDLES.lock().map_err(|_| bad())?;
+        if !table.pending.get(&token).is_some_and(|item| item.0 == id) {
+            return Err(bad());
+        }
+        let (_, commit, next) = table.pending.remove(&token).ok_or_else(bad)?;
+        drop(table);
+        if op == "cancel" {
+            return Ok(Value::Null);
+        }
+        if let Some(responses) = req.get_mut("responses") {
+            let Value::Array(data) = responses.take() else {
+                return Err(bad());
+            };
+            return emit(
+                id,
+                next.resume_batch(data.into_iter().map(|v| answer(v, commit)).collect())?,
+            );
+        }
+        return emit(id, next.resume(answer(req["response"].take(), commit)));
+    }
     if op == "replay" {
         let tape: Record = match req["record"].take() {
             Value::String(raw) => serde_json::from_str(&raw).map_err(|_| bad())?,
@@ -65,17 +129,15 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             input.as_ptr(),
             std::ptr::from_mut(&mut reply).cast(),
         );
-        let mut data = reply.ok_or_else(|| err("E_PROVIDER", "missing provider reply"))?;
-        if let Some(v) = data.get_mut("ok") {
-            return Ok(v.take());
-        }
-        if call.kind == "commit" && data["error"] == "E_STATE_CONFLICT" {
-            return Err(err("E_STATE_CONFLICT", "state conflict"));
-        }
-        Err(err("E_PROVIDER", "provider failed"))
+        answer(
+            reply.ok_or_else(|| err("E_PROVIDER", "missing provider reply"))?,
+            call.kind == "commit",
+        )
     };
+    let provider = codel::OrderedProvider(provider);
     let facts = req["facts"].take();
     match op.as_str() {
+        "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
         "execute_batch" => {
             let Value::Array(batch) = facts else {
                 return Err(bad());
@@ -131,5 +193,42 @@ pub unsafe extern "C" fn codel_invoke(
 pub unsafe extern "C" fn codel_free(ptr: *mut c_char) {
     if !ptr.is_null() {
         drop(CString::from_raw(ptr))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pending_tokens_are_owned_single_use_and_released_by_close() {
+        let invoke = |v| dispatch(v, None, 0);
+        let root = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/policies/case-review"
+        );
+        let load = || invoke(json!({"op":"compile","root":root})).unwrap()["handle"].clone();
+        let owner = load();
+        let other = load();
+        let begin = || {
+            let facts: Value =
+                serde_json::from_str(include_str!("../../../tests/bindings/request.json")).unwrap();
+            invoke(json!({"op":"start","handle":owner,"facts":facts,"as_of":0})).unwrap()
+        };
+        let step = begin();
+        let token = &step["pending"];
+        assert_eq!(step["call"]["kind"], "state");
+        assert!(invoke(json!({"op":"cancel","handle":other,"pending":token})).is_err());
+        let reply =
+            json!({"op":"resume","handle":owner,"pending":token,"response":{"ok":{"found":false}}});
+        let next = invoke(reply.clone()).unwrap();
+        assert!(invoke(reply).is_err());
+        let cancel = json!({"op":"cancel","handle":owner,"pending":next["pending"]});
+        invoke(cancel.clone()).unwrap();
+        assert!(invoke(cancel).is_err());
+        let left = begin()["pending"].as_u64().unwrap();
+        for handle in [owner, other] {
+            invoke(json!({"op":"close","handle":handle})).unwrap();
+        }
+        assert!(!HANDLES.lock().unwrap().pending.contains_key(&left));
     }
 }

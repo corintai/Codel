@@ -68,7 +68,7 @@ Run `cargo bench --locked -p codel-tests --bench engine` on an idle machine.
 CSV columns report compile time, single-thread request latency percentiles in
 nanoseconds and throughput with four threads sharing immutable policies.
 For the 10,000-rule workload each iteration runs four independent 2,500-rule
-roots. A single expanded root is limited to 4,096 nodes by Codel 0.2.
+roots. A single expanded root is limited to 4,096 nodes by Codel 0.1.
 Compilation includes source decoding and validation. The first compile also
 initializes the schema validators. Warm runs exclude compilation and disk I/O.
 Compare multiple runs on the same machine. HTTP transport and external calls
@@ -76,3 +76,29 @@ need separate measurements.
 
 `language.rs` uses deterministic expression and source mutation cases. Reproduce
 a failure with `cargo test -p codel-tests language --locked`.
+
+## Provider and binding benchmarks
+
+Run these commands from the repository root after installing the Node
+SDK's local dependencies. The Python and Node programs use the same
+case review request as Rust with two State reads and one simulated commit.
+No network or database access is timed.
+
+```sh
+cargo bench --locked -p codel-tests --bench host
+cargo build --locked --release -p codel-ffi
+ext=so
+if [ "$(uname)" = Darwin ]; then ext=dylib; fi
+export CODEL_LIBRARY="$PWD/target/release/libcodel_ffi.$ext"
+PYTHONPATH=packages/codel-sdk-python python3 tests/benches/bindings.py
+node tests/benches/bindings.js
+```
+
+Each percentile row reports single-request P50/P95/P99 in nanoseconds after 100
+warmups and 1000 measured runs. The ctypes row uses a pre-encoded request
+and fixed replies. It still includes the C boundary, callback crossings
+and JSON response decoding. The async rows include scheduler costs.
+Replay verifies a full record. Historical diff also evaluates the candidate.
+The Python benchmark also times 80 independent requests with a simulated
+1 ms delay per provider call at concurrency 1 and 8. This measures scheduling
+across requests. Profile your connector separately to estimate production latency.

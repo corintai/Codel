@@ -14,7 +14,7 @@ application.
 ## Why Codel?
 
 - **Designed for LLMs, readable by people.** An agent can use the
-  [language specification](spec/0.2/overall.md), [schemas](spec/0.2/schema/authoring.json)
+  [language specification](spec/0.1/overall.md), [schemas](spec/0.1/schema/authoring.json)
   and [Codel Toolkit skill](skills/codel-toolkit/SKILL.md) to generate a policy,
   edit an existing rule and test the result. A reviewer can read the exact
   conditions that will run. Evaluation needs no LLM.
@@ -94,9 +94,9 @@ Add `~/.local/bin` to your shell profile to keep `codel` on your PATH.
 
 ### One-line installers
 
-These channels are pending their first rollout. For now, use the release
-above or run `bash scripts/install.sh` from a checkout containing the
-[installer](scripts/install.sh).
+Homebrew installs the latest release from the [Corint tap](https://github.com/corintai/homebrew-tap).
+The curl and npm commands are pending their first rollout. You can also run
+`bash scripts/install.sh` from a checkout containing the [installer](scripts/install.sh).
 
 | Method | Command |
 |---|---|
@@ -109,6 +109,9 @@ optional dependencies enabled to install the correct executable. See the
 [CLI guide](packages/codel-cli/README.md) for upgrades and version pinning.
 
 ## Run your first decision
+
+Run `codel --help` to list commands. In this checkout, running `codel`
+alone also shows the list. Use `codel test --help` to see the test options.
 
 From a directory where `demo` does not yet exist, create a working policy and
 test it against the generated request and expected result.
@@ -124,9 +127,12 @@ review. The default branch approves smaller amounts. Change the amount in
 `demo/request.json` to 99 and run `codel execute --root demo --facts request.json`
 to see the decision change. The test now fails because `demo/expected.json` still expects review.
 
-The Registry declares `codel: "0.2"` once for all imported files. This is the
-[language version](spec/versions.json). The CLI and SDKs have their own
-[release version](version.json). Use matching CLI and SDK releases for the demo.
+The Registry declares `codel: "0.1"` once for all imported files in this
+checkout. The [language version](spec/versions.json) and the CLI and SDK
+[release version](version.json) are tracked separately. The published
+[v0.1.0 binaries](https://github.com/corintai/Codel/releases/tag/v0.1.0)
+use the earlier `codel: "0.2"` declaration. To run examples from this
+checkout, [build the CLI from source](packages/codel-cli/README.md#build-from-source).
 
 ## Use the SDKs
 
@@ -201,10 +207,13 @@ and async calls. [Java](packages/codel-sdk-java/README.md) and
 
 ## Running Codel policies
 
-The [data model](spec/0.2/context.md) follows **Facts → Variables → Results**.
+The [data model](spec/0.1/context.md) follows **Facts → Variables → Results**.
 A policy reads request data through `facts`, stores intermediate values in
 `vars` and uses `results` to make a decision. A ruleset can aggregate scores
-or stop at the first veto. The pipeline selects the final outcome, reasons,
+or stop at the first veto. A [decision table](spec/0.1/table.md) selects
+the first matching row. Use [parallel reads](spec/0.1/pipeline.md#25-parallel-reads)
+to gather independent Service results before evaluating a table.
+The pipeline selects the final outcome, reasons,
 output values and requested actions. The host application carries out those actions.
 
 ### External capabilities and data sources
@@ -215,15 +224,15 @@ and manages connections, credentials and persistence.
 
 | Resource | Example use |
 |---|---|
-| [Feature](spec/0.2/feature.md) | Count payments over a time window or look up a customer's risk tier. |
-| [List](spec/0.2/list.md) | Check whether a device appears on a watchlist. |
-| [Service](spec/0.2/service.md) | Request identity verification and map the response into the decision. |
-| [Model](spec/0.2/model.md) | Request a fraud probability and apply policy thresholds. |
-| [State](spec/0.2/state.md) | Track repeated violations across requests and detect conflicting updates. |
-| [Graph](spec/0.2/graph.md) | Count connections between an applicant and known fraudulent accounts. |
-| [Content](spec/0.2/content.md) | Inspect a document before admitting it to an agent's knowledge base. |
+| [Feature](spec/0.1/feature.md) | Count payments over a time window or look up a customer's risk tier. |
+| [List](spec/0.1/list.md) | Check whether a device appears on a watchlist. |
+| [Service](spec/0.1/service.md) | Request identity verification and map the response into the decision. |
+| [Model](spec/0.1/model.md) | Request a fraud probability and apply policy thresholds. |
+| [State](spec/0.1/state.md) | Track repeated violations across requests and detect conflicting updates. |
+| [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
+| [Content](spec/0.1/content.md) | Inspect a document before admitting it to an agent's knowledge base. |
 
-[Feature lookups](spec/0.2/feature.md) support `SELECT` through providers for
+[Feature lookups](spec/0.1/feature.md) support `SELECT` through providers for
 **RisingWave, PostgreSQL and SQLite**, and `GET` or `HGET` for **Redis**.
 For **ClickHouse** or another analytics database, implement a provider that
 reads the relevant data or supply precomputed values as facts. Database
@@ -269,7 +278,7 @@ cargo bench --locked -p codel-tests --bench engine
 ## Learn more
 
 - [Write and modify a policy](docs/guides/policy-authoring.md) · [Model business decisions](docs/domain-modeling.md)
-- [Codel 0.2 specification](spec/0.2/overall.md) · [Expressions](spec/0.2/expression.md) · [Diagnostics](spec/0.2/errors.md)
+- [Codel 0.1 specification](spec/0.1/overall.md) · [Expressions](spec/0.1/expression.md) · [Diagnostics](spec/0.1/errors.md)
 - [Architecture](docs/architecture.md) · [Trace and replay](packages/codel-engine/README.md#trace-and-replay) · [Release guide](docs/runbooks/releasing.md)
 
 ## License

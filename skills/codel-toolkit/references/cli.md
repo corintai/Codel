@@ -69,3 +69,11 @@ missed branches and add cases for any changed decision path. Use
 policies with shared inputs. Review changes to set fields, actions and reasons
 even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
 for sampling limits and benchmark scope.
+
+For historical analysis use `codel diff --root <baseline> --against <candidate>
+--records <history> --report <new-file>`. Verify the baseline revision before
+comparing. Report missing observations, errors and incomparable counts next
+to the comparable denominator. Do not substitute live data for a missing
+call or report a clean comparison based only on zero changed rows.
+For one offline example, provide `--fixture observations.json` and the
+recorded `--as-of` to `execute` or `explain`. Keep recordings private.

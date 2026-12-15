@@ -24,7 +24,7 @@ keywords, resource types or automatic checks.
 
 A policy reads verified inputs through `facts.*`. Rules can store intermediate
 calculations in `vars.*`. A Ruleset returns a signal, and a Pipeline selects
-the final [decision results](../spec/0.2/pipeline.md#33-decision-rows-and-action-intents).
+the final [decision results](../spec/0.1/pipeline.md#33-decision-rows-and-action-intents).
 The host handles the returned intents. The thresholds and workflows below
 belong to the examples.
 
@@ -83,4 +83,5 @@ intent. The host records the actual reservation.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Connect the modeling guide to the policy examples and language reference. |

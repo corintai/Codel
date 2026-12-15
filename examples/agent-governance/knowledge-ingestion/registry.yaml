@@ -4,7 +4,7 @@
 # a flagged model prediction. With two prior flags the new total is three.
 # Expect decline. The host filters duplicate requests before evaluation.
 # With incomplete coverage, expect review and no State write.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines: [pipelines/ingest.yaml]
 registry:

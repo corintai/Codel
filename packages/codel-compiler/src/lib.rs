@@ -113,8 +113,8 @@ impl Graph {
                         _ => &obj["id"],
                     };
                     let id = text(id);
-                    let conflict = matches!(kind, "pipeline" | "rule" | "ruleset")
-                        && ["pipeline", "rule", "ruleset"]
+                    let conflict = matches!(kind, "pipeline" | "rule" | "ruleset" | "table")
+                        && ["pipeline", "rule", "ruleset", "table"]
                             .iter()
                             .any(|k| p.get(k, id).is_ok());
                     if conflict

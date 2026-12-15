@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/corintai/Codel/packages/codel-sdk-go"
 	"os"
 	"reflect"
+	"time"
 )
 
 func check(e error) {
@@ -14,6 +16,30 @@ func check(e error) {
 	}
 }
 func main() {
+	ready := make(chan struct{})
+	group, err := codel.Compile("tests/policies/parallel-table", func(call json.RawMessage) (any, error) {
+		var c struct{ Args struct{ Operation string } }
+		check(json.Unmarshal(call, &c))
+		if c.Args.Operation == "credit" {
+			select {
+			case <-ready:
+			case <-time.After(3 * time.Second):
+				return nil, fmt.Errorf("requests did not overlap")
+			}
+			return map[string]any{"status": 200, "body": map[string]int{"score": 750}}, nil
+		}
+		close(ready)
+		return map[string]any{"status": 200, "body": map[string]int{"monthly": 20000}}, nil
+	})
+	check(err)
+	defer group.Close()
+	parallelDecision, err := group.ExecuteContext(context.Background(), map[string]int{"amount": 10}, 0)
+	check(err)
+	var got struct{ Set struct{ Limit int } }
+	check(json.Unmarshal(parallelDecision, &got))
+	if got.Set.Limit != 500000 {
+		panic("wrong table row")
+	}
 	var calls []string
 	p, e := codel.Compile("tests/policies/case-review", func(call json.RawMessage) (any, error) {
 		var c struct{ Kind string }
@@ -53,6 +79,12 @@ func main() {
 	check(async.Err)
 	if len(batch) != 2 || string(batch[1]) != string(result) || string(async.Decision) != string(result) {
 		panic("batch or async mismatch")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	n := len(calls)
+	if _, err := p.ExecuteContext(ctx, json.RawMessage(data), 0); err != context.Canceled || n != len(calls) {
+		panic("cancelled call reached provider")
 	}
 	fmt.Println(p.Revision)
 	if folder := os.Getenv("CODEL_TAPES"); folder != "" {

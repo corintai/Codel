@@ -12,7 +12,7 @@ and [expression scope](context.md#expression-scope).
 
 ## Versions and release criteria
 
-Declare `codel: "0.2"` once at the top level of the [Registry](registry.md)
+Declare `codel: "0.1"` once at the top level of the [Registry](registry.md)
 document. This string selects the language syntax and semantics for the
 entire policy. Policy revisions and SDK releases have independent versions.
 The [manifest](../versions.json) lists available language versions.
@@ -53,7 +53,7 @@ contracts. Decode before applying JSON Schema. Preserve source locations.
   data and the declared bounds to resource configuration.
 - All remaining plain scalars are strings, including `NO`, `on` and dates.
   Quote text that could decode as a different type, such as `"012"`.
-  Write `codel: "0.2"` and constant conditions such as `when: "true"`.
+  Write `codel: "0.1"` and constant conditions such as `when: "true"`.
 
 ### Writing strings
 
@@ -95,7 +95,7 @@ This single **source file** accepts a request with a required integer
 `batch_size`. Send batches of 100 or more to review. Smaller batches pass.
 
 ```yaml
-codel: "0.2"
+codel: "0.1"
 registry:
   - when: "true"
     pipeline: triage
@@ -140,13 +140,14 @@ shows the separate **normalized** documents after resolution.
 |---|---|
 | [Registry](registry.md) | Select the first matching entry Pipeline from validated facts. |
 | [Pipeline](pipeline.md) | Route calls and select a decision with an outcome, optional reasons, returned values and action intents. |
+| [Decision Table](table.md) | Select the first matching row, write variables and return a local signal. |
 | [Ruleset](ruleset.md) | Evaluate every Rule in order and select a conclusion in `ALL`, or decline on the first hit and otherwise pass in `VETO`. |
 | [Rule](rule.md) | Test a condition and optionally assign variables or supply a fixed score on a match. |
 
 ### Document and resource constraints
 
 A resolved policy contains exactly one Registry and all referenced resources.
-Rule, Ruleset and Pipeline IDs share one namespace. Step IDs are local to
+Rule, Ruleset, Table and Pipeline IDs share one namespace. Step IDs are local to
 their Pipeline. These IDs must be unique in their scope, match `^[A-Za-z_][A-Za-z0-9_]*$`
 and differ from the terminal target `end`. The same ID syntax applies
 to Model, State, Graph and Content, each in its own namespace. Feature
@@ -157,6 +158,7 @@ Supplied display names must be nonblank.
 |---|---|---|
 | `registry` | Nonempty sequence of entries with a sibling `codel` declaration | Entry point only |
 | `pipeline` | One object | `import.pipelines` by file, `pipeline` by ID |
+| `table` | One object | `import.tables` by file, `table` by ID |
 | `rule`, `ruleset` | One object or a nonempty sequence of objects | `import.rules`, `import.rulesets` by file, calls by ID |
 | `features`, `lists` | Nonempty sequence of objects | Matching plural import group, then `feature.<key>` or `list.<id>` |
 | `service` | One object | `import.services`, then call by name and operation |
@@ -204,7 +206,7 @@ provider calls, state changes, errors and decision results.
 | Concept | Syntax | Role |
 |---|---|---|
 | Facts | `facts.customer.id` | Read the validated, immutable inputs shared by the entire request. |
-| Variables | `vars.limit_fen` | Store Rule assignments and explicitly shared Service responses. |
+| Variables | `vars.limit_fen` | Store Rule and Table assignments and explicitly shared Service responses. |
 | Results | `results.screen.signal` and a decision row's `results` | Inspect direct calls and select the final outcome, returned values, reasons and actions. |
 
 The [request schema](schema/input.json) declares inputs once. All calls
@@ -215,7 +217,7 @@ the resulting signal to select a [decision](#decision-results).
 
 ### Signals and outcomes
 
-A Ruleset returns a local signal. A completed child Pipeline exposes its
+A Ruleset or Table returns a local signal. A completed child Pipeline exposes its
 outcome as a signal. Only the entry Pipeline selects the final outcome.
 
 | Value | Meaning |
@@ -231,7 +233,7 @@ skips a step or overrides the caller's decision.
 
 ## External capabilities
 
-Codel 0.2 defines seven external resource kinds. Their evaluation
+Codel 0.1 defines seven external resource kinds. Their evaluation
 rules apply regardless of which provider or storage backend the
 [host](../../README.md#running-codel-policies) binds.
 
@@ -256,7 +258,9 @@ Evaluate steps and rows in control-flow order, operands left to right
 and computed map entries in ascending ASCII key order. Use this order
 for Rule assignments, selected response fields and effective Service
 parameters. Stop at the first unhandled error. Do not issue speculative
-calls or reorder observable operations. Apply [Feature dependency order](feature.md#identity-and-dependencies)
+calls or reorder observable operations. Only independent GETs in an explicit
+[parallel group](pipeline.md#25-parallel-reads) may overlap. Process the
+group's replies in declaration order. Apply [Feature dependency order](feature.md#identity-and-dependencies)
 on first use. A skipped
 branch makes no call. A missing binding, missing value or failed operation
 follows the relevant resource's error and fallback rules. Reading a request
@@ -308,7 +312,7 @@ field, calling path and expected values where applicable.
 - Resolve [external reads](context.md#external-reads) by kind and ID.
   Verify fact paths, model field names, coverage guards and State value
   types. Reject `INCREMENT` on non-integer State, even in skipped steps.
-- Require one final default in each `routes`, `decision` and `conclusion` table. Report shadowed
+- Require one final default in each `routes`, `decision`, `table.rows` and `conclusion` list. Report shadowed
   rows, impossible score ranges and untested reachable cases separately.
   Identify uncertain coverage explicitly.
 
@@ -328,7 +332,7 @@ Amounts are illustrative, in Chinese fen. Each block is a separate normalized
 document. Together they describe one graph with no imports left to resolve.
 
 ```yaml
-codel: "0.2"
+codel: "0.1"
 registry:
   - when: facts.type == "credit_application"
     pipeline: credit_offer
@@ -346,7 +350,7 @@ pipeline:
       next: calculate
     - id: calculate
       name: "Calculate a limit only after clearance"
-      ruleset: limit_table
+      table: limit_table
       when: results.screen.status == "COMPLETED" && results.screen.signal == "PASS"
       next: end
   decision:
@@ -390,42 +394,16 @@ rule:
 ```
 
 ```yaml
-ruleset:
+table:
   id: limit_table
-  mode: ALL
-  rules:
-    - upper_limit
-    - middle_limit
-    - base_limit
-  conclusion:
-    - when: exists(vars.limit_fen)
-      signal: PASS
+  columns: [facts.credit_score]
+  rows:
+    - conditions: [">= 700"]
+      set: {vars.limit_fen: 800000}
+    - conditions: [">= 600"]
+      set: {vars.limit_fen: 500000}
     - default: true
-      signal: HOLD
-```
-
-```yaml
-rule:
-  id: upper_limit
-  name: "Set the upper credit limit"
-  when: facts.credit_score >= 700
-  set: {vars.limit_fen: 800000}
-```
-
-```yaml
-rule:
-  id: middle_limit
-  name: "Set the middle credit limit"
-  when: facts.credit_score >= 600 && facts.credit_score < 700
-  set: {vars.limit_fen: 500000}
-```
-
-```yaml
-rule:
-  id: base_limit
-  name: "Set the base credit limit"
-  when: facts.credit_score < 600
-  set: {vars.limit_fen: 200000}
+      set: {vars.limit_fen: 200000}
 ```
 
 The guard on `screen` proves that the optional boolean exists when
@@ -434,10 +412,9 @@ The guard on `screen` proves that the optional boolean exists when
 absent, both calls are reached and skipped, so the default row returns
 `HOLD`. A malformed input fails validation before Registry selection.
 
-The `limit_table` Ruleset evaluates all three Rules. Their credit score ranges are
-mutually exclusive and cover every valid credit score, so exactly one Rule
-writes `vars.limit_fen`. The Pipeline approves only after the Ruleset
-completes with `PASS` and the limit exists. The selected [decision results](#decision-results)
+The [Table](table.md) stops at its first match. A score of 700 matches both
+thresholds, so the first row assigns 800000. Each row writes `vars.limit_fen`
+and implicitly signals `PASS`. The selected [decision results](#decision-results)
 return the limit in fen as `credit_limit` and request `CREATE_OFFER`.
 
 ## Ruleset modes
@@ -527,9 +504,9 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | `facts.blocked` is true and score 720 | Skip the limit calculation and select the explicit decline row with `BLOCKLIST_HIT` |
 | Optional `facts.blocked` omitted | Skip the two calls and hold without a credit limit or approval intent. |
 | `facts.blocked` is null or the string "false" | Reject the invalid input before selecting a Pipeline. |
-| A Registry omits `codel`, uses numeric `0.2` or names an unlisted version | Reject before resolution. |
+| A Registry omits `codel`, uses numeric `0.1` or names an unlisted version | Reject before resolution. |
 | A Registry imports a Pipeline that imports a Rule | Both resources inherit the Registry language without declaring `codel`. |
-| A non-Registry document repeats `codel: "0.2"` or uses top-level `version` | Reject the document. |
+| A non-Registry document repeats `codel: "0.1"` or uses top-level `version` | Reject the document. |
 | A shared Rule is checked on its own | Use the selected language or the latest supported version for this check only. |
 | A policy reads an unknown namespace | Reject the reference before execution. |
 | A policy redeclares `facts` inside a Pipeline or adds an unsupported field to a Ruleset step | Reject the unsupported fields. |
@@ -558,7 +535,7 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | Source contains `on`, `"012"` or plain `012` | The first two are strings. Reject the last before schema validation. |
 | A Rule ID, assignment target, import path, Feature window or HTTP method ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
 | A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
-| A Service maps `risk` only and supplies a fallback | Accept null or an object with the single key `risk`. Reject scalars at schema validation and mismatched object keys at compilation. |
+| A Service maps `risk` only and supplies a fallback | Accept null or a fallback value with the single key `risk`, including the explicit `on` form. Reject scalars at schema validation and mismatched object keys at compilation. |
 | A Pipeline omits `steps` | Run its guard and decision. Reject explicit `entry` and empty step lists. |
 | A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
 | A Router bypasses a call only when `facts.manual` is true | In the [routing example](pipeline.md#4-routing-and-guarded-calls), short-circuiting protects the read on the manual path. Reversing the operands is invalid. |
@@ -584,7 +561,7 @@ the external calls that actually occurred.
 | A required string array contains `["admin"]`, `[]` or `[1]` | `"admin" in facts.roles` is true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
 | A null Feature is read in `feature.score != null && feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
-| A mapped field is null, a Service is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate the timeout. |
+| A mapped field is null, a Service is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | A window ends at a fixed cutoff and a child reads elapsed days | Include the lower boundary, exclude the upper one and use the same cutoff for elapsed time. |
 | A zero-point veto hit precedes another Rule | Signal `DECLINE` and skip the following Rule. |
@@ -599,7 +576,7 @@ the external calls that actually occurred.
 | Two Lookups select the same field and value using different datasources or different key columns | Keep their cache entries separate. |
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
-| An HTTP Service with a fallback times out | Fail the call without returning the fallback. |
+| An HTTP Service times out | Only an explicit `TIMEOUT` fallback can recover. A plain fallback propagates the failure. |
 | Two calls read different fields of the same Model | Invoke the pinned revision once. Reject any missing or mistyped declared field. |
 | Two paths reach the same target node, and a cycle returns to the start | Count the target once and exclude the start. |
 | Graph coverage or Content inspection is incomplete | Expose `complete: false`. Reject unguarded reads of `count` or `matched`. |

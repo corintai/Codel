@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Codel 0.2 request input schema",
+  "title": "Codel 0.1 request input schema",
   "description": "Closed request contract. The host normalizes business units before evaluation.",
   "type": "object",
   "additionalProperties": false,

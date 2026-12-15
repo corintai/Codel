@@ -2,7 +2,7 @@
 
 ## Language declaration
 
-Place `codel: "0.2"` alongside `registry` in the entry file. Use a quoted
+Place `codel: "0.1"` alongside `registry` in the entry file. Use a quoted
 string. All entries, colocated resources and imported dependencies share
 this language version. Individual routes cannot select a version. With a
 [separate import header](import.md#moving-a-rule-to-a-new-file), keep
@@ -24,7 +24,7 @@ The following source assumes a required string `facts.type` and two
 remaining requests.
 
 ```yaml
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines: [pipelines/credit.yaml, pipelines/other.yaml]
 registry:

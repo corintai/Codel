@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: decline external delivery. Replacing email.send with report.draft permits drafting.
 # At ten completed steps suspend further eligible work. A dataset change requires a new grant.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/task-boundary.yaml

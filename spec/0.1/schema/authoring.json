@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Codel 0.2 source document",
+  "title": "Codel 0.1 source document",
   "description": "Only a Registry document declares codel. Other resources inherit the language version during resolution.",
   "type": "object",
   "additionalProperties": false,
@@ -8,6 +8,7 @@
   "anyOf": [
     {"required": ["registry"]},
     {"required": ["pipeline"]},
+    {"required": ["table"]},
     {"required": ["ruleset"]},
     {"required": ["rule"]},
     {"required": ["features"]},
@@ -23,6 +24,7 @@
     "import": {"$ref": "import-header.json#/properties/import"},
     "registry": {"$ref": "language.json#/properties/registry"},
     "pipeline": {"$ref": "language.json#/properties/pipeline"},
+    "table": {"$ref": "language.json#/properties/table"},
     "ruleset": {
       "oneOf": [
         {"$ref": "language.json#/properties/ruleset"},

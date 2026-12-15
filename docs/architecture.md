@@ -86,16 +86,31 @@ policy. Resolve all resources under that selection, including shared
 dependencies. A complete policy without that declaration fails. Only
 isolated resource checks may select a version through the SDK or CLI,
 defaulting to `latest_supported`. Keep SDK and policy revisions separate.
-Use the same [language diagnostics](../spec/0.2/errors.md) across bindings.
+Use the same [language diagnostics](../spec/0.1/errors.md) across bindings.
 Preserve the operation with each code. Replay failures use the engine's
 separate `E_REPLAY` diagnostic.
-The host supplies one [evaluation time](../spec/0.2/feature.md#evaluation-time)
+The host supplies one [evaluation time](../spec/0.1/feature.md#evaluation-time)
 per request. The engine owns [trace recording and replay](../packages/codel-engine/README.md#trace-and-replay).
 The SDK exposes tracing controls and replay to applications and the CLI.
 Replay uses the recorded time and observations without repeating external effects.
 
 The [Codel CLI](../packages/codel-cli/) will expose validation, resolution,
 compilation, execution, testing and explanation through this API.
+
+## Resumable evaluation
+
+Inline and host-driven requests use the same evaluator. The Rust core
+suspends only at a provider boundary. The host owns I/O, timers and
+scheduling. A continuation holds the request's evaluation state, local
+results, budgets and staged writes. Resuming consumes it exactly once.
+Drop a continuation to cancel future work. Reconcile any dispatched
+commit whose outcome is unknown before retrying.
+
+Independent read-only requests may be grouped by the Rust SDK. Each
+contributes a call or a [parallel group](../spec/0.1/pipeline.md#25-parallel-reads)
+per round. Correlate replies by request order and then by member order. A single request follows Codel short circuits and control
+flow, with no speculative calls. [Recorded comparisons](../packages/codel-cli/README.md#compare-historical-records-offline)
+run against a closed set of observations, without accessing a live connector.
 
 ## Providers and production services
 
@@ -113,7 +128,7 @@ must implement the specified aggregation and null behavior.
 For example, an embedded application can supply an in-memory blocklist while
 a decision service binds the same List to a database. Codel Engine decides when
 to query it, applies negation only to a successful result and propagates
-lookup failures according to the [List contract](../spec/0.2/list.md). The provider
+lookup failures according to the [List contract](../spec/0.1/list.md). The provider
 performs the lookup. A skipped branch makes no request.
 
 When you build your own service, you control connector credentials, policy
@@ -142,7 +157,7 @@ and overflow.
 ## Verification
 
 1. Build and test Codel independently. Run the [version-specific conformance
-   suite](../spec/0.2/overall.md#release-conformance) with controlled providers.
+   suite](../spec/0.1/overall.md#release-conformance) with controlled providers.
 2. Run the same policy, input and provider responses through each available
    SDK language binding and the CLI. Compare decisions, errors, action
    intents and provider calls.
@@ -155,6 +170,7 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Add the shared ABI and language bindings. |
 | 2026-12-14 | Document the standalone Rust implementation and SDK integration. |
 | 2026-12-14 | Separate host binding configuration, execution budgets and replay diagnostics from language rules. |

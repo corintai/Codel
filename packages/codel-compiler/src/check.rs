@@ -16,38 +16,53 @@ pub(crate) fn ty(msg: &str) -> Error {
 pub fn link(g: &Graph) -> Result<()> {
     let p = &g.program;
     for ((kind, id), f) in &p.origins {
-        let get = |k: &str, x: &V| {
-            g.reference(f, k, text(x))
+        let get = |k: &str, x: &str| {
+            g.reference(f, k, x)
                 .map_err(|e| e.at(f, &format!("/{kind}/{id}")))
         };
         match kind.as_str() {
             "registry" => {
                 for row in items(&p.registry) {
-                    get("pipeline", &row["pipeline"])?;
+                    get("pipeline", text(&row["pipeline"]))?;
                 }
             }
             "ruleset" => {
                 for name in items(&p.get(kind, id)?["rules"]) {
-                    get("rule", name)?;
+                    get("rule", text(name))?;
                 }
             }
             "pipeline" => {
                 for s in items(&p.get(kind, id)?["steps"]) {
                     let k = step_kind(s)?;
-                    if k != "router" {
-                        let target = get(k, &s[k])?;
-                        if k == "service"
-                            && target["operations"].get(text(&s["operation"])).is_none()
-                        {
-                            return Err(err("E_UNRESOLVED_REFERENCE", "unknown Service operation")
-                                .at(f, "/pipeline/steps"));
+                    if matches!(k, "parallel" | "service") {
+                        let calls = if k == "parallel" {
+                            items(&s[k])
+                        } else {
+                            std::slice::from_ref(s)
+                        };
+                        for member in calls {
+                            let (service, operation) = service_target(member)?;
+                            let decl = get("service", service)?;
+                            let op = decl["operations"].get(operation).ok_or_else(|| {
+                                err(
+                                    "E_UNRESOLVED_REFERENCE",
+                                    format!("unknown Service operation {service}.{operation}"),
+                                )
+                                .at(f, "/pipeline/steps")
+                            })?;
+                            if k == "parallel" && op["method"] != "GET" {
+                                return Err(bad("parallel requires GET operations")
+                                    .at(f, "/pipeline/steps/parallel"));
+                            }
                         }
+                    } else if k != "router" {
+                        get(k, text(&s[k]))?;
                     }
                 }
             }
             "feature" => {
                 for dep in items(&p.get(kind, id)?["dependencies"]) {
-                    get("feature", dep)?;
+                    get("feature", text(dep))?;
                 }
             }
             _ => (),
@@ -61,6 +76,21 @@ fn steps(v: &V) -> Result<StepPlan> {
     for (i, s) in rows.iter().enumerate() {
         if offsets.insert(text(&s["id"]).to_owned(), i).is_some() {
             return Err(graph("duplicate step"));
+        }
+    }
+    let mut children = BTreeSet::new();
+    for member in rows.iter().flat_map(|s| items(&s["parallel"])) {
+        let id = text(&member["id"]);
+        if offsets.contains_key(id) || !children.insert(id) {
+            return Err(graph("duplicate parallel member or step id"));
+        }
+    }
+    for step in rows {
+        if text(&step["output"])
+            .strip_prefix("service.")
+            .is_some_and(|id| children.contains(id))
+        {
+            return Err(graph("reserved parallel output"));
         }
     }
     let mut incoming = BTreeMap::new();
@@ -120,6 +150,8 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
                 *nodes += 1 + items(&p.get("ruleset", text(&s["ruleset"]))?["rules"]).len()
             }
             "rule" => *nodes += 1,
+            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["rows"]).len(),
+            "parallel" => *nodes += items(&s["parallel"]).len(),
             _ => (),
         }
         if *nodes > 4096 {
@@ -130,6 +162,7 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
 }
 #[derive(Default)]
 struct Code {
+    tables: BTreeMap<String, Vec<V>>,
     steps: BTreeMap<String, StepPlan>,
     expr: BTreeMap<String, E>,
     tpl: BTreeMap<String, Vec<Part>>,
@@ -150,7 +183,10 @@ impl Code {
                 // Resolve fact names even in defaults overridden at every call site.
                 if k == "facts" && a.len() > 1 {
                     let mut field = &g.program.input;
-                    for part in &a[1..] {
+                    for (i, part) in a[1..].iter().enumerate() {
+                        if part.starts_with('[') && field["type"] == "ARRAY" && i + 2 == a.len() {
+                            break;
+                        }
                         field = field["fields"]
                             .get(part)
                             .ok_or_else(|| invalid(&a.join(".")))?;
@@ -284,13 +320,85 @@ impl Code {
                 }
             }
         }
-        for step in items(&x["steps"]) {
+        for step in items(&x["steps"]).iter().chain(items(&x["parallel"])) {
             self.object(g, f, step)?
         }
         Ok(())
     }
+    // Lower positional cells once. Retain the original resource for SDK inspection.
+    fn table(&mut self, g: &Graph, f: &str, id: &str, v: &V) -> Result<()> {
+        let columns = items(&v["columns"]);
+        let rows = items(&v["rows"]);
+        let mut used = BTreeSet::new();
+        let mut compiled = Vec::new();
+        let mut bytes = 0usize;
+        for (i, row) in rows.iter().enumerate() {
+            let mut out = row.clone();
+            if (row["default"] == true) != (i + 1 == rows.len()) {
+                return Err(bad("table requires one final default"));
+            }
+            if let Some(cells) = row.get("conditions") {
+                if items(cells).len() != columns.len() {
+                    return Err(bad("expected one condition per table column"));
+                }
+                let mut all = Vec::new();
+                for (col, cell) in columns.iter().zip(items(cells)) {
+                    if cell == "*" {
+                        continue;
+                    }
+                    bytes += text(col).len() + text(cell).len() + 1;
+                    if bytes > 1 << 20 {
+                        return Err(err(
+                            "E_IMPORT_LIMIT",
+                            "expanded table conditions exceed 1 MiB",
+                        ));
+                    }
+                    let test = format!("{} {}", text(col), text(cell));
+                    let ast = ExpressionParser::parse(&test)?;
+                    let valid = match &ast {
+                        E::Binary(l, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, r) => {
+                            let literal = match r.as_ref() {
+                                E::Literal(value) => !value.is_array() && !value.is_object(),
+                                E::Unary(UnaryOperator::Negate, n) => {
+                                    matches!(**n, E::Literal(ref v) if v.is_number())
+                                }
+                                _ => false,
+                            };
+                            literal
+                                && matches!(l.as_ref(), E::FieldAccess(path) if path.join(".") == text(col))
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(bad("expected a table comparison with a scalar literal"));
+                    }
+                    self.collect(g, f, &ast, None)?;
+                    self.expr.insert(test.clone(), ast);
+                    used.insert(text(col));
+                    all.push(test);
+                }
+                if all.is_empty() {
+                    return Err(bad("use default for an unconditional row"));
+                }
+                out.as_object_mut().unwrap().remove("conditions");
+                out["when"] = if all.len() == 1 {
+                    json!(all[0])
+                } else {
+                    json!({"all":all})
+                };
+            }
+            self.object(g, f, row)?;
+            compiled.push(out);
+        }
+        if used.len() != columns.len() {
+            return Err(bad("unused table column"));
+        }
+        self.tables.insert(id.into(), compiled);
+        Ok(())
+    }
     fn resource(&mut self, g: &Graph, f: &str, k: &str, id: &str, v: &V) -> Result<()> {
         match k {
+            "table" => self.table(g, f, id, v)?,
             "pipeline" | "rule" | "ruleset" => {
                 self.object(g, f, v)?;
                 if k == "pipeline" {
@@ -302,7 +410,15 @@ impl Code {
                 for (_, op) in pairs(&v["operations"]) {
                     self.object(g, f, op)?;
                     let r = &op["response"];
+                    for (_, path) in pairs(&r["mapping"]) {
+                        mapping_value(&V::Null, text(path))?;
+                    }
                     let fb = &r["fallback"];
+                    let fb = if fb.get("on").is_some() {
+                        &fb["value"]
+                    } else {
+                        fb
+                    };
                     if pairs(&r["mapping"]).next().is_some()
                         && !fb.is_null()
                         && (pairs(&r["mapping"]).count() != pairs(fb).count()
@@ -415,6 +531,7 @@ pub fn compile(g: &mut Graph) -> Result<()> {
         }
     }
     let p = &mut g.program;
+    p.table_rows = c.tables;
     p.steps = c.steps;
     p.expressions = c.expr;
     p.templates = c.tpl;

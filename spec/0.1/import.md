@@ -2,7 +2,7 @@
 
 ## 1. Source structure
 
-The entry file contains one Registry. Declare `codel: "0.2"` once, in the
+The entry file contains one Registry. Declare `codel: "0.1"` once, in the
 same YAML document as `registry`. All other documents and files in the
 resolved policy inherit this version, including transitive dependencies.
 Scope the selection to this resolution. A shared file may be used by
@@ -43,6 +43,7 @@ Validate each document. Imports neither merge fields nor change execution order.
 | Group | Required declaration in each target file |
 |---|---|
 | `import.rules` | At least one `rule` |
+| `import.tables` | At least one [`table`](table.md) |
 | `import.rulesets` | At least one `ruleset` |
 | `import.pipelines` | At least one `pipeline` |
 | `import.features` | A `features` collection |
@@ -71,7 +72,7 @@ batch/
 ```
 
 Use `batch/` as the root and `registry.yaml` as the entry. Keep
-`codel: "0.2"` in `registry.yaml` only. The Pipeline and Rule inherit it.
+`codel: "0.1"` in `registry.yaml` only. The Pipeline and Rule inherit it.
 
 | File | Import mapping | Resource |
 |---|---|---|
@@ -90,7 +91,7 @@ Here is the equivalent `registry.yaml`.
 import:
   pipelines: [pipelines/triage.yaml]
 ---
-codel: "0.2"
+codel: "0.1"
 registry:
   - when: "true"
     pipeline: triage
