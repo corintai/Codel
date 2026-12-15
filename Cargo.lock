@@ -221,9 +221,12 @@ dependencies = [
 name = "codel-cli"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "codel",
+ "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

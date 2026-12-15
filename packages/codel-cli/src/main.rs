@@ -1,5 +1,6 @@
 mod history;
 mod tools;
+mod upgrade;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use codel::{Policy, Record, Unbound, Value};
@@ -104,6 +105,8 @@ enum Command {
         #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u32).range(1..=1000000))]
         iterations: u32,
     },
+    /// Check for updates, upgrade the CLI or restore the previous binary.
+    Upgrade(upgrade::Options),
     /// Print the CLI version and build ID.
     Version {
         /// Print release metadata including the changelog as JSON.
@@ -165,9 +168,42 @@ impl Evaluation {
 
 fn main() -> std::io::Result<()> {
     if std::env::args_os().len() == 1 {
-        return Cli::command().print_help();
+        Cli::command().print_help()?;
+        upgrade::notify();
+        return Ok(());
     }
-    let command = Cli::parse().command;
+    let command = Cli::try_parse()
+        .unwrap_or_else(|e| {
+            let json_output = std::env::args_os().any(|a| a == "--json");
+            if json_output
+                && e.use_stderr()
+                && std::env::args_os().nth(1).is_some_and(|a| a == "upgrade")
+            {
+                eprintln!("{}", json!({"error": e.to_string()}));
+                std::process::exit(e.exit_code());
+            }
+            if !json_output
+                && matches!(
+                    e.kind(),
+                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+                )
+            {
+                upgrade::notify();
+            }
+            e.exit()
+        })
+        .command;
+    if let Command::Upgrade(options) = command {
+        if let Err(e) = upgrade::run(&options) {
+            if options.json {
+                eprintln!("{}", json!({"error": e.to_string()}));
+            } else {
+                eprintln!("codel upgrade: {e}");
+            }
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if let Command::Version { json: false } = command {
         let metadata: Value = serde_json::from_str(codel::VERSION_JSON).expect("version.json");
         println!(
@@ -175,6 +211,7 @@ fn main() -> std::io::Result<()> {
             env!("CARGO_PKG_VERSION"),
             metadata["build"]
         );
+        upgrade::notify();
         return Ok(());
     }
     match run(command) {
@@ -193,6 +230,7 @@ fn main() -> std::io::Result<()> {
 
 fn run(command: Command) -> Report {
     match command {
+        Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
         Command::Init { root } => init(root),
         Command::Validate(source) => {

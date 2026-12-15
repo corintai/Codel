@@ -13,4 +13,8 @@ The CLI requires macOS or Linux with glibc on x64 or ARM64. Keep optional
 dependencies enabled so npm installs the matching prebuilt executable.
 No Rust toolchain or postinstall download is required.
 
+For a global installation, run `codel upgrade --check` to inspect the latest
+release and `codel upgrade` to install it through npm. If your CLI predates
+this command, run `npm install -g --include=optional @corint/codel-cli@latest`.
+
 For the TypeScript SDK, use [@corint/codel](https://www.npmjs.com/package/@corint/codel).
