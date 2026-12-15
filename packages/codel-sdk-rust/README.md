@@ -1,6 +1,7 @@
 # Codel Rust SDK
 
-Depend on the `codel` package in this directory. The [architecture](../../docs/architecture.md)
+Use the `codel` package in this directory or install a published version with
+`cargo add codel`. The SDK embeds the product metadata in `codel::VERSION_JSON`. The [architecture](../../docs/architecture.md)
 describes the host boundary. Load once and share the immutable policy across requests.
 
 ```rust

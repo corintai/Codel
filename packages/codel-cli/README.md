@@ -34,7 +34,9 @@ codel test --root ./my-policy
 ```
 
 The target directory must be new. The generated Registry declares the language
-version. `codel --version` prints the implementation version. Build the native
+version. `codel --version` prints the implementation version. Use `codel version`
+for the build ID and `codel version --json` for metadata including the changelog.
+Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 
 ## Review policy changes

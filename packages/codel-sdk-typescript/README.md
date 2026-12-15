@@ -1,8 +1,10 @@
 # Codel TypeScript SDK
 
-Use the [shared native library](../codel-ffi/README.md) for your platform.
-Install the npm tarball from `dist/` into a Node.js project. Import
-`Policy` from `@corintai/codel`. The [declarations](index.d.ts) describe the
+Run `npm install @corint/codel` in a Node.js project. Keep optional
+dependencies enabled so npm installs the matching Linux (glibc) or macOS
+runtime. For a local build, install the main and host runtime tarballs
+from the same build together. Import
+`Policy` from `@corint/codel`. The [declarations](index.d.ts) describe the
 JSON types. Callbacks must be synchronous. Use `try` and `finally` to close
 each handle. See the [Node.js example](../../tests/bindings/contract.js).
 Evaluation runs on the calling thread. Use a worker for long-running calls.

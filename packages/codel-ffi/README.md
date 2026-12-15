@@ -1,10 +1,11 @@
 # Embedded Codel bindings
 
-Build with `cargo build --release --locked -p codel-ffi`, or unpack the
-matching native archive from `bash scripts/package.sh`. On Linux use
-`libcodel_ffi.so`. On macOS use `libcodel_ffi.dylib`. Set `CODEL_LIBRARY` to
-the absolute library path for Python, Java and TypeScript. Go uses the
-linker's library path. Use matching SDK and native package versions.
+The Python wheel and the matching npm platform package each contain the
+native runtime. Releases ship a self-contained CLI and no separate FFI archive.
+For source development, build with `cargo build --release --locked -p codel-ffi`.
+Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
+`libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
+run the Java binding. Go uses the linker's library path.
 
 The [header](include/codel.h) defines a synchronous UTF-8 JSON interface.
 An invocation returns one object with either `ok` or `error`. Release it with
@@ -28,7 +29,7 @@ calls while evaluations already holding a policy reference may finish.
 
 Run `npm ci --prefix packages/codel-sdk-typescript` followed by
 `bash tests/bindings/run.sh` with Rust, Python 3, Node.js, JDK 11+, Maven,
-Go with cgo and a C compiler. Build local distribution packages with
+Go with cgo and a C compiler. Build Python and npm packages with
 `bash scripts/package-bindings.sh`. Neither script publishes artifacts.
 
 ## Async calls, batches and replay

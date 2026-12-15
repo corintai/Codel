@@ -3,7 +3,10 @@ name = "codel-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = ["crates-io"]
+repository.workspace = true
+description = "Runtime and replay for Codel decision policies"
+exclude = ["tests/"]
 
 [dependencies]
 codel-lang.workspace = true

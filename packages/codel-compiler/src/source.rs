@@ -110,12 +110,7 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
 }
 macro_rules! schema {
     ($name:literal) => {
-        serde_json::from_str::<V>(include_str!(concat!(
-            "../../../spec/0.2/schema/",
-            $name,
-            ".json"
-        )))
-        .unwrap()
+        serde_json::from_str::<V>(include_str!(concat!("../schema/", $name, ".json"))).unwrap()
     };
 }
 fn localize(v: &mut V, name: &str) {

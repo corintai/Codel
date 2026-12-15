@@ -1,0 +1,276 @@
+"""Release rehearsals use a disposable local remote and stub only external services."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import artifacts
+import github
+import prepare
+import publish
+import version
+from bindings import PLATFORMS, pack_npm
+
+ROOT = Path(__file__).resolve().parents[2]
+NOTES = "## Changes\n\n- Example\n- 包含中文"
+INITIAL = {"version": "0.2.0", "build": 0, "date": None, "changelog": []}
+
+
+class Metadata(unittest.TestCase):
+    def test_build(self):
+        data = version.metadata("0.3.0", NOTES, 0)
+        self.assertIs(type(data["build"]), int)
+        self.assertEqual(str(data["build"])[:8], data["date"].replace("-", ""))
+        self.assertEqual("\n".join(data["changelog"]), NOTES)
+        for bad in [0, str(data["build"]), True, 20261215123]:
+            with self.assertRaises(SystemExit):
+                version.validate({**data, "build": bad})
+
+    def test_recommendation(self):
+        for old, first, expected in [
+            ("0.2.0", True, "0.2.0"),
+            ("0.2.0", False, "0.3.0"),
+            ("1.2.0", False, "2.0.0"),
+        ]:
+            with patch.object(prepare, "codex", return_value='{"bump":"major","reason":"changed"}') as ai:
+                self.assertEqual(prepare.recommend("diff", NOTES, old, first), expected)
+                self.assertIn(NOTES, ai.call_args.args[0])
+        for v in ["1.0", "01.1.0", "0.1.2-rc", "../main", "1.1.1\n"]:
+            with self.assertRaises(SystemExit):
+                version.parse(v)
+
+    def test_ci_requires_exact_green_sha(self):
+        for sha, status in [("other", "success"), ("sha", "failure"), ("sha", "cancelled")]:
+            run = {"status": "completed", "conclusion": status, "head_sha": sha, "html_url": "test"}
+            with (
+                patch.object(github, "api", return_value={"workflow_runs": [run]}),
+                self.assertRaises(SystemExit),
+            ):
+                github.green("sha")
+
+    def test_registry_collision(self):
+        p = Path("file.tgz")
+        self.assertFalse(publish.matching(p, None, "sha"))
+        self.assertTrue(publish.matching(p, "sha", "sha"))
+        with self.assertRaises(SystemExit):
+            publish.matching(p, "other", "sha")
+
+
+class Sandbox(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.enterContext(contextlib.chdir(directory.name))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "GIT_AUTHOR_NAME": "Fixture",
+                    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                    "GIT_COMMITTER_NAME": "Fixture",
+                    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "EDITOR": "true",
+                    "VISUAL": "true",
+                },
+            )
+        )
+
+    def test_npm_package_names(self):
+        sdk = version.NODE
+        sdk.mkdir(parents=True)
+        for filename in ("package.json", "package-lock.json", "index.js", "index.d.ts", "README.md"):
+            shutil.copy(ROOT / sdk / filename, sdk)
+        for filename in ("version.json", "LICENSE"):
+            shutil.copy(ROOT / filename, filename)
+        lock = json.loads((sdk / "package-lock.json").read_text())
+        self.assertEqual(lock["name"], "@corint/codel")
+        self.assertEqual(lock["packages"][""]["name"], "@corint/codel")
+        v = json.loads(version.VERSION.read_text())["version"]
+        expected = {f"@corint/codel-{platform}": v for platform in PLATFORMS}
+        for target in PLATFORMS:
+            work = Path(target)
+            work.mkdir()
+            lib = work / ("libcodel_ffi.so" if target.startswith("linux") else "libcodel_ffi.dylib")
+            lib.touch()
+            with patch("bindings.run"):
+                pack_npm(work, artifacts.DIST, v, target, lib)
+            main = json.loads((work / "codel/package.json").read_text())
+            runtime = json.loads((work / f"codel-{target}/package.json").read_text())
+            self.assertEqual(main["name"], "@corint/codel")
+            self.assertEqual(main["optionalDependencies"], expected)
+            self.assertEqual(runtime["name"], f"@corint/codel-{target}")
+
+    def test_release_assets(self):
+        data = version.metadata("0.2.0", NOTES, 0)
+        version.VERSION.write_text(json.dumps(data))
+        d = artifacts.DIST
+        d.mkdir()
+        for name in version.CRATES:
+            (d / f"{name}-0.2.0.crate").touch()
+        (d / "corint-codel-0.2.0.tgz").touch()
+        for p in PLATFORMS:
+            (d / f"codel-cli-0.2.0-{p}.tar.gz").touch()
+            (d / f"corint-codel-{p}-0.2.0.tgz").touch()
+        for platform in (
+            "manylinux_2_35_x86_64",
+            "manylinux_2_35_aarch64",
+            "macosx_11_0_x86_64",
+            "macosx_11_0_arm64",
+        ):
+            (d / f"corint_codel-0.2.0-py3-none-{platform}.whl").touch()
+        with patch.object(artifacts, "output", return_value="[]"), patch.object(subprocess, "run") as gh:
+            artifacts.draft(data, "abc")
+            self.assertEqual(gh.call_args.args[0][-1], artifacts.SUMS)
+        artifacts.verify(data, "abc")
+        self.assertIn("npm install @corint/codel@0.2.0", (d / "RELEASE_NOTES.md").read_text())
+        with self.assertRaises(SystemExit):
+            artifacts.verify(data, "different")
+        (d / "codel-0.2.0.crate").write_text("tampered")
+        with self.assertRaises(SystemExit):
+            artifacts.verify(data, "abc")
+
+    def test_skip_registry_files_only_on_digest_match(self):
+        d = artifacts.DIST
+        d.mkdir()
+        wheels = [d / "first.whl", d / "second.whl"]
+        for wheel in wheels:
+            wheel.write_bytes(b"platform wheel")
+        known = {"filename": wheels[0].name, "digests": {"sha256": artifacts.digest(wheels[0])}}
+        with patch.object(publish, "fetch", return_value={"urls": [known]}):
+            self.assertEqual(publish.missing_wheels("0.2.0"), wheels[1:])
+            wheels[0].write_bytes(b"different build")
+            with self.assertRaises(SystemExit):
+                publish.missing_wheels("0.2.0")
+
+    def test_dependency_order_and_retry(self):
+        d = artifacts.DIST
+        d.mkdir()
+        names = [f"corint-codel-{p}-0.2.0.tgz" for p in PLATFORMS] + ["corint-codel-0.2.0.tgz"]
+        for name in names:
+            (d / name).touch()
+        with (
+            patch.object(publish, "fetch", return_value=None) as fetch,
+            patch.object(publish, "wait_for"),
+            patch.object(subprocess, "run") as command,
+        ):
+            publish.npm("0.2.0")
+            registry = "https://registry.npmjs.org/@corint%2fcodel"
+            self.assertEqual(
+                [call.args[0] for call in fetch.call_args_list],
+                [f"{registry}-{platform}" for platform in PLATFORMS] + [registry],
+            )
+            self.assertEqual([c.args[0][2].name for c in command.call_args_list], names)
+            command.reset_mock()
+            output = Path("target/package")
+            output.mkdir(parents=True)
+            for name in version.CRATES:
+                filename = name + "-0.2.0.crate"
+                (d / filename).touch()
+                (output / filename).touch()
+            publish.rust("0.2.0")
+            published = [c.args[0][-1] for c in command.call_args_list if "publish" in c.args[0]]
+            self.assertEqual(published, list(version.CRATES))
+            command.reset_mock()
+            with patch.object(
+                publish, "fetch", return_value={"version": {"checksum": artifacts.digest(d / filename)}}
+            ):
+                publish.rust("0.2.0")
+                command.assert_not_called()
+
+    def test_local_release_cycle(self):
+        git = github.git
+        remote = Path.cwd() / "corintai/Codel"
+        git("init", "--bare", "-q", "-b", "main", remote)
+        Path("repo").mkdir()
+        self.enterContext(contextlib.chdir("repo"))
+        git("init", "-q", "-b", "main")
+        git("remote", "add", "origin", remote)
+        Path(".gitignore").write_text("/dist/\n")
+        for p in [
+            "Cargo.toml",
+            "Cargo.lock",
+            version.PYTHON,
+            version.NODE / "package.json",
+            version.NODE / "package-lock.json",
+            "version.json",
+        ]:
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / p, p)
+        # Make the fixture independent of the checkout's current product version.
+        for p, text in version.replacements(INITIAL).items():
+            p.write_text(text)
+        git("add", ".")
+        git("commit", "-qm", "initial")
+        git("push", "-q", "origin", "main")
+        start = git("rev-parse", "HEAD")
+        latest = self.enterContext(patch.object(prepare, "latest", return_value=None))
+        self.enterContext(patch.object(prepare, "green"))
+        dispatch = self.enterContext(patch.object(prepare, "dispatch"))
+        self.enterContext(patch.object(prepare, "api", return_value=[]))
+        self.enterContext(
+            patch.object(prepare, "check", side_effect=lambda: json.loads(version.VERSION.read_text()))
+        )
+        self.enterContext(
+            patch.object(
+                prepare,
+                "codex",
+                side_effect=lambda _, structured=False: (
+                    '{"bump":"minor","reason":"feature"}' if structured else NOTES
+                ),
+            )
+        )
+        # A local Cargo stub avoids rebuilding the workspace in this Git fixture.
+        cargo = Path("../cargo").resolve()
+        cargo.write_text("#!/bin/sh\nexit 0\n")
+        cargo.chmod(0o755)
+        self.enterContext(
+            patch.dict(os.environ, {"PATH": str(cargo.parent) + os.pathsep + os.environ["PATH"]})
+        )
+
+        def invoke(*args, answers=()):
+            with patch("sys.argv", ["release.sh", *args]), patch("builtins.input", side_effect=answers):
+                prepare.main()
+
+        invoke("--preview")
+        invoke("--dry-run", answers=["", ""])
+        invoke(answers=["", "", "no"])
+        dispatch.assert_not_called()
+        self.assertEqual(git("rev-parse", "HEAD"), start)
+        self.assertEqual(git("tag", "--list"), "")
+        invoke(answers=["", "", "v0.2.0"])
+        tag, sha, data = dispatch.call_args.args
+        self.assertEqual(tag, "v0.2.0")
+        self.assertEqual(git("rev-parse", "origin/main"), sha)
+        self.assertEqual(git("rev-parse", f"{tag}^{{commit}}"), sha)
+        self.assertEqual("\n".join(data["changelog"]), NOTES)
+        self.assertEqual(git("status", "--porcelain"), "")
+        with self.assertRaises(SystemExit):
+            invoke()
+        invoke("--resume", answers=["y"])
+        self.assertEqual(dispatch.call_args.args, (tag, sha, data))
+        latest.return_value = tag
+        invoke()
+        self.assertEqual(dispatch.call_count, 2)
+        git("commit", "-qm", "feat: second release", "--allow-empty")
+        Path("feature").touch()
+        git("add", "feature")
+        git("commit", "-qm", "feat: shipping")
+        git("push", "-q", "origin", "main")
+        with patch.object(
+            prepare,
+            "metadata",
+            return_value={**data, "version": "0.3.0", "build": 209912010830, "date": "2099-12-01"},
+        ):
+            invoke(answers=["", "", "v0.3.0"])
+        self.assertEqual(dispatch.call_args.args[0], "v0.3.0")
+        self.assertIn('version = "=0.3.0"', Path("Cargo.toml").read_text())
+        self.assertEqual(json.loads((version.NODE / "package.json").read_text())["version"], "0.3.0")

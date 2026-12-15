@@ -4,6 +4,9 @@ pub use codel_engine::{Call, ExecutionLimits, Observation, Provider, Record, Sta
 pub use codel_lang::{err, Error, Result, V as Value};
 use codel_lang::{items, json};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
+/// Product release metadata. Build zero denotes an unreleased checkout.
+pub const VERSION_JSON: &str = include_str!("../version.json");
+
 #[derive(Clone, Debug)]
 pub struct Policy(Arc<codel_lang::Program>);
 pub fn resolve(root: &Path, entry: &str) -> Result<Value> {

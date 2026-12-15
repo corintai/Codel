@@ -1,4 +1,4 @@
-const { Policy } = require('../../packages/codel-sdk-typescript')
+const { Policy } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
 const calls = []
 const facts = require('./request.json')

@@ -1,11 +1,12 @@
 # Codel Python SDK
 
-Use the [shared native library](../codel-ffi/README.md) for your platform.
-Install the local wheel with `python3 -m pip install dist/*.whl`.
+Install the matching platform wheel with `python3 -m pip install corint-codel`
+or use a local wheel built with `scripts/package-bindings.sh`. It contains
+the native runtime and release metadata. Python 3.9 or later is required.
 Use a context manager to release the policy handle.
 
 ```python
-from codel import Policy
+from corint_codel import Policy
 
 with Policy("examples/risk/risk-pricing") as policy:
     facts = {"operation": "credit.quote", "grade": "B", "term_months": 24}

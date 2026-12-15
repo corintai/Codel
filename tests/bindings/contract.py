@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-import codel
+import corint_codel as codel
 
 calls = []
 

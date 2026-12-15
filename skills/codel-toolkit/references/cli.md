@@ -56,7 +56,7 @@ state which references or input types could not be checked.
 
 ## Starting a new local policy
 
-With CLI 0.2.0+, use `codel init --root <new-directory>` to create a self-contained
+With CLI 0.1.0+, use `codel init --root <new-directory>` to create a self-contained
 example. For an existing policy keep the current root and edit in place. Run
 `codel test --root <directory>` against the updated request and expected files.
 

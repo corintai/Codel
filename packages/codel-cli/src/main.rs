@@ -5,6 +5,8 @@ use serde_json::json;
 use std::{fs, path::PathBuf};
 #[derive(ValueEnum, Clone)]
 enum Operation {
+    /// Print the product version and build, or complete metadata with --json.
+    Version,
     /// Create a new runnable policy directory, refusing to overwrite any existing path.
     Init,
     /// Normalize YAML whitespace in linked policy sources without changing parsed values.
@@ -28,6 +30,8 @@ enum Operation {
 #[command(version)]
 struct Args {
     op: Operation,
+    #[arg(long)]
+    json: bool,
     #[arg(long, default_value = ".")]
     root: PathBuf,
     #[arg(long, default_value = "registry.yaml")]
@@ -57,6 +61,15 @@ struct Args {
 }
 fn main() {
     let a = Args::parse();
+    if matches!(a.op, Operation::Version) && !a.json {
+        let metadata: Value = serde_json::from_str(codel::VERSION_JSON).expect("version.json");
+        println!(
+            "Codel {} (build {})",
+            env!("CARGO_PKG_VERSION"),
+            metadata["build"]
+        );
+        return;
+    }
     match run(a) {
         Ok(v) => println!("{v}"),
         Err(e) => {
@@ -71,6 +84,12 @@ fn main() {
 }
 fn run(a: Args) -> Result<Value, Box<dyn std::error::Error>> {
     use Operation::*;
+    if matches!(a.op, Version) {
+        return Ok(serde_json::from_str(codel::VERSION_JSON)?);
+    }
+    if a.json {
+        return Err("use --json with version".into());
+    }
     if a.coverage && !matches!(a.op, Test)
         || a.check && !matches!(a.op, Fmt)
         || a.against.is_some() && !matches!(a.op, Diff)

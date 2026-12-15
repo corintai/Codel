@@ -3,7 +3,10 @@ name = "codel-compiler"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = ["crates-io"]
+repository.workspace = true
+description = "Compiler and validator for Codel decision policies"
+exclude = ["tests/"]
 
 [dependencies]
 codel-lang.workspace = true

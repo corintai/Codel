@@ -208,7 +208,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "codel"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "codel-compiler",
  "codel-engine",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "codel-cli"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "clap",
  "codel",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "codel-compiler"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "codel-lang",
  "jsonschema",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "codel-engine"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "codel-lang",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "codel-ffi"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "codel",
  "serde_json",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "codel-lang"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "regex",
  "serde",

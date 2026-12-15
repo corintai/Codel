@@ -3,7 +3,10 @@ name = "codel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = ["crates-io"]
+repository.workspace = true
+description = "Embedded SDK for compiling and executing Codel policies"
+exclude = ["tests/"]
 
 [dependencies]
 codel-compiler.workspace = true

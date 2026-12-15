@@ -11,16 +11,17 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
+repository = "https://github.com/corintai/Codel"
 
 [workspace.dependencies]
-codel-lang = { path = "packages/codel-lang" }
-codel-compiler = { path = "packages/codel-compiler" }
-codel-engine = { path = "packages/codel-engine" }
-codel = { path = "packages/codel-sdk-rust" }
+codel-lang = { version = "=0.1.0", path = "packages/codel-lang" }
+codel-compiler = { version = "=0.1.0", path = "packages/codel-compiler" }
+codel-engine = { version = "=0.1.0", path = "packages/codel-engine" }
+codel = { version = "=0.1.0", path = "packages/codel-sdk-rust" }
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1", features = ["float_roundtrip"]}
 regex = "1"

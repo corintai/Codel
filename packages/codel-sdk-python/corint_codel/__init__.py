@@ -1,6 +1,7 @@
-"""Embedded Codel SDK. Set CODEL_LIBRARY to the shared library path."""
+"""Embedded Codel SDK. The platform wheel includes the native runtime."""
 import ctypes as c
-from ctypes.util import find_library
+from pathlib import Path
+import sys
 import json
 import os
 
@@ -11,9 +12,8 @@ class CodelError(Exception):
         super().__init__(diagnostic["code"] + " " + diagnostic["message"])
 
 
-_path = os.environ.get("CODEL_LIBRARY") or find_library("codel_ffi")
-if not _path:
-    raise ImportError("Set CODEL_LIBRARY to the codel-ffi shared library")
+_library = "libcodel_ffi.dylib" if sys.platform == "darwin" else "libcodel_ffi.so"
+_path = os.environ.get("CODEL_LIBRARY") or str(Path(__file__).with_name(_library))
 _lib = c.CDLL(_path)
 _callback = c.CFUNCTYPE(None, c.c_size_t, c.c_char_p, c.c_void_p)
 _lib.codel_invoke.argtypes = [c.c_char_p, _callback, c.c_size_t]

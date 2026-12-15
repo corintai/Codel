@@ -1,7 +1,14 @@
 'use strict'
 const koffi = require('koffi')
-if (!process.env.CODEL_LIBRARY) throw new Error('Set CODEL_LIBRARY to the codel-ffi shared library')
-const lib = koffi.load(process.env.CODEL_LIBRARY)
+function nativeLibrary() {
+  if (process.env.CODEL_LIBRARY) return process.env.CODEL_LIBRARY
+  const name = `@corint/codel-${process.platform}-${process.arch}`
+  const metadata = require(`${name}/package.json`)
+  if (metadata.version !== require('./package.json').version)
+    throw new Error(`Mismatched Codel runtime: ${name}@${metadata.version}`)
+  return require.resolve(name)
+}
+const lib = koffi.load(nativeLibrary())
 const callback = koffi.proto('void CodelCallback(uintptr_t ctx, const char *call, void *sink)')
 const invoke = lib.func('void *codel_invoke(const char *request, CodelCallback *cb, uintptr_t ctx)')
 const reply = lib.func('void codel_reply(void *sink, const char *response)')

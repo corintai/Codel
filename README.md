@@ -40,6 +40,12 @@ Java, Python, Go and TypeScript share the [native library](packages/codel-ffi/RE
 | **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
+## Releases
+
+The [release runbook](docs/runbooks/releasing.md) covers manual releases from
+a tested `main` commit. The [product version](version.json) tracks the CLI and
+SDKs. Build zero marks a checkout before its first release.
+
 ## Running Codel policies
 
 From the repository root, run a [pricing decision](examples/risk/risk-pricing/)
