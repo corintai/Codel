@@ -114,6 +114,11 @@ draft with `SHA256SUMS` and a release environment that permits `main`.
 The workflow rechecks both commits and the draft, skips rebuilding and
 runs the corrected publication scripts against the original tagged source.
 
+**What if npm is still processing a package?** The workflow waits up to
+20 minutes for the runtime packages to appear and checks their integrity
+before submitting the SDK. If it times out, confirm that the accepted
+versions are visible on npm before resuming to avoid a duplicate upload.
+
 **What if upload stopped before SHA256SUMS?** The workflow checks partial
 draft assets against the rebuild before adding missing files. Investigate
 any differences before retrying. Registry uploads only begin after the
@@ -123,6 +128,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Account for delayed npm processing. |
 | 2026-12-15 | Clarify independent PyPI and npm uploads. |
 | 2026-12-15 | Document how to resume a verified draft after a publishing fix. |
 | 2026-12-15 | Set the initial product version to 0.1.0 for Codel language 0.2. |

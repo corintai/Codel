@@ -1,6 +1,8 @@
 """Release rehearsals use a disposable local remote and stub only external services."""
 
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -150,6 +152,34 @@ class Sandbox(unittest.TestCase):
             wheels[0].write_bytes(b"different build")
             with self.assertRaises(SystemExit):
                 publish.missing_wheels("0.2.0")
+
+    def test_delayed_npm_index(self):
+        artifacts.DIST.mkdir()
+        for suffix in ["-" + p for p in PLATFORMS] + [""]:
+            (artifacts.DIST / f"corint-codel{suffix}-0.1.0.tgz").touch()
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"").digest()).decode()
+        record = {"versions": {"0.1.0": {"dist": {"integrity": integrity}}}}
+        ticks = []
+
+        def index(url):
+            if url.endswith("codel"):
+                return record if len(ticks) > 12 else None
+            if url.endswith(PLATFORMS[0]):
+                return record  # The first runtime was verified before resuming.
+            return record if len(ticks) >= 12 else None
+
+        with (
+            patch.object(publish, "fetch", side_effect=index),
+            patch.object(publish.time, "sleep", side_effect=ticks.append),
+            patch.object(subprocess, "run") as command,
+        ):
+            submitted = []
+            command.side_effect = lambda args, **kw: submitted.append((args[2].name, len(ticks)))
+            publish.npm("0.1.0")
+            self.assertEqual(submitted, [
+                *[(f"corint-codel-{p}-0.1.0.tgz", 0) for p in PLATFORMS[1:]],
+                ("corint-codel-0.1.0.tgz", 12),
+            ])
 
     def test_dependency_order_and_retry(self):
         d = artifacts.DIST

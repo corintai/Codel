@@ -37,9 +37,9 @@ def matching(file, actual, expected):
     return True
 
 
-def wait_for(check_uploaded):
-    for _ in range(24):
-        time.sleep(5)
+def wait_for(check_uploaded, *, attempts=24, interval=5):
+    for _ in range(attempts):
+        time.sleep(interval)
         if check_uploaded():
             return
     raise SystemExit("Registry update not visible yet. Retry with --resume.")
@@ -63,7 +63,9 @@ def rust(version):
 
 
 def npm(version):
-    for suffix in [*("-" + p for p in PLATFORMS), ""]:
+    # New npm packages can remain in processing for several minutes.
+    # Submit independent runtimes together, then verify all before publishing the SDK.
+    def submit(suffix):
         path = DIST / f"corint-codel{suffix}-{version}.tgz"
         expected = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
 
@@ -78,7 +80,21 @@ def npm(version):
                 ["npm", "publish", path.resolve(), "--access", "public", "--ignore-scripts"],
                 check=True,
             )
-            wait_for(uploaded)
+            return uploaded
+        return None
+
+    def wait_pending(checks):
+        pending = [check for check in checks if check]
+
+        def complete():
+            pending[:] = [check for check in pending if not check()]
+            return not pending
+
+        if pending:
+            wait_for(complete, attempts=80, interval=15)
+
+    wait_pending([submit("-" + platform) for platform in PLATFORMS])
+    wait_pending([submit("")])
 
 
 def missing_wheels(version):
