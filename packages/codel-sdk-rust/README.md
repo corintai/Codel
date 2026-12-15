@@ -73,7 +73,10 @@ Use `Policy::record_with` to set `ExecutionLimits` and disable trace events whil
 retaining the observations needed for replay. Defaults allow 1,000,000 expression
 node evaluations and 1,024 provider calls per request. Replay uses the same budgets.
 
-Use `execute_batch(requests, as_of, provider)` to run a vector in order.
+Use `execute_batch(requests, as_of, provider)` for results in request order.
+With a [model-service binding](../codel-runtime/README.md#http-model-service),
+independent predictions in the current group may run before the first error
+is returned. Policies that use State or Service retain sequential execution.
 Each evaluation commits independently. A failed evaluation prefixes its
 diagnostic message with the zero-based request index, such as `batch[1]`.
 A failure ends the batch and preserves earlier commits. Enable the optional `tokio` feature for

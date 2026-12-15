@@ -4,7 +4,7 @@ mod freshness;
 mod local;
 mod state;
 use codel_connectors::{invalid, stale, Endpoint, Request, Source};
-use codel_engine::{Call, Provider, StaticList};
+use codel_engine::{BatchReader, Call, Provider, StaticList};
 use codel_lang::{err, json, Error, Program, Result, V};
 pub use freshness::Proofs;
 use serde::Deserialize;
@@ -37,6 +37,13 @@ impl From<codel_engine::Record> for RuntimeRecord {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ModelBinding {
+    Http(Box<codel_inference::HttpConfig>),
+    Local(Box<codel_inference::Model>),
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
@@ -44,7 +51,7 @@ struct Config {
     providers: Map<Endpoint>,
     lists: Map<StaticList>,
     list_files: Map<local::FileList>,
-    models: Map<codel_inference::Model>,
+    models: Map<ModelBinding>,
     graphs: Map<local::Graph>,
     contents: Map<local::Detector>,
     states: Map<state::Store>,
@@ -56,6 +63,8 @@ struct Config {
 pub struct Runtime {
     config: Config,
     sources: Map<Source>,
+    models: Map<codel_inference::Model>,
+    remote: Map<codel_inference::HttpModel>,
     headers: Map<String>,
     custom: Map<std::sync::Arc<dyn Provider>>,
 }
@@ -121,10 +130,6 @@ impl Runtime {
         for rule in config.freshness.values() {
             rule.check()?;
         }
-        for model in config.models.values_mut() {
-            model.prepare(base)?;
-            wait(Instant::now() + Duration::from_secs(30), model.warm())?;
-        }
         for detector in config.contents.values_mut() {
             detector.prepare()?;
         }
@@ -167,8 +172,24 @@ impl Runtime {
         {
             return Err(invalid());
         }
+        let mut remote = Map::new();
+        let mut models = Map::new();
+        for (name, binding) in std::mem::take(&mut config.models) {
+            match binding {
+                ModelBinding::Http(cfg) => {
+                    remote.insert(name, cfg.open(base)?);
+                }
+                ModelBinding::Local(mut model) => {
+                    model.prepare(base)?;
+                    wait(Instant::now() + Duration::from_secs(30), model.warm())?;
+                    models.insert(name, *model);
+                }
+            }
+        }
         Ok(Self {
             config,
+            models,
+            remote,
             sources,
             ..Self::default()
         })
@@ -181,7 +202,8 @@ impl Runtime {
             || self.sources.contains_key(name)
             || cfg.services.contains_key(name)
             || cfg.providers.contains_key(name)
-            || cfg.models.contains_key(name)
+            || self.models.contains_key(name)
+            || self.remote.contains_key(name)
             || cfg.contents.contains_key(name)
             || cfg.graphs.contains_key(name)
             || cfg.states.contains_key(name)
@@ -200,6 +222,9 @@ impl Runtime {
         }
         self.headers = headers;
         self
+    }
+    fn tenant(&self) -> Option<&str> {
+        self.headers.get("x-corint-tenant").map(String::as_str)
     }
     fn check_scope(&self) -> Result<()> {
         if let Some(tenant) = self.headers.get("x-corint-tenant") {
@@ -222,6 +247,7 @@ impl Runtime {
                 ));
             }
         }
+        let mut activate = std::collections::BTreeSet::new();
         for ((kind, id), write) in required {
             let d = p.get(kind, id)?;
             let (op, name) = match kind.as_str() {
@@ -250,7 +276,12 @@ impl Runtime {
                 }
                 "graph" if cfg.graphs.contains_key(name) => cfg.graphs[name].check(d)?,
                 "content" if cfg.contents.contains_key(name) => cfg.contents[name].check(d)?,
-                "model" if cfg.models.contains_key(name) => cfg.models[name].check(d)?,
+                "model" if self.models.contains_key(name) => self.models[name].check(d)?,
+                "model" if self.remote.contains_key(name) => {
+                    let model = &self.remote[name];
+                    model.check(self.tenant(), d)?;
+                    activate.insert(name);
+                }
                 "state" if cfg.states.contains_key(name) => {}
                 _ => {
                     let endpoints = if op == "service" {
@@ -264,6 +295,11 @@ impl Runtime {
                     endpoint.check(op, d, *write, name)?;
                 }
             }
+        }
+        // Only contact model services once all static checks and tenant checks pass.
+        let until = Instant::now() + Duration::from_secs(30);
+        for name in activate {
+            wait(until, self.remote[name].activate(until))?;
         }
         Ok(())
     }
@@ -305,6 +341,37 @@ impl Runtime {
     ) -> impl Provider + 'a {
         move |c: &Call| self.dispatch(c, None, until, false, proofs, start)
     }
+    /// Only group calls that have already been reached by the engine. Rows can
+    /// take different branches and their positions must survive every round.
+    fn read_round(&self, calls: &[Call], start: SystemTime, until: Instant) -> Vec<Result<V>> {
+        let mut results = vec![Err(invalid()); calls.len()];
+        let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, c) in calls.iter().enumerate() {
+            if c.kind == "model" && self.remote.contains_key(&c.binding) {
+                match self.remote[&c.binding].check(self.tenant(), &c.declaration) {
+                    Ok(()) => groups.entry(&c.binding).or_default().push(i),
+                    Err(e) => results[i] = Err(e),
+                }
+            } else if c.kind != "commit" && (c.kind != "service" || c.args["method"] == "GET") {
+                results[i] = self.dispatch(c, None, until, false, None, start);
+            }
+        }
+        for (name, indices) in groups {
+            for chunk in indices.chunks(128) {
+                let rows: Vec<_> = chunk.iter().map(|&i| &calls[i].args).collect();
+                let replies = if Instant::now() >= until {
+                    Err(err("E_EXECUTION_LIMIT", "decision deadline"))
+                } else {
+                    wait(until, self.remote[name].predict_batch(&rows, until))
+                };
+                let replies = replies.unwrap_or_else(|e| vec![Err(e); rows.len()]);
+                for (&i, result) in chunk.iter().zip(replies) {
+                    results[i] = result;
+                }
+            }
+        }
+        results
+    }
     fn dispatch(
         &self,
         c: &Call,
@@ -342,8 +409,13 @@ impl Runtime {
                 let scope = json!([self.headers, name]).to_string();
                 return cfg.states[name].run(&scope, c, transaction, status, until);
             }
-            "model" if cfg.models.contains_key(name) => {
-                return wait(until, cfg.models[name].predict(&c.declaration, &c.args))
+            "model" if self.models.contains_key(name) => {
+                return wait(until, self.models[name].predict(&c.declaration, &c.args))
+            }
+            "model" if self.remote.contains_key(name) => {
+                let model = &self.remote[name];
+                model.check(self.tenant(), &c.declaration)?;
+                return wait(until, model.predict(&c.args, until));
             }
             _ => {}
         }
@@ -428,6 +500,14 @@ impl Runtime {
     }
 }
 impl Provider for Runtime {
+    fn model_batch_reader(&self) -> Option<Box<BatchReader<'_>>> {
+        if self.remote.is_empty() {
+            return None;
+        }
+        let start = SystemTime::now();
+        let until = Instant::now() + Duration::from_secs(30);
+        Some(Box::new(move |calls| self.read_round(calls, start, until)))
+    }
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         Some(Box::new(self.evaluation(
             SystemTime::now(),

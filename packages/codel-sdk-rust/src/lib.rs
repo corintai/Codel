@@ -1,8 +1,8 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
 pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
 pub use codel_engine::{
-    Call, Continuation, ExecutionLimits, Observation, OrderedProvider, Progress, Provider, Record,
-    StaticList, Unbound,
+    BatchReader, Call, Continuation, ExecutionLimits, Observation, OrderedProvider, Progress,
+    Provider, Record, StaticList, Unbound,
 };
 pub use codel_lang::{err, Error, Result, V as Value};
 use codel_lang::{items, json, service_target};
@@ -439,13 +439,57 @@ impl Policy {
     pub fn execute(&self, facts: Value, as_of: i64, provider: &dyn Provider) -> Result<Value> {
         codel_engine::execute(&self.0, provider, facts, as_of, false).result
     }
-    /// Execute in order with independent request state. Earlier commits survive a later error.
+    fn execute_model_batches(
+        &self,
+        requests: Vec<Value>,
+        as_of: i64,
+        reader: &BatchReader<'_>,
+    ) -> Result<Vec<Value>> {
+        use std::{
+            future::{ready, Future},
+            task::{Context, Poll, Waker},
+        };
+        let mut requests = requests.into_iter();
+        let mut results = Vec::with_capacity(requests.len());
+        while requests.len() != 0 {
+            let rows = requests.by_ref().take(128).collect();
+            // All calls in this synchronous adapter resolve immediately, including
+            // when the embedding caller already owns a Tokio runtime.
+            let round = self.execute_read_batch(rows, as_of, |calls| ready(reader(&calls)));
+            let Poll::Ready(batch) =
+                std::pin::pin!(round).poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                return Err(err("E_SDK", "unexpected asynchronous provider"));
+            };
+            for item in batch? {
+                results.push(item.map_err(|mut error| {
+                    error.message = format!("batch[{}] {}", results.len(), error.message);
+                    error
+                })?);
+            }
+        }
+        Ok(results)
+    }
+    /// Return results in order. Read-only model calls may share one HTTP batch.
+    /// Stateful and Service policies execute sequentially, preserving earlier commits.
     pub fn execute_batch(
         &self,
         requests: Vec<Value>,
         as_of: i64,
         provider: &dyn Provider,
     ) -> Result<Vec<Value>> {
+        if requests.len() > 1 {
+            if let Some(reader) = provider.model_batch_reader() {
+                let required = self.requirements();
+                if required.keys().any(|(kind, _)| kind == "model")
+                    && required
+                        .keys()
+                        .all(|(kind, _)| !matches!(kind.as_str(), "state" | "service"))
+                {
+                    return self.execute_model_batches(requests, as_of, &reader);
+                }
+            }
+        }
         let batch = provider.begin_request();
         let provider = batch.as_deref().unwrap_or(provider);
         requests

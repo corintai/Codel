@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
-description = "Local model execution for Codel"
+description = "Local and HTTP model execution for Codel"
 exclude = ["tests/"]
 
 [dependencies]
@@ -14,3 +14,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { version = "1", features = ["process", "io-util", "time", "sync"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde_jcs = "0.1"
+uuid = { version = "1", features = ["v4"] }

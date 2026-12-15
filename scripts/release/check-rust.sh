@@ -18,7 +18,9 @@ EOF
 if [[ ${1:-} != --registry ]]; then
   echo '[patch.crates-io]' >> "$work/Cargo.toml"
   for name in codel codel-lang codel-compiler codel-engine codel-connectors codel-inference codel-runtime; do
-    tar -xzf "${CODEL_DIST:-dist}/$name-$version.crate" -C "$work"
+    # Crates normalize mtimes. Use extraction time so Cargo rebuilds changed
+    # sources when we verify an unreleased version again in the shared target.
+    tar -xmzf "${CODEL_DIST:-dist}/$name-$version.crate" -C "$work"
     echo "$name = { path = \"$name-$version\" }" >> "$work/Cargo.toml"
   done
 fi

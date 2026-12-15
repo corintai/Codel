@@ -35,6 +35,7 @@ case "$(uname)" in
 esac
 export CODEL_LIBRARY="$native/libcodel_ffi.$ext"
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/snapshots.py
+PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/model_http.py
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/state.py
 export CODEL_SLOW_BINDINGS="$out/slow.json"
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/slow.py "$CODEL_SLOW_BINDINGS" &

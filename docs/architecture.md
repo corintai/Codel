@@ -57,7 +57,7 @@ flowchart TB
         Engine --> Providers[Provider interfaces]
         Runtime[Codel Runtime] -. implements .-> Providers
         Runtime --> Drivers[SQL, Redis and HTTP connectors]
-        Runtime --> Inference[Model workers]
+        Runtime --> Inference[HTTP model client or local worker]
         SDK --> Runtime
     end
     Connectors[Host-provided connectors] -. implement .-> Providers
@@ -138,6 +138,14 @@ to query it, applies negation only to a successful result and propagates
 lookup failures according to the [List contract](../spec/0.1/list.md). The standard runtime can perform the lookup from an inline array,
 a file, a versioned SQL snapshot or an HTTP Provider. A skipped branch makes no request.
 
+For a published [HTTP model](../packages/codel-runtime/README.md#http-model-service),
+the runtime verifies the configured tenant and model identity at activation.
+Under a read-only batch it groups predictions by binding after the engine
+reaches them. It checks the returned inputs' digest, invocation ID and model
+identity before exposing scores. The independent model service owns
+publication, artifacts and inference. A local model binding still supports
+embedded deployment.
+
 When you build your own service, you control connector credentials, policy
 deployment and rollback, authentication, tenant isolation, request limits
 and audit storage. Corint Decision manages these functions for its users.
@@ -177,6 +185,7 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Document HTTP model activation and batched inference. |
 | 2026-12-15 | Describe the embedded runtime, scoped connectors and model execution. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Add the shared ABI and language bindings. |

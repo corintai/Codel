@@ -17,12 +17,19 @@ pub struct Call {
     pub args: V,
     pub as_of: i64,
 }
+/// Dispatch independent, read-only calls with one shared batch clock.
+pub type BatchReader<'a> = dyn Fn(&[Call]) -> Vec<Result<V>> + Send + Sync + 'a;
+
 /// Implement one scoped host binding. A commit must compare every observed revision
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
     fn call(&self, call: &Call) -> Result<V>;
     /// Bind clocks and other per-request resources once, before any provider I/O.
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
+        None
+    }
+    /// Opt into gathering read-only model calls across independent requests.
+    fn model_batch_reader(&self) -> Option<Box<BatchReader<'_>>> {
         None
     }
     /// Dispatch a bounded group of GETs and return one reply per call in input order.

@@ -99,7 +99,7 @@ This disables the tenant comparison and retains the configured scope or prefix.
 | `datasources` | SQL or Redis reads for a named set of resources |
 | `freshness` | Per-Feature expected source revision and maximum lag |
 | `lists`, `list_files` | Static arrays or JSON files with atomic refresh on a due lookup |
-| `models` | Local XGBoost or LightGBM artifact and numeric input order |
+| `models` | Published HTTP model or local XGBoost / LightGBM artifact |
 | `graphs` | Directed edge pairs and a set of target IDs for a named relation and predicate |
 | `contents` | A named regular-expression detector on the original text |
 | `states` | SQLite file or namespaced PostgreSQL or Redis storage |
@@ -193,13 +193,76 @@ HTTP reads support `timeout_ms`, `concurrency`, `read_retries` (0–2) and
 For Service the smaller of the binding timeout and policy timeout applies.
 Keep the host journal for cross-process idempotency and reconciliation.
 
+### HTTP model service
+
+Use `models.<provider>` with `driver: "http"` for the independent Decision
+`model-service`. The client needs only the published **model** object with
+`identity` and `profile`. Keep the artifact, publication credentials and
+Python dependencies on the service. The generic `providers` map speaks
+the Codel Call protocol and cannot be pointed at `/v1/predict`.
+
+During deployment, save the approved version's
+`GET /v1/models/{model_id}/versions/{revision}/test-config` response as
+`test-config.json`. The following example extracts just the model metadata.
+Change the endpoint and tenant to match the deployment.
+
+```python
+import json
+from pathlib import Path
+
+model = json.loads(Path("test-config.json").read_text())["model"]
+binding = dict(driver="http", endpoint="http://127.0.0.1:8380",
+               tenant="local", model=model, timeout_ms=1000, concurrency=8)
+Path("bindings.json").write_text(json.dumps({"models": {"predictor": binding}}))
+```
+
+For a policy that already uses other resources, merge this entry into its
+bindings. This declaration matches the [real-service test](../../tests/runtime/model_service.py).
+
+```yaml
+model:
+  id: risk
+  provider: predictor
+  revision: fixture-v1
+  params: {age: facts.age, amount: facts.amount, count: facts.count}
+  fields: {risk: NUMBER}
+```
+
+The policy ID is a local name. The binding pins the published model ID.
+Use the exact published revision and all input and output names. The
+service accepts numeric, boolean and string inputs. Missing policy facts
+still fail before prediction. Declare all outputs as `NUMBER`. The runtime
+orders named values by the schema, checks output names and ranges, and
+exposes `model.risk.risk` in this example.
+
+- Use the service base URL. Plain HTTP permits only `127.0.0.1` and `[::1]`.
+  For HTTPS set `tls` in the binding with PEM file paths `ca_path`,
+  `certificate_path` and `private_key_path` for mutual TLS.
+- The required `tenant` sets `X-Corint-Tenant` and must match the Decision
+  tenant. Activation checks the schema and execution hashes, then calls
+  `POST /v1/describe` to verify identity, readiness and runtime build.
+- Each `POST /v1/predict` or `POST /v1/predict-batch` checks the execution
+  identity, unique invocation ID and SHA-256 of typed, ordered inputs.
+  The client follows no redirects, retries no predictions and never
+  substitutes a local score. The shortest of the remaining decision budget,
+  the model timeout and optional `timeout_ms` applies. Default concurrency
+  is 64 HTTP requests per binding.
+- SDK `execute_batch` gathers reached predictions by binding for policies
+  without State or Service. Groups contain at most 128 requests and share
+  a deadline. Request and response bodies each have a 1 MiB limit.
+  Results retain input order. A failed row reports its original zero-based
+  index. Other rows in the group may already have run. Recording and offline
+  replay continue to work for individual decisions.
+
+### Local models
+
 For `models`, configure `driver` (`xgboost` or `lightgbm`), `artifact`,
 `sha256`, `revision`, ordered `inputs` and one numeric `output`. The optional
 `python` path selects an interpreter with NumPy and the corresponding
 inference library. Each model starts one private Python worker at load time.
 The worker checks the artifact digest, input width and output shape before
 activation. The configured inputs must match all declared parameters. For a multi-output
-model use a remote Provider. See [the executable model example](../../tests/runtime/models.py).
+model use the HTTP binding above. See [the executable model example](../../tests/runtime/models.py).
 
 ## Verification
 
@@ -212,3 +275,15 @@ With the native library built, set `PYTHONPATH=packages/codel-sdk-python`
 and `CODEL_LIBRARY` to its absolute path. Run `python3 tests/runtime/databases.py`
 with Docker for isolated MySQL 8.4 and ClickHouse 25.8 checks. The tests use
 the embedded connectors directly and stop their containers after each run.
+
+The [protocol test](../../tests/runtime/model_http.py) runs with the standard
+bindings suite. To exercise real models, use the Decision inference environment
+and its fixture generator with a built Codel native library. This starts an
+isolated service on a temporary port. To also run Decision HTTP checks,
+build `corint-decision-server` in that checkout and set `CODEL_TEST_DECISION=1`.
+
+```sh
+D=../corint-decision
+PYTHONPATH="packages/codel-sdk-python:$D/crates/corint-decision-inference/python:$D/tests" \
+  OMP_NUM_THREADS=1 "$D/.venv-inference/bin/python" tests/runtime/model_service.py
+```

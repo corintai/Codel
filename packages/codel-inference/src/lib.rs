@@ -1,5 +1,8 @@
-//! Optional local, revision-bound scalar inference with isolated model workers.
+//! Revision-bound inference with local workers or an independent model service.
+mod contract;
+mod http;
 use codel_lang::{err, json, Error, Result, V};
+pub use http::{HttpConfig, HttpModel};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
