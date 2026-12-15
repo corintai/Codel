@@ -1,9 +1,9 @@
 {
-  "outcome": "approve",
+  "outcome": "APPROVE",
   "reasons": [
     {
       "code": "UPPER_TIER_ELIGIBLE",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": []

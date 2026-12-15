@@ -1,0 +1,60 @@
+{
+  "responses": {
+    "service.directory.grant": {"status": 200, "body": {"permissions": {"read": true}}},
+    "list.administrators": ["user/7"]
+  },
+  "calls": ["service.directory.grant", "list.administrators"],
+  "check_args": {
+    "service.directory.grant": {"path": "/tenants/t1/documents/report_2/grant", "query": "subject=user%2F7"}
+  },
+  "cases": [
+    {
+      "name": "cross tenant skips directory",
+      "facts": {"resource_tenant": "t2"},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "TENANT_BOUNDARY", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "admin without grant",
+      "responses": {
+        "service.directory.grant": {"status": 200, "body": {"permissions": {"read": false}}}
+      },
+      "calls": ["service.directory.grant"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "ACCESS_DENIED", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "directory unavailable",
+      "responses": {"service.directory.grant": {"error": "E_TIMEOUT"}},
+      "calls": ["service.directory.grant"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [{"code": "GRANT_UNKNOWN", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "unknown classification",
+      "facts": {"classification": "unrecognized"},
+      "calls": ["service.directory.grant"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "ACCESS_DENIED", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "ordinary document skips admin lookup",
+      "facts": {"classification": "internal"},
+      "calls": ["service.directory.grant"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [{"code": "READ_ALLOWED", "visibility": "INTERNAL"}],
+        "actions": ["READ_DOCUMENT"]
+      }
+    }
+  ]
+}

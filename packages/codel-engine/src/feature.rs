@@ -17,14 +17,14 @@ fn timestamp(v: &V) -> Result<i64> {
 }
 fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
     let method = text(&d["method"]);
-    if method == "count" {
+    if method == "COUNT" {
         return Ok(json!(rows.len()));
     }
     let mut data = rows
         .iter()
         .map(|r| &r[text(&d["field"])])
         .filter(|x| !x.is_null());
-    if method == "distinct" {
+    if method == "DISTINCT" {
         let mut keys = BTreeSet::new();
         for x in data {
             scalar(x)?;
@@ -49,17 +49,17 @@ fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
     let n = xs.len() as f64;
     let mean = || xs.iter().sum::<f64>() / n;
     match method {
-        "sum" => number(xs.iter().sum()),
-        "avg" => number(mean()),
-        "min" => number(xs.into_iter().reduce(f64::min).unwrap()),
-        "max" => number(xs.into_iter().reduce(f64::max).unwrap()),
-        "stddev" => {
+        "SUM" => number(xs.iter().sum()),
+        "AVG" => number(mean()),
+        "MIN" => number(xs.into_iter().reduce(f64::min).unwrap()),
+        "MAX" => number(xs.into_iter().reduce(f64::max).unwrap()),
+        "STDDEV" => {
             let m = mean();
             number((xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n).sqrt())
         }
-        "median" | "percentile" => {
+        "MEDIAN" | "PERCENTILE" => {
             xs.sort_by(f64::total_cmp);
-            let percentile = if method == "median" {
+            let percentile = if method == "MEDIAN" {
                 50.
             } else {
                 d["percentile"].as_f64().unwrap_or(50.)
@@ -73,20 +73,20 @@ fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
     }
 }
 impl Run<'_> {
-    pub(super) fn feature(&mut self, id: &str, d: &V) -> Result<V> {
+    pub(super) async fn feature(&mut self, id: &str, d: &V) -> Result<V> {
         if d["enabled"] == false {
             return Ok(V::Null);
         }
         for key in &self.p.dependencies[id] {
-            self.observe("feature", key)?;
+            self.observe("feature", key).await?;
         }
         let kind = text(&d["type"]);
-        if kind == "expression" {
+        if kind == "EXPRESSION" {
             let old = std::mem::replace(&mut self.formula, true);
-            let value = self.eval(&self.p.expressions[text(&d["expression"])]);
+            let value = self.eval(&self.p.expressions[text(&d["expression"])]).await;
             self.formula = old;
             let x = value?;
-            if !x.is_null() && !matches_type(&x, "number") {
+            if !x.is_null() && !matches_type(&x, "NUMBER") {
                 return Err(failure("invalid Feature expression result"));
             }
             return Ok(x);
@@ -100,20 +100,23 @@ impl Run<'_> {
                 Err(e)
             }
         };
-        if kind == "lookup" {
+        if kind == "LOOKUP" {
             let lookup = &d["lookup"];
             let q = &lookup["query_key"];
             let key = if q.is_object() {
-                self.values(q)?
+                self.values(q).await?
             } else {
-                let key = self.value(q)?;
+                let key = self.value(q).await?;
                 if text(&key).is_empty() {
                     return Err(failure("invalid Redis key"));
                 }
                 key
             };
             let field = lookup["field"].as_str().unwrap_or(id);
-            let raw = match self.call("lookup", id, binding, d, json!({"key":key,"field":field})) {
+            let raw = match self
+                .call("lookup", id, binding, d, json!({"key":key,"field":field}))
+                .await
+            {
                 Ok(x) => x,
                 Err(e) => return fallback(e),
             };
@@ -126,7 +129,7 @@ impl Run<'_> {
                 None => Err(provider_error("invalid lookup result")),
             };
         }
-        let dimension = self.value(&d["dimension_value"])?;
+        let dimension = self.value(&d["dimension_value"]).await?;
         scalar(&dimension)?;
         let mut conditions = vec![];
         for fil in filters(d) {
@@ -136,7 +139,7 @@ impl Run<'_> {
             let E::FieldAccess(path) = &**l else {
                 return Err(failure("bad row field"));
             };
-            let operand = self.eval(r)?;
+            let operand = Box::pin(self.eval(r)).await?;
             let pattern = if *op == Operator::Regex {
                 Some(compile_regex(
                     operand
@@ -155,8 +158,8 @@ impl Run<'_> {
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
         let args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
-        let v = match self.call("feature", id, binding, d, args) {
-            Err(e) if kind == "temporal" => return fallback(e),
+        let v = match self.call("feature", id, binding, d, args).await {
+            Err(e) if kind == "TEMPORAL" => return fallback(e),
             result => result?,
         };
         let rows = v
@@ -188,12 +191,12 @@ impl Run<'_> {
                     continue 'rows;
                 }
             }
-            if kind == "temporal" || window.is_some() || row.get(ts).is_some() {
+            if kind == "TEMPORAL" || window.is_some() || row.get(ts).is_some() {
                 let t = match timestamp(&row[ts]) {
-                    Err(e) if kind == "temporal" => return fallback(e),
+                    Err(e) if kind == "TEMPORAL" => return fallback(e),
                     x => x?,
                 };
-                if kind == "temporal" {
+                if kind == "TEMPORAL" {
                     earliest = Some(t.min(earliest.unwrap_or(t)));
                     continue;
                 }
@@ -205,10 +208,10 @@ impl Run<'_> {
             }
             selected.push(row)
         }
-        if kind == "temporal" {
+        if kind == "TEMPORAL" {
             let unit = match text(&d["unit"]) {
-                "days" => 86400,
-                "hours" => 3600,
+                "DAYS" => 86400,
+                "HOURS" => 3600,
                 _ => 60,
             };
             return match earliest {
@@ -226,7 +229,7 @@ fn distinct_respects_numeric_equality() {
     let rows = json!([{"x":1},{"x":1.0},{"x":0},{"x":-0.0},{"x":null}]);
     let refs = items(&rows).iter().collect::<Vec<_>>();
     assert_eq!(
-        aggregate(&json!({"method":"distinct","field":"x"}), &refs).unwrap(),
+        aggregate(&json!({"method":"DISTINCT","field":"x"}), &refs).unwrap(),
         2
     );
 }

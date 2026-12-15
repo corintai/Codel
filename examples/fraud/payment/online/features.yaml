@@ -1,7 +1,7 @@
 features:
   - name: payment_count_1h
-    type: aggregation
-    method: count
+    type: AGGREGATION
+    method: COUNT
     datasource: payment_history
     entity: payments
     dimension: customer_id
@@ -13,8 +13,8 @@ features:
         - status in facts.settled_statuses
         - currency == facts.currency
   - name: payment_amount_1h
-    type: aggregation
-    method: sum
+    type: AGGREGATION
+    method: SUM
     datasource: payment_history
     entity: payments
     dimension: customer_id
@@ -27,24 +27,24 @@ features:
         - status in facts.settled_statuses
         - currency == facts.currency
   - name: average_payment_1h
-    type: expression
+    type: EXPRESSION
     expression: feature.payment_amount_1h / max(feature.payment_count_1h, 1)
     dependencies: [payment_count_1h, payment_amount_1h]
   - name: account_age_days
-    type: temporal
-    method: time_since
+    type: TEMPORAL
+    method: TIME_SINCE
     datasource: payment_history
     entity: customers
     dimension: customer_id
     dimension_value: ${facts.customer.id}
     timestamp_field: created_at
-    unit: days
+    unit: DAYS
     fallback: 0
   - name: customer_trust_score
-    type: lookup
+    type: LOOKUP
     datasource: customer_profiles
     lookup:
-      method: get
+      method: GET
       query_key: ${facts.customer.id}
     fallback: 0
     description: "A stored value is fetched without coercion."

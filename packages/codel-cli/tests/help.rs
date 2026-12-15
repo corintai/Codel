@@ -1,0 +1,92 @@
+use std::process::{Command, Output};
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codel"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn stdout(args: &[&str]) -> String {
+    let output = run(args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn no_arguments_show_help_and_succeed() {
+    let help = stdout(&[]);
+    assert_eq!(help, stdout(&["--help"]));
+    assert_eq!(help, stdout(&["-h"]));
+    assert!(help.starts_with(concat!("Codel ", env!("CARGO_PKG_VERSION"))));
+    assert!(help.contains("Usage: codel <COMMAND>"));
+    for command in ["init", "test", "execute"] {
+        assert!(help.contains(&format!("codel {command} --root demo")));
+    }
+    assert!(!help.contains("<OP>"));
+}
+
+#[test]
+fn help_lists_only_applicable_options() {
+    let top = stdout(&[]);
+    for (name, included, excluded) in [
+        ("init", "--root", "--entry"),
+        ("validate", "--entry", "--input"),
+        ("resolve", "--entry", "--input"),
+        ("compile", "--input", "--facts"),
+        ("execute", "--facts", "--coverage"),
+        ("test", "--coverage", "--record"),
+        ("explain", "--record", "--expected"),
+        ("replay", "--record", "--facts"),
+        ("fmt", "--check", "--coverage"),
+        ("lint", "--input", "--check"),
+        ("diff", "--against", "--iterations"),
+        ("bench", "--iterations", "--against"),
+        ("version", "--json", "--root"),
+    ] {
+        assert!(top
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(name)));
+        let help = stdout(&[name, "--help"]);
+        assert!(help.contains(&format!("Usage: codel {name}")));
+        assert!(help.contains(included), "{help}");
+        assert!(!help.contains(excluded), "{help}");
+    }
+    assert_eq!(stdout(&["help", "execute"]), stdout(&["execute", "--help"]));
+}
+
+#[test]
+fn usage_errors_are_reported_before_loading_files() {
+    for (args, flag) in [
+        (&["init"][..], "--root"),
+        (&["diff"], "--against"),
+        (&["replay"], "--record"),
+        (&["execute", "--coverage"], "--coverage"),
+        (&["compile", "--facts", "x"], "--facts"),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let err = String::from_utf8(output.stderr).unwrap();
+        assert!(err.contains(flag), "{err}");
+        assert!(err.contains(&format!("Usage: codel {}", args[0])), "{err}");
+    }
+}
+
+#[test]
+fn version_output_stays_compatible_with_installers() {
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(stdout(&["--version"]), format!("codel-cli {version}\n"));
+    assert_eq!(stdout(&["-V"]), stdout(&["--version"]));
+    let metadata: serde_json::Value =
+        serde_json::from_str(&stdout(&["version", "--json"])).unwrap();
+    assert_eq!(
+        metadata,
+        serde_json::from_str::<serde_json::Value>(codel::VERSION_JSON).unwrap()
+    );
+    assert_eq!(
+        stdout(&["version"]),
+        format!("Codel {version} (build {})\n", metadata["build"])
+    );
+}

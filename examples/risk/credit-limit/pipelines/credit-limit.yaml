@@ -4,41 +4,38 @@ import:
 pipeline:
   id: credit_limit
   name: "Check a requested credit limit"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate credit eligibility"
-        type: ruleset
-        ruleset: credit_eligibility
-        next: end
+    - id: check
+      name: "Evaluate credit eligibility"
+      ruleset: credit_eligibility
+      next: end
   decision:
-    - when: results.credit_eligibility.signal != "pass"
+    - when: results.check.signal != "PASS"
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Failed credit eligibility checks.
           - code: CREDIT_INELIGIBLE
-            visibility: internal
+            visibility: INTERNAL
     - when: facts.credit_score >= 700 && facts.requested_cents <= 800000
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Within the upper tier limit.
           - code: UPPER_TIER_ELIGIBLE
-            visibility: internal
+            visibility: INTERNAL
     - when: facts.credit_score < 700 && facts.requested_cents <= 500000
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Within the standard tier limit.
           - code: STANDARD_TIER_ELIGIBLE
-            visibility: internal
+            visibility: INTERNAL
     - default: true
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Requested amount exceeds the eligible tier.
           - code: LIMIT_REVIEW_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REVIEW_LIMIT]

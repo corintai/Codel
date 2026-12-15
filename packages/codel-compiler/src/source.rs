@@ -198,7 +198,7 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
                 }
                 "features" => {
                     integer_at(item, "percentile")?;
-                    if item["type"] == "temporal" {
+                    if item["type"] == "TEMPORAL" {
                         integer_at(item, "fallback")?;
                     }
                 }
@@ -213,7 +213,14 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
                 "pipeline" => {
                     if let Some(steps) = item.get_mut("steps").and_then(V::as_array_mut) {
                         for step in steps {
-                            integer_at(&mut step["step"], "timeout_ms")?;
+                            integer_at(step, "timeout_ms")?;
+                            if let Some(members) =
+                                step.get_mut("parallel").and_then(V::as_array_mut)
+                            {
+                                for member in members {
+                                    integer_at(member, "timeout_ms")?;
+                                }
+                            }
                         }
                     }
                 }
@@ -228,11 +235,11 @@ pub fn validate(src: &str) -> Result<Vec<V>> {
     let single = docs.len() == 1;
     for (i, d) in docs.iter_mut().enumerate() {
         if d.get("registry").is_some() != d.get("codel").is_some()
-            || d.get("codel").is_some() && d["codel"] != "0.2"
+            || d.get("codel").is_some() && d["codel"] != "0.1"
         {
             return Err(err(
                 "E_INVALID_VERSION",
-                "only a Registry declares codel: \"0.2\"",
+                "only a Registry declares codel: \"0.1\"",
             )
             .stage("validate"));
         }

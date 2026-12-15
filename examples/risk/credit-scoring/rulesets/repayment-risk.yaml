@@ -5,15 +5,15 @@ import:
     - rules/short-history.yaml
 ruleset:
   id: repayment_risk
-  mode: all
+  mode: ALL
   rules:
     - repeated_lateness
     - high_utilization
     - short_history
   conclusion:
     - when: total_score >= 80
-      signal: decline
+      signal: DECLINE
     - when: total_score >= 35
-      signal: review
+      signal: REVIEW
     - default: true
-      signal: approve
+      signal: APPROVE

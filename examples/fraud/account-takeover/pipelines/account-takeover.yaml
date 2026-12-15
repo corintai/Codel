@@ -4,35 +4,32 @@ import:
 pipeline:
   id: account_takeover
   name: "Assess account takeover risk"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate login risk"
-        type: ruleset
-        ruleset: login_risk
-        next: end
+    - id: check
+      name: "Evaluate login risk"
+      ruleset: login_risk
+      next: end
   decision:
-    - when: results.login_risk.signal == "review"
+    - when: results.check.signal == "REVIEW"
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Verify the account holder before opening a session.
           - code: ACCOUNT_CHALLENGE_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUIRE_MFA]
-    - when: results.login_risk.signal == "approve"
+    - when: results.check.signal == "APPROVE"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Login risk is below the challenge threshold.
           - code: LOGIN_LOW_RISK
-            visibility: internal
+            visibility: INTERNAL
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Fraud link or unrecognized risk outcome.
           - code: LOGIN_DENIED
-            visibility: internal
+            visibility: INTERNAL
         actions: [BLOCK_LOGIN]

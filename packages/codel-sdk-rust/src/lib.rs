@@ -1,9 +1,34 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
 pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
-pub use codel_engine::{Call, ExecutionLimits, Observation, Provider, Record, StaticList, Unbound};
+pub use codel_engine::{
+    Call, Continuation, ExecutionLimits, Observation, OrderedProvider, Progress, Provider, Record,
+    StaticList, Unbound,
+};
 pub use codel_lang::{err, Error, Result, V as Value};
-use codel_lang::{items, json};
+use codel_lang::{items, json, service_target};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
+// Poll every outstanding host future, preserving input order even if replies race.
+async fn join_calls<F: std::future::Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output> {
+    let mut pending: Vec<_> = futures.map(|f| (Box::pin(f), None)).collect();
+    std::future::poll_fn(|cx| {
+        let mut ready = true;
+        for (f, reply) in &mut pending {
+            if reply.is_none() {
+                match f.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => *reply = Some(v),
+                    std::task::Poll::Pending => ready = false,
+                }
+            }
+        }
+        if ready {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    pending.into_iter().map(|(_, v)| v.unwrap()).collect()
+}
 /// Product release metadata. Build zero denotes an unreleased checkout.
 pub const VERSION_JSON: &str = include_str!("../version.json");
 
@@ -45,7 +70,7 @@ impl Policy {
     /// External references in compiled expressions and executable steps.
     /// A declared but unused data source does not force a host binding.
     pub fn requirements(&self) -> BTreeMap<(String, String), bool> {
-        use codel_lang::{text, Expression::*};
+        use codel_lang::Expression::*;
         let mut refs = BTreeMap::new();
         let mut queue: Vec<_> = self.0.expressions.values().collect();
         while let Some(expr) = queue.pop() {
@@ -79,14 +104,15 @@ impl Policy {
             }
         }
         for (_, p) in self.resources("pipeline") {
-            for row in items(&p["steps"]) {
-                let step = &row["step"];
-                let kind = text(&step["type"]);
-                if matches!(kind, "state" | "service") {
-                    refs.insert(
-                        (kind.to_owned(), text(&step[kind]).to_owned()),
-                        kind == "state",
-                    );
+            for step in items(&p["steps"])
+                .iter()
+                .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
+            {
+                if let Some(id) = step["state"].as_str() {
+                    refs.insert(("state".into(), id.into()), true);
+                } else if step.get("service").is_some() {
+                    let (name, _) = service_target(step).expect("compiled Service selector");
+                    refs.insert(("service".into(), name.into()), false);
                 }
             }
         }
@@ -95,8 +121,252 @@ impl Policy {
     pub fn registry(&self) -> &[Value] {
         items(&self.0.registry)
     }
+    /// Read the compiled predicates of a decision table for diagnostics.
+    pub fn table_rows(&self, id: &str) -> Option<&[Value]> {
+        self.0.table_rows.get(id).map(Vec::as_slice)
+    }
+    /// Compare simple ordered thresholds without guessing at compound predicates.
+    /// The returned indices are covered by an earlier bound on the same value.
+    pub fn shadowed_thresholds(&self, rows: &[Value]) -> Vec<usize> {
+        use codel_lang::{
+            Expression as E,
+            Operator::{Ge, Gt, Le, Lt},
+        };
+        let mut bounds = BTreeMap::new();
+        let mut shadowed = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let Some(E::Binary(l, op @ (Lt | Le | Gt | Ge), r)) =
+                row["when"].as_str().and_then(|s| self.0.expressions.get(s))
+            else {
+                continue;
+            };
+            let (E::FieldAccess(path), E::Literal(value)) = (&**l, &**r) else {
+                continue;
+            };
+            let Some(n) = value.as_f64() else { continue };
+            let upper = matches!(op, Lt | Le);
+            let bound = if upper { n } else { -n };
+            let inclusive = matches!(op, Le | Ge);
+            let key = (path, upper);
+            if let Some(&(previous, closed)) = bounds.get(&key) {
+                if bound < previous || (bound == previous && (closed || !inclusive)) {
+                    shadowed.push(i);
+                    continue;
+                }
+            }
+            bounds.insert(key, (bound, inclusive));
+        }
+        shadowed
+    }
     pub fn revision(&self) -> &str {
         &self.0.revision
+    }
+    /// Run until the first host call or a terminal result, without using a runtime.
+    pub fn start(
+        &self,
+        facts: Value,
+        as_of: i64,
+        limits: ExecutionLimits,
+        record: bool,
+    ) -> Progress {
+        codel_engine::start(self.0.clone(), facts, as_of, limits, record)
+    }
+    /// Await the host without retaining a thread. Drop the future to stop issuing calls.
+    pub async fn execute_with_async_provider<F, Fut>(
+        &self,
+        facts: Value,
+        as_of: i64,
+        mut provider: F,
+    ) -> Result<Value>
+    where
+        F: FnMut(Call) -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        let mut progress = self.start(facts, as_of, ExecutionLimits::default(), false);
+        loop {
+            progress = match progress {
+                Progress::Pending(call, next) => {
+                    let others = next.siblings();
+                    if others.is_empty() {
+                        next.resume(provider(call).await)
+                    } else {
+                        let calls = std::iter::once(call).chain(others);
+                        next.resume_batch(join_calls(calls.map(&mut provider)).await)?
+                    }
+                }
+                Progress::Complete(record) => return record.result,
+            };
+        }
+    }
+    /// Bound a whole request on a Tokio runtime with time enabled. Provider
+    /// waits observe the shorter deadline. CPU work stops at yield boundaries.
+    #[cfg(feature = "tokio")]
+    pub async fn execute_until<F, Fut>(
+        &self,
+        facts: Value,
+        as_of: i64,
+        deadline: tokio::time::Instant,
+        mut provider: F,
+    ) -> Result<Value>
+    where
+        F: FnMut(Call) -> Fut,
+        Fut: std::future::Future<Output = Result<Value>>,
+    {
+        use tokio::time::{timeout_at, Instant};
+        let expired = || err("E_EXECUTION_LIMIT", "request deadline exceeded").stage("execute");
+        if Instant::now() >= deadline {
+            return Err(expired());
+        }
+        let mut step = self.start(facts, as_of, ExecutionLimits::default(), false);
+        loop {
+            let (call, next) = match step {
+                Progress::Complete(record) => return record.result,
+                Progress::Pending(call, next) => (call, next),
+            };
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(expired());
+            }
+            let calls = std::iter::once(call).chain(next.siblings());
+            let waits = calls.map(|call| {
+                let end = call.args["timeout_ms"]
+                    .as_u64()
+                    .filter(|_| call.kind == "service")
+                    .and_then(|ms| now.checked_add(std::time::Duration::from_millis(ms)))
+                    .unwrap_or(deadline)
+                    .min(deadline);
+                let commit = call.kind == "commit";
+                let fut = provider(call);
+                async move {
+                    match timeout_at(end, fut).await {
+                        Ok(reply) => Ok(reply),
+                        Err(_) if commit => Err(err(
+                            "E_STATE_COMMIT",
+                            "deadline exceeded, commit outcome unknown",
+                        )
+                        .stage("execute")),
+                        Err(_) if end == deadline => Err(expired()),
+                        Err(_) => Ok(Err(
+                            err("E_TIMEOUT", "Service deadline exceeded").stage("execute")
+                        )),
+                    }
+                }
+            });
+            let replies = join_calls(waits)
+                .await
+                .into_iter()
+                .collect::<Result<Vec<_>>>()?;
+            step = next.resume_batch(replies)?;
+        }
+    }
+    /// Gather the next read or read group from each independent request. The host may
+    /// dispatch a round concurrently, returning one reply per call in order.
+    pub async fn execute_read_batch<F, Fut>(
+        &self,
+        requests: Vec<Value>,
+        as_of: i64,
+        mut provider: F,
+    ) -> Result<Vec<Result<Value>>>
+    where
+        F: FnMut(Vec<Call>) -> Fut,
+        Fut: std::future::Future<Output = Vec<Result<Value>>>,
+    {
+        // Refuse write-capable policies before issuing even the first read.
+        for (_, pipeline) in self.resources("pipeline") {
+            for step in items(&pipeline["steps"]) {
+                let writes = if step.get("service").is_some() {
+                    let (name, operation) = service_target(step)?;
+                    self.0.get("service", name)?["operations"][operation]["method"] != "GET"
+                } else {
+                    step.get("state").is_some()
+                };
+                if writes {
+                    return Err(err(
+                        "E_SDK",
+                        "read batch excludes State writes and non-GET operations",
+                    ));
+                }
+            }
+        }
+        let mut completed: Vec<_> = (0..requests.len()).map(|_| None).collect();
+        let mut active: Vec<_> = requests
+            .into_iter()
+            .map(|v| self.start(v, as_of, ExecutionLimits::default(), false))
+            .enumerate()
+            .collect();
+        while !active.is_empty() {
+            let mut calls = Vec::new();
+            let mut waiting = Vec::new();
+            for (index, step) in active.drain(..) {
+                match step {
+                    Progress::Complete(record) => completed[index] = Some(record.result),
+                    Progress::Pending(call, next) => {
+                        calls.push(call);
+                        let siblings = next.siblings();
+                        waiting.push((index, next, 1 + siblings.len()));
+                        calls.extend(siblings);
+                    }
+                }
+            }
+            if calls.is_empty() {
+                break;
+            }
+            let count = calls.len();
+            let replies = provider(calls).await;
+            if replies.len() != count {
+                return Err(err("E_SDK", "wrong number of provider replies"));
+            }
+            let mut replies = replies.into_iter();
+            for (index, next, n) in waiting {
+                active.push((
+                    index,
+                    next.resume_batch(replies.by_ref().take(n).collect())?,
+                ));
+            }
+        }
+        Ok(completed.into_iter().map(Option::unwrap).collect())
+    }
+    /// Offline evaluation. Only exact recorded calls, in order, may supply data.
+    /// A candidate may skip calls. An unrecorded call invalidates the comparison
+    /// even if a policy fallback would otherwise hide it.
+    pub fn simulate(
+        &self,
+        facts: Value,
+        as_of: i64,
+        limits: ExecutionLimits,
+        observations: &[Observation],
+        trace: bool,
+    ) -> Result<Record> {
+        let cursor = std::sync::Mutex::new(observations.iter());
+        let missing = std::sync::OnceLock::new();
+        let provider = |call: &Call| {
+            let mut iter = cursor.lock().expect("offline cursor");
+            match iter.find(|o| &o.call == call) {
+                Some(o) => o.response.clone(),
+                None => Err(missing
+                    .get_or_init(|| {
+                        err(
+                            "E_INCOMPARABLE",
+                            format!("unrecorded {} {}", call.kind, call.id),
+                        )
+                        .stage("execute")
+                    })
+                    .clone()),
+            }
+        };
+        let record = self.record_with(facts, as_of, &OrderedProvider(provider), limits, trace);
+        missing.into_inner().map_or(Ok(record), Err)
+    }
+    /// Verify the baseline before evaluating a different revision without live I/O.
+    pub fn compare_record(&self, candidate: &Policy, record: &Record) -> Result<Record> {
+        self.replay(record)?;
+        candidate.simulate(
+            record.facts.clone(),
+            record.as_of,
+            record.limits.clone(),
+            &record.observations,
+            false,
+        )
     }
     pub fn execute(&self, facts: Value, as_of: i64, provider: &dyn Provider) -> Result<Value> {
         codel_engine::execute(&self.0, provider, facts, as_of, false).result

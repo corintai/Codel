@@ -1,0 +1,8 @@
+name: resource_access
+fields:
+  operation: {type: STRING, required: true}
+  subject_tenant: {type: STRING, required: true}
+  resource_tenant: {type: STRING, required: true}
+  subject: {type: STRING, required: true}
+  document: {type: STRING, required: true}
+  classification: {type: STRING, required: true}

@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: review. Two accounts allow a claim. A repeat claim or blocked device declines.
 # After approval, the issuer must atomically enforce one coupon per account and campaign.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/promotion-abuse.yaml

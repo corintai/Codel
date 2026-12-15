@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: hold for release evidence, even after a clean scan and user confirmation.
 # An unauthorized recipient or secret source always declines. A changed payload needs fresh proof.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/data-transfer.yaml

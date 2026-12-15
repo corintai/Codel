@@ -4,35 +4,32 @@ import:
 pipeline:
   id: fraud_ring
   name: "Assess links to a known fraud network"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate ring risk"
-        type: ruleset
-        ruleset: ring_risk
-        next: end
+    - id: check
+      name: "Evaluate ring risk"
+      ruleset: ring_risk
+      next: end
   decision:
-    - when: facts.graph_complete && results.ring_risk.signal == "approve"
+    - when: facts.graph_complete && results.check.signal == "APPROVE"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Complete graph snapshot and low observed network risk.
           - code: NETWORK_RISK_LOW
-            visibility: internal
-    - when: results.ring_risk.signal != "decline" && (facts.graph_complete == false || results.ring_risk.signal == "review")
+            visibility: INTERNAL
+    - when: results.check.signal != "DECLINE" && (facts.graph_complete == false || results.check.signal == "REVIEW")
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Network links or incomplete coverage require investigation.
           - code: INVESTIGATION_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REVIEW_NETWORK]
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Multiple independent network indicators exceeded the blocking threshold.
           - code: NETWORK_RISK_HIGH
-            visibility: internal
+            visibility: INTERNAL
         actions: [BLOCK_PAYOUT]

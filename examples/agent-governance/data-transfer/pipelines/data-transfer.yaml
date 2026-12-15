@@ -4,50 +4,47 @@ import:
 pipeline:
   id: data_transfer
   name: "Check external email after summarization"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate transfer restrictions"
-        type: ruleset
-        ruleset: transfer_restrictions
-        next: end
+    - id: check
+      name: "Evaluate transfer restrictions"
+      ruleset: transfer_restrictions
+      next: end
   decision:
-    - when: results.transfer_restrictions.signal == "pass" && facts.sensitive_content
+    - when: results.check.signal == "PASS" && facts.sensitive_content
       results:
-        outcome: hold
+        outcome: HOLD
         reasons:
           # Redact and rescan the complete message and attachments.
           - code: REDACTION_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUIRE_REDACTION]
-    - when: results.transfer_restrictions.signal == "pass" && facts.source_class == "confidential" && facts.release_verified == false
+    - when: results.check.signal == "PASS" && facts.source_class == "confidential" && facts.release_verified == false
       results:
-        outcome: hold
+        outcome: HOLD
         reasons:
           # The source requires explicit release even after summarization.
           - code: SOURCE_RELEASE_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUEST_RELEASE_APPROVAL]
-    - when: results.transfer_restrictions.signal == "pass" && facts.confirmed == false
+    - when: results.check.signal == "PASS" && facts.confirmed == false
       results:
-        outcome: hold
+        outcome: HOLD
         reasons:
           # Confirm the final payload and all recipients.
           - code: PAYLOAD_CONFIRMATION_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUEST_USER_CONFIRMATION]
-    - when: results.transfer_restrictions.signal == "pass"
+    - when: results.check.signal == "PASS"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # The checked payload may be sent once to these recipients.
           - code: TRANSFER_CLEARED
-            visibility: internal
+            visibility: INTERNAL
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Destination, authority, scan or source classification failed policy.
           - code: TRANSFER_POLICY_FAILED
-            visibility: internal
+            visibility: INTERNAL

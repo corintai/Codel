@@ -4,7 +4,7 @@ import:
     - rules/unverified-source.yaml
 ruleset:
   id: transfer_restrictions
-  mode: veto
+  mode: VETO
   rules:
     - invalid_destination
     - unverified_source

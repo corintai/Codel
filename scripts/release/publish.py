@@ -62,15 +62,15 @@ def rust(version):
             wait_for(uploaded)
 
 
-def npm(version):
+def npm(version, name="codel", dist=DIST):
     # New npm packages can remain in processing for several minutes.
     # Submit independent runtimes together, then verify all before publishing the SDK.
     def submit(suffix):
-        path = DIST / f"corint-codel{suffix}-{version}.tgz"
+        path = dist / f"corint-{name}{suffix}-{version}.tgz"
         expected = "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
 
         def uploaded(suffix=suffix, path=path, expected=expected):
-            info = fetch(f"https://registry.npmjs.org/@corint%2fcodel{suffix}")
+            info = fetch(f"https://registry.npmjs.org/@corint%2f{name}{suffix}")
             record = info and info["versions"].get(version)
             return matching(path, record["dist"]["integrity"] if record else None, expected)
 
@@ -116,7 +116,9 @@ def python(version):
 if __name__ == "__main__":
     data = check()
     verify(data, git("rev-parse", "HEAD"))
-    if sys.argv[1] == "verify-python":
+    if sys.argv[1] == "npm-cli":
+        npm(data["version"], "codel-cli")
+    elif sys.argv[1] == "verify-python":
         wait_for(lambda: not missing_wheels(data["version"]))
     else:
         {"rust": rust, "npm": npm, "python": python}[sys.argv[1]](data["version"])

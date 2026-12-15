@@ -18,9 +18,9 @@ Combine routes only as needed. A question about a policy can be answered
 without editing it. Keep provider provisioning, data publication, managed
 repository operations and service deployment in the host's own workflow.
 
-For Codel 0.2 edits, use the [authoring checklist](references/policy-authoring.md#codel-02-authoring-checklist)
-before writing YAML. Use [`${...}` for values](../../spec/0.2/expression.md#value-expressions-and-interpolation)
-and bare expressions for conditions. Follow the [string conventions](../../spec/0.2/overall.md#writing-strings)
+For Codel 0.1 edits, use the [authoring checklist](references/policy-authoring.md#codel-01-authoring-checklist)
+before writing YAML. Use [`${...}` for values](../../spec/0.1/expression.md#value-expressions-and-interpolation)
+and bare expressions for conditions. Follow the [string conventions](../../spec/0.1/overall.md#writing-strings)
 for quoted text and multiline blocks. Keep validation, compilation and execution distinct.
 Respect a request to defer checks and identify unverified work.
 
@@ -40,7 +40,7 @@ For language-dependent work, follow the [version manifest](../../spec/README.md)
 - **New policy** — Use the requested listed version or the released entry
   named by `latest_supported`. If there is no supported release, establish
   the target with the user. Use drafts only when requested. Write the exact
-  quoted value once, for example `codel: "0.2"` in the Registry document.
+  quoted value once, for example `codel: "0.1"` in the Registry document.
   Omit it from imported resources, separate import headers and input schemas.
 - **Standalone resource** — Use the owning Registry when available. For an
   isolated check use the requested language or `latest_supported` without
@@ -55,6 +55,7 @@ illustrations. Select topics by the requested change.
 | Topic | Files |
 |---|---|
 | Entries, calls, routes, decisions | `registry.md`, `pipeline.md` |
+| First-match matrices and independent GETs | `table.md`, `pipeline.md`, `service.md` |
 | Conditions, assignments, scoring, conclusions | `rule.md`, `ruleset.md` |
 | Expressions, type checks, visibility | `expression.md`, `context.md` |
 | File boundaries and direct imports | `import.md` |
@@ -73,7 +74,7 @@ For policy changes, validate the final files, resolve imports and compile
 against the supplied input contract when supported. If a stage is unavailable,
 perform the remaining checks and identify what is still unverified. Distinguish
 schema validation, manual tracing, compilation and actual execution.
-Use the [stage checklist](../../spec/0.2/overall.md#from-sources-to-a-decision)
+Use the [stage checklist](../../spec/0.1/overall.md#from-sources-to-a-decision)
 to report which checks ran and which provider observations were simulated.
 
 Fix the source of a diagnostic and rerun affected checks after each change.

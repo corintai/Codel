@@ -114,7 +114,7 @@ fn empty_history_omits_average_and_preserves_literal_text() {
     let output = &rec.result.as_ref().unwrap()["set"];
     assert_eq!(output["payment_count_1h"], 0);
     assert!(output.get("average_amount_cents").is_none());
-    screen(&facts, &rec, decision("approve", "PAYMENT_CLEARED", &[]));
+    screen(&facts, &rec, decision("APPROVE", "PAYMENT_CLEARED", &[]));
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn loyalty_thresholds_and_blocklist_short_circuit() {
         );
         assert_eq!(calls(&rec).contains(&"lookup"), lookup);
         if loyal {
-            screen(&facts, &rec, decision("approve", "PAYMENT_CLEARED", &[]));
+            screen(&facts, &rec, decision("APPROVE", "PAYMENT_CLEARED", &[]));
         }
     }
     let mut facts = request();
@@ -149,7 +149,7 @@ fn loyalty_thresholds_and_blocklist_short_circuit() {
     screen(
         &facts,
         &rec,
-        decision("decline", "BLOCKLIST_HIT", &["BLOCK_PAYMENT"]),
+        decision("DECLINE", "BLOCKLIST_HIT", &["BLOCK_PAYMENT"]),
     );
 }
 
@@ -163,7 +163,7 @@ fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
         }
         let rec = prepare(&db, facts.clone(), json!({"status":503}));
         let result = rec.result.as_ref().unwrap();
-        assert_eq!(result["outcome"], "hold");
+        assert_eq!(result["outcome"], "HOLD");
         assert_eq!(result["reasons"][0]["code"], "PROVIDER_UNAVAILABLE");
         assert_eq!(result["set"]["provider_available"], false);
         assert_eq!(result["set"]["provider_score"], 0);
@@ -172,7 +172,7 @@ fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
         screen(
             &facts,
             &rec,
-            decision("hold", "PROVIDER_UNAVAILABLE", &["REQUEST_IDENTITY_CHECK"]),
+            decision("HOLD", "PROVIDER_UNAVAILABLE", &["REQUEST_IDENTITY_CHECK"]),
         );
     }
     for body in [
@@ -183,7 +183,7 @@ fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
         expect(
             "partial assessment",
             &rec,
-            &decision("hold", "INCOMPLETE_ASSESSMENT", &[]),
+            &decision("HOLD", "INCOMPLETE_ASSESSMENT", &[]),
         );
         assert!(prepared(&request(), &rec).is_none());
         assert!(!calls(&rec).contains(&"feature"));
@@ -242,21 +242,21 @@ fn nested_input_contract_is_checked_before_external_calls() {
 fn all_nine_aggregates_and_their_empty_sets() {
     let db = Db::new();
     for (method, expected) in [
-        ("count", 3.0),
-        ("distinct", 3.0),
-        ("min", 60000.0),
-        ("max", 100000.0),
-        ("avg", 80000.0),
-        ("median", 80000.0),
-        ("sum", 240000.0),
-        ("percentile", 70000.0),
-        ("stddev", (800000000.0_f64 / 3.0).sqrt()),
+        ("COUNT", 3.0),
+        ("DISTINCT", 3.0),
+        ("MIN", 60000.0),
+        ("MAX", 100000.0),
+        ("AVG", 80000.0),
+        ("MEDIAN", 80000.0),
+        ("SUM", 240000.0),
+        ("PERCENTILE", 70000.0),
+        ("STDDEV", (800000000.0_f64 / 3.0).sqrt()),
     ] {
-        let source = r#"codel: "0.2"
+        let source = r#"codel: "0.1"
 registry: [{when: "true", pipeline: measure}]
 features:
   - name: payment_amount_1h
-    type: aggregation
+    type: AGGREGATION
     method: METHOD
     datasource: payment_history
     entity: payments
@@ -272,17 +272,17 @@ pipeline:
   name: "Measure recent payments"
   decision:
     - when: feature.payment_amount_1h == null
-      results: {outcome: hold}
+      results: {outcome: HOLD}
     - default: true
       results:
-        outcome: pass
+        outcome: PASS
         set:
           metric: ${feature.payment_amount_1h}
 "#
         .replace(
             "METHOD",
-            if method == "percentile" {
-                "percentile\n    percentile: 25"
+            if method == "PERCENTILE" {
+                "PERCENTILE\n    percentile: 25"
             } else {
                 method
             },
@@ -300,10 +300,10 @@ pipeline:
         let mut facts = request();
         facts["customer"]["id"] = json!("no-history");
         let rec = run(&p, facts, &db);
-        let empty = if matches!(method, "count" | "distinct") {
-            json!({"outcome":"pass","set":{"metric":0}})
+        let empty = if matches!(method, "COUNT" | "DISTINCT") {
+            json!({"outcome":"PASS","set":{"metric":0}})
         } else {
-            json!({"outcome":"hold"})
+            json!({"outcome":"HOLD"})
         };
         expect(method, &rec, &empty);
     }
@@ -331,7 +331,7 @@ fn null_trust_is_present_but_does_not_earn_a_discount() {
     screen(
         &facts,
         &rec,
-        decision("review", "PAYMENT_PATTERN_REVIEW", &["OPEN_REVIEW"]),
+        decision("REVIEW", "PAYMENT_PATTERN_REVIEW", &["OPEN_REVIEW"]),
     );
 }
 

@@ -12,7 +12,7 @@ try {
   const record = policy.record(facts, 0)
   assert.deepEqual(policy.replay(record), result)
   assert(record.trace.length > 0)
-  assert.deepEqual(result, { outcome: 'approve', actions: ['QUEUE_REVIEW'] })
+  assert.deepEqual(result, { outcome: 'APPROVE', actions: ['QUEUE_REVIEW'] })
   assert.deepEqual(calls, ['state', 'state', 'commit', 'state', 'state', 'commit'])
   assert.deepEqual(policy.executeBatch([facts,facts],0), [result,result])
   console.log(policy.revision)
@@ -38,10 +38,30 @@ if (process.env.CODEL_TAPES) {
 }
 
 async function checkAsync() {
+  const started = []
+  const group = new Policy('tests/policies/parallel-table', async call => {
+    started.push(call.args.operation)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(started.length, 2)
+    return { status: 200, body: call.args.operation === 'credit' ? {score:750} : {monthly:20000} }
+  })
+  try {
+    assert.deepEqual(await group.executeAsync({amount:10},0), {outcome:'APPROVE',set:{limit:500000}})
+  } finally { group.close() }
   const p = new Policy('tests/policies/case-review', call =>
     call.kind === 'commit' ? {committed:true} : {found:false})
   try {
     assert.deepEqual(await p.executeAsync(facts,0), p.execute(facts,0))
+    const expected = p.execute(facts, 0)
+    const sync = p.provider
+    p.provider = async call => {
+      await new Promise(resolve => setImmediate(resolve))
+      return sync(call)
+    }
+    assert.deepEqual(await Promise.all([p.executeAsync(facts,0), p.executeAsync(facts,0)]), [expected,expected])
+    const controller = new AbortController()
+    p.provider = async () => { controller.abort(); return {found:false} }
+    await assert.rejects(p.executeAsync(facts,0,controller.signal), e => e.name === 'AbortError')
     await assert.rejects(p.executeAsync({},0), e => e.diagnostic.code === 'E_INPUT_SCHEMA')
   } finally { p.close() }
 }

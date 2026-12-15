@@ -4,43 +4,40 @@ import:
 pipeline:
   id: overdue_management
   name: "Route an overdue account for servicing"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate outreach restrictions"
-        type: ruleset
-        ruleset: outreach_restrictions
-        next: end
+    - id: check
+      name: "Evaluate outreach restrictions"
+      ruleset: outreach_restrictions
+      next: end
   decision:
-    - when: results.outreach_restrictions.signal != "pass"
+    - when: results.check.signal != "PASS"
       results:
-        outcome: hold
+        outcome: HOLD
         reasons:
           # Resolve the dispute or contact restriction first.
           - code: OUTREACH_RESTRICTED
-            visibility: internal
+            visibility: INTERNAL
         actions: [SUSPEND_OUTREACH]
     - when: facts.days_past_due >= 30
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # A specialist must assess the overdue account.
           - code: SPECIALIST_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [OPEN_SERVICING_REVIEW]
     - when: facts.days_past_due > 0
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Eligible for a reminder under this example policy.
           - code: REMINDER_ALLOWED
-            visibility: internal
+            visibility: INTERNAL
         actions: [QUEUE_REMINDER]
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # No overdue payment to follow up.
           - code: NO_OVERDUE_PAYMENT
-            visibility: internal
+            visibility: INTERNAL

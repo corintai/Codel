@@ -3,7 +3,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: approve at both bounds. One extra second, another hop or broader scope declines.
 # Record the grant only if the parent authority still holds at issuance.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/delegation.yaml

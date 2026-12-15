@@ -5,15 +5,15 @@ import:
     - rules/rapid-device-changes.yaml
 ruleset:
   id: ring_risk
-  mode: all
+  mode: ALL
   rules:
     - connected_accounts
     - shared_instrument
     - rapid_device_changes
   conclusion:
     - when: total_score >= 90
-      signal: decline
+      signal: DECLINE
     - when: total_score >= 40
-      signal: review
+      signal: REVIEW
     - default: true
-      signal: approve
+      signal: APPROVE

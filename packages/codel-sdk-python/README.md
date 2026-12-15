@@ -18,4 +18,7 @@ definitive conflict. See the [contract test](../../tests/bindings/contract.py).
 
 Use `policy.execute_batch(requests, as_of)` for ordered requests. Use
 `await policy.execute_async(facts, as_of)` on Python 3.9+ with a thread-safe
-provider. Wait for completion before leaving the context manager.
+provider or an `async def` callback. Coroutine providers are awaited outside
+the native engine. Each synchronous provider call runs in a worker. Independent GETs in a `parallel` group may overlap.
+Report timeouts with `TimeoutError` and transfer failures with `ConnectionError`.
+Wait for completion before leaving the context manager.

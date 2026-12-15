@@ -4,26 +4,23 @@ import:
 pipeline:
   id: delegation
   name: "Authorize a child agent delegation"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate delegation bounds"
-        type: ruleset
-        ruleset: delegation_bounds
-        next: end
+    - id: check
+      name: "Evaluate delegation bounds"
+      ruleset: delegation_bounds
+      next: end
   decision:
-    - when: results.delegation_bounds.signal == "pass"
+    - when: results.check.signal == "PASS"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # The child grant fits the verified parent authority and lifetime.
           - code: DELEGATION_ALLOWED
-            visibility: internal
+            visibility: INTERNAL
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # The child delegation exceeds a verified boundary.
           - code: DELEGATION_EXCEEDS_GRANT
-            visibility: internal
+            visibility: INTERNAL

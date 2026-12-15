@@ -1,9 +1,9 @@
 {
-  "outcome": "review",
+  "outcome": "REVIEW",
   "reasons": [
     {
       "code": "SPECIALIST_REQUIRED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

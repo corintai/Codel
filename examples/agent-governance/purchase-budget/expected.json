@@ -1,9 +1,9 @@
 {
-  "outcome": "hold",
+  "outcome": "HOLD",
   "reasons": [
     {
       "code": "PURCHASE_CONFIRMATION_REQUIRED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

@@ -12,3 +12,11 @@ See the [contract test](../../tests/bindings/contract.go).
 Use `ExecuteBatch([]any{first, second}, asOf)` for ordered execution.
 Receive the decision and error with `result := <-policy.ExecuteAsync(facts, asOf)`
 before closing. Keep replay data as `json.RawMessage`.
+
+`ExecuteContext(ctx, facts, asOf)` checks cancellation before issuing
+additional calls. Share the context with the provider for in-flight I/O.
+Return `context.DeadlineExceeded` or `ErrTransport` for Service failures.
+
+With `ExecuteContext`, independent GETs in an explicit `parallel` group may overlap.
+Use a provider that supports concurrent calls. The engine consumes replies in
+declaration order. Synchronous ABI callbacks run serially.

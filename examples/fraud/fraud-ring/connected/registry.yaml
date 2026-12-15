@@ -1,0 +1,69 @@
+codel: "0.1"
+registry:
+  - pipeline: fraud_ring
+    when: facts.operation == "payout.screen"
+---
+graph:
+  id: neighbors
+  provider: account_network
+  start: facts.account_id
+  relation: shares_device
+  target: confirmed_fraud
+  hops: 2
+---
+lists:
+  - {id: payout_instruments, datasource: fraud_instruments}
+features:
+  - name: devices
+    type: AGGREGATION
+    method: DISTINCT
+    datasource: sessions
+    entity: logins
+    dimension: account_id
+    dimension_value: ${facts.account_id}
+    field: device
+    timestamp_field: at
+    window: 24h
+---
+rule:
+  - id: connected
+    name: "Two confirmed neighbors with full graph coverage"
+    when: graph.neighbors.complete && graph.neighbors.count >= 2
+    score: 40
+  - id: shared
+    name: "Known payout instrument"
+    when: facts.instrument in list.payout_instruments
+    score: 50
+  - id: rotating
+    name: "Three distinct devices"
+    when: feature.devices >= 3
+    score: 20
+ruleset:
+  id: network
+  mode: ALL
+  rules: [connected, shared, rotating]
+  conclusion:
+    - {when: total_score >= 90, signal: DECLINE}
+    - {when: total_score >= 20, signal: REVIEW}
+    - {default: true, signal: APPROVE}
+---
+pipeline:
+  id: fraud_ring
+  name: "Combine network evidence and observed devices"
+  steps:
+    - {id: assess, ruleset: network, next: end}
+  decision:
+    - when: results.assess.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        reasons: [{code: NETWORK_RISK_HIGH, visibility: INTERNAL}]
+        actions: [BLOCK_PAYOUT]
+    - when: graph.neighbors.complete && results.assess.signal == "APPROVE"
+      results:
+        outcome: APPROVE
+        reasons: [{code: NETWORK_RISK_LOW, visibility: INTERNAL}]
+    - default: true
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVESTIGATION_REQUIRED, visibility: INTERNAL}]
+        actions: [REVIEW_NETWORK]

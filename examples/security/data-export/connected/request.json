@@ -1,0 +1,10 @@
+{
+  "operation": "customer.export",
+  "export_permitted": true,
+  "managed_device": true,
+  "target": "vault_a",
+  "text": "Account totals by month",
+  "record_count": 5000,
+  "security_approved": true,
+  "manager_approved": false
+}

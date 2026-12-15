@@ -1,6 +1,6 @@
 # Codel policy examples
 
-Explore 23 scenarios written for [Codel 0.2](../spec/0.2/overall.md).
+Explore 23 scenarios written for [Codel 0.1](../spec/0.1/overall.md).
 For a first example, [trace a rate quote](../docs/getting-started.md) from
 request facts to the selected decision.
 
@@ -14,6 +14,60 @@ business requirements with these resources and which checks belong to the host.
 Each scenario has its own Registry. Follow its imports to the Pipeline,
 Ruleset and Rules. The thresholds are synthetic.
 
+## Examples with external providers
+
+Ten scenarios include a second, self-contained policy under `connected/`.
+Compare its input schema with the one in the parent directory. For example,
+the basic login policy receives a failure count. The connected policy receives
+a user ID and computes the count from timestamped attempts. The thresholds
+and outcomes illustrate different policy choices across variants.
+
+| Connected entry | Resources | Experiment |
+|---|---|---|
+| [Credit admission](risk/credit-admission/connected/registry.yaml) | List, Model | An active default skips prediction. A mistyped prediction fails evaluation. |
+| [Credit limit](risk/credit-limit/connected/registry.yaml) | Service, parallel, Table | Fetch income and credit in parallel. Lower income by one cent to select the next [offer band](risk/credit-limit/connected/limits.yaml). |
+| [Exposure control](risk/exposure-control/connected/registry.yaml) | Feature | Combine a balance lookup and a filtered sum. An empty reservation set contributes zero. A missing balance puts the request on hold. |
+| [Account takeover](fraud/account-takeover/connected/registry.yaml) | List, Feature, Ruleset | Block a known device before querying history. Advance the clock one second to move a failure outside the ten-minute window. |
+| [Fraud ring](fraud/fraud-ring/connected/registry.yaml) | Graph, List, Feature | Compare two hops of account links, a shared payout instrument and distinct devices. Incomplete coverage prevents approval. |
+| [Transfer verification](fraud/transfer-verification/connected/registry.yaml) | Model, Service | Only probabilities in `[0.80, 0.95)` trigger the POST. Simulate a timeout or a missing verification status. |
+| [Resource access](security/resource-access/connected/registry.yaml) | Service, List | A tenant mismatch skips the directory. A confidential document requires both a read grant and administrator membership. |
+| [Data export](security/data-export/connected/registry.yaml) | List, Content | Inspect the entire export before considering approvals. A truncated scan requires a rescan. |
+| [Prompt injection](agent-governance/prompt-injection/connected/registry.yaml) | List, Content, Model | Check the source and scan coverage before running inference. Even a low-risk result permits data extraction only. |
+| [Purchase budget](agent-governance/purchase-budget/connected/registry.yaml) | List, State | Reserve the exact remaining budget. Compare pending confirmation, a one-cent excess and a revision conflict. |
+
+### Run the examples locally
+
+From the repository root, compile one policy and run the SDK example suite.
+
+```sh
+cargo run --locked -p codel-cli -- compile --root examples/risk/credit-limit/connected
+cargo test --locked -p codel --test scenarios
+```
+
+The [SDK test](../packages/codel-sdk-rust/tests/scenarios.rs) supplies mock
+providers and checks the decision, provider calls and replay for each case.
+The CLI can compile these policies. The SDK test supplies the bindings needed
+to execute them. No live service, credentials or external writes are required.
+
+1. Start with `request.json` and `expected.json` in a connected directory.
+2. Open `fixtures.json`. Its `responses` map supplies synthetic provider replies.
+   Keys identify the call, for example `service.records.income`, `lookup.outstanding`
+   or `feature.pending`. A reply such as `{"error":"E_TIMEOUT"}` simulates a failure.
+3. Each row in `cases` starts from the original request and responses. It may
+   replace individual top-level facts, whole provider replies or `as_of`
+   (Unix seconds, default `1767225600`, 2026-01-01 00:00 UTC).
+   Set either `expected` for a decision or `error` for a diagnostic.
+4. Check `calls` in recorded order, including skipped work via an empty list.
+   Parallel replies follow declaration order. Optional `check_args` assertions
+   verify selected request fields. The [budget fixtures](agent-governance/purchase-budget/connected/fixtures.json)
+   simulate a commit conflict. A successful reservation is checked against
+   `state_after`. The host must deduplicate real purchases before reserving funds.
+
+For example, in the [transfer cases](fraud/transfer-verification/connected/fixtures.json)
+change the model probability from `0.80` to `0.79`. Both can approve, but
+only the first needs a verification request. A change in calls can matter
+even when the final outcome stays the same.
+
 ## Risk management
 
 How much financial exposure is acceptable?
@@ -23,7 +77,7 @@ How much financial exposure is acceptable?
 | [Credit admission](risk/credit-admission/registry.yaml) | Debt service at 40% passes, above 40% requires review, and above 50% declines. An active default overrides the ratio. |
 | [Credit scoring](risk/credit-scoring/registry.yaml) | Two late payments and 80% utilization give 80 risk points and decline. At 79.99% the same case scores 45 and goes to review. |
 | [Credit limit](risk/credit-limit/registry.yaml) | A credit score of 700 qualifies for the upper tier. An overdue balance blocks both tiers. |
-| [Risk pricing](risk/risk-pricing/registry.yaml) | An unscored `all` Ruleset sets a base quote and applies one term premium. Grade B at 24 months returns 650 basis points in `results.set.rate_bps`. |
+| [Risk pricing](risk/risk-pricing/registry.yaml) | An unscored `ALL` Ruleset sets a base quote and applies one term premium. Grade B at 24 months returns 650 basis points in `results.set.rate_bps`. |
 | [Exposure control](risk/exposure-control/registry.yaml) | Include pending reservations. Review starts at 90% utilization. Exceeding the limit declines. |
 | [Overdue management](risk/overdue-management/registry.yaml) | At 30 days past due, open a servicing review. A disputed balance suspends automated outreach. |
 
@@ -38,7 +92,7 @@ Can the identity, activity or transaction be trusted?
 | Entry point | What to compare |
 |---|---|
 | [Account takeover](fraud/account-takeover/registry.yaml) | A new device and five recent failures score 70 and trigger review. A confirmed fraud link alone scores 100 and declines. |
-| [Payment](fraud/payment/registry.yaml) | The [full walkthrough](fraud/payment/guide.md) combines online facts and an imported policy. The Ruleset scores 50 locally. The Pipeline returns `review` with `OPEN_REVIEW`. |
+| [Payment](fraud/payment/registry.yaml) | The [full walkthrough](fraud/payment/guide.md) combines online facts and an imported policy. The Ruleset scores 50 locally. The Pipeline returns `REVIEW` with `OPEN_REVIEW`. |
 | [Transfer verification](fraud/transfer-verification/registry.yaml) | At a model probability of 0.80, request verification. At 0.95, decline even with verified identity. |
 | [Promotion abuse](fraud/promotion-abuse/registry.yaml) | Three accounts sharing a device trigger review. A repeat claim for the same campaign declines. |
 | [Identity fraud](fraud/identity-fraud/registry.yaml) | Missing verification service results require review. A confirmed mismatch or revocation declines. |
@@ -83,20 +137,20 @@ for one author. Each row below follows the previous request.
 
 | Request | Provider observations | Outcome | Stored strikes |
 |---|---|---|---|
-| A | Complete coverage, detector hit | `review` | 1 |
-| B | Complete coverage, detector miss, two linked accounts | `review` | 2 |
-| C | Incomplete inspection | `review` | 2 |
-| D | Complete coverage, detector miss, one linked account, model flags | `decline` | 3 |
+| A | Complete coverage, detector hit | `REVIEW` | 1 |
+| B | Complete coverage, detector miss, two linked accounts | `REVIEW` | 2 |
+| C | Incomplete inspection | `REVIEW` | 2 |
+| D | Complete coverage, detector miss, one linked account, model flags | `DECLINE` | 3 |
 | D again | Host detects duplicate delivery before evaluation | No new decision | 3 |
-| E | Complete coverage, detector miss, no linked accounts, model clears | `approve` | 0 |
+| E | Complete coverage, detector miss, no linked accounts, model clears | `APPROVE` | 0 |
 
 ## Checking a scenario
 
 The [payment project](fraud/payment/guide.md) includes a prepared
 request schema and a separate online preparation Registry. Resolve each
-Registry independently. Each Registry declares `codel: "0.2"` once. Its
+Registry independently. Each Registry declares `codel: "0.1"` once. Its
 Pipelines, Rulesets, Rules and external resources inherit that version.
-For all 23 scenarios, check the [source](../spec/0.2/schema/authoring.json),
+For all 34 Registry entries across the 23 scenarios, check the [source](../spec/0.1/schema/authoring.json),
 follow imports from the scenario root, and check each normalized resource.
 Schema checks alone cannot establish expression safety or runtime results.
 
@@ -128,6 +182,6 @@ Use probabilities from 0 to 1 and 100 basis points per percentage point. The hos
 claims and missing required facts. Represent a service outage explicitly where
 the policy defines that outcome, as in `verification: unavailable`.
 In these single-operation scenarios, an unmatched operation produces `E_NO_PIPELINE_MATCH`. In these examples only a final
-`approve` permits the host to proceed within the original scope. On `review` or
-`hold`, suspend the operation and re-evaluate with updated facts. On `decline` or
-any error, do not act. A local veto `pass` never grants permission by itself.
+`APPROVE` permits the host to proceed within the original scope. On `REVIEW` or
+`HOLD`, suspend the operation and re-evaluate with updated facts. On `DECLINE` or
+any error, do not act. A local veto `PASS` never grants permission by itself.

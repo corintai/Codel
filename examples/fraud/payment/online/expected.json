@@ -1,9 +1,9 @@
 {
-  "outcome": "pass",
+  "outcome": "PASS",
   "reasons": [
     {
       "code": "FACTS_READY",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [],

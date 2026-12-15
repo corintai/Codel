@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: 70 points, review and REQUIRE_MFA. Four failures give 30 and approve.
 # A confirmed fraud link alone gives 100 and decline. Never treat a failed lookup as false.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/account-takeover.yaml

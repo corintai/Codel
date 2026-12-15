@@ -1,0 +1,52 @@
+codel: "0.1"
+registry:
+  - pipeline: purchase_budget
+    when: facts.operation == "purchase.submit"
+---
+# State is pre-provisioned per budget. A missing ledger must not grant credit.
+lists:
+  - {id: vendors, datasource: approved_vendors}
+state:
+  id: reserved
+  provider: budget_store
+  key: facts.budget_id
+  value_type: INTEGER
+---
+rule:
+  id: eligible
+  name: "Require scope, a trusted vendor and capacity for the entire purchase"
+  when:
+    all:
+      - facts.scope_valid
+      - facts.amount_cents > 0 && facts.spent_cents >= 0
+      - facts.vendor in list.vendors
+      - state.reserved.found
+      - state.reserved.value >= 0
+      - facts.amount_cents <= facts.budget_cents - facts.spent_cents - state.reserved.value
+---
+pipeline:
+  id: purchase_budget
+  name: "Reserve funds only for eligible and confirmed purchases"
+  steps:
+    - {id: check, rule: eligible, next: reserve}
+    - id: reserve
+      state: reserved
+      operation: INCREMENT
+      value: ${facts.amount_cents}
+      when: results.check.matched && (facts.amount_cents <= 100000 || facts.confirmed)
+      next: end
+  decision:
+    - when: "!results.check.matched"
+      results:
+        outcome: DECLINE
+        reasons: [{code: PURCHASE_CHECK_FAILED, visibility: INTERNAL}]
+    - when: facts.amount_cents > 100000 && facts.confirmed == false
+      results:
+        outcome: HOLD
+        reasons: [{code: PURCHASE_CONFIRMATION_REQUIRED, visibility: INTERNAL}]
+        actions: [REQUEST_USER_CONFIRMATION]
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons: [{code: FUNDS_RESERVED, visibility: INTERNAL}]
+        actions: [SUBMIT_PURCHASE]

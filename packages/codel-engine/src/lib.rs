@@ -2,7 +2,9 @@
 use codel_lang::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+mod driver;
 mod eval;
+pub use driver::{start, Continuation, Progress};
 mod external;
 pub use external::StaticList;
 mod feature;
@@ -19,6 +21,36 @@ pub struct Call {
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
     fn call(&self, call: &Call) -> Result<V>;
+    /// Dispatch a bounded group of GETs and return one reply per call in input order.
+    fn parallel(&self, calls: &[Call]) -> Vec<Result<V>> {
+        std::thread::scope(|scope| {
+            let tasks: Vec<_> = calls
+                .iter()
+                .map(|call| {
+                    std::thread::Builder::new().spawn_scoped(scope, move || self.call(call))
+                })
+                .collect();
+            tasks
+                .into_iter()
+                .map(|task| match task {
+                    Ok(t) => t
+                        .join()
+                        .unwrap_or_else(|_| Err(err("E_PROVIDER", "parallel provider panicked"))),
+                    Err(_) => Err(err("E_PROVIDER", "cannot start parallel provider")),
+                })
+                .collect()
+        })
+    }
+}
+/// Keep ordered tapes and thread-affine foreign callbacks on the caller thread.
+pub struct OrderedProvider<F>(pub F);
+impl<F: Fn(&Call) -> Result<V> + Send + Sync> Provider for OrderedProvider<F> {
+    fn call(&self, call: &Call) -> Result<V> {
+        (self.0)(call)
+    }
+    fn parallel(&self, calls: &[Call]) -> Vec<Result<V>> {
+        calls.iter().map(&self.0).collect()
+    }
 }
 impl<F: Fn(&Call) -> Result<V> + Send + Sync> Provider for F {
     fn call(&self, c: &Call) -> Result<V> {
@@ -68,7 +100,7 @@ pub struct Record {
 }
 struct Run<'a> {
     p: &'a Program,
-    provider: &'a dyn Provider,
+    provider: driver::Driver<'a>,
     record: Record,
     trace: bool,
     collect: bool,
@@ -102,10 +134,10 @@ fn check_fields(fields: &V, data: &V) -> Result<()> {
             continue;
         };
         let ok = match text(&f["type"]) {
-            "array" => v
+            "ARRAY" => v
                 .as_array()
                 .is_some_and(|a| a.iter().all(|x| matches_type(x, text(&f["items"])))),
-            "object" => {
+            "OBJECT" => {
                 check_fields(&f["fields"], v)?;
                 true
             }
@@ -137,6 +169,25 @@ pub fn execute_with(
     collect: bool,
     trace: bool,
 ) -> Record {
+    driver::complete(run_policy(
+        p,
+        driver::Driver::Inline(provider),
+        facts,
+        as_of,
+        limits,
+        collect,
+        trace,
+    ))
+}
+async fn run_policy(
+    p: &Program,
+    provider: driver::Driver<'_>,
+    facts: V,
+    as_of: i64,
+    limits: ExecutionLimits,
+    collect: bool,
+    trace: bool,
+) -> Record {
     let mut run = Run {
         collect,
         remaining: limits.clone(),
@@ -162,7 +213,7 @@ pub fn execute_with(
             result: Ok(V::Null),
         },
     };
-    let result = run.decision().map_err(|mut e| {
+    let result = run.decision().await.map_err(|mut e| {
         e.operation = "execute".into();
         e
     });
@@ -197,7 +248,7 @@ pub fn replay(p: &Program, rec: &Record) -> Result<Record> {
     };
     let actual = execute_with(
         p,
-        &tape,
+        &OrderedProvider(tape),
         rec.facts.clone(),
         rec.as_of,
         rec.limits.clone(),
@@ -217,12 +268,8 @@ impl Run<'_> {
                 .push(json!({"path":self.stack,"event":kind,"data":data}));
         }
     }
-    fn call(&mut self, k: &str, id: &str, binding: &str, decl: &V, args: V) -> Result<V> {
-        self.remaining.max_provider_calls = self
-            .remaining
-            .max_provider_calls
-            .checked_sub(1)
-            .ok_or_else(|| err("E_EXECUTION_LIMIT", "provider call limit"))?;
+    async fn call(&mut self, k: &str, id: &str, binding: &str, decl: &V, args: V) -> Result<V> {
+        self.reserve_calls(1)?;
         let call = Call {
             kind: k.into(),
             id: id.into(),
@@ -231,23 +278,36 @@ impl Run<'_> {
             args,
             as_of: self.record.as_of,
         };
-        let response = self.provider.call(&call);
+        let response = self.provider.invoke(&call).await;
+        self.record_reply(call, &response);
+        response
+    }
+    fn reserve_calls(&mut self, n: u64) -> Result<()> {
+        self.remaining.max_provider_calls = self
+            .remaining
+            .max_provider_calls
+            .checked_sub(n)
+            .ok_or_else(|| err("E_EXECUTION_LIMIT", "provider call limit"))?;
+        Ok(())
+    }
+    fn record_reply(&mut self, call: Call, response: &Result<V>) {
         if self.collect {
             self.record.observations.push(Observation {
                 call,
                 response: response.clone(),
             })
         }
-        response
     }
-    fn decision(&mut self) -> Result<V> {
+    async fn decision(&mut self) -> Result<V> {
         check_fields(&self.p.input["fields"], &self.record.facts)?;
         let p = self.p;
         let row = self
-            .choose(items(&p.registry))?
+            .choose(items(&p.registry))
+            .await?
             .ok_or_else(|| err("E_NO_PIPELINE_MATCH", "no Registry route"))?;
         let result = self
-            .pipeline(text(&row["pipeline"]))?
+            .pipeline(text(&row["pipeline"]))
+            .await?
             .ok_or_else(|| err("E_PIPELINE_SKIPPED", "entry guard failed"))?;
         if !self.writes.is_empty() {
             let mut providers = BTreeSet::new();
@@ -260,13 +320,15 @@ impl Run<'_> {
             if providers.len() != 1 {
                 return Err(err("E_STATE_COMMIT", "multiple State providers"));
             }
-            let result = self.call(
-                "commit",
-                "",
-                providers.first().unwrap(),
-                &V::Null,
-                json!(batch),
-            );
+            let result = self
+                .call(
+                    "commit",
+                    "",
+                    providers.first().unwrap(),
+                    &V::Null,
+                    json!(batch),
+                )
+                .await;
             let result = result.and_then(|v| {
                 if v["committed"] == true {
                     Ok(())
@@ -290,19 +352,24 @@ impl Run<'_> {
         }
         Ok(result)
     }
-    fn when(&mut self, v: &V) -> Result<bool> {
+    async fn when(&mut self, v: &V) -> Result<bool> {
         if v.is_null() {
             return Ok(true);
         }
         if let Some(s) = v.as_str() {
+            let expr = &self.p.expressions[s];
+            if let Some(result) = self.simple_guard(expr) {
+                return result;
+            }
             return self
-                .eval(&self.p.expressions[s])?
+                .eval(expr)
+                .await?
                 .as_bool()
                 .ok_or_else(|| failure("expected Boolean condition"));
         }
         let (k, xs) = pairs(v).next().ok_or_else(|| failure("condition"))?;
         for x in items(xs) {
-            let hit = self.when(x)?;
+            let hit = Box::pin(self.when(x)).await?;
             if k == "not" {
                 return Ok(!hit);
             }
@@ -312,9 +379,9 @@ impl Run<'_> {
         }
         Ok(k == "all")
     }
-    fn choose<'b>(&mut self, rows: &'b [V]) -> Result<Option<&'b V>> {
+    async fn choose<'b>(&mut self, rows: &'b [V]) -> Result<Option<&'b V>> {
         for (i, r) in rows.iter().enumerate() {
-            if self.when(&r["when"])? {
+            if self.when(&r["when"]).await? {
                 if self.trace {
                     self.event("row", json!(i));
                 }
@@ -323,9 +390,31 @@ impl Run<'_> {
         }
         Ok(None)
     }
-    fn rule(&mut self, id: &str, scored: bool) -> Result<bool> {
+    async fn assign(&mut self, r: &V) -> Result<()> {
+        if let Some(set) = r.get("set") {
+            // Evaluate against the snapshot before any assignment.
+            let mut values = self.values(set).await?;
+            for (k, v) in values.as_object_mut().unwrap() {
+                self.vars[&k[5..]] = if self.trace { v.clone() } else { v.take() };
+            }
+            if self.trace {
+                self.event("assigned", values)
+            }
+        }
+        Ok(())
+    }
+    async fn table(&mut self, id: &str) -> Result<V> {
+        let rows = &self.p.table_rows[id];
+        let row = self
+            .choose(rows)
+            .await?
+            .ok_or_else(|| failure("missing table default"))?;
+        self.assign(row).await?;
+        Ok(row.get("signal").cloned().unwrap_or_else(|| json!("PASS")))
+    }
+    async fn rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let r = self.p.get("rule", id)?;
-        let matched = self.when(&r["when"])?;
+        let matched = self.when(&r["when"]).await?;
         if self.trace {
             self.event("rule", json!({"id":id,"matched":matched}));
         }
@@ -339,16 +428,7 @@ impl Run<'_> {
                 .total
                 .checked_add(score)
                 .ok_or_else(|| err("E_SCORE_OVERFLOW", "Ruleset total overflow"))?;
-            if let Some(set) = r.get("set") {
-                // Evaluate the entire assignment against the pre-rule snapshot.
-                let mut values = self.values(set)?;
-                for (k, v) in values.as_object_mut().unwrap() {
-                    self.vars[&k[5..]] = if self.trace { v.clone() } else { v.take() };
-                }
-                if self.trace {
-                    self.event("assigned", values)
-                }
-            }
+            self.assign(r).await?;
             if self.trace && scored && !r["score"].is_null() {
                 self.event("score", json!({"id":id,"points":score,"total":total}));
             }
@@ -356,32 +436,33 @@ impl Run<'_> {
         }
         Ok(matched)
     }
-    fn ruleset(&mut self, id: &str) -> Result<V> {
+    async fn ruleset(&mut self, id: &str) -> Result<V> {
         let rs = self.p.get("ruleset", id)?;
-        let veto = rs["mode"] == "veto";
+        let veto = rs["mode"] == "VETO";
         self.total = 0;
         for name in items(&rs["rules"]) {
-            if self.rule(text(name), !veto)? && veto {
+            if self.rule(text(name), !veto).await? && veto {
                 if self.trace {
                     self.event("veto", name.clone());
                 }
-                return Ok(json!("decline"));
+                return Ok(json!("DECLINE"));
             }
         }
         if veto {
-            return Ok(json!("pass"));
+            return Ok(json!("PASS"));
         }
         Ok(self
-            .choose(items(&rs["conclusion"]))?
+            .choose(items(&rs["conclusion"]))
+            .await?
             .ok_or_else(|| failure("missing conclusion"))?["signal"]
             .clone())
     }
-    fn pipeline(&mut self, id: &str) -> Result<Option<V>> {
+    async fn pipeline(&mut self, id: &str) -> Result<Option<V>> {
         let p = self.p.get("pipeline", id)?;
         let old_service = std::mem::replace(&mut self.service, json!({}));
         let old_results = std::mem::replace(&mut self.results, json!({}));
         self.stack.push(id.into());
-        let result = self.run_steps(id, p).map_err(|e| {
+        let result = self.run_steps(id, p).await.map_err(|e| {
             e.at(
                 &self.p.origins[&("pipeline".into(), id.into())],
                 "/pipeline",
@@ -392,35 +473,42 @@ impl Run<'_> {
         self.results = old_results;
         result
     }
-    fn run_steps(&mut self, pipeline: &str, p: &V) -> Result<Option<V>> {
-        if !self.when(&p["when"])? {
+    async fn run_steps(&mut self, pipeline: &str, p: &V) -> Result<Option<V>> {
+        if !self.when(&p["when"]).await? {
             if self.trace {
                 self.event("skipped", V::Null);
             }
             return Ok(None);
         }
-        let steps = self.p.steps.get(pipeline);
+        let plan = self
+            .p
+            .steps
+            .get(pipeline)
+            .ok_or_else(|| failure("missing step plan"))?;
         let rows = items(&p["steps"]);
-        let mut next = p["entry"].as_str().unwrap_or("end");
+        let mut next = plan.entry(rows);
         while next != "end" {
-            let step = steps
-                .and_then(|m| m.get(next))
+            let step = plan
+                .offsets
+                .get(next)
                 .and_then(|i| rows.get(*i))
-                .and_then(|w| w.get("step"))
                 .ok_or_else(|| failure("invalid step"))?;
-            let kind = text(&step["type"]);
+            let kind = step_kind(step)?;
             let id = text(&step[kind]);
-            let run = self.when(&step["when"])?;
+            let run = self.when(&step["when"]).await?;
             if self.trace {
                 self.event(if run { "step" } else { "skipped" }, json!(next));
             }
             if kind == "router" {
-                let r = if run {
-                    self.choose(items(&step["routes"]))?
+                let (fallback, routes) = items(&step["routes"])
+                    .split_last()
+                    .ok_or_else(|| failure("missing default route"))?;
+                let selected = if run {
+                    self.choose(routes).await?
                 } else {
                     None
                 };
-                next = r.map_or_else(|| text(&step["default"]), |x| text(&x["next"]));
+                next = text(&selected.unwrap_or(fallback)["next"]);
                 if self.trace {
                     self.event("edge", json!(next));
                 }
@@ -430,45 +518,56 @@ impl Run<'_> {
             match kind {
                 "state" => {
                     if run {
-                        self.write_state(id, step)?
+                        self.write_state(id, step).await?
+                    }
+                }
+                "parallel" => {
+                    if run {
+                        self.parallel(items(&step["parallel"])).await?
                     }
                 }
                 "service" => {
                     if run {
-                        self.service_step(id, step)?
+                        self.service_step(step).await?
                     }
                 }
                 _ => {
-                    let mut res = json!({"status":"skipped"});
+                    let mut res = json!({"status":"SKIPPED"});
                     if run {
-                        res = json!({"status":"completed"});
+                        res = json!({"status":"COMPLETED"});
                         match kind {
-                            "rule" => res["matched"] = json!(self.rule(id, false)?),
+                            "rule" => res["matched"] = json!(self.rule(id, false).await?),
+                            "table" => {
+                                self.stack.push(id.into());
+                                res["signal"] = self.table(id).await?;
+                                self.stack.pop();
+                            }
                             "ruleset" => {
                                 self.stack.push(id.into());
-                                res["signal"] = self.ruleset(id)?;
+                                res["signal"] = self.ruleset(id).await?;
                                 self.stack.pop();
                             }
                             "pipeline" => {
-                                if let Some(child) = self.pipeline(id)? {
+                                if let Some(child) = Box::pin(self.pipeline(id)).await? {
                                     res["signal"] = child["outcome"].clone()
                                 } else {
-                                    res["status"] = json!("skipped")
+                                    res["status"] = json!("SKIPPED")
                                 }
                             }
                             _ => return Err(failure("invalid step")),
                         }
                     }
-                    self.results[id] = res;
+                    self.results[text(&step["id"])] = res;
                 }
             }
         }
         let row = self
-            .choose(items(&p["decision"]))?
+            .choose(items(&p["decision"]))
+            .await?
             .ok_or_else(|| failure("missing default"))?;
         let mut response = row["results"].clone();
         if let Some(v) = response.get_mut("set") {
-            *v = self.values(v)?
+            *v = self.values(v).await?
         }
         Ok(Some(response))
     }

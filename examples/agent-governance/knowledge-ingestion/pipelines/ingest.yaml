@@ -6,46 +6,39 @@ import:
 pipeline:
   id: ingest_document
   name: "Check a document before indexing"
-  entry: inspect
   steps:
-    - step:
-        id: inspect
-        name: "Check only after both providers establish coverage"
-        type: rule
-        rule: flagged_submission
-        when: content.document.complete && graph.authors.complete
-        next: record_flag
-    - step:
-        id: record_flag
-        name: "Count a flagged submission"
-        type: state
-        state: strikes
-        operation: increment
-        value: 1
-        when: results.flagged_submission.status == "completed" && results.flagged_submission.matched
-        next: clear_flags
-    - step:
-        id: clear_flags
-        name: "Reset the counter after a clean submission"
-        type: state
-        state: strikes
-        operation: set
-        value: 0
-        when: results.flagged_submission.status == "completed" && !results.flagged_submission.matched
-        next: end
+    - id: inspect
+      name: "Check only after both providers establish coverage"
+      rule: flagged_submission
+      when: content.document.complete && graph.authors.complete
+      next: record_flag
+    - id: record_flag
+      name: "Count a flagged submission"
+      state: strikes
+      operation: INCREMENT
+      value: 1
+      when: results.inspect.status == "COMPLETED" && results.inspect.matched
+      next: clear_flags
+    - id: clear_flags
+      name: "Reset the counter after a clean submission"
+      state: strikes
+      operation: SET
+      value: 0
+      when: results.inspect.status == "COMPLETED" && !results.inspect.matched
+      next: end
   decision:
-    - when: results.flagged_submission.status == "skipped"
+    - when: results.inspect.status == "SKIPPED"
       results:
-        outcome: review
-        reasons: [{code: INCOMPLETE_COVERAGE, visibility: internal}]
+        outcome: REVIEW
+        reasons: [{code: INCOMPLETE_COVERAGE, visibility: INTERNAL}]
     - when: state.strikes.found && state.strikes.value >= 3
       results:
-        outcome: decline
-        reasons: [{code: REPEATED_FLAGS, visibility: internal}]
-    - when: results.flagged_submission.status == "completed" && !results.flagged_submission.matched
+        outcome: DECLINE
+        reasons: [{code: REPEATED_FLAGS, visibility: INTERNAL}]
+    - when: results.inspect.status == "COMPLETED" && !results.inspect.matched
       results:
-        outcome: approve
+        outcome: APPROVE
     - default: true
       results:
-        outcome: review
-        reasons: [{code: FLAGGED_DOCUMENT, visibility: internal}]
+        outcome: REVIEW
+        reasons: [{code: FLAGGED_DOCUMENT, visibility: INTERNAL}]

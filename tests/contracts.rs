@@ -8,18 +8,49 @@ fn compile(source: &str) -> codel::Result<Policy> {
     Policy::compile(&["registry.yaml"], INPUT, |_| Ok(source.into()))
 }
 #[test]
+fn flat_steps_expose_service_and_state_requirements() {
+    let p = compile(SOURCE).unwrap();
+    let states = p.requirements();
+    for id in ["attempts", "last_severity"] {
+        assert_eq!(states.get(&("state".into(), id.into())), Some(&true));
+    }
+    let service = Policy::load(
+        &root("../examples/fraud/payment"),
+        "online/registry.yaml",
+        "online/input-schema.yaml",
+    )
+    .unwrap();
+    assert_eq!(
+        service
+            .requirements()
+            .get(&("service".into(), "customer_risk".into())),
+        Some(&false)
+    );
+}
+
+#[test]
 fn invalid_edits_fail_before_execution() {
     for (from, to, code) in [
-        ("codel: \"0.2\"", "codel: \"0.1\"", "E_INVALID_VERSION"),
-        ("codel: \"0.2\"", "codel: 0.2", "E_INVALID_VERSION"),
+        ("codel: \"0.1\"", "codel: \"0.2\"", "E_INVALID_VERSION"),
+        ("codel: \"0.1\"", "codel: 0.1", "E_INVALID_VERSION"),
         (
             "id: count",
-            "id: count\n        id: repeated",
+            "id: count\n      id: repeated",
             "E_INVALID_STRUCTURE",
         ),
         ("next: classify", "next: count", "E_INVALID_GRAPH"),
         ("next: classify", "next: missing", "E_INVALID_GRAPH"),
         ("value: 1", "value: 0.5", "E_INVALID_STRUCTURE"),
+        (
+            "operation: INCREMENT",
+            "operation: increment",
+            "E_INVALID_STRUCTURE",
+        ),
+        (
+            "value_type: INTEGER",
+            "value_type: integer",
+            "E_INVALID_STRUCTURE",
+        ),
         ("facts.assigned", "facts.unknown", "E_INVALID_REF"),
         ("facts.operation", "event.operation", "E_INVALID_REF"),
         (
@@ -62,7 +93,7 @@ fn replay_rejects_a_changed_policy_or_a_changed_decision() {
     .unwrap();
     assert_ne!(changed.revision(), p.revision());
     assert_eq!(changed.replay(&rec).unwrap_err().code, "E_REPLAY");
-    rec.result.as_mut().unwrap()["outcome"] = json!("decline");
+    rec.result.as_mut().unwrap()["outcome"] = json!("DECLINE");
     assert_eq!(p.replay(&rec).unwrap_err().code, "E_REPLAY");
 }
 
@@ -74,7 +105,7 @@ fn policy_roots_reject_import_cycles_and_escaping_paths() {
         ("/outside.yaml", "E_INVALID_IMPORT"),
         ("missing.yaml", "E_INVALID_IMPORT"),
     ] {
-        let entry=format!("codel: \"0.2\"\nimport: {{pipelines: [{path}]}}\nregistry: [{{when: 'true', pipeline: p}}]");
+        let entry=format!("codel: \"0.1\"\nimport: {{pipelines: [{path}]}}\nregistry: [{{when: 'true', pipeline: p}}]");
         let e = Policy::from_sources(
             &["registry.yaml"],
             INPUT,

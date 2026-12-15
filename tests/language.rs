@@ -3,10 +3,10 @@ use crate::support::*;
 use codel::{Policy, Unbound};
 use serde_json::json;
 
-const SCHEMA: &str = "name: sample\nfields: {n: {type: integer, required: true}}";
+const SCHEMA: &str = "name: sample\nfields: {n: {type: INTEGER, required: true}}";
 fn source(when: &str) -> String {
     format!(
-        r#"codel: "0.2"
+        r#"codel: "0.1"
 registry: [{{pipeline: sample, when: 'true'}}]
 ---
 pipeline:
@@ -14,9 +14,9 @@ pipeline:
   name: Sample
   decision:
     - when: '{when}'
-      results: {{outcome: approve}}
+      results: {{outcome: APPROVE}}
     - default: true
-      results: {{outcome: decline}}
+      results: {{outcome: DECLINE}}
 "#
     )
 }
@@ -41,7 +41,7 @@ fn generated_expressions_match_reference_and_replay() {
             assert_eq!(fast, r.result);
             assert_eq!(
                 fast.unwrap()["outcome"],
-                if v >= 1 { "approve" } else { "decline" }
+                if v >= 1 { "APPROVE" } else { "DECLINE" }
             );
         }
     }
@@ -52,7 +52,7 @@ fn short_circuit_and_integer_limits() {
     let p = compile(&source("facts.n == 0 || 1 / facts.n > 0")).unwrap();
     assert_eq!(
         p.execute(json!({"n":0}), 0, &Unbound).unwrap()["outcome"],
-        "approve"
+        "APPROVE"
     );
     let p = compile(&source("facts.n + 1 > 0")).unwrap();
     assert!(p

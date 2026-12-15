@@ -61,6 +61,31 @@ fn check_ast_depth(x: &Expression) -> Result<()> {
     }
     Ok(())
 }
+pub fn array_index(s: &str) -> Option<u32> {
+    if s.len() > 1 && s.starts_with('0') || !s.bytes().all(|x| x.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+/// Object fields and zero-based array indices in a Service response.
+pub fn mapping_value<'a>(mut value: &'a Value, path: &str) -> Result<&'a Value> {
+    for field in path.split('.') {
+        let mut parts = field.split('[');
+        let name = parts.next().unwrap();
+        if name.is_empty() || name.contains(']') || name.contains('*') || name.starts_with('$') {
+            return Err(invalid("invalid mapping field"));
+        }
+        value = &value[name];
+        for part in parts {
+            let i = part
+                .strip_suffix(']')
+                .and_then(array_index)
+                .ok_or_else(|| invalid("invalid mapping index"))?;
+            value = &value[i as usize];
+        }
+    }
+    Ok(value)
+}
 pub struct ExpressionParser;
 
 impl ExpressionParser {
@@ -388,7 +413,7 @@ impl Parser {
             Token::Number(text) => {
                 let v: Value =
                     serde_json::from_str(&text).map_err(|_| invalid("Invalid number"))?;
-                if !text.contains(['.', 'E', 'e']) && !matches_type(&v, "integer") {
+                if !text.contains(['.', 'E', 'e']) && !matches_type(&v, "INTEGER") {
                     return Err(invalid("Integer out of range"));
                 }
                 Ok(Expression::Literal(v))
@@ -456,7 +481,25 @@ impl Parser {
                     return Ok(Expression::Call(name, args));
                 }
                 let mut fields = vec![name];
-                while self.peek() == Some(&Token::Dot) {
+                while matches!(self.peek(), Some(Token::Dot | Token::ArrayOpen)) {
+                    if self.peek() == Some(&Token::ArrayOpen) {
+                        if fields.len() < 2
+                            || !matches!(fields[0].as_str(), "facts" | "service" | "vars")
+                        {
+                            return Err(invalid(
+                                "index requires a fact, service output or variable",
+                            ));
+                        }
+                        self.position += 1;
+                        let Token::Number(index) = self.take()? else {
+                            return Err(invalid("expected array index"));
+                        };
+                        let index =
+                            array_index(&index).ok_or_else(|| invalid("invalid array index"))?;
+                        self.expect(Token::ArrayClose)?;
+                        fields.push(format!("[{index}]"));
+                        continue;
+                    }
                     self.position += 1;
                     fields.push(match self.take()? {
                         Token::Word(word) => word,

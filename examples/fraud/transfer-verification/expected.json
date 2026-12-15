@@ -1,9 +1,9 @@
 {
-  "outcome": "hold",
+  "outcome": "HOLD",
   "reasons": [
     {
       "code": "SENDER_VERIFICATION_REQUIRED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

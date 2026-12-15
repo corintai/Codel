@@ -4,7 +4,7 @@ import:
     - rules/identity-mismatch.yaml
 ruleset:
   id: identity_conflicts
-  mode: veto
+  mode: VETO
   rules:
     - revoked_document
     - identity_mismatch

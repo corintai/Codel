@@ -33,9 +33,9 @@ commands, imports, method names and dependency versions.
    values and intermediate variables isolated across calls.
 3. Pass the request shape declared by the selected version. Preserve numeric
    precision, units, array element types and absent fields across the binding.
-   Supply one [evaluation instant](../../../spec/0.2/feature.md#evaluation-time)
+   Supply one [evaluation instant](../../../spec/0.1/feature.md#evaluation-time)
    for the request, including child calls.
-4. Handle [evaluation errors](../../../spec/0.2/errors.md) separately from business outcomes. Return only
+4. Handle [evaluation errors](../../../spec/0.1/errors.md) separately from business outcomes. Return only
    permitted fields and reasons to the caller. The application decides how to
    act on intents. Check State commit semantics before retrying a request.
 
@@ -59,3 +59,8 @@ record as a JavaScript object can change the numeric tokens. Batch execution
 stops on the first error and preserves all preceding State commits. The evaluation
 error message starts with the zero-based request index, such as `batch[1]`. Wait for
 asynchronous calls before closing handles.
+
+For asynchronous host I/O use the [resumable SDK](../../../packages/codel-sdk-rust/README.md#host-driven-execution).
+Each continuation is single use. For explicit parallel reads dispatch the pending call plus `siblings()` and submit all replies via `resume_batch`. Preserve input order for batched replies
+and never dispatch an unreached branch. Treat a timed-out State commit
+as unknown until reconciled.

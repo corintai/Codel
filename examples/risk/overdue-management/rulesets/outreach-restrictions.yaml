@@ -4,7 +4,7 @@ import:
     - rules/contact-restricted.yaml
 ruleset:
   id: outreach_restrictions
-  mode: veto
+  mode: VETO
   rules:
     - disputed_balance
     - contact_restricted

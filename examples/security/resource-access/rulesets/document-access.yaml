@@ -5,7 +5,7 @@ import:
     - rules/restricted-document.yaml
 ruleset:
   id: document_access
-  mode: veto
+  mode: VETO
   rules:
     - tenant_boundary
     - missing_grant

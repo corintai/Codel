@@ -4,152 +4,285 @@
 
 <p align="center"><strong>Corint Decision Language</strong></p>
 
-A declarative decision language for risk management, fraud prevention, security, and AI agent governance.
+Codel is a decision language for risk management, fraud prevention, security
+and AI agent governance. People and AI agents write policies in plain YAML.
+A Rust engine runs the same policies from the command line or inside your
+application.
 
-Codel policies define which conditions to check, how to combine risk scores, and
-when to approve, decline, or refer a request for review.
+[Install the CLI](#install-the-cli) · [Use the SDKs](#use-the-sdks) · [Explore 23 scenarios](examples/README.md) · [Read the specification](spec/README.md) · [See benchmarks](#performance)
 
-The name Codel combines **Co**rint, **De**cision, and **L**anguage. CDL is the
-technical abbreviation.
+## Why Codel?
 
-[Get started with a policy](docs/getting-started.md) · [Read the specification](spec/README.md) · [Browse 23 examples](examples/README.md)
+- **Designed for LLMs, readable by people.** An agent can use the
+  [language specification](spec/0.1/overall.md), [schemas](spec/0.1/schema/authoring.json)
+  and [Codel Toolkit skill](skills/codel-toolkit/SKILL.md) to generate a policy,
+  edit an existing rule and test the result. A reviewer can read the exact
+  conditions that will run. Evaluation needs no LLM.
+- **Policies live in Git.** Rules, inputs and decision flows are ordinary YAML.
+  Commit a policy change alongside its test cases, review the diff in a pull
+  request and roll back by reverting the commit.
+- **Decisions are explainable.** Trace which rules matched, inspect the
+  resulting scores and reasons, and replay a recorded decision with the same
+  policy revision and recorded provider responses.
+- **One policy can serve concurrent requests.** Compile once and share the
+  immutable policy across Rust workers. The [benchmark](#performance) measured
+  312,372 evaluations per second with 100 simple rules and four workers.
 
-## Repository layout
+### What a policy change looks like
 
-| Directory | Contents |
+This [credit scoring rule](examples/risk/credit-scoring/rules/high-utilization.yaml)
+adds 35 points when a customer uses at least 80% of their revolving credit.
+
+```yaml
+rule:
+  id: high_utilization
+  name: "At least eighty percent of revolving credit used"
+  when: facts.utilization_bps >= 8000
+  score: 35
+```
+
+In the [sample request](examples/risk/credit-scoring/request.json), two late
+payments add another 45 points. The [ruleset](examples/risk/credit-scoring/rulesets/repayment-risk.yaml)
+totals 80 points and the policy declines. At 79.99% utilization, the same
+customer scores 45 and goes to review.
+
+Give an agent the [authoring guide](skills/codel-toolkit/references/policy-authoring.md) and a task like this.
+
+> Raise the utilization threshold to 85%. Update the rule name and add cases
+> at 84.99% and 85%. Keep the other rules unchanged. Show the decision diff
+> for the original request and explain which rule changed the outcome.
+
+## Business scenarios
+
+The [example catalog](examples/README.md) includes 23 policies with input
+contracts, sample requests and expected decisions. The thresholds are illustrative.
+
+| Area | Decisions you can model |
 |---|---|
-| [`spec/`](spec/README.md) | Language definitions, version rules and [JSON schemas](spec/0.2/schema/) |
-| [`packages/`](packages/README.md) | Rust workspace members and SDK packages for Java, Python, Go and TypeScript |
-| [`examples/`](examples/README.md) | Independent policy scenarios with sample facts and expected decisions |
-| [`tests/`](tests/README.md) | Scenario tests, SQLite fixtures and controlled provider responses |
-| [`docs/`](docs/README.md) | Getting started, domain modeling and development kit architecture |
-| [`skills/`](skills/codel-toolkit/SKILL.md) | Agent guidance for the Codel language, SDK and CLI |
-| [`assets/`](assets/) | [Brand artwork](assets/brand/) |
+| Risk management | Determine [credit eligibility](examples/risk/credit-admission/), set limits, [price a loan](docs/getting-started.md) and manage overdue accounts. |
+| Fraud prevention | Detect account takeovers, [screen payments](examples/fraud/payment/guide.md), verify transfers and identify linked fraud rings. |
+| Security | Check resource access, require independent approval for privileged operations and [limit data exports](examples/security/data-export/). |
+| AI agent governance | Authorize [tool calls](examples/agent-governance/tool-call/), enforce spending and delegation limits, and screen content for prompt injection. |
 
-## Codel development kit
+## Install the CLI
 
-The [Cargo workspace](Cargo.toml) builds the compiler, engine, Rust SDK
-and command-line tool described in the [architecture](docs/architecture.md).
-Java, Python, Go and TypeScript share the [native library](packages/codel-ffi/README.md).
+Codel provides prebuilt binaries for macOS and Linux (glibc) on x64 and ARM64.
+No Rust toolchain is required.
 
-| Component | Responsibility |
+### Download a release
+
+Download the archive for your machine and `SHA256SUMS` from
+[GitHub Releases](https://github.com/corintai/Codel/releases/latest).
+Choose `darwin-arm64` for Apple Silicon, `darwin-x64` for Intel Macs,
+`linux-arm64` for 64-bit ARM Linux or `linux-x64` for x86-64 Linux.
+
+Run these commands from the download directory. Replace the Apple Silicon
+filename with the one you downloaded. On Linux, use `sha256sum -c -` in
+place of `shasum -a 256 -c -`.
+
+```sh
+archive=codel-cli-0.1.0-darwin-arm64.tar.gz
+grep -F "  $archive" SHA256SUMS | shasum -a 256 -c - &&
+  tar -xzf "$archive" &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 "${archive%.tar.gz}/codel" "$HOME/.local/bin/codel"
+export PATH="$HOME/.local/bin:$PATH"
+codel --version
+```
+
+Add `~/.local/bin` to your shell profile to keep `codel` on your PATH.
+
+### One-line installers
+
+Homebrew installs the latest release from the [Corint tap](https://github.com/corintai/homebrew-tap).
+The curl and npm commands are pending their first rollout. You can also run
+`bash scripts/install.sh` from a checkout containing the [installer](scripts/install.sh).
+
+| Method | Command |
 |---|---|
-| **Codel** | Defines the syntax and semantics of each language version. |
-| **Codel Compiler** | Validates policies, resolves references and compiles each policy for its declared version. |
-| **Codel Engine** | Executes compiled policies and implements every released version's semantics, including external calls and evaluation. |
-| **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
-| **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
+| curl | `curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh \| bash` |
+| Homebrew | `brew install corintai/tap/codel` |
+| npm (Node.js 18+) | `npm install -g @corint/codel-cli` |
 
-## Releases
+The Bash installer checks SHA-256 and defaults to `~/.local/bin`. Keep npm
+optional dependencies enabled to install the correct executable. See the
+[CLI guide](packages/codel-cli/README.md) for upgrades and version pinning.
 
-The [release runbook](docs/runbooks/releasing.md) covers manual releases from
-a tested `main` commit. The [product version](version.json) tracks the CLI and
-SDKs. Build zero marks a checkout before its first release.
+## Run your first decision
+
+Run `codel --help` to list commands. In this checkout, running `codel`
+alone also shows the list. Use `codel test --help` to see the test options.
+
+From a directory where `demo` does not yet exist, create a working policy and
+test it against the generated request and expected result.
+
+```sh
+codel init --root demo
+codel test --root demo
+codel explain --root demo --facts request.json
+```
+
+Open `demo/registry.yaml`. The first branch sends amounts of 100 or more to
+review. The default branch approves smaller amounts. Change the amount in
+`demo/request.json` to 99 and run `codel execute --root demo --facts request.json`
+to see the decision change. The test now fails because `demo/expected.json` still expects review.
+
+The Registry declares `codel: "0.1"` once for all imported files in this
+checkout. The [language version](spec/versions.json) and the CLI and SDK
+[release version](version.json) are tracked separately. The published
+[v0.1.0 binaries](https://github.com/corintai/Codel/releases/tag/v0.1.0)
+use the earlier `codel: "0.2"` declaration. To run examples from this
+checkout, [build the CLI from source](packages/codel-cli/README.md#build-from-source).
+
+## Use the SDKs
+
+Run these examples from the directory **containing** `demo/`. Each loads
+the policy once and evaluates two requests. The second argument is the
+evaluation timestamp in Unix seconds. Expect approval for 99 and review
+for 100.
+
+### Python
+
+Install with `python3 -m pip install corint-codel` in a virtual environment.
+
+```python
+from corint_codel import Policy
+
+with Policy("demo") as policy:
+    for amount in (99, 100):
+        result = policy.execute({"amount": amount}, 1767225600)
+        print(amount, result["outcome"])
+```
+
+<details>
+<summary><strong>TypeScript / Node.js</strong></summary>
+
+Install the SDK with `npm install @corint/codel`. The example also runs as
+plain JavaScript in a Node.js ES module.
+
+```typescript
+import { Policy } from "@corint/codel"
+
+const policy = new Policy("demo")
+try {
+  for (const amount of [99, 100]) {
+    const result = await policy.executeAsync({ amount }, 1767225600)
+    console.log(amount, result.outcome)
+  }
+} finally {
+  policy.close()
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Rust</strong></summary>
+
+In a Cargo project, run `cargo add codel serde_json`. Save this as
+`src/main.rs` and run `cargo run`.
+
+```rust
+use codel::{Policy, Unbound};
+use serde_json::json;
+use std::path::Path;
+
+fn main() -> codel::Result<()> {
+    let policy = Policy::load(Path::new("demo"), "registry.yaml", "input-schema.yaml")?;
+    for amount in [99, 100] {
+        let result = policy.execute(json!({"amount": amount}), 1767225600, &Unbound)?;
+        println!("{amount} {}", result["outcome"]);
+    }
+    Ok(())
+}
+```
+
+</details>
+
+See the [Python](packages/codel-sdk-python/README.md),
+[TypeScript](packages/codel-sdk-typescript/README.md) and
+[Rust](packages/codel-sdk-rust/README.md) guides for providers, batch execution
+and async calls. [Java](packages/codel-sdk-java/README.md) and
+[Go](packages/codel-sdk-go/README.md) bindings are available as source.
 
 ## Running Codel policies
 
-From the repository root, run a [pricing decision](examples/risk/risk-pricing/)
-and compare it with the expected result.
+The [data model](spec/0.1/context.md) follows **Facts → Variables → Results**.
+A policy reads request data through `facts`, stores intermediate values in
+`vars` and uses `results` to make a decision. A ruleset can aggregate scores
+or stop at the first veto. A [decision table](spec/0.1/table.md) selects
+the first matching row. Use [parallel reads](spec/0.1/pipeline.md#25-parallel-reads)
+to gather independent Service results before evaluating a table.
+The pipeline selects the final outcome, reasons,
+output values and requested actions. The host application carries out those actions.
+
+### External capabilities and data sources
+
+Codel defines when to request data and how to evaluate each response.
+The host registers [SDK providers](packages/codel-sdk-rust/README.md#providing-data)
+and manages connections, credentials and persistence.
+
+| Resource | Example use |
+|---|---|
+| [Feature](spec/0.1/feature.md) | Count payments over a time window or look up a customer's risk tier. |
+| [List](spec/0.1/list.md) | Check whether a device appears on a watchlist. |
+| [Service](spec/0.1/service.md) | Request identity verification and map the response into the decision. |
+| [Model](spec/0.1/model.md) | Request a fraud probability and apply policy thresholds. |
+| [State](spec/0.1/state.md) | Track repeated violations across requests and detect conflicting updates. |
+| [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
+| [Content](spec/0.1/content.md) | Inspect a document before admitting it to an agent's knowledge base. |
+
+[Feature lookups](spec/0.1/feature.md) support `SELECT` through providers for
+**RisingWave, PostgreSQL and SQLite**, and `GET` or `HGET` for **Redis**.
+For **ClickHouse** or another analytics database, implement a provider that
+reads the relevant data or supply precomputed values as facts. Database
+drivers live in the host. The [integration tests](tests/README.md) use SQLite
+and simulate external services.
+
+See the [knowledge ingestion policy](examples/agent-governance/knowledge-ingestion/)
+for a decision that combines Content, Graph, Model and State. You can embed
+the SDK, build your own decision service or use
+[Corint Decision](https://corint.ai/platform/corint-decision).
+
+## Performance
+
+The Rust engine evaluates a compiled policy in process. The following results
+are medians of three runs of the [v0.1.0 benchmark](https://github.com/corintai/Codel/blob/v0.1.0/tests/benches/engine.rs)
+on an Apple M4 (10 CPU cores, 16 GB RAM), macOS 26.7.3, Rust 1.97.1.
+
+| Threshold rules | p50 latency | p95 latency | p99 latency | Evaluations/s, 4 workers |
+|---:|---:|---:|---:|---:|
+| 1 | 0.75 µs | 0.79 µs | 0.83 µs | 3,110,037 |
+| 100 | 11.83 µs | 12.04 µs | 14.96 µs | 312,372 |
+| 1,000 | 146.75 µs | 156.29 µs | 169.79 µs | 25,435 |
+
+Each request evaluates every rule against one numeric fact. Latency was
+measured on one thread after warm-up. Throughput was measured separately
+with four threads sharing the compiled policy. Each run sampled 10,000,
+1,000 and 100 requests respectively for the three latency rows. The table
+excludes compilation, tracing, HTTP and external calls.
+
+- **Recording and replay data.** Enabling trace recording for 100 rules
+  raised p50 latency to 83.5 µs and yielded 42,412 evaluations/s.
+- **Larger workloads.** One iteration across four independent 2,500-rule
+  policies took 1.72 ms at p50 with recording off. Four workers completed
+  2,265 such iterations/s.
+
+Run the [benchmark](tests/README.md#engine-benchmark) from the repository root.
+Use the `v0.1.0` tag to reproduce the workload above.
 
 ```sh
-cargo run --locked -p codel-cli -- test --root examples/risk/risk-pricing
-cargo test --workspace --locked
+cargo bench --locked -p codel-tests --bench engine
 ```
 
-The [CLI](packages/codel-cli/README.md) executes local policies with no live
-bindings. The [Rust SDK](packages/codel-sdk-rust/README.md) accepts a host
-provider. Run the [scenario tests](tests/README.md) with
-`cargo test --locked -p codel-tests` to exercise SQLite-backed data and mocked external calls.
-Passing the example suite alone does not establish full release conformance.
+## Learn more
 
-With the [Codel SDK](docs/architecture.md#codel-sdk), you can compile policies,
-register data providers and run decisions directly in your application.
-If you want to expose decisions through a service, you have two options.
-
-- **Build your own decision service.** Embed the SDK in your service and
-  choose your API, data providers, access controls and deployment process.
-- **Use [Corint Decision](https://corint.ai/platform/corint-decision).**
-  The managed service provides connectors, policy deployment, access controls
-  and auditing.
-
-The *host* is the application or service running the policy. It registers
-providers and supplies connections and credentials. Codel can run
-independently of Corint Decision.
-
-## Language versions
-
-[Codel 0.2](spec/0.2/overall.md) is the latest released language version.
-Declare `codel: "0.2"` once in each [Registry entry file](spec/0.2/registry.md).
-All resources in the policy inherit this language version. Track policy
-revisions separately. The [version manifest](spec/versions.json) lists
-released and draft versions. Unlisted versions, including 0.1, are
-deprecated and unsupported.
-
-The Rust packages are still under development. Full 0.2 support requires
-the compiler and engine to pass [release conformance](spec/0.2/overall.md#release-conformance),
-including all external operations.
-
-The [decision data model](spec/0.2/overall.md#decision-data-model) is
-**Facts → Variables → Results**. Read request inputs through `facts.*`,
-store intermediate values in `vars.*` and use `results` for call and
-decision results. The host tracks ownership, revision history and deployment
-status outside the policy. See [execution diagnostics](spec/0.2/errors.md)
-for failures and the [engine tracing design](packages/codel-engine/README.md#trace-and-replay) for decision explanations.
-
-## Working with an agent
-
-The [Codel Toolkit skill](skills/codel-toolkit/SKILL.md) helps an agent
-explain the language, [write and review policies](skills/codel-toolkit/references/policy-authoring.md),
-[integrate the SDK](skills/codel-toolkit/references/sdk.md) and
-[use the CLI](skills/codel-toolkit/references/cli.md). It checks which
-interfaces are available in the target project.
-
-## Policy files
-
-Follow the [developer tutorial](docs/guides/policy-authoring.md) to change
-a threshold and add a pricing tier.
-
-Use `.yaml` for new policies, examples, and test fixtures. Codel also accepts
-`.cdl` and `.yml`. All three follow the [same YAML rules](spec/0.2/overall.md#yaml-source)
-and can appear in one policy set. Imports must match the actual filenames.
-
-Keep policy resources under a policy root such as [examples/fraud/payment](examples/fraud/payment/).
-Keep system settings in a separate `config/` directory using `.yaml`.
-GitHub and VS Code use the repository's YAML highlighting settings for `.cdl`.
-For standalone files, select YAML mode if your editor opens them as plain text.
-
-## Specification and examples
-
-- [Codel 0.2](spec/0.2/overall.md) for the version contract, examples and acceptance cases.
-- [Decision language](spec/0.2/overall.md#resource-roles) for Registry, Pipeline, Ruleset, Rule and their [expressions](spec/0.2/expression.md)
-- [Data model](spec/0.2/context.md) for immutable facts, shared variables and call results
-- [External capabilities](spec/0.2/overall.md#external-capabilities) for [Feature](spec/0.2/feature.md), [List](spec/0.2/list.md), [Service](spec/0.2/service.md), [Model](spec/0.2/model.md), [State](spec/0.2/state.md), [Graph](spec/0.2/graph.md) and [Content](spec/0.2/content.md)
-- [Import and resource resolution](spec/0.2/import.md)
-- [Source validation schema](spec/0.2/schema/authoring.json) and [normalized decision resources](spec/0.2/schema/language.json)
-- [Payment fraud screening walkthrough](examples/fraud/payment/guide.md)
-
-The [knowledge ingestion example](examples/agent-governance/knowledge-ingestion/registry.yaml)
-checks a document and its author's network, requests a prediction when
-needed and updates a persistent counter. A host can also supply a prepared
-prediction as a fact, as in [transfer verification](examples/fraud/transfer-verification/registry.yaml).
-
-### Policy examples
-
-The [domain modeling guide](docs/domain-modeling.md) uses existing
-policies to explain authorization, delegation, obligations, constraints,
-evidence and data provenance. It shows how to divide the work between a
-policy and its host.
-
-Browse the [scenario catalog](examples/README.md) by area. Each scenario
-has its own Registry, import root, input contract, sample request and expected result.
-
-- [Risk management](examples/README.md#risk-management)
-- [Fraud prevention](examples/README.md#fraud-prevention)
-- [Security](examples/README.md#security)
-- [Agent governance](examples/README.md#agent-governance)
+- [Write and modify a policy](docs/guides/policy-authoring.md) · [Model business decisions](docs/domain-modeling.md)
+- [Codel 0.1 specification](spec/0.1/overall.md) · [Expressions](spec/0.1/expression.md) · [Diagnostics](spec/0.1/errors.md)
+- [Architecture](docs/architecture.md) · [Trace and replay](packages/codel-engine/README.md#trace-and-replay) · [Release guide](docs/runbooks/releasing.md)
 
 ## License
 
-Codel is licensed under the [Apache License, Version 2.0](LICENSE)
-(`Apache-2.0`). This includes the language specification, schemas and examples
-in this repository. Corint Decision is a separate product with its own terms.
+Codel is licensed under the [Apache License, Version 2.0](LICENSE), including
+the language specification, schemas and examples. Corint Decision is a
+separate product with its own terms.

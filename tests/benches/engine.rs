@@ -4,7 +4,7 @@ use serde_json::json;
 use std::{hint::black_box, time::Instant};
 
 fn synthetic(count: usize) -> Policy {
-    let mut source = String::from("codel: \"0.2\"\nregistry: [{pipeline: bench, when: 'true'}]\n");
+    let mut source = String::from("codel: \"0.1\"\nregistry: [{pipeline: bench, when: 'true'}]\n");
     let mut names = Vec::new();
     for i in 0..count {
         names.push(format!("r{i}"));
@@ -12,11 +12,11 @@ fn synthetic(count: usize) -> Policy {
             "---\nrule: {{id: r{i}, name: Threshold, when: facts.amount >= {i}, score: 1}}\n"
         ));
     }
-    source.push_str(&format!("---\nruleset: {{id: checks, mode: all, rules: [{}], conclusion: [{{default: true, signal: pass}}]}}\n",names.join(", ")));
-    source.push_str("---\npipeline: {id: bench, name: Benchmark, entry: evaluate, steps: [{step: {id: evaluate, name: Evaluate, type: ruleset, ruleset: checks, next: end}}], decision: [{default: true, results: {outcome: approve}}]}\n");
+    source.push_str(&format!("---\nruleset: {{id: checks, mode: ALL, rules: [{}], conclusion: [{{default: true, signal: PASS}}]}}\n",names.join(", ")));
+    source.push_str("---\npipeline: {id: bench, name: Benchmark, steps: [{id: evaluate, ruleset: checks, next: end}], decision: [{default: true, results: {outcome: APPROVE}}]}\n");
     Policy::compile(
         &["registry.yaml"],
-        "name: sample\nfields: {amount: {type: integer, required: true}}",
+        "name: sample\nfields: {amount: {type: INTEGER, required: true}}",
         |_| Ok(source.clone()),
     )
     .unwrap()
@@ -38,7 +38,7 @@ fn main() {
                     } else {
                         policy.execute(facts.clone(), 0, &Unbound)
                     };
-                    assert_eq!(black_box(result.unwrap())["outcome"], "approve");
+                    assert_eq!(black_box(result.unwrap())["outcome"], "APPROVE");
                 }
             };
             for _ in 0..5 {

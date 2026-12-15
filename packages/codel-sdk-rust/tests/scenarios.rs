@@ -34,6 +34,11 @@ fn walk(dir: &Path) -> usize {
             "request.json"
         }));
         let expect = read(&dir.join("expected.json"));
+        if dir.ends_with("connected") {
+            connected(dir, &p, &facts, &expect);
+            count += 1;
+            continue;
+        }
         let state = Mutex::new(json!({"strikes":2}));
         let provider = |c: &Call| -> Result<Value> {
             Ok(match (c.kind.as_str(),c.id.as_str()){
@@ -79,6 +84,92 @@ fn walk(dir: &Path) -> usize {
 fn all_entry_decisions_and_replay() {
     assert_eq!(
         walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")),
-        24
+        34
     )
+}
+
+fn key(c: &Call) -> String {
+    match c.kind.as_str() {
+        "service" => format!("service.{}.{}", c.id, c.args["operation"].as_str().unwrap()),
+        "commit" => "commit".into(),
+        _ => format!("{}.{}", c.kind, c.id),
+    }
+}
+
+// Each row is independent. Mock responses are selected by resource, never by
+// arrival order. Only the recorded observation order is part of the contract.
+fn connected(dir: &Path, policy: &Policy, request: &Value, expected: &Value) {
+    let fixtures = read(&dir.join("fixtures.json"));
+    let baseline = json!({"name":"baseline", "calls":fixtures["calls"], "expected":expected});
+    for case in std::iter::once(&baseline).chain(fixtures["cases"].as_array().unwrap()) {
+        let label = format!("{} / {}", dir.display(), case["name"]);
+        let mut facts = request.clone();
+        if let Some(fields) = case["facts"].as_object() {
+            for (field, value) in fields {
+                *facts.get_mut(field).expect("unknown fact override") = value.clone();
+            }
+        }
+        let reply = |id: &str| {
+            case["responses"]
+                .get(id)
+                .or_else(|| fixtures["responses"].get(id))
+                .unwrap_or_else(|| panic!("{label}: no mock for {id}"))
+        };
+        let provider = |call: &Call| {
+            let response = reply(&key(call));
+            if let Some(code) = response["error"].as_str() {
+                return Err(codel::err(code, "simulated provider failure"));
+            }
+            Ok(response.clone())
+        };
+        let as_of = case
+            .get("as_of")
+            .map_or(1_767_225_600, |v| v.as_i64().unwrap());
+        let record = policy.record(facts, as_of, &provider);
+        let calls: Vec<_> = record.observations.iter().map(|o| key(&o.call)).collect();
+        assert_eq!(json!(calls), case["calls"], "{label}: {:?}", record.result);
+        let mut state = json!({});
+        for o in &record.observations {
+            let id = key(&o.call);
+            if let Some(fields) = fixtures["check_args"][&id].as_object() {
+                for (field, want) in fields {
+                    assert_eq!(o.call.args.get(field), Some(want), "{label}: {id}.{field}");
+                }
+            }
+            if id == "commit" {
+                for write in o.call.args.as_array().unwrap() {
+                    let name = write["id"].as_str().unwrap();
+                    let read = record
+                        .observations
+                        .iter()
+                        .find(|r| r.call.kind == "state" && r.call.id == name)
+                        .unwrap();
+                    assert_eq!(
+                        write["baseline"],
+                        *read.response.as_ref().unwrap(),
+                        "{label}"
+                    );
+                    assert_eq!(write["key"], read.call.args, "{label}");
+                    if o.response.as_ref().is_ok_and(|v| v["committed"] == true) {
+                        state[name] = write["value"].clone();
+                    }
+                }
+            }
+        }
+        if let Some(code) = case["error"].as_str() {
+            assert_eq!(record.result.as_ref().unwrap_err().code, code, "{label}");
+        } else {
+            let actual = record
+                .result
+                .as_ref()
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            let diff = compare(actual, &case["expected"], &state);
+            assert!(
+                diff.is_empty(),
+                "{label}: {diff:?} got {actual} expected {}",
+                case["expected"]
+            );
+        }
+        assert_eq!(policy.replay(&record).unwrap(), record, "{label}");
+    }
 }

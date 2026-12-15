@@ -4,7 +4,7 @@ import:
     - rules/invalid-export-size.yaml
 ruleset:
   id: export_restrictions
-  mode: veto
+  mode: VETO
   rules:
     - untrusted_export
     - invalid_export_size

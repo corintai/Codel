@@ -25,9 +25,9 @@ fn escalation_reads_pending_writes_and_replay_has_no_side_effects() {
         let rec = run(&p, request(id), &db);
         assert_eq!(calls(&rec), ["state", "state", "commit"]);
         let expected = if n == 3 {
-            decision("review", "ESCALATE_CASE", &["NOTIFY_SUPERVISOR"])
+            decision("REVIEW", "ESCALATE_CASE", &["NOTIFY_SUPERVISOR"])
         } else {
-            json!({"outcome":"approve","actions":["QUEUE_REVIEW"]})
+            json!({"outcome":"APPROVE","actions":["QUEUE_REVIEW"]})
         };
         expect(id, &rec, &expected);
         check_state(&db, id, n, "normal");
@@ -53,7 +53,7 @@ fn authorization_precedes_deadline_and_severity() {
         facts["severity"] = json!("urgent");
         facts[field] = bad;
         let rec = run(&p, facts, &db);
-        expect(field, &rec, &decision("decline", "CASE_INELIGIBLE", &[]));
+        expect(field, &rec, &decision("DECLINE", "CASE_INELIGIBLE", &[]));
         assert!(rec.observations.is_empty());
     }
     for (field, value) in [("age_hours", json!(24)), ("severity", json!("urgent"))] {
@@ -62,7 +62,7 @@ fn authorization_precedes_deadline_and_severity() {
         expect(
             field,
             &run(&p, facts, &db),
-            &decision("review", "ESCALATE_CASE", &["NOTIFY_SUPERVISOR"]),
+            &decision("REVIEW", "ESCALATE_CASE", &["NOTIFY_SUPERVISOR"]),
         );
     }
     check_state(&db, "A", 2, "urgent");

@@ -31,7 +31,7 @@ fn compare_and_check_a_policy_edit() {
     fs::write(old.join("request.json"), r#"[{"amount":100},{"amount":5}]"#).unwrap();
     fs::write(
         old.join("expected.json"),
-        r#"[{"outcome":"review"},{"outcome":"approve"}]"#,
+        r#"[{"outcome":"REVIEW"},{"outcome":"APPROVE"}]"#,
     )
     .unwrap();
     let source = old.join("registry.yaml");
@@ -51,7 +51,7 @@ fn compare_and_check_a_policy_edit() {
     assert_eq!(report["coverage"]["decision"]["covered"], 2);
     let delta = cli(&old, &["diff", "--against", new.to_str().unwrap()], true);
     assert_eq!(delta["changed"], 1);
-    assert_eq!(delta["transitions"]["review -> approve"], 1);
+    assert_eq!(delta["transitions"]["REVIEW -> APPROVE"], 1);
     assert_eq!(
         cli(&new, &["bench", "--iterations", "3"], true)["iterations"],
         3
@@ -105,30 +105,28 @@ fn routers_count_chosen_routes_and_defaults_separately() {
     let root = tmp.path();
     fs::write(
         root.join("input-schema.yaml"),
-        "name: sample\nfields: {manual: {type: boolean, required: true}}\n",
+        "name: sample\nfields: {manual: {type: BOOLEAN, required: true}}\n",
     )
     .unwrap();
     fs::write(
         root.join("registry.yaml"),
-        r#"codel: "0.2"
+        r#"codel: "0.1"
 registry: [{pipeline: select_path, when: "true"}]
 ---
 pipeline:
   id: select_path
   name: "Select a path"
-  entry: branch
   steps:
-    - step:
-        id: branch
-        name: "Choose"
-        type: router
-        routes:
-          - when: facts.manual
-            next: end
-        default: end
+    - id: branch
+      name: "Choose"
+      routes:
+        - when: facts.manual
+          next: end
+        - default: true
+          next: end
   decision:
     - default: true
-      results: {outcome: approve}
+      results: {outcome: APPROVE}
 "#,
     )
     .unwrap();
@@ -139,10 +137,177 @@ pipeline:
     .unwrap();
     fs::write(
         root.join("expected.json"),
-        r#"[{"outcome":"approve"},{"outcome":"approve"}]"#,
+        r#"[{"outcome":"APPROVE"},{"outcome":"APPROVE"}]"#,
     )
     .unwrap();
     let report = cli(root, &["test", "--coverage"], true);
     assert_eq!(report["coverage"]["routes"]["covered"], 2);
+    assert_eq!(report["coverage"]["routes"]["total"], 2);
     assert_eq!(report["coverage"]["decision"]["covered"], 1);
+}
+
+#[test]
+fn historical_diff_verifies_baseline_and_preserves_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    let baseline = tmp.path().join("base");
+    let candidate = tmp.path().join("next");
+    for dir in [&baseline, &candidate] {
+        cli(dir, &["init"], true);
+    }
+    let file = candidate.join("registry.yaml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace(">= 100", "> 100"),
+    )
+    .unwrap();
+    let fixture = tmp.path().join("fixture.json");
+    fs::write(&fixture, "[]").unwrap();
+    let record = cli(
+        &baseline,
+        &[
+            "explain",
+            "--fixture",
+            fixture.to_str().unwrap(),
+            "--as-of",
+            "123",
+        ],
+        true,
+    );
+    let history = tmp.path().join("history");
+    fs::create_dir(&history).unwrap();
+    let tape = history.join("batch.json");
+    fs::write(&tape, serde_json::to_vec(&vec![&record, &record]).unwrap()).unwrap();
+    let report = tmp.path().join("report.json");
+    let args = [
+        "diff",
+        "--against",
+        candidate.to_str().unwrap(),
+        "--records",
+        history.to_str().unwrap(),
+        "--report",
+        report.to_str().unwrap(),
+    ];
+    let data = cli(&baseline, &args, true);
+    assert_eq!(data["comparable"], 2);
+    assert_eq!(data["transitions"]["REVIEW -> APPROVE"], 2);
+    assert_eq!(data["fields"]["outcome"], 2);
+    cli(&baseline, &args, false);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(report.as_path()).unwrap()).unwrap(),
+        data
+    );
+    cli(&candidate, &args[..5], false);
+}
+
+#[test]
+fn numeric_shadowing_respects_strict_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("review");
+    cli(&root, &["init"], true);
+    let path = root.join("registry.yaml");
+    let doc = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        doc.replace(
+            "    - when: facts.amount >= 100",
+            r#"    - when: facts.amount > 100
+      results: {outcome: DECLINE}
+    - when: facts.amount >= 100
+      results: {outcome: REVIEW}
+    - when: facts.amount >= 200"#,
+        ),
+    )
+    .unwrap();
+    let report = cli(&root, &["lint"], true);
+    assert_eq!(report["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(report["warnings"][0]["index"], 2);
+}
+
+#[test]
+fn worked_table_example_has_reachable_rows_and_lints_shadowed_bounds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let worked = include_str!("../../../spec/0.1/overall.md")
+        .split_once("## Worked example")
+        .unwrap()
+        .1
+        .split_once("## Ruleset modes")
+        .unwrap()
+        .0;
+    let policy = worked
+        .split("```yaml\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .collect::<Vec<_>>()
+        .join("---\n");
+    let registry = root.join("registry.yaml");
+    fs::write(&registry, &policy).unwrap();
+    fs::write(
+        root.join("input-schema.yaml"),
+        r#"name: credit
+fields:
+  type: {type: STRING, required: true}
+  credit_score: {type: NUMBER, required: true}
+  blocked: {type: BOOLEAN, required: false}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("request.json"),
+        r#"[
+        {"type":"credit_application","credit_score":700,"blocked":false},
+        {"type":"credit_application","credit_score":600,"blocked":false},
+        {"type":"credit_application","credit_score":599,"blocked":false},
+        {"type":"credit_application","credit_score":800}
+    ]"#,
+    )
+    .unwrap();
+    let approved = |limit: i64| {
+        serde_json::json!({
+            "outcome":"APPROVE","set":{"credit_limit":limit},
+            "reasons":[{"code":"LIMIT_ASSIGNED","visibility":"PUBLIC"}],
+            "actions":["CREATE_OFFER"]
+        })
+    };
+    let expected = serde_json::json!([
+        approved(800000),approved(500000),approved(200000),
+        {"outcome":"HOLD","reasons":[{"code":"CHECK_INCOMPLETE","visibility":"INTERNAL"}]}
+    ]);
+    fs::write(root.join("expected.json"), expected.to_string()).unwrap();
+    let report = cli(root, &["test", "--coverage"], true);
+    assert_eq!(report["coverage"]["rows"]["covered"], 3);
+    fs::write(&registry, policy.replace(">= 600", ">= 750")).unwrap();
+    let report = cli(root, &["lint"], true);
+    assert!(report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["at"] == "table/limit_table/rows"
+            && w["index"] == 1
+            && w["code"] == "unreachable_row"));
+}
+
+#[test]
+fn init_uses_the_released_language_from_the_manifest_and_schema() {
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(spec.join("versions.json")).unwrap()).unwrap();
+    let version = manifest["latest_supported"].as_str().unwrap();
+    assert_eq!(manifest["versions"][version]["status"], "released");
+    let schema: Value =
+        serde_json::from_slice(&fs::read(spec.join(version).join("schema/language.json")).unwrap())
+            .unwrap();
+    assert_eq!(schema["properties"]["codel"]["const"], version);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("demo");
+    cli(&root, &["init"], true);
+    let registry = fs::read_to_string(root.join("registry.yaml")).unwrap();
+    assert_eq!(
+        registry.lines().next().unwrap(),
+        format!("codel: \"{version}\"")
+    );
+    cli(&root, &["compile"], true);
 }

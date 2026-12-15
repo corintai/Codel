@@ -1,27 +1,27 @@
 name: "payment-input"
 fields:
-  type: {type: string, required: true}
-  amount_cents: {type: integer, required: true}
-  currency: {type: string, required: true}
+  type: {type: STRING, required: true}
+  amount_cents: {type: INTEGER, required: true}
+  currency: {type: STRING, required: true}
   customer:
-    type: object
+    type: OBJECT
     required: true
     fields:
-      id: {type: string, required: true}
-      email: {type: string, required: true}
+      id: {type: STRING, required: true}
+      email: {type: STRING, required: true}
   device:
-    type: object
+    type: OBJECT
     required: false
     fields:
-      id: {type: string, required: true}
+      id: {type: STRING, required: true}
   evidence:
-    type: object
+    type: OBJECT
     required: true
     fields:
-      blocked_email: {type: boolean, required: true}
-      loyal_customer: {type: boolean, required: true}
-      payment_count_1h: {type: integer, required: true}
-      average_amount_cents: {type: number, required: false}
-      provider_required: {type: boolean, required: true}
-      provider_available: {type: boolean, required: true}
-      provider_score: {type: number, required: true}
+      blocked_email: {type: BOOLEAN, required: true}
+      loyal_customer: {type: BOOLEAN, required: true}
+      payment_count_1h: {type: INTEGER, required: true}
+      average_amount_cents: {type: NUMBER, required: false}
+      provider_required: {type: BOOLEAN, required: true}
+      provider_available: {type: BOOLEAN, required: true}
+      provider_score: {type: NUMBER, required: true}

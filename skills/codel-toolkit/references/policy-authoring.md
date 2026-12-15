@@ -35,8 +35,8 @@ search for an ordinary condition on a known input.
 
 ## Choose a policy form
 
-For Codel 0.2, apply the [scope rules](../../../spec/0.2/context.md#evaluation-scope)
-and [expression grammar](../../../spec/0.2/expression.md).
+For Codel 0.1, apply the [scope rules](../../../spec/0.1/context.md#evaluation-scope)
+and [expression grammar](../../../spec/0.1/expression.md).
 
 - Declare host-supplied decision data under the separate input schema and
   reference it through `facts`. Keep ownership and deployment records outside
@@ -47,8 +47,8 @@ and [expression grammar](../../../spec/0.2/expression.md).
 - Use `feature.score != null && feature.score >= 70` for a nullable value.
   Prove the call ran before reading a Service output. A null test cannot
   handle an absent input, a bypass or an unhandled provider failure.
-- Use `all` for ordered assignments and local scoring, `veto` for first-hit
-  rejection. Only scored `all` conclusions can read `total_score`. Order
+- Use `ALL` for ordered assignments and local scoring, `VETO` for first-hit
+  rejection. Only scored `ALL` conclusions can read `total_score`. Order
   Rules in `rules`. Put decision reasons only in `results.reasons` with
   explicit `code` and `visibility`. Explain individual hits from the trace.
 - Keep `service` and `results` local to the current Pipeline invocation.
@@ -58,19 +58,24 @@ and [expression grammar](../../../spec/0.2/expression.md).
   Reuse each Feature observation for the request. Replay only from recorded
   inputs and observations, without live calls or writes.
 
-## Codel 0.2 authoring checklist
+## Codel 0.1 authoring checklist
 
-- Declare `codel: "0.2"` only beside `registry`. Use the [YAML subset](../../../spec/0.2/overall.md#yaml-source).
+- Declare `codel: "0.1"` only beside `registry`. Use the [YAML subset](../../../spec/0.1/overall.md#yaml-source).
   Quote `when: "true"`, leading-zero identifiers and conditions starting
   with `!`. Block and flow sequences preserve the same Rule order.
 - Write text, display names and descriptions with double quotes, as in
   `name: "Check stock"` and `vars.label: "hello"`. Leave identifiers,
-  references, enums, numbers and Booleans bare. Use `|-` for multiline
+  references, numbers and Booleans bare. Use `|-` for multiline
   text or `|` to retain a final newline. Avoid triple quotes. Apply
   interpolation after YAML decoding, including any retained line breaks.
   Preserve equivalent existing quoting during unrelated edits.
-- Declare request fields once, e.g. `amount: {type: integer, required: true}`.
-  Arrays use `items: string` or another scalar type. Objects use nested
+- Use bare uppercase enums in YAML, e.g. `mode: ALL`,
+  `signal: APPROVE`, `outcome: APPROVE` and `visibility: INTERNAL`.
+  Quote expression literals, e.g. `results.risk.status == "COMPLETED" &&
+  results.risk.signal == "APPROVE"`. Preserve keys such as `all:`, identifiers,
+  Service operation names and the case of business strings.
+- Declare request fields once, e.g. `amount: {type: INTEGER, required: true}`.
+  Arrays use `items: STRING` or another scalar type. Objects use nested
   `fields`. Agree business units with the host before comparing values.
 - Use a Boolean string or condition group for guards and conclusions.
   The `when` on a Feature row filter has its own limited grammar.
@@ -83,14 +88,21 @@ and [expression grammar](../../../spec/0.2/expression.md).
   Use `"customer-${facts.id}"` for text and `"$${facts.id}"` to display
   the placeholder itself. Multiple substitutions also produce text.
   Guard nullable values first. Never reinterpret returned data as source.
-- Use identifiers for Service names and operation keys in declarations
-  and calls. With a nonempty response mapping, match every output key
-  exactly in a non-null fallback.
+- Declare Service operations under `operations`. Use `service: catalog.stock`
+  on a step or parallel member. Put `params` beside `service` to override
+  operation defaults by name. Reserve the standalone `operation` field
+  for State writes. Read the response via `service.<step_id>` or the member ID.
+  With a nonempty response mapping, match every output key
+  exactly in the fallback value. Use `fallback.on` only for intended error
+  categories and `fallback.value` for the literal result. Test a covered
+  failure, an uncovered failure and a missing mapped field separately.
+  Use zero-based literal indices in mappings such as `items[0].score`.
+  For scalar facts, guard reads with `exists(facts.scores[0])`.
 - Keep bare paths in Model parameters, Graph start, Content source and
   State key. Feature dimensions and nested `lookup.query_key` use
   `${facts.id}` for a typed key. Only fact paths may appear inside these
   substitutions. SQL key components reject mixed text.
-- [Service parameters](../../../spec/0.2/service.md#operation-defaults)
+- [Service parameters](../../../spec/0.1/service.md#operation-defaults)
   evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
   nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
   in `params` and use `{"payload":{"id":${id}}}` in the JSON body template.
@@ -104,10 +116,27 @@ and [expression grammar](../../../spec/0.2/expression.md).
   field with `exists(vars.stock.available)` and guard null separately.
   Split dependent assignments into ordered Rules. Map keys evaluate
   in ASCII order against one snapshot.
-- Use resource IDs for `results`, step IDs for edges and default
-  Service outputs. Prove reachability before status, then completion
-  before signal or match. Omit both `entry` and `steps` in a pure
-  decision. Keep one final default and check for shadowed rows.
+- Write each step directly under `steps`, e.g. `- {id: check, ruleset: risk, next: end}`.
+  Use exactly one of `rule`, `ruleset`, `table`, `pipeline`, `service`, `parallel`, `state` or `routes`.
+  Omit the `step` wrapper and `type`. The step's `name` is optional.
+  Omit `entry`. When steps are present, exactly one must have no incoming edges.
+  Follow explicit `next` targets independent of declaration order. Keep `end` lowercase.
+  Omit `steps` for a decision-only Pipeline.
+- Use a standalone [table](../../../spec/0.1/table.md) and `import.tables` for
+  ordered matrices. Supply one comparison string or `"*"` per column, one
+  final default and a signal or assignment per row. Check overlapping rows,
+  boundary values and the fallback. Only the first match writes variables.
+- Use [parallel](../../../spec/0.1/pipeline.md#25-parallel-reads) for 2–8
+  independent read-only GETs. Give each member a unique ID and a
+  `service: <name>.<operation>` selector. Put `when` and `next` on the group. Read `service.<member_id>`
+  after the group. Test skipped branches, timeouts and reversed reply order.
+- End each `routes`, `decision` and `conclusion` list with one `default: true` row.
+  Each route needs `next`, including the default. A Router has no step-level
+  `next` or `default`. Check for shadowed rows.
+- Use local step IDs for edges, `results.check.signal` and default Service
+  outputs. The same resource may be called by several distinct steps.
+  Rename result reads with the step, even in nested expressions. Prove
+  reachability before status, then completion before signal or match.
 
 ## Organize and connect the change
 
@@ -127,7 +156,7 @@ the selected version permits them. Create only needed files and directories.
 - Check direct imports at each referring file. Keep import order distinct
   from execution order. When renaming, distinguish paths, resource IDs,
   step IDs, default Service outputs and string literals. Update paths
-  inside [value expressions and text](../../../spec/0.2/expression.md#value-expressions-and-interpolation)
+  inside [value expressions and text](../../../spec/0.1/expression.md#value-expressions-and-interpolation)
   without editing escaped placeholders or literal JSON payloads.
 - For an end-to-end change, trace from the entry through the actual call
   sites to the selected response. Adding a declaration alone may leave the
@@ -138,7 +167,7 @@ the selected version permits them. Create only needed files and directories.
 
 ## Check the source
 
-Check [scalar decoding](../../../spec/0.2/overall.md#yaml-source), key
+Check [scalar decoding](../../../spec/0.1/overall.md#yaml-source), key
 uniqueness and forbidden tags, aliases and anchors before applying schemas.
 Generic YAML loaders can silently change types. In Codel, `on`, `NO` and
 dates are strings, plain `012` is invalid and `1e3` is a number.

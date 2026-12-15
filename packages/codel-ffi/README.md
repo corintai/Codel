@@ -46,6 +46,18 @@ operation accepts either a Record object or this string. Keep the original
 JSON numeric tokens intact. The binding contract tests write a numeric
 record in each language and replay every record through all four SDKs.
 
-The native ABI and provider callbacks are synchronous. Async SDK methods
-offload execution to worker threads. Wait for completion before closing
+For resumable execution call `start` with `handle`, `facts` and `as_of`.
+The success payload is either `{"result": decision}` or
+`{"pending": token, "call": call}`. Perform I/O outside the ABI, then call
+`resume` with the same handle, pending token and a `response` object
+containing `ok` or `error`. A provider may report `E_TIMEOUT` or
+`E_TRANSPORT`. Tokens are single use, handle-scoped and independent of
+threads. Call `cancel` with the handle and token to drop a suspended request.
+Closing the policy releases all outstanding tokens. Wait before closing
 a handle. Cancelling a wait cannot roll back provider calls already in flight.
+
+A pending GET may include a nonempty `siblings` array. Dispatch `call`
+followed by the siblings concurrently, then send `responses` in that
+order in a single `resume`. Each entry uses the ordinary `ok` or `error`
+envelope. A single `response` instead advances to the next member.
+Synchronous ABI callbacks stay on the calling thread and run serially.

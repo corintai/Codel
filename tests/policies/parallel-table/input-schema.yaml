@@ -1,0 +1,3 @@
+name: pricing
+fields:
+  amount: {type: INTEGER, required: true}

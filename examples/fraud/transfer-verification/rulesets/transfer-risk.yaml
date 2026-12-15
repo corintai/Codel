@@ -4,7 +4,7 @@ import:
     - rules/hard-stop.yaml
 ruleset:
   id: transfer_risk
-  mode: veto
+  mode: VETO
   rules:
     - invalid_evidence
     - hard_stop

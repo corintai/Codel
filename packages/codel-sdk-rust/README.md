@@ -69,3 +69,36 @@ A failure ends the batch and preserves earlier commits. Enable the optional `tok
 on the current Tokio blocking pool. Bound concurrent calls in the host.
 `requirements()` exposes referenced resources by kind and ID. A true flag
 indicates a State writer.
+
+## Host-driven execution
+
+Use `execute_with_async_provider(facts, as_of, |call| async move { ... })`
+for asynchronous I/O on any executor. With Tokio time enabled, `execute_until`
+also accepts an absolute deadline before the provider. A shorter Service
+timeout can trigger selective fallback. Request expiry stops further calls.
+Expiry during commit reports an unknown outcome. CPU work is cooperative.
+
+For manual scheduling, `start(facts, as_of, limits, record)` returns
+`Progress::Pending(call, continuation)` or `Progress::Complete(record)`.
+Pass a provider result to `continuation.resume(reply)` exactly once.
+Dropping it cancels remaining execution. Never assume cancellation rolls
+back a dispatched call. The host must enforce deadlines for direct providers.
+
+For [parallel reads](../../spec/0.1/pipeline.md#25-parallel-reads),
+`continuation.siblings()` lists the other GETs that may run alongside
+`call`. Use `resume_batch(replies)` with the first reply followed by the
+siblings in declaration order. Ordinary `resume` advances one call at a
+time. Both async execution helpers poll the group concurrently. The default
+synchronous `Provider::parallel` uses one scoped thread per GET, up to eight
+per group. Override it for a bounded pool or use `OrderedProvider(callback)`
+for serial dispatch. Apply host-wide limits across concurrent requests.
+
+`execute_read_batch` gathers a pending read or group per independent request in
+each round. A host may dispatch the vector concurrently and must return
+one reply per call in input order. Use bounded batches. Policies containing
+State writes or non-GET Service steps are rejected. Results stay in request
+order. Within a request, only explicit parallel groups allow overlapping calls.
+
+`compare_record` verifies the baseline and simulates the candidate offline.
+`simulate` accepts trusted recorded observations. Missing calls return
+`E_INCOMPARABLE`. Neither API accepts a live binding.

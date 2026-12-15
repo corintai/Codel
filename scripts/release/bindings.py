@@ -62,27 +62,33 @@ def build(work, dest):
 
 
 def pack_npm(work, dest, version, target, lib):
-    os_name, arch = target.split("-")
     ts = Path("packages/codel-sdk-typescript")
     meta = json.loads((ts / "package.json").read_text())
     if meta["version"] != version:
         raise SystemExit("npm and product versions differ")
-    name = meta["name"]
-    meta["optionalDependencies"] = {f"{name}-{p}": version for p in PLATFORMS}
     meta["files"].append("version.json")
+    sources = [ts / "index.js", ts / "index.d.ts", ts / "README.md", Path("version.json")]
+    pack_node_packages(work, dest, meta, sources, target, lib)
+
+
+def pack_node_packages(work, dest, meta, entry_files, target, binary):
+    os_name, arch = target.split("-")
+    name = meta["name"]
+    version = meta["version"]
+    meta["optionalDependencies"] = {f"{name}-{p}": version for p in PLATFORMS}
     runtime = {
         "name": f"{name}-{target}",
         "version": version,
-        "main": lib.name,
+        "main": binary.name,
         "os": [os_name],
         "cpu": [arch],
-        "files": [lib.name],
+        "files": [binary.name],
     }
     if os_name == "linux":
         runtime["libc"] = ["glibc"]
     for manifest, sources in [
-        (runtime, [lib]),
-        (meta, [ts / "index.js", ts / "index.d.ts", ts / "README.md", Path("version.json")]),
+        (runtime, [binary]),
+        (meta, entry_files),
     ]:
         folder = work / manifest["name"].split("/")[1]
         folder.mkdir()

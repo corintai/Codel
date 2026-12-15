@@ -4,7 +4,7 @@ import:
     - rules/invalid-delegation.yaml
 ruleset:
   id: tool_authority
-  mode: veto
+  mode: VETO
   rules:
     - missing_authority
     - invalid_delegation

@@ -4,7 +4,7 @@
 # The host may call the identity service, bind its result to the unchanged transfer and retry.
 # A verified result can release the hold. An outage requires review. A mismatch declines.
 # Scores at or above 0.95 always decline, even after successful verification.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/transfer-verification.yaml

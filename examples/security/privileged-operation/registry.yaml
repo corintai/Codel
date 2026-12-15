@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: hold for a fresh MFA challenge at 300 seconds. At 299 seconds the change qualifies.
 # An expired grant or self-approval always declines, even with fresh MFA.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/privileged-operation.yaml

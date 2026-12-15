@@ -1,6 +1,6 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type Data = { [key: string]: Json }
-export type Provider = (call: Data) => Json
+export type Provider = (call: Data, signal?: AbortSignal) => Json | Promise<Json>
 export class CodelError extends Error { readonly diagnostic: Data }
 export class StateConflict extends Error {}
 export function validate(source: string): number
@@ -22,7 +22,7 @@ export class Policy {
   provider?: Provider
   execute(facts: Data, asOf: number): Data
   executeBatch(requests: Data[], asOf: number): Data[]
-  executeAsync(facts: Data, asOf: number): Promise<Data>
+  executeAsync(facts: Data, asOf: number, signal?: AbortSignal): Promise<Data>
   record(facts: Data, asOf: number): CodelRecord
   replay(record: CodelRecord | string | Data): Data
   close(): void

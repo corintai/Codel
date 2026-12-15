@@ -4,7 +4,7 @@ import:
     - rules/instruction-override.yaml
 ruleset:
   id: content_admission
-  mode: veto
+  mode: VETO
   rules:
     - invalid_inspection
     - instruction_override

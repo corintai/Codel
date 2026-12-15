@@ -82,9 +82,9 @@ fn repeated_flags_escalate_then_a_clean_document_resets_the_counter() {
     {
         let rec = run(&p, request(), &|c: &Call| checks.call(&db, c));
         let expected = match i {
-            0 | 1 => decision("review", "FLAGGED_DOCUMENT", &[]),
-            2 => decision("decline", "REPEATED_FLAGS", &[]),
-            _ => json!({"outcome":"approve"}),
+            0 | 1 => decision("REVIEW", "FLAGGED_DOCUMENT", &[]),
+            2 => decision("DECLINE", "REPEATED_FLAGS", &[]),
+            _ => json!({"outcome":"APPROVE"}),
         };
         expect("ingestion", &rec, &expected);
         let calls_expected: &[&str] = if i < 2 {
@@ -131,7 +131,7 @@ fn incomplete_coverage_does_not_read_or_clear_state() {
         expect(
             "incomplete",
             &rec,
-            &decision("review", "INCOMPLETE_COVERAGE", &[]),
+            &decision("REVIEW", "INCOMPLETE_COVERAGE", &[]),
         );
         assert_eq!(calls(&rec), expected);
         assert_eq!(strikes(&db), before);

@@ -1,0 +1,5 @@
+{
+  "outcome": "DECLINE",
+  "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "INTERNAL"}],
+  "actions": ["BLOCK_PAYOUT"]
+}

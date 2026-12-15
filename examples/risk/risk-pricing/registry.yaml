@@ -2,7 +2,7 @@
 # See request.json, input-schema.yaml and expected.json for the sample case.
 # Expected: approve and return rate_bps of 650 (550 base plus 100 for terms over 12 months).
 # At 12 months grade B gets 550. Unknown grades and unsupported terms produce no quote.
-codel: "0.2"
+codel: "0.1"
 import:
   pipelines:
     - pipelines/risk-pricing.yaml

@@ -2,7 +2,7 @@
 
 The engine evaluates compiled policies against request facts and
 registered providers. Tests belong here for short-circuiting, Ruleset
-totals, shared variables and [decision results](../../spec/0.2/overall.md#decision-results).
+totals, shared variables and [decision results](../../spec/0.1/overall.md#decision-results).
 
 ## Trace and replay
 
@@ -20,14 +20,16 @@ an expression or call a provider just to populate a trace.
 |---|---|
 | Router selects an edge or veto stops evaluation | Record the chosen edge or stopping hit. Omit call and match records for unvisited work. |
 | A reached call has a false guard | Record the skip without evaluating the callee. |
+| A parallel group runs | Capture every GET reply in member order, including failures. Replay that order without dispatching live requests. |
+| A Table matches | Record its ID, selected row index and any applied assignments. |
 | A Rule runs | Record the call path, Rule ID and match or miss. A zero-point match is a hit. Record score contributions only where scoring applies. |
 | Variables or State change | Distinguish committed variable assignments, staged State writes and the final commit outcome. |
 | A resource is read again | Distinguish a new invocation from reuse of an earlier observation. |
-| A row is selected or evaluation fails | Identify the selected row or the failing operation and [diagnostic](../../spec/0.2/errors.md). Never derive public reasons from Rule hits. |
+| A row is selected or evaluation fails | Identify the selected row or the failing operation and [diagnostic](../../spec/0.1/errors.md). Never derive public reasons from Rule hits. |
 
 ### Replaying an execution
 
-Use the same policy revision, request contract, facts, [evaluation time](../../spec/0.2/feature.md#evaluation-time)
+Use the same policy revision, request contract, facts, [evaluation time](../../spec/0.1/feature.md#evaluation-time)
 execution limits and ordered provider observations, including failures and recorded commit
 outcomes. A diagnostic trace alone may omit data needed for replay.
 

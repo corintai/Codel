@@ -4,7 +4,7 @@ import:
     - rules/approval-conflict.yaml
 ruleset:
   id: change_authority
-  mode: veto
+  mode: VETO
   rules:
     - invalid_change_grant
     - approval_conflict

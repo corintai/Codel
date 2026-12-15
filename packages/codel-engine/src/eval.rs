@@ -16,6 +16,20 @@ pub(super) fn render(x: &V) -> Result<String> {
 }
 pub(super) fn lookup<'a>(mut v: &'a V, parts: &[String]) -> Result<Option<&'a V>> {
     for k in parts {
+        if let Some(index) = k
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(array_index)
+        {
+            let xs = v
+                .as_array()
+                .ok_or_else(|| failure("index on a non-array"))?;
+            let Some(item) = xs.get(index as usize) else {
+                return Ok(None);
+            };
+            v = item;
+            continue;
+        }
         if !v.is_object() {
             return Err(failure("field on a non-object"));
         }
@@ -116,16 +130,16 @@ impl Run<'_> {
         }
         Ok(v.clone())
     }
-    pub(super) fn values(&mut self, v: &V) -> Result<V> {
+    pub(super) async fn values(&mut self, v: &V) -> Result<V> {
         let mut out = json!({});
         for (k, x) in pairs(v) {
-            let value = self.value(x)?;
+            let value = self.value(x).await?;
             scalar(&value)?;
             out[k] = value
         }
         Ok(out)
     }
-    pub(super) fn value(&mut self, v: &V) -> Result<V> {
+    pub(super) async fn value(&mut self, v: &V) -> Result<V> {
         let Some(s) = v.as_str() else {
             return Ok(v.clone());
         };
@@ -139,7 +153,7 @@ impl Run<'_> {
             match part {
                 Part::Literal(t) => out.push_str(t),
                 Part::Expr(key) => {
-                    let x = self.eval(&p.expressions[key])?;
+                    let x = self.eval(&p.expressions[key]).await?;
                     if parts.len() == 1 {
                         return Ok(x);
                     }
@@ -149,17 +163,46 @@ impl Run<'_> {
         }
         Ok(json!(out))
     }
-    pub(super) fn eval(&mut self, e: &E) -> Result<V> {
-        self.remaining.max_evaluations = self
-            .remaining
-            .max_evaluations
+    fn charge(budget: &mut u64) -> Result<()> {
+        *budget = budget
             .checked_sub(1)
             .ok_or_else(|| err("E_EXECUTION_LIMIT", "expression evaluation limit"))?;
+        Ok(())
+    }
+    // Conditions over a fact and a literal cannot suspend. Preserve the same
+    // left-to-right checks and expression budget without recursive futures.
+    pub(super) fn simple_guard(&mut self, e: &E) -> Option<Result<bool>> {
+        let E::Binary(l, op, r) = e else {
+            return None;
+        };
+        let (E::FieldAccess(path), E::Literal(rhs)) = (&**l, &**r) else {
+            return None;
+        };
+        if path[0] != "facts"
+            || rhs.is_null()
+            || !matches!(
+                op,
+                Lt | Le | Gt | Ge | Eq | Ne | In | NotIn | Contains | StartsWith | EndsWith
+            )
+        {
+            return None;
+        }
+        Some((|| {
+            Self::charge(&mut self.remaining.max_evaluations)?;
+            Self::charge(&mut self.remaining.max_evaluations)?;
+            let lhs = lookup(&self.record.facts, &path[1..])?
+                .ok_or_else(|| err("E_MISSING_INPUT", path.join(".")))?;
+            Self::charge(&mut self.remaining.max_evaluations)?;
+            boolean(&apply(lhs, *op, rhs, false)?)
+        })())
+    }
+    pub(super) async fn eval(&mut self, e: &E) -> Result<V> {
+        Self::charge(&mut self.remaining.max_evaluations)?;
         match e {
             E::Literal(v) => Ok(v.clone()),
             E::FieldAccess(a) => {
                 if self.formula && a.len() == 1 {
-                    return self.observe("feature", &a[0]);
+                    return Box::pin(self.observe("feature", &a[0])).await;
                 }
                 let v = match a[0].as_str() {
                     "total_score" => return Ok(json!(self.total)),
@@ -172,7 +215,7 @@ impl Run<'_> {
                     "results" => lookup(&self.results, &a[1..])?.cloned(),
                     "service" => lookup(&self.service, &a[1..])?.cloned(),
                     k => {
-                        let x = self.observe(k, &a[1])?;
+                        let x = Box::pin(self.observe(k, &a[1])).await?;
                         lookup(&x, &a[2..])?.cloned()
                     }
                 };
@@ -193,10 +236,10 @@ impl Run<'_> {
                 .is_some()))
             }
             E::Call(name, args) => {
-                let xs = args
-                    .iter()
-                    .map(|x| self.eval(x))
-                    .collect::<Result<Vec<_>>>()?;
+                let mut xs = Vec::with_capacity(args.len());
+                for x in args {
+                    xs.push(Box::pin(self.eval(x)).await?);
+                }
                 if xs.iter().any(V::is_null) {
                     return Ok(V::Null);
                 }
@@ -221,29 +264,29 @@ impl Run<'_> {
                 }
             }
             E::Unary(op, x) => {
-                let v = self.eval(x)?;
+                let v = Box::pin(self.eval(x)).await?;
                 match op {
                     UnaryOperator::Not => Ok(json!(!boolean(&v)?)),
                     UnaryOperator::Negate => apply(&json!(0), Sub, &v, self.formula),
                 }
             }
             E::Binary(l, op, r) => {
-                let a = self.eval(l)?;
+                let a = Box::pin(self.eval(l)).await?;
                 if matches!(op, And | Or) {
                     if boolean(&a)? == (*op == Or) {
                         return Ok(a);
                     }
-                    return Ok(json!(boolean(&self.eval(r)?)?));
+                    return Ok(json!(boolean(&Box::pin(self.eval(r)).await?)?));
                 }
                 if matches!(op, In | NotIn) {
                     if let E::FieldAccess(path) = &**r {
                         if path[0] == "list" {
-                            let hit = self.member(&path[1..].join("."), &a)?;
+                            let hit = self.member(&path[1..].join("."), &a).await?;
                             return Ok(json!(hit == (*op == In)));
                         }
                     }
                 }
-                let b = self.eval(r)?;
+                let b = Box::pin(self.eval(r)).await?;
                 if matches!(op, Eq | Ne)
                     && (matches!(**l, E::Literal(V::Null)) || matches!(**r, E::Literal(V::Null)))
                 {

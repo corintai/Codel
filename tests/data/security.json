@@ -1,27 +1,27 @@
 {
   "data-export": [
-    {"name":"approval_order","changes":{"security_approved":true},"expected":{"outcome":"review","reasons":[{"code":"MANAGER_APPROVAL_REQUIRED","visibility":"internal"}],"actions":["REQUEST_MANAGER_APPROVAL"]}},
-    {"name":"max_batch","changes":{"record_count":100000,"manager_approved":true,"security_approved":true},"expected":{"outcome":"approve","reasons":[{"code":"EXPORT_APPROVED","visibility":"internal"}],"actions":[]}},
-    {"name":"over_limit","changes":{"record_count":100001,"manager_approved":true,"security_approved":true},"expected":{"outcome":"decline","reasons":[{"code":"EXPORT_RESTRICTED","visibility":"internal"}],"actions":[]}},
-    {"name":"small_batch","changes":{"record_count":1000,"sensitive":false},"expected":{"outcome":"approve","reasons":[{"code":"EXPORT_APPROVED","visibility":"internal"}],"actions":[]}},
-    {"name":"unmanaged","changes":{"managed_device":false},"expected":{"outcome":"decline","reasons":[{"code":"EXPORT_RESTRICTED","visibility":"internal"}],"actions":[]}}
+    {"name":"approval_order","changes":{"security_approved":true},"expected":{"outcome":"REVIEW","reasons":[{"code":"MANAGER_APPROVAL_REQUIRED","visibility":"INTERNAL"}],"actions":["REQUEST_MANAGER_APPROVAL"]}},
+    {"name":"max_batch","changes":{"record_count":100000,"manager_approved":true,"security_approved":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"EXPORT_APPROVED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"over_limit","changes":{"record_count":100001,"manager_approved":true,"security_approved":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"EXPORT_RESTRICTED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"small_batch","changes":{"record_count":1000,"sensitive":false},"expected":{"outcome":"APPROVE","reasons":[{"code":"EXPORT_APPROVED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"unmanaged","changes":{"managed_device":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"EXPORT_RESTRICTED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "data-protection": [
-    {"name":"clean_response","changes":{"unmasked_personal_data":false},"expected":{"outcome":"approve","reasons":[{"code":"RESPONSE_CLEARED","visibility":"internal"}],"actions":[]}},
-    {"name":"secret_priority","changes":{"contains_secret":true},"expected":{"outcome":"decline","reasons":[{"code":"RESPONSE_BLOCKED","visibility":"internal"}],"actions":["BLOCK_RESPONSE"]}},
-    {"name":"unfinished_scan","changes":{"scan_complete":false},"expected":{"outcome":"decline","reasons":[{"code":"RESPONSE_BLOCKED","visibility":"internal"}],"actions":["BLOCK_RESPONSE"]}},
-    {"name":"no_case_access","changes":{"case_access":false},"expected":{"outcome":"decline","reasons":[{"code":"RESPONSE_BLOCKED","visibility":"internal"}],"actions":["BLOCK_RESPONSE"]}}
+    {"name":"clean_response","changes":{"unmasked_personal_data":false},"expected":{"outcome":"APPROVE","reasons":[{"code":"RESPONSE_CLEARED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"secret_priority","changes":{"contains_secret":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"RESPONSE_BLOCKED","visibility":"INTERNAL"}],"actions":["BLOCK_RESPONSE"]}},
+    {"name":"unfinished_scan","changes":{"scan_complete":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"RESPONSE_BLOCKED","visibility":"INTERNAL"}],"actions":["BLOCK_RESPONSE"]}},
+    {"name":"no_case_access","changes":{"case_access":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"RESPONSE_BLOCKED","visibility":"INTERNAL"}],"actions":["BLOCK_RESPONSE"]}}
   ],
   "privileged-operation": [
-    {"name":"fresh_mfa","changes":{"mfa_age_seconds":299},"expected":{"outcome":"approve","reasons":[{"code":"CHANGE_AUTHORIZED","visibility":"internal"}],"actions":[]}},
-    {"name":"negative_age","changes":{"mfa_age_seconds":-1},"expected":{"outcome":"decline","reasons":[{"code":"INVALID_AUTH_TIME","visibility":"internal"}],"actions":[]}},
-    {"name":"no_mfa","changes":{"mfa_verified":false,"mfa_age_seconds":0},"expected":{"outcome":"hold","reasons":[{"code":"REAUTHENTICATION_REQUIRED","visibility":"internal"}],"actions":["REQUIRE_MFA"]}},
-    {"name":"self_approval","changes":{"requester_id":"admin_b","mfa_age_seconds":1},"expected":{"outcome":"decline","reasons":[{"code":"CHANGE_UNAUTHORIZED","visibility":"internal"}],"actions":[]}}
+    {"name":"fresh_mfa","changes":{"mfa_age_seconds":299},"expected":{"outcome":"APPROVE","reasons":[{"code":"CHANGE_AUTHORIZED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"negative_age","changes":{"mfa_age_seconds":-1},"expected":{"outcome":"DECLINE","reasons":[{"code":"INVALID_AUTH_TIME","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"no_mfa","changes":{"mfa_verified":false,"mfa_age_seconds":0},"expected":{"outcome":"HOLD","reasons":[{"code":"REAUTHENTICATION_REQUIRED","visibility":"INTERNAL"}],"actions":["REQUIRE_MFA"]}},
+    {"name":"self_approval","changes":{"requester_id":"admin_b","mfa_age_seconds":1},"expected":{"outcome":"DECLINE","reasons":[{"code":"CHANGE_UNAUTHORIZED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "resource-access": [
-    {"name":"permitted_admin","changes":{"security_admin":true},"expected":{"outcome":"approve","reasons":[{"code":"DOCUMENT_READ_ALLOWED","visibility":"internal"}],"actions":[]}},
-    {"name":"cross_tenant","changes":{"resource_tenant":"tenant_b","security_admin":true},"expected":{"outcome":"decline","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"internal"}],"actions":["BLOCK_READ"]}},
-    {"name":"unknown_class","changes":{"classification":"unknown","security_admin":true},"expected":{"outcome":"decline","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"internal"}],"actions":["BLOCK_READ"]}},
-    {"name":"internal_document","changes":{"classification":"internal"},"expected":{"outcome":"approve","reasons":[{"code":"DOCUMENT_READ_ALLOWED","visibility":"internal"}],"actions":[]}}
+    {"name":"permitted_admin","changes":{"security_admin":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"DOCUMENT_READ_ALLOWED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"cross_tenant","changes":{"resource_tenant":"tenant_b","security_admin":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"INTERNAL"}],"actions":["BLOCK_READ"]}},
+    {"name":"unknown_class","changes":{"classification":"unknown","security_admin":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"INTERNAL"}],"actions":["BLOCK_READ"]}},
+    {"name":"internal_document","changes":{"classification":"internal"},"expected":{"outcome":"APPROVE","reasons":[{"code":"DOCUMENT_READ_ALLOWED","visibility":"INTERNAL"}],"actions":[]}}
   ]
 }

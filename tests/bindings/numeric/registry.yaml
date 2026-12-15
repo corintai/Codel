@@ -1,4 +1,4 @@
-codel: "0.2"
+codel: "0.1"
 registry: [{pipeline: quote, when: "true"}]
 ---
 pipeline:
@@ -7,7 +7,7 @@ pipeline:
   decision:
     - default: true
       results:
-        outcome: approve
+        outcome: APPROVE
         set:
           half: ${facts.amount / 2}
           label: ${facts.label}

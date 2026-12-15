@@ -99,7 +99,7 @@ fn suite(domain: &str) {
                 expect(
                     "payment catch-all",
                     &rec,
-                    &decision("pass", "NON_PAYMENT", &[]),
+                    &decision("PASS", "NON_PAYMENT", &[]),
                 );
             } else {
                 assert_eq!(rec.result.as_ref().unwrap_err().code, code, "{dir}");

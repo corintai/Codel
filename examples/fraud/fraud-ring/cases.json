@@ -8,8 +8,8 @@
       "devices_24h": 1
     },
     "expected": {
-      "outcome": "decline",
-      "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "internal"}],
+      "outcome": "DECLINE",
+      "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "INTERNAL"}],
       "actions": ["BLOCK_PAYOUT"]
     }
   },
@@ -22,8 +22,8 @@
       "devices_24h": 1
     },
     "expected": {
-      "outcome": "review",
-      "reasons": [{"code": "INVESTIGATION_REQUIRED", "visibility": "internal"}],
+      "outcome": "REVIEW",
+      "reasons": [{"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}],
       "actions": ["REVIEW_NETWORK"]
     }
   }

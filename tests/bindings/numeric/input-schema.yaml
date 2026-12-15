@@ -1,4 +1,4 @@
 name: numbers
 fields:
-  amount: {type: integer, required: true}
-  label: {type: string, required: true}
+  amount: {type: INTEGER, required: true}
+  label: {type: STRING, required: true}

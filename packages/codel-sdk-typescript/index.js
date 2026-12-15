@@ -1,5 +1,12 @@
 'use strict'
 const koffi = require('koffi')
+// Suspended evaluations can resume inside a nested expression. Reserve
+// the same stack as synchronous calls before Koffi allocates its pools.
+const stackBytes = 2 * 1024 * 1024
+if (koffi.config().async_stack_size < stackBytes) {
+  try { koffi.config({ async_stack_size: stackBytes }) }
+  catch { /* A host may already have initialized Koffi. Check before dispatch. */ }
+}
 function nativeLibrary() {
   if (process.env.CODEL_LIBRARY) return process.env.CODEL_LIBRARY
   const name = `@corint/codel-${process.platform}-${process.arch}`
@@ -21,6 +28,22 @@ class CodelError extends Error {
   }
 }
 class StateConflict extends Error {}
+function failure(error) {
+  if (error instanceof StateConflict) return { error: 'E_STATE_CONFLICT' }
+  if (error?.code === 'E_TIMEOUT' || error?.name === 'TimeoutError') return { error: 'E_TIMEOUT' }
+  if (error?.code === 'E_TRANSPORT') return { error: 'E_TRANSPORT' }
+  return { error: 'E_PROVIDER' }
+}
+async function advance(args) {
+  if (koffi.config().async_stack_size < stackBytes) {
+    throw new Error('Configure Koffi async_stack_size >= 2097152 before loading native libraries')
+  }
+  const wire = encode(args)
+  const ptr = await new Promise((resolve, reject) => {
+    invoke.async(wire, null, 0, (err, value) => err ? reject(err) : resolve(value))
+  })
+  return decode(ptr)
+}
 function encode(value) {
   return JSON.stringify(value, (_, item) => {
     if (typeof item === 'number' && !Number.isFinite(item)) throw new TypeError('nonfinite number')
@@ -34,7 +57,7 @@ function adapter(provider) {
       if (result && typeof result.then === 'function') throw new TypeError('synchronous provider required')
       reply(sink, encode({ ok: result }))
     } catch (error) {
-      reply(sink, encode({ error: error instanceof StateConflict ? 'E_STATE_CONFLICT' : 'E_PROVIDER' }))
+      reply(sink, encode(failure(error)))
     }
   }
 }
@@ -84,17 +107,30 @@ class Policy {
   executeBatch(requests, asOf) {
     return request({ op: 'execute_batch', handle: this.handle, facts: requests, as_of: asOf }, this.provider)
   }
-  async executeAsync(facts, asOf) {
-    const wire = encode({ op: 'execute', handle: this.handle, facts, as_of: asOf })
-    const cb = this.provider ? koffi.register(adapter(this.provider), koffi.pointer(callback)) : null
-    try {
-      const ptr = await new Promise((resolve, reject) => {
-        invoke.async(wire, cb, 0, (err, value) => err ? reject(err) : resolve(value))
-      })
-      return decode(ptr)
-    } finally {
-      if (cb) koffi.unregister(cb)
+  async executeAsync(facts, asOf, signal) {
+    const { handle, provider } = this
+    signal?.throwIfAborted()
+    let step = await advance({ op: 'start', handle, facts, as_of: asOf })
+    while (step.pending) {
+      const pending = step.pending
+      try {
+        signal?.throwIfAborted()
+        const invoke = async call => {
+          if (!provider) return { error: 'E_BINDING' }
+          try { return { ok: await provider(call, signal) } }
+          catch (error) { return failure(error) }
+        }
+        const reply = step.siblings
+          ? { responses: await Promise.all([step.call, ...step.siblings].map(invoke)) }
+          : { response: await invoke(step.call) }
+        signal?.throwIfAborted()
+        step = await advance({ op: 'resume', handle, pending, ...reply })
+      } catch (error) {
+        try { request({ op: 'cancel', handle, pending }) } catch { /* Already consumed or closed. */ }
+        throw error
+      }
     }
+    return step.result
   }
   record(facts, asOf) {
     return new CodelRecord(request({ op: 'record_json', handle: this.handle, facts, as_of: asOf }, this.provider))

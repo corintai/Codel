@@ -248,6 +248,7 @@ def main():
     files = replacements(data)
     print(json.dumps(data, ensure_ascii=False, indent=2))
     print(f"{sha} → main + {tag} → crates.io / PyPI / npm / GitHub Releases")
+    print("CLI includes GitHub archives, @corint/codel-cli and four platform packages")
     print("Files:", *files)
     if args.dry_run or input(f"Type {tag} to publish: ").strip() != tag:
         return

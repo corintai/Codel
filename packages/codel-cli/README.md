@@ -1,5 +1,46 @@
 # Codel CLI
 
+## Installation
+
+See the [three installation methods](../../README.md#install-the-cli).
+For a specific release, pass its product version to the installer or npm.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh | bash -s -- --version 0.1.0
+# Or use npm
+npm install -g @corint/codel-cli@0.1.0
+```
+
+To inspect the installer before running it or choose a different directory,
+download it first.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh -o install.sh
+less install.sh
+CODEL_INSTALL_DIR="$HOME/bin" bash install.sh
+```
+
+| Method | Upgrade | Remove |
+|---|---|---|
+| curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.local/bin`) |
+| Homebrew | `brew update && brew upgrade corintai/tap/codel` | `brew uninstall corintai/tap/codel` |
+| npm | `npm install -g @corint/codel-cli@latest` | `npm uninstall -g @corint/codel-cli` |
+
+Run `command -v codel` to check which installation your shell uses.
+The Bash installer leaves your shell profiles unchanged.
+
+## Discover commands
+
+Run `codel` or `codel --help` for the command list and a quick start.
+Place options after the command. Use `codel execute --help` or
+`codel help execute` to see its options and defaults. If you have the
+original 0.1.0 release, use `codel --help` for the full list of options.
+
+Help exits successfully and writes to stdout. Invalid arguments print usage
+to stderr and exit with status 2 before the CLI reads policy files.
+
+## Build from source
+
 Build with `cargo build --locked -p codel-cli`. From the repository root use
 the bundled pricing example to exercise the same [SDK](../codel-sdk-rust/README.md)
 as an embedded application.
@@ -22,9 +63,9 @@ JSON files default to `request.json` and `expected.json` under the root.
 Record paths resolve from the working directory. Restrict access to records
 and explanation output, which can include sensitive inputs and internal reasons.
 
-The CLI uses `Unbound` for new evaluations. Use the SDK to supply external
+The CLI uses `Unbound` by default for new evaluations. Use the SDK to supply external
 resources or test State changes. Replay works from the recorded observations.
-Successful commands write JSON to stdout. Errors produce a nonzero exit status.
+Successful policy operations write JSON to stdout. Errors produce a nonzero exit status.
 
 ## Start a policy
 
@@ -73,3 +114,31 @@ codel bench --root "$root" --iterations 10000
 - `bench` runs one warmup and reports P50, P95 and P99 in nanoseconds for
   repeated executions of a single request. Compilation, input cloning and
   result comparison are outside the timer. Use a release binary.
+
+## Compare historical records offline
+
+```sh
+codel diff --root ./baseline --against ./candidate --records ./history --report ./impact.json
+codel explain --root ./baseline --facts request.json --as-of 1767225600 --fixture ./observations.json
+```
+
+Use a single Record, a nonempty JSON array or a directory of JSON files
+in filename order. Each baseline must pass strict replay. The candidate
+uses the original facts, time and limits. Each requested observation must
+match an unused recorded call in order, including its declaration and
+parameters. Unneeded observations may be skipped. A new or changed call
+is incomparable, even if it could otherwise fall back. Commits are matched
+as data. Neither operation contacts providers or persists State.
+
+Inspect `comparable`, `incomparable`, `missing` and `errors` before interpreting
+transitions. Only successful pairs contribute to distributions. The report
+includes reason and action counts, changed response fields and up to 100
+changed indices. A successful command can include incomparable rows. An
+invalid baseline stops the command. Protect reports like internal records.
+Use a new report path outside the history directory. The CLI refuses overwrites.
+
+For `execute` and `explain`, `--fixture` reads the JSON `observations` array
+from a trusted record. Supply its exact `--as-of` time. Paths for fixtures,
+records and reports are relative to the working directory. To detect shadowed
+numeric thresholds, use `lint`. It compares simple bounds on the same field
+and preserves strict versus inclusive endpoints.

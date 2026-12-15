@@ -1,0 +1,5 @@
+{
+  "outcome": "REVIEW",
+  "reasons": [{"code": "MANAGER_APPROVAL_REQUIRED", "visibility": "INTERNAL"}],
+  "actions": ["REQUEST_MANAGER_APPROVAL"]
+}

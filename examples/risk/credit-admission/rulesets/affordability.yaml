@@ -4,7 +4,7 @@ import:
     - rules/excessive-debt.yaml
 ruleset:
   id: affordability
-  mode: veto
+  mode: VETO
   rules:
     - invalid_financials
     - excessive_debt
