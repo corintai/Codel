@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Standalone CLI only. The SDK build owns the private FFI library.
+# Build a standalone CLI. Optionally wrap the same binary for npm.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --npm ) ]]; then
+  echo "Usage: $0 [--npm]" >&2
+  exit 2
+fi
 cargo build --release --locked -p codel-cli
 cli="${CARGO_TARGET_DIR:-target}/release/codel"
 version=$("$cli" --version | awk '{print $2}')
@@ -19,3 +23,6 @@ mkdir -p "$work/$name" "$dest"
 cp "$cli" version.json LICENSE packages/codel-cli/README.md "$work/$name/"
 tar -C "$work" -czf "$dest/$name.tar.gz" "$name"
 (cd "$dest" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" && shasum -a 256 -c "$name.tar.gz.sha256")
+if [[ ${1:-} = --npm ]]; then
+  python3 scripts/release/cli_npm.py --platform "$os-$arch"
+fi

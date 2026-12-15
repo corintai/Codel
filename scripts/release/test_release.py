@@ -119,9 +119,11 @@ class Sandbox(unittest.TestCase):
         for name in version.CRATES:
             (d / f"{name}-0.2.0.crate").touch()
         (d / "corint-codel-0.2.0.tgz").touch()
+        (d / "corint-codel-cli-0.2.0.tgz").touch()
         for p in PLATFORMS:
             (d / f"codel-cli-0.2.0-{p}.tar.gz").touch()
             (d / f"corint-codel-{p}-0.2.0.tgz").touch()
+            (d / f"corint-codel-cli-{p}-0.2.0.tgz").touch()
         for platform in (
             "manylinux_2_35_x86_64",
             "manylinux_2_35_aarch64",
@@ -234,8 +236,13 @@ class Sandbox(unittest.TestCase):
         git("commit", "-qm", "repair")
         head = git("rev-parse", "HEAD")
         git("update-ref", "refs/remotes/origin/main", head)
-        env = dict(GITHUB_REF="refs/heads/main", EXPECTED_SHA=sha, EXPECTED_VERSION="0.1.0",
-                   EXPECTED_BUILD=str(data["build"]), GITHUB_OUTPUT="outputs")
+        env = {
+            "GITHUB_REF": "refs/heads/main",
+            "EXPECTED_SHA": sha,
+            "EXPECTED_VERSION": "0.1.0",
+            "EXPECTED_BUILD": str(data["build"]),
+            "GITHUB_OUTPUT": "outputs",
+        }
         draft = json.dumps([{"tagName": "v0.1.0", "isDraft": True}])
         frozen = json.dumps({"assets": [{"name": "SHA256SUMS"}]})
         with (

@@ -25,7 +25,7 @@ publish. A tag push alone does not start it.
   four crate names. When an initial upload requires credentials, configure
   GitHub environment secrets `CARGO_REGISTRY_TOKEN` and/or `NPM_TOKEN`
   with publish access. Remove them once trusted publishing is configured
-  for every package, including the four npm platform packages. Keep
+  for every package, including the SDK and CLI platform packages. Keep
   credentials out of the checkout and release notes.
 
 ## Steps
@@ -64,13 +64,15 @@ Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
 consumer. Java and Go stay in source contract tests.
 
-A draft contains four CLI archives, four crates, four wheels, five npm
+A draft contains four CLI archives, four crates, four wheels, ten npm
 archives, the notes, version, manifest and SHA256SUMS. Rust publishes
 `codel-lang`, `codel-compiler`, `codel-engine` and `codel` in that order.
 npm publishes `@corint/codel-linux-x64`, `@corint/codel-linux-arm64`,
 `@corint/codel-darwin-x64` and `@corint/codel-darwin-arm64` before the
-main SDK `@corint/codel`. Use `corintai/Codel` as the GitHub source for
-all five npm trusted publishers. PyPI receives the platform wheels. After the Rust packages are verified,
+main SDK `@corint/codel`. The CLI uses the same four suffixes under
+`@corint/codel-cli-*` and publishes `@corint/codel-cli` last. Use
+`corintai/Codel` as the GitHub source for all ten npm trusted publishers.
+PyPI receives the platform wheels. After the Rust packages are verified,
 PyPI and npm uploads can succeed independently. Both must pass before
 finalization.
 Registry installation tests must pass before the
@@ -82,9 +84,10 @@ and Python with pip and venv.
 
 ```sh
 export CODEL_DIST="$(mktemp -d)"
-./scripts/package.sh
+./scripts/package.sh --npm
 ./scripts/package-bindings.sh
 ./scripts/release/check-install.sh
+./scripts/release/check-cli.sh
 cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel
 cp target/package/*.crate "$CODEL_DIST/"
 ./scripts/release/check-rust.sh
@@ -94,6 +97,39 @@ Check the final assets with `shasum -a 256 -c SHA256SUMS` in the download
 directory. Update clients should compare the integer build from
 [latest published metadata](https://github.com/corintai/Codel/releases/latest/download/version.json)
 with `codel version --json`. Main may contain a pending release.
+
+### CLI distribution
+
+- The [Bash installer](../../scripts/install.sh) reads the latest public
+  `SHA256SUMS` and downloads the matching versioned archive. It is available
+  from GitHub Raw after the script reaches `main`.
+- The [Homebrew tap](https://github.com/corintai/homebrew-tap) tracks
+  the latest public release every six hours. Run **Update Codel** in the tap
+  to sync immediately. It verifies all four archives and needs write access
+  only to its own repository.
+- The release workflow installs the packed CLI locally on each runner and
+  checks the public npm command again before exposing the GitHub release.
+  Keep `NPM_TOKEN` authorized for the five new CLI packages until trusted
+  publishing is set up for them.
+
+### Existing releases without npm CLI packages
+
+For the first rollout only, use a checkout whose `version.json` matches
+the public release. Reuse its CLI archives without rebuilding the binaries
+or changing the tag. These commands only download, package and test.
+
+```sh
+assets=$(mktemp -d)
+export CODEL_DIST="$(mktemp -d)"
+gh release download v0.1.0 -R corintai/Codel -p 'codel-cli-*.tar.gz' -p SHA256SUMS -D "$assets"
+python3 scripts/release/cli_npm.py --release-dir "$assets"
+./scripts/release/check-cli.sh
+```
+
+After approval, use the same command with `--publish` on an npm-authenticated
+machine to publish only the CLI packages. Check with
+`./scripts/release/check-cli.sh --registry`. For subsequent releases use
+the normal release workflow.
 
 ## FAQ
 
@@ -128,6 +164,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Document CLI installation, npm packaging and Homebrew updates. |
 | 2026-12-15 | Account for delayed npm processing. |
 | 2026-12-15 | Clarify independent PyPI and npm uploads. |
 | 2026-12-15 | Document how to resume a verified draft after a publishing fix. |

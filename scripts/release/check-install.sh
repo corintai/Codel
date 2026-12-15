@@ -25,7 +25,8 @@ else
   "${cli[0]}" test --root examples/fraud/payment --facts prepared-input.json --as-of 1767225600
   "${cli[0]}" version --json | python3 -c 'import json,sys; assert json.load(sys.stdin)==json.load(open("version.json"))'
   "$py" -m pip install --no-index "$dest"/corint_codel-"$version"-*.whl
-  (cd "$work/app" && npm install --no-audit --no-fund "$dest"/corint-codel-*.tgz)
+  (cd "$work/app" && npm install --no-audit --no-fund "$dest/corint-codel-$version.tgz" \
+    "$dest/corint-codel-$(node -p 'process.platform + "-" + process.arch')-$version.tgz")
 fi
 "$py" -I tests/bindings/contract.py > "$work/python"
 CODEL_TEST_INSTALLED=1 node "$work/app/contract.js" > "$work/node"

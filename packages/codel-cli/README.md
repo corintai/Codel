@@ -1,5 +1,36 @@
 # Codel CLI
 
+## Installation
+
+See the [three installation methods](../../README.md#install-the-cli).
+For a specific release, pass its product version to the installer or npm.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh | bash -s -- --version 0.1.0
+# Or use npm
+npm install -g @corint/codel-cli@0.1.0
+```
+
+To inspect the installer before running it or choose a different directory,
+download it first.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh -o install.sh
+less install.sh
+CODEL_INSTALL_DIR="$HOME/bin" bash install.sh
+```
+
+| Method | Upgrade | Remove |
+|---|---|---|
+| curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.local/bin`) |
+| Homebrew | `brew update && brew upgrade corintai/tap/codel` | `brew uninstall corintai/tap/codel` |
+| npm | `npm install -g @corint/codel-cli@latest` | `npm uninstall -g @corint/codel-cli` |
+
+Run `command -v codel` to check which installation your shell uses.
+The Bash installer leaves your shell profiles unchanged.
+
+## Build from source
+
 Build with `cargo build --locked -p codel-cli`. From the repository root use
 the bundled pricing example to exercise the same [SDK](../codel-sdk-rust/README.md)
 as an embedded application.

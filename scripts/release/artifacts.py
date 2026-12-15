@@ -72,10 +72,12 @@ def guard(data, sha):
 
 def payload(version):
     names = {"version.json", "RELEASE_NOTES.md", f"corint-codel-{version}.tgz"}
+    names.add(f"corint-codel-cli-{version}.tgz")
     names.update(f"{name}-{version}.crate" for name in CRATES)
     for platform in PLATFORMS:
         names.add(f"codel-cli-{version}-{platform}.tar.gz")
         names.add(f"corint-codel-{platform}-{version}.tgz")
+        names.add(f"corint-codel-cli-{platform}-{version}.tgz")
         os_name, cpu = platform.split("-")
         prefix = "manylinux" if os_name == "linux" else "macosx"
         arch = "x86_64" if cpu == "x64" else ("arm64" if os_name == "darwin" else "aarch64")
@@ -116,6 +118,9 @@ def draft(data, sha):
     notes = DIST / "RELEASE_NOTES.md"
     notes.write_text(
         "\n".join(data["changelog"]) + "\n\n## Installation\n\n"
+        f"- CLI via Bash `curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh | bash -s -- --version {data['version']}`\n"
+        f"- CLI via npm `npm install -g @corint/codel-cli@{data['version']}`\n"
+        "- CLI via Homebrew (latest) `brew install corintai/tap/codel`\n"
         f"- Rust SDK `cargo add codel@{data['version']}`\n"
         f"- Python SDK `pip install corint-codel=={data['version']}`\n"
         f"- TypeScript SDK `npm install @corint/codel@{data['version']}`\n"

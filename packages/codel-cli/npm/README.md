@@ -1,0 +1,16 @@
+# Codel CLI
+
+Install the command-line tools for [Codel](https://github.com/corintai/Codel).
+
+```sh
+npm install -g @corint/codel-cli
+codel --version
+codel init --root demo
+codel test --root demo
+```
+
+The CLI requires macOS or Linux with glibc on x64 or ARM64. Keep optional
+dependencies enabled so npm installs the matching prebuilt executable.
+No Rust toolchain or postinstall download is required.
+
+For the TypeScript SDK, use [@corint/codel](https://www.npmjs.com/package/@corint/codel).
