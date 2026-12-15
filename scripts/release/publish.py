@@ -73,7 +73,11 @@ def npm(version):
             return matching(path, record["dist"]["integrity"] if record else None, expected)
 
         if not uploaded():
-            subprocess.run(["npm", "publish", path, "--access", "public", "--ignore-scripts"], check=True)
+            # npm interprets dist/name.tgz as a GitHub owner/repository shorthand.
+            subprocess.run(
+                ["npm", "publish", path.resolve(), "--access", "public", "--ignore-scripts"],
+                check=True,
+            )
             wait_for(uploaded)
 
 
