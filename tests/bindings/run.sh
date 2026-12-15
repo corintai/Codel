@@ -2,15 +2,49 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
-trap 'rm -rf "$out"' EXIT
+cleanup() {
+  if [[ -n "${server:-}" ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
+  rm -rf "$out"
+}
+trap cleanup EXIT
 cargo build --locked -p codel-ffi -p codel-cli
 export CODEL_TAPES="$out"
+# Always exercise the native runtime. A supplied fixture may target a disposable RisingWave instance.
+if [[ -z "${CODEL_TEST_BINDINGS:-}" ]]; then
+  export CODEL_TEST_BINDINGS="$out/runtime.json" CODEL_TEST_DB="sqlite://$out/features.sqlite"
+  python3 - "$out" <<'PYTHON'
+import json, sqlite3, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+config = json.loads(Path('tests/bindings/velocity.json').read_text())
+config["datasources"]["velocity"].update(driver="sqlite", default_schema="main", url_env="CODEL_TEST_DB")
+(root / 'runtime.json').write_text(json.dumps(config))
+with sqlite3.connect(root / 'features.sqlite') as db:
+    db.execute("CREATE TABLE user_counts(user_id TEXT, transaction_count_5m INT, published_at INT, complete_through INT, source_rev TEXT)")
+    db.executemany("INSERT INTO user_counts VALUES (?,?,?,?,?)",
+                   [("alice",12,118,115,"v1"), ("alice",1,121,121,"v1"), ("bob",1,118,114,"v1"), ("new",0,118,115,"v1")])
+PYTHON
+fi
 native=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
 case "$(uname)" in
   Darwin) ext=dylib ;;
   Linux) ext=so ;;
 esac
 export CODEL_LIBRARY="$native/libcodel_ffi.$ext"
+PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/snapshots.py
+PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/state.py
+export CODEL_SLOW_BINDINGS="$out/slow.json"
+PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/slow.py "$CODEL_SLOW_BINDINGS" &
+server=$!
+for _ in {1..200}; do
+  [[ -f "$CODEL_SLOW_BINDINGS" ]] && break
+  kill -0 "$server"
+  sleep 0.05
+done
+test -s "$CODEL_SLOW_BINDINGS"
 PYTHONPATH=packages/codel-sdk-python python3 tests/bindings/contract.py >"$out/python"
 node tests/bindings/contract.js >"$out/node"
 java=packages/codel-sdk-java

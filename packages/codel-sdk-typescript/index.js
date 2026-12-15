@@ -31,7 +31,7 @@ class StateConflict extends Error {}
 function failure(error) {
   if (error instanceof StateConflict) return { error: 'E_STATE_CONFLICT' }
   const code = error instanceof CodelError ? error.diagnostic.code : error?.code
-  if (['E_AS_OF_UNAVAILABLE', 'E_BINDING', 'E_EXECUTION_LIMIT', 'E_LIST_UNAVAILABLE',
+  if (['E_FEATURE_FRESHNESS', 'E_AS_OF_UNAVAILABLE', 'E_BINDING', 'E_EXECUTION_LIMIT', 'E_LIST_UNAVAILABLE',
        'E_TIMEOUT', 'E_TRANSPORT'].includes(code)) return { error: code }
   if (error?.name === 'TimeoutError') return { error: 'E_TIMEOUT' }
   return { error: 'E_PROVIDER' }
@@ -87,6 +87,7 @@ class CodelRecord {
     this.raw = raw
     Object.freeze(this)
   }
+  get feature_freshness() { return JSON.parse(this.raw).feature_freshness }
   get trace_enabled() { return JSON.parse(this.raw).trace_enabled }
   get trace() { return JSON.parse(this.raw).trace }
   get revision() { return JSON.parse(this.raw).revision }
@@ -98,11 +99,17 @@ class CodelRecord {
   toJSON() { return this.raw }
 }
 class Policy {
-  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml') {
-    const result = request({ op: 'compile', root, entry, input })
+  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml', bindings) {
+    if (provider && bindings !== undefined) throw new TypeError('choose bindings or a callback')
+    const result = request({ op: 'compile', root, entry, input, bindings })
     this.handle = result.handle
     this.revision = result.revision
-    this.provider = provider
+    this.managed = bindings != null
+    if (this.managed) Object.defineProperty(this, 'provider', { value: undefined, writable: false })
+    else this.provider = provider
+  }
+  static withBindings(root, bindings, entry, input) {
+    return new Policy(root, undefined, entry, input, bindings)
   }
   execute(facts, asOf) {
     return request({ op: 'execute', handle: this.handle, facts, as_of: asOf }, this.provider)
@@ -113,6 +120,21 @@ class Policy {
   async executeAsync(facts, asOf, signal) {
     const { handle, provider } = this
     signal?.throwIfAborted()
+    if (signal && this.managed) {
+      const run = request({ op: 'reserve_run', handle })
+      let abort
+      try {
+        const aborted = new Promise((_, reject) => {
+          abort = () => reject(signal.reason)
+          signal.addEventListener('abort', abort, { once: true })
+        })
+        const step = await Promise.race([aborted, advance({ op: 'start', handle, facts, as_of: asOf, run })])
+        return step.result
+      } finally {
+        signal.removeEventListener('abort', abort)
+        if (this.handle === handle) request({ op: 'interrupt_run', handle, run })
+      }
+    }
     let step = await advance({ op: 'start', handle, facts, as_of: asOf })
     while (step.pending) {
       const pending = step.pending
@@ -139,6 +161,6 @@ class Policy {
     return new CodelRecord(request({ op: 'record_json', handle: this.handle, facts, as_of: asOf }, this.provider))
   }
   replay(record) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record }) }
-  close() { request({ op: 'close', handle: this.handle }) }
+  close() { request({ op: 'close', handle: this.handle }); this.handle = 0 }
 }
 module.exports = { Policy, CodelRecord, CodelError, StateConflict, validate: source => request({ op: 'validate', source }) }

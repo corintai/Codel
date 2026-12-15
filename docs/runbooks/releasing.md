@@ -22,7 +22,7 @@ publish. A tag push alone does not start it.
   [crates.io](https://crates.io/docs/trusted-publishing). For a new PyPI
   project, configure a pending publisher for `corint-codel`.
 - Confirm ownership of the npm scope `@corint` and availability of the
-  four crate names. When an initial upload requires credentials, configure
+  seven crate names. When an initial upload requires credentials, configure
   GitHub environment secrets `CARGO_REGISTRY_TOKEN` and/or `NPM_TOKEN`
   with publish access. Remove them once trusted publishing is configured
   for every package, including the SDK and CLI platform packages. Keep
@@ -64,9 +64,10 @@ Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
 consumer. Java and Go stay in source contract tests.
 
-A draft contains four CLI archives, four crates, four wheels, ten npm
+A draft contains four CLI archives, seven crates, four wheels, ten npm
 archives, the notes, version, manifest and SHA256SUMS. Rust publishes
-`codel-lang`, `codel-compiler`, `codel-engine` and `codel` in that order.
+`codel-lang`, `codel-compiler`, `codel-engine`, `codel-connectors`,
+`codel-inference`, `codel-runtime` and `codel` in that order.
 npm publishes `@corint/codel-linux-x64`, `@corint/codel-linux-arm64`,
 `@corint/codel-darwin-x64` and `@corint/codel-darwin-arm64` before the
 main SDK `@corint/codel`. The CLI uses the same four suffixes under
@@ -88,7 +89,8 @@ export CODEL_DIST="$(mktemp -d)"
 ./scripts/package-bindings.sh
 ./scripts/release/check-install.sh
 ./scripts/release/check-cli.sh
-cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel
+cargo package --locked -p codel-lang -p codel-compiler -p codel-engine \
+  -p codel-connectors -p codel-inference -p codel-runtime -p codel
 cp target/package/*.crate "$CODEL_DIST/"
 ./scripts/release/check-rust.sh
 ```
@@ -164,6 +166,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Include the runtime, connectors and inference crates in packaging and consumer checks. |
 | 2026-12-15 | Document CLI installation, npm packaging and Homebrew updates. |
 | 2026-12-15 | Account for delayed npm processing. |
 | 2026-12-15 | Clarify independent PyPI and npm uploads. |

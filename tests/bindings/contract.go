@@ -18,6 +18,17 @@ func check(e error) {
 	}
 }
 func main() {
+	if path := os.Getenv("CODEL_SLOW_BINDINGS"); path != "" {
+		slow, e := codel.CompileWithBindings("tests/policies/parallel-table", path)
+		check(e)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		_, e = slow.ExecuteContext(ctx, map[string]int{"amount": 10}, 120)
+		cancel()
+		check(slow.Close())
+		if e != context.DeadlineExceeded {
+			panic(fmt.Sprintf("cancel failed: %v", e))
+		}
+	}
 	var expected struct {
 		Numeric, Parallel         json.RawMessage
 		BatchError, UnknownCommit string
@@ -32,6 +43,18 @@ func main() {
 		if !reflect.DeepEqual(a, b) {
 			panic(fmt.Sprintf("got %s, expected %s", actual, want))
 		}
+	}
+	if path := os.Getenv("CODEL_TEST_BINDINGS"); path != "" {
+		bound, err := codel.CompileWithBindings("tests/bindings/runtime", path)
+		check(err)
+		defer bound.Close()
+		input := map[string]string{"user_id": "alice"}
+		decision, err := bound.Execute(input, 120)
+		check(err)
+		assertDecision(decision, json.RawMessage(`{"outcome":"DECLINE","set":{"count":12}}`))
+		async := <-bound.ExecuteAsync(input, 120)
+		check(async.Err)
+		assertDecision(decision, async.Decision)
 	}
 	history, err := codel.Compile("tests/bindings/history", func(json.RawMessage) (any, error) {
 		return nil, codel.ErrAsOfUnavailable

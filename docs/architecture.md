@@ -21,6 +21,7 @@ and diagnostics for the same policy, facts and provider responses.
 | **Codel** | Defines versioned syntax, semantics and conformance cases. |
 | **Codel Compiler** | Parses sources, resolves imports, checks types and control flow, and compiles policies. |
 | **Codel Engine** | Executes compiled policies and implements all semantics of each released version, including external calls and failures. |
+| **[Codel Runtime](../packages/codel-runtime/README.md)** | Implements the standard Provider, resolves trusted bindings, runs connectors and verifies data freshness. |
 | **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
@@ -54,6 +55,10 @@ flowchart TB
         Compiler --> Lang[codel-lang]
         Engine --> Lang
         Engine --> Providers[Provider interfaces]
+        Runtime[Codel Runtime] -. implements .-> Providers
+        Runtime --> Drivers[SQL, Redis and HTTP connectors]
+        Runtime --> Inference[Model workers]
+        SDK --> Runtime
     end
     Connectors[Host-provided connectors] -. implement .-> Providers
 ```
@@ -114,8 +119,10 @@ run against a closed set of observations, without accessing a live connector.
 
 ## Providers and production services
 
-Codel owns the provider interfaces. Each host registers implementations
-through the SDK. A policy using only request facts can run locally without a
+The standard runtime can execute all seven resource types in an embedded
+application. The host chooses trusted configuration and can register custom
+providers for additional sources. The CLI and native SDK bindings share the
+Rust runtime. The Rust SDK also supports a driver-free build. A policy using only request facts can run locally without a
 network service. A policy that uses external data needs bindings for the
 operations it invokes.
 
@@ -128,8 +135,8 @@ must implement the specified aggregation and null behavior.
 For example, an embedded application can supply an in-memory blocklist while
 a decision service binds the same List to a database. Codel Engine decides when
 to query it, applies negation only to a successful result and propagates
-lookup failures according to the [List contract](../spec/0.1/list.md). The provider
-performs the lookup. A skipped branch makes no request.
+lookup failures according to the [List contract](../spec/0.1/list.md). The standard runtime can perform the lookup from an inline array,
+a file, a versioned SQL snapshot or an HTTP Provider. A skipped branch makes no request.
 
 When you build your own service, you control connector credentials, policy
 deployment and rollback, authentication, tenant isolation, request limits
@@ -170,6 +177,7 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-15 | Describe the embedded runtime, scoped connectors and model execution. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Add the shared ABI and language bindings. |
 | 2026-12-14 | Document the standalone Rust implementation and SDK integration. |

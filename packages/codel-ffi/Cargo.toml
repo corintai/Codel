@@ -9,5 +9,5 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-codel.workspace = true
+codel = { workspace = true, features = ["runtime"] }
 serde_json.workspace = true

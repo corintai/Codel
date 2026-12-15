@@ -20,12 +20,14 @@ import (
 	"errors"
 	"runtime/cgo"
 	"sync"
+	"time"
 	"unsafe"
 )
 
 type Provider func(json.RawMessage) (any, error)
 
 var ErrAsOfUnavailable = errors.New("historical snapshot unavailable")
+var ErrFeatureFreshness = errors.New("feature freshness cannot be verified")
 var ErrTransport = errors.New("transport failure")
 var ErrStateConflict = errors.New("state conflict")
 
@@ -37,6 +39,7 @@ type Policy struct {
 	handle   uint32
 	Revision string
 	provider Provider
+	managed  bool
 }
 
 //export respond
@@ -53,6 +56,8 @@ func respond(h C.uintptr_t, call *C.char, sink unsafe.Pointer) {
 	result, err := cgo.Handle(h).Value().(Provider)(json.RawMessage(C.GoString(call)))
 	if errors.Is(err, ErrAsOfUnavailable) {
 		data = []byte(`{"error":"E_AS_OF_UNAVAILABLE"}`)
+	} else if errors.Is(err, ErrFeatureFreshness) {
+		data = []byte(`{"error":"E_FEATURE_FRESHNESS"}`)
 	} else if errors.Is(err, ErrStateConflict) {
 		data = []byte("{\"error\":\"E_STATE_CONFLICT\"}")
 	} else if errors.Is(err, context.DeadlineExceeded) {
@@ -106,7 +111,19 @@ func Compile(root string, provider Provider) (*Policy, error) {
 	return CompileFiles(root, "registry.yaml", "input-schema.yaml", provider)
 }
 func CompileFiles(root, entry, input string, provider Provider) (*Policy, error) {
-	data, err := invoke(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input}, nil)
+	return compile(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input}, provider)
+}
+
+// CompileWithBindings loads a trusted runtime configuration outside the policy root.
+func CompileWithBindings(root, bindings string) (*Policy, error) {
+	return CompileFilesWithBindings(root, "registry.yaml", "input-schema.yaml", bindings)
+}
+func CompileFilesWithBindings(root, entry, input, bindings string) (*Policy, error) {
+	return compile(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input, "bindings": bindings}, nil)
+}
+
+func compile(request map[string]any, provider Provider) (*Policy, error) {
+	data, err := invoke(request, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +134,7 @@ func CompileFiles(root, entry, input string, provider Provider) (*Policy, error)
 	if err = json.Unmarshal(data, &loaded); err != nil {
 		return nil, err
 	}
-	return &Policy{loaded.Handle, loaded.Revision, provider}, nil
+	return &Policy{loaded.Handle, loaded.Revision, provider, request["bindings"] != nil}, nil
 }
 func (p *Policy) Execute(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "execute", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
@@ -147,6 +164,46 @@ func (p *Policy) ExecuteAsync(facts any, asOf int64) <-chan Result {
 // ExecuteContext releases the native call stack before invoking a Provider.
 // The caller should also pass ctx to its own I/O operations.
 func (p *Policy) ExecuteContext(ctx context.Context, facts any, asOf int64) (decision json.RawMessage, failure error) {
+	if p.managed && ctx.Done() != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		input, err := json.Marshal(facts)
+		if err != nil {
+			return nil, err
+		}
+		run, err := invoke(map[string]any{"op": "reserve_run", "handle": p.handle}, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _, _ = invoke(map[string]any{"op": "interrupt_run", "handle": p.handle, "run": run}, nil) }()
+		req := map[string]any{"op": "start", "handle": p.handle, "facts": json.RawMessage(input), "as_of": asOf, "run": run}
+		if deadline, ok := ctx.Deadline(); ok {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return nil, context.DeadlineExceeded
+			}
+			req["timeout_ms"] = remaining.Milliseconds() + 1
+		}
+		done := make(chan Result, 1)
+		go func() {
+			data, e := invoke(req, nil)
+			var reply struct{ Result json.RawMessage }
+			if e == nil {
+				e = json.Unmarshal(data, &reply)
+			}
+			done <- Result{reply.Result, e}
+		}()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case r := <-done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return r.Decision, r.Err
+		}
+	}
 	var token uint64
 	defer func() {
 		if recover() != nil {
@@ -213,6 +270,8 @@ func (p *Policy) reply(call json.RawMessage) (response map[string]any) {
 		switch {
 		case err == nil:
 			response = map[string]any{"ok": value}
+		case errors.Is(err, ErrFeatureFreshness):
+			response["error"] = "E_FEATURE_FRESHNESS"
 		case errors.Is(err, ErrAsOfUnavailable):
 			response["error"] = "E_AS_OF_UNAVAILABLE"
 		case errors.Is(err, ErrStateConflict):

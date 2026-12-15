@@ -8,7 +8,11 @@ repository.workspace = true
 description = "Embedded SDK for compiling and executing Codel policies"
 exclude = ["tests/"]
 
+[features]
+runtime = ["dep:codel-runtime"]
+
 [dependencies]
+codel-runtime = { workspace = true, optional = true }
 codel-compiler.workspace = true
 codel-engine.workspace = true
 serde_json.workspace = true

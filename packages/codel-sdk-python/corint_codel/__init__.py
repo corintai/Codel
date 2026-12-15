@@ -54,7 +54,7 @@ def _failure(exc):
     if isinstance(exc, AsOfUnavailable):
         return {"error": "E_AS_OF_UNAVAILABLE"}
     code = exc.diagnostic.get("code") if isinstance(exc, CodelError) else getattr(exc, "code", None)
-    if code in ("E_AS_OF_UNAVAILABLE", "E_BINDING", "E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE",
+    if code in ("E_FEATURE_FRESHNESS", "E_AS_OF_UNAVAILABLE", "E_BINDING", "E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE",
                 "E_TIMEOUT", "E_TRANSPORT"):
         return {"error": code}
     if isinstance(exc, StateConflict):
@@ -71,8 +71,12 @@ def validate(source):
 
 
 class Policy:
-    def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml"):
-        result = _invoke("compile", root=os.fspath(root), entry=entry, input=input_schema)
+    def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml", *, bindings=None):
+        if bindings is not None and provider is not None:
+            raise ValueError("choose bindings or a callback")
+        options = {} if bindings is None else {"bindings": os.fspath(bindings)}
+        result = _invoke("compile", root=os.fspath(root), entry=entry, input=input_schema, **options)
+        self._managed = bindings is not None
         self._handle = result["handle"]
         self.revision = result["revision"]
         self.provider = provider
@@ -88,6 +92,19 @@ class Policy:
         import inspect
 
         provider = self.provider
+        if self._managed:
+            if provider is not None:
+                raise ValueError("choose bindings or a callback")
+            handle = self._handle
+            run = _invoke("reserve_run", handle=handle)
+            try:
+                step = await asyncio.to_thread(_invoke, "start", handle=handle, facts=facts, as_of=as_of, run=run)
+                return step["result"]
+            finally:
+                try:
+                    _invoke("interrupt_run", handle=handle, run=run)
+                except CodelError:
+                    pass  # close already releases all run tokens
         is_async = (inspect.iscoroutinefunction(provider) or
                     inspect.iscoroutinefunction(getattr(provider, "__call__", None)))
 

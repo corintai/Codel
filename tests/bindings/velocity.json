@@ -1,0 +1,21 @@
+{
+  "datasources": {
+    "velocity": {
+      "driver": "risingwave",
+      "default_schema": "public",
+      "url_env": "VELOCITY_DB",
+      "resources": {
+        "transaction_count_5m": {
+          "table": "user_counts",
+          "keys": ["user_id"],
+          "visible_at": "published_at",
+          "watermark": "complete_through",
+          "source_revision": "source_rev"
+        }
+      }
+    }
+  },
+  "freshness": {
+    "transaction_count_5m": {"source_revision": "v1", "max_lag_seconds": 5}
+  }
+}

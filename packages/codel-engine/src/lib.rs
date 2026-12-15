@@ -21,6 +21,10 @@ pub struct Call {
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
     fn call(&self, call: &Call) -> Result<V>;
+    /// Bind clocks and other per-request resources once, before any provider I/O.
+    fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
+        None
+    }
     /// Dispatch a bounded group of GETs and return one reply per call in input order.
     fn parallel(&self, calls: &[Call]) -> Vec<Result<V>> {
         std::thread::scope(|scope| {
@@ -205,6 +209,8 @@ pub fn execute_with(
     collect: bool,
     trace: bool,
 ) -> Record {
+    let request = provider.begin_request();
+    let provider = request.as_deref().unwrap_or(provider);
     driver::complete(run_policy(
         p,
         driver::Driver::Inline(provider),

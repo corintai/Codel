@@ -42,6 +42,9 @@ enum Command {
         /// Read offline provider observations from a JSON array.
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Load trusted runtime bindings from this JSON file.
+        #[arg(long, conflicts_with = "fixture")]
+        bindings: Option<PathBuf>,
     },
     /// Compare decisions with expected results.
     Test {
@@ -64,6 +67,9 @@ enum Command {
         /// Read offline provider observations from a JSON array.
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Load trusted runtime bindings from this JSON file.
+        #[arg(long, conflicts_with = "fixture")]
+        bindings: Option<PathBuf>,
     },
     /// Replay a saved decision using recorded observations.
     Replay {
@@ -242,10 +248,14 @@ fn run(command: Command) -> Report {
         Command::Execute {
             evaluation,
             fixture,
+            bindings,
         } => {
             let (policy, facts, now) = evaluation.load()?;
             if let Some(path) = fixture {
                 return Ok(history::simulate(&policy, facts, now, &path)?.result?);
+            }
+            if let Some(path) = bindings {
+                return Ok(policy.execute(facts, now, &policy.runtime(&path)?)?);
             }
             Ok(policy.execute(facts, now, &Unbound)?)
         }
@@ -263,17 +273,20 @@ fn run(command: Command) -> Report {
             evaluation,
             record,
             fixture,
+            bindings,
         } => {
             let (policy, facts, now) = evaluation.load()?;
-            let rec = if let Some(path) = fixture {
-                history::simulate(&policy, facts, now, &path)?
+            let rec: codel::RuntimeRecord = if let Some(path) = fixture {
+                history::simulate(&policy, facts, now, &path)?.into()
+            } else if let Some(path) = bindings {
+                policy.record_runtime(facts, now, &policy.runtime(&path)?)
             } else {
-                policy.record(facts, now, &Unbound)
+                policy.record(facts, now, &Unbound).into()
             };
             if let Some(path) = record {
                 fs::write(path, serde_json::to_vec(&rec)?)?;
             }
-            rec.result.as_ref().map_err(Clone::clone)?;
+            rec.record.result.as_ref().map_err(Clone::clone)?;
             Ok(json!(rec))
         }
         Command::Replay { policy, record } => {

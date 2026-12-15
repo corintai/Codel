@@ -1,0 +1,16 @@
+[package]
+name = "codel-inference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = ["crates-io"]
+repository.workspace = true
+description = "Local model execution for Codel"
+exclude = ["tests/"]
+
+[dependencies]
+codel-lang.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { version = "1", features = ["process", "io-util", "time", "sync"] }

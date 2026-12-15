@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = "corintai/Codel"
-CRATES = ("codel-lang", "codel-compiler", "codel-engine", "codel")
+CRATES = ("codel-lang", "codel-compiler", "codel-engine", "codel-connectors", "codel-inference", "codel-runtime", "codel")
 VERSION = Path("version.json")
 PYTHON = Path("packages/codel-sdk-python/pyproject.toml")
 NODE = Path("packages/codel-sdk-typescript")

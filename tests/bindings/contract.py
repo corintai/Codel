@@ -1,9 +1,30 @@
 import json
+import os
+import asyncio
 from pathlib import Path
 import corint_codel as codel
 
 expected = json.loads(Path("tests/bindings/expected.json").read_text())
 calls = []
+
+if os.getenv("CODEL_TEST_BINDINGS"):
+    with codel.Policy("tests/bindings/runtime", bindings=os.environ["CODEL_TEST_BINDINGS"]) as native:
+        valid = {"user_id": "alice"}
+        declined = {"outcome": "DECLINE", "set": {"count": 12}}
+        assert native.execute(valid, 120) == declined
+        assert native.execute({"user_id": "new"}, 120) == {"outcome": "PASS"}
+        assert asyncio.run(native.execute_async(valid, 120)) == declined
+        tape = native.record(valid, 120)
+        assert native.replay(tape) == declined
+        assert tape["feature_freshness"]["transaction_count_5m"]["watermark"] == 115
+        for user, at, code in [("alice", 117, "E_AS_OF_UNAVAILABLE"),
+                               ("unknown", 120, "E_AS_OF_UNAVAILABLE"),
+                               ("bob", 120, "E_FEATURE_FRESHNESS")]:
+            try:
+                native.execute({"user_id":user}, at)
+                raise AssertionError("unverified data used fallback")
+            except codel.CodelError as exc:
+                assert exc.diagnostic["code"] == code
 
 
 def provider(call):

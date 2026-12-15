@@ -7,6 +7,14 @@ Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
 
+A `compile` request with `bindings` loads the [standard runtime](../codel-runtime/README.md)
+before allocating a handle. Pass a null callback. On such handles `start` completes
+through the runtime and returns `result` directly. For cancellable calls,
+`reserve_run` allocates a token for the handle. Pass it as `run` to `start`,
+optionally with a shorter `timeout_ms`. Always release it with `interrupt_run`
+using the same handle and token. Interrupting prevents further dispatch.
+I/O already in progress can still finish.
+
 The [header](include/codel.h) defines a synchronous UTF-8 JSON interface.
 An invocation returns one object with either `ok` or `error`. Release it with
 `codel_free`. A callback must reply synchronously with `codel_reply` using
@@ -19,7 +27,7 @@ This stops execution even when the Feature defines a fallback.
 | Operation | Input | Successful value |
 |---|---|---|
 | validate | source | Number of documents validated locally |
-| compile | root, optional entry and input filenames | handle and revision |
+| compile | root, optional entry and input filenames, optional trusted bindings path | handle and revision |
 | execute | handle, facts, as_of | Decision |
 | record | handle, facts, as_of | Record with result, trace and observations |
 | replay | handle, record | Reproduced decision without live callbacks |

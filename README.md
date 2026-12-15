@@ -238,8 +238,9 @@ output values and requested actions. The host application carries out those acti
 ### External capabilities and data sources
 
 Codel defines when to request data and how to evaluate each response.
-The host registers [SDK providers](packages/codel-sdk-rust/README.md#providing-data)
-and manages connections, credentials and persistence.
+The [standard runtime](packages/codel-runtime/README.md) reads trusted bindings
+and supplies connectors for all seven resources. Applications can also register
+[custom providers](packages/codel-sdk-rust/README.md#providing-data).
 
 | Resource | Example use |
 |---|---|
@@ -251,12 +252,10 @@ and manages connections, credentials and persistence.
 | [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
 | [Content](spec/0.1/content.md) | Inspect a document before admitting it to an agent's knowledge base. |
 
-[Feature lookups](spec/0.1/feature.md) support `SELECT` through providers for
-**RisingWave, PostgreSQL and SQLite**, and `GET` or `HGET` for **Redis**.
-For **ClickHouse** or another analytics database, implement a provider that
-reads the relevant data or supply precomputed values as facts. Database
-drivers live in the host. The [integration tests](tests/README.md) use SQLite
-and simulate external services.
+Use the [RisingWave walkthrough](packages/codel-runtime/README.md#query-a-risingwave-materialized-view)
+to query a versioned materialized view from the CLI or SDK, verify the source
+watermark, and replay a decision offline. SQL bindings also support PostgreSQL,
+SQLite, MySQL and ClickHouse. Redis supports current GET and HGET lookups.
 
 See the [knowledge ingestion policy](examples/agent-governance/knowledge-ingestion/)
 for a decision that combines Content, Graph, Model and State. You can embed

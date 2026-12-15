@@ -4,14 +4,15 @@ use serde_json::json;
 use std::{
     collections::BTreeMap,
     ffi::{c_char, c_void, CStr, CString},
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 #[derive(Default)]
 struct Handles {
     next: u32,
-    policies: BTreeMap<u32, Policy>,
+    policies: BTreeMap<u32, (Policy, Option<Arc<codel::Runtime>>)>,
     next_token: u64,
+    runs: BTreeMap<u64, (u32, Arc<std::sync::atomic::AtomicBool>)>,
     pending: BTreeMap<u64, (u32, bool, codel::Continuation)>,
 }
 static HANDLES: LazyLock<Mutex<Handles>> = LazyLock::new(Default::default);
@@ -38,6 +39,10 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
     }
     match data["error"].as_str() {
         Some("E_STATE_CONFLICT") if commit => Err(err("E_STATE_CONFLICT", "state conflict")),
+        Some("E_FEATURE_FRESHNESS") => Err(err(
+            "E_FEATURE_FRESHNESS",
+            "cannot verify feature freshness",
+        )),
         Some("E_TIMEOUT") => Err(err("E_TIMEOUT", "provider timeout")),
         Some("E_TRANSPORT") => Err(err("E_TRANSPORT", "transport failure")),
         Some("E_BINDING") => Err(err("E_BINDING", "provider not registered")),
@@ -92,23 +97,58 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             req["entry"].as_str().unwrap_or("registry.yaml"),
             req["input"].as_str().unwrap_or("input-schema.yaml"),
         )?;
+        let runtime = req
+            .get("bindings")
+            .filter(|v| !v.is_null())
+            .map(|path| {
+                p.runtime(path.as_str().ok_or_else(bad)?.as_ref())
+                    .map(Arc::new)
+            })
+            .transpose()?;
         let mut table = HANDLES.lock().map_err(|_| bad())?;
         let id = table.next.checked_add(1).ok_or_else(bad)?;
         table.next = id;
         let reply = json!({"handle":id,"revision":p.revision()});
-        table.policies.insert(id, p);
+        table.policies.insert(id, (p, runtime));
         return Ok(reply);
     }
     let id = u32::try_from(req["handle"].as_u64().ok_or_else(bad)?).map_err(|_| bad())?;
-    let policy = {
+    let (policy, runtime) = {
         let mut table = HANDLES.lock().map_err(|_| bad())?;
         if op == "close" {
             table.policies.remove(&id);
+            table.runs.retain(|_, (owner, flag)| {
+                if *owner == id {
+                    flag.store(true, std::sync::atomic::Ordering::Release);
+                }
+                *owner != id
+            });
             table.pending.retain(|_, (owner, _, _)| *owner != id);
             return Ok(Value::Null);
         }
         table.policies.get(&id).cloned().ok_or_else(bad)?
     };
+    if matches!(op.as_str(), "reserve_run" | "interrupt_run") {
+        if runtime.is_none() {
+            return Err(bad());
+        }
+        let mut table = HANDLES.lock().map_err(|_| bad())?;
+        if !table.policies.contains_key(&id) {
+            return Err(bad());
+        }
+        if op == "reserve_run" {
+            let token = table.next_token.checked_add(1).ok_or_else(bad)?;
+            table.next_token = token;
+            table.runs.insert(token, (id, Arc::default()));
+            return Ok(json!(token));
+        }
+        let token = req["run"].as_u64().ok_or_else(bad)?;
+        if table.runs.get(&token).is_some_and(|r| r.0 == id) {
+            let (_, flag) = table.runs.remove(&token).ok_or_else(bad)?;
+            flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        return Ok(Value::Null);
+    }
     if matches!(op.as_str(), "resume" | "cancel") {
         let token = req["pending"].as_u64().ok_or_else(bad)?;
         let mut table = HANDLES.lock().map_err(|_| bad())?;
@@ -163,23 +203,64 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             call.kind == "commit",
         )
     };
-    let provider = codel::OrderedProvider(provider);
+    let callback = codel::OrderedProvider(provider);
+    let provider: &dyn codel::Provider = match runtime.as_deref() {
+        Some(_) if cb.is_some() => return Err(err("E_BINDING", "choose bindings or a callback")),
+        Some(runtime) => runtime,
+        None => &callback,
+    };
     let facts = req["facts"].take();
     match op.as_str() {
+        "start" if runtime.is_some() => {
+            let rt = runtime.as_deref().ok_or_else(bad)?;
+            let flag = if let Some(token) = req.get("run") {
+                let table = HANDLES.lock().map_err(|_| bad())?;
+                let (_, flag) = table
+                    .runs
+                    .get(&token.as_u64().ok_or_else(bad)?)
+                    .filter(|(owner, _)| *owner == id)
+                    .ok_or_else(bad)?;
+                Some(flag.clone())
+            } else {
+                None
+            };
+            let ms = req["timeout_ms"].as_u64().unwrap_or(30000).min(30000);
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            let request = rt.evaluation(std::time::SystemTime::now(), until, None);
+            let guarded = |c: &Call| {
+                if flag
+                    .as_ref()
+                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+                {
+                    return Err(err("E_EXECUTION_LIMIT", "request cancelled"));
+                }
+                codel::Provider::call(&request, c)
+            };
+            Ok(json!({"result":policy.execute(facts,as_of,&guarded)?}))
+        }
         "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
         "execute_batch" => {
             let Value::Array(batch) = facts else {
                 return Err(bad());
             };
             policy
-                .execute_batch(batch, as_of, &provider)
+                .execute_batch(batch, as_of, provider)
                 .map(Value::Array)
         }
-        "execute" => policy.execute(facts, as_of, &provider),
-        "record" => Ok(json!(policy.record(facts, as_of, &provider))),
-        "record_json" => serde_json::to_string(&policy.record(facts, as_of, &provider))
-            .map(Value::String)
-            .map_err(|_| bad()),
+        "execute" => policy.execute(facts, as_of, provider),
+        "record" | "record_json" => {
+            let tape = match runtime.as_deref() {
+                Some(rt) => policy.record_runtime(facts, as_of, rt),
+                None => policy.record(facts, as_of, provider).into(),
+            };
+            if op == "record_json" {
+                serde_json::to_string(&tape)
+                    .map(Value::String)
+                    .map_err(|_| bad())
+            } else {
+                Ok(json!(tape))
+            }
+        }
         _ => Err(bad()),
     }
 }

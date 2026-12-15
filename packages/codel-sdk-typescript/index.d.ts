@@ -7,6 +7,7 @@ export function validate(source: string): number
 export class CodelRecord {
   constructor(raw: string)
   readonly raw: string
+  readonly feature_freshness?: Record<string, Data>
   readonly trace_enabled?: boolean
   readonly trace: Json[]
   readonly revision: string
@@ -19,6 +20,7 @@ export class CodelRecord {
 }
 export class Policy {
   constructor(root: string, provider?: Provider, entry?: string, input?: string)
+  static withBindings(root: string, bindings: string, entry?: string, input?: string): Policy
   readonly revision: string
   provider?: Provider
   execute(facts: Data, asOf: number): Data

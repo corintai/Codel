@@ -32,6 +32,9 @@ async fn join_calls<F: std::future::Future>(futures: impl Iterator<Item = F>) ->
 /// Product release metadata. Build zero denotes an unreleased checkout.
 pub const VERSION_JSON: &str = include_str!("../version.json");
 
+#[cfg(feature = "runtime")]
+pub use codel_runtime::{Proofs, Runtime, RuntimeRecord};
+
 #[derive(Clone, Debug)]
 pub struct Policy(Arc<codel_lang::Program>);
 pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
@@ -39,6 +42,17 @@ pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
     Ok(json!({"files":g.files,"registry":g.program.registry,"resources":g.program.resources}))
 }
 impl Policy {
+    /// Load trusted bindings separately from the policy and validate required resources.
+    #[cfg(feature = "runtime")]
+    pub fn runtime(&self, path: &Path) -> Result<Runtime> {
+        let runtime = Runtime::load(path)?;
+        self.check_runtime(&runtime)?;
+        Ok(runtime)
+    }
+    #[cfg(feature = "runtime")]
+    pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
+        runtime.check(&self.0, &self.requirements())
+    }
     pub fn load(root: &Path, entry: &str, input: &str) -> Result<Self> {
         let contract = codel_compiler::read(root, input)?;
         Self::compile(&[entry], &contract, |x| codel_compiler::read(root, x))
@@ -432,6 +446,8 @@ impl Policy {
         as_of: i64,
         provider: &dyn Provider,
     ) -> Result<Vec<Value>> {
+        let batch = provider.begin_request();
+        let provider = batch.as_deref().unwrap_or(provider);
         requests
             .into_iter()
             .enumerate()
@@ -460,6 +476,21 @@ impl Policy {
     }
     pub fn record(&self, facts: Value, as_of: i64, provider: &dyn Provider) -> Record {
         codel_engine::execute(&self.0, provider, facts, as_of, true)
+    }
+    /// Record a decision plus the verified source metadata for each protected feature.
+    #[cfg(feature = "runtime")]
+    pub fn record_runtime(&self, facts: Value, as_of: i64, runtime: &Runtime) -> RuntimeRecord {
+        let proofs = Proofs::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let record = self.record(
+            facts,
+            as_of,
+            &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
+        );
+        RuntimeRecord {
+            record,
+            feature_freshness: proofs.into_inner().expect("exclusive evidence"),
+        }
     }
     /// Capture provider observations for deterministic replay, optionally with step events.
     pub fn record_with(

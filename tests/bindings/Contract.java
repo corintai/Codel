@@ -5,6 +5,16 @@ import java.util.*;
 
 public class Contract {
     public static void main(String[] args) throws Exception {
+        if (System.getenv("CODEL_TEST_BINDINGS") != null) {
+            try (Policy bound = Policy.withBindings(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_BINDINGS")))) {
+                JsonObject input = new JsonObject();
+                input.addProperty("user_id", "alice");
+                var value = bound.execute(input, 120);
+                if (value.getAsJsonObject("set").get("count").getAsInt() != 12 ||
+                    !value.equals(bound.executeAsync(input, 120, java.util.concurrent.ForkJoinPool.commonPool()).join()))
+                    throw new AssertionError("native lookup");
+            }
+        }
         var expected = JsonParser.parseString(Files.readString(Path.of("tests/bindings/expected.json"))).getAsJsonObject();
         JsonObject facts = JsonParser.parseString(Files.readString(Path.of("tests/bindings/request.json"))).getAsJsonObject();
         try (Policy group = new Policy(Path.of("tests/policies/parallel-table"))) {

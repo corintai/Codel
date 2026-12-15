@@ -13,11 +13,11 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-codel = "=$version"
+codel = { version = "=$version", features = ["runtime"] }
 EOF
 if [[ ${1:-} != --registry ]]; then
   echo '[patch.crates-io]' >> "$work/Cargo.toml"
-  for name in codel codel-lang codel-compiler codel-engine; do
+  for name in codel codel-lang codel-compiler codel-engine codel-connectors codel-inference codel-runtime; do
     tar -xzf "${CODEL_DIST:-dist}/$name-$version.crate" -C "$work"
     echo "$name = { path = \"$name-$version\" }" >> "$work/Cargo.toml"
   done
@@ -25,6 +25,7 @@ fi
 cat > "$work/src/main.rs" <<'RS'
 use codel::{Policy, Unbound, Value};
 fn main() {
+    let _ = codel::Runtime::default();
     let policy = Policy::load(std::path::Path::new("examples/risk/risk-pricing"),
                               "registry.yaml", "input-schema.yaml").unwrap();
     let facts: Value = r#"{"operation":"credit.quote","grade":"B","term_months":24}"#.parse().unwrap();

@@ -24,6 +24,10 @@ filesystem fallback. `Policy::revision` identifies the source and contract bytes
 
 ## Providing data
 
+Enable the `runtime` feature to use the [standard bindings](../codel-runtime/README.md).
+Load them with `policy.runtime(path)?` and pass the runtime to `execute`.
+Use `record_runtime` for a tape that also includes verified source timestamps.
+
 Pass a synchronous `Provider` or a thread-safe closure to `execute` or `record`.
 The host resolves `Call.binding` within its own permissions. Use a blocking worker
 when integrating with an async service. The caller supplies UTC Unix seconds.
