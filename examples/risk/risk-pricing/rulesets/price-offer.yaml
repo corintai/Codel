@@ -5,13 +5,13 @@ import:
     - rules/term-premium.yaml
 ruleset:
   id: price_offer
-  mode: all
+  mode: ALL
   rules:
     - grade_a_rate
     - grade_b_rate
     - term_premium
   conclusion:
     - when: exists(vars.rate_bps)
-      signal: approve
+      signal: APPROVE
     - default: true
-      signal: decline
+      signal: DECLINE

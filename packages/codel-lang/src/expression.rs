@@ -388,7 +388,7 @@ impl Parser {
             Token::Number(text) => {
                 let v: Value =
                     serde_json::from_str(&text).map_err(|_| invalid("Invalid number"))?;
-                if !text.contains(['.', 'E', 'e']) && !matches_type(&v, "integer") {
+                if !text.contains(['.', 'E', 'e']) && !matches_type(&v, "INTEGER") {
                     return Err(invalid("Integer out of range"));
                 }
                 Ok(Expression::Literal(v))

@@ -25,7 +25,7 @@ rule:
   - {id: expired, name: "Expired", when: facts.expired}
 ruleset:
   id: admission
-  mode: veto
+  mode: VETO
   rules:
     - blocked
     - expired

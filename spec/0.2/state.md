@@ -16,18 +16,18 @@ state:
   id: strikes
   provider: moderation_store
   key: facts.author_id
-  value_type: integer
+  value_type: INTEGER
 ```
 
 A [State definition](schema/external.json#/definitions/state) also requires
 `key` and `value_type`. The key references a string or
-integer fact. The value type is `boolean`, `integer`, `number` or `string`.
+integer fact. The value type is `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`.
 Records are scoped by host, provider, State ID and typed key. Integer `42`
 and string `"42"` are distinct.
 
 ## Reads
 
-The first access, including a first `set` with no prior read, obtains
+The first access, including a first `SET` with no prior read, obtains
 the current revision or confirms absence. For a write, evaluate its guard
 and value first, then acquire the baseline if still unknown. A skipped
 write performs no such read. Preserve the original baseline across all
@@ -41,49 +41,46 @@ on every incoming path.
 ## Writes
 
 Use an explicit [Pipeline step](pipeline.md#2-supported-steps). The
-following fragment increments the counter for a completed Rule hit.
+following fragment increments the counter when step `inspect` calls
+Rule `flagged_submission` and the Rule matches.
 
 ```yaml
-step:
-  id: record_flag
+- id: record_flag
   name: "Count a flagged submission"
-  type: state
   state: strikes
-  operation: increment
+  operation: INCREMENT
   value: 1
-  when: results.flagged_submission.status == "completed" && results.flagged_submission.matched
+  when: results.inspect.status == "COMPLETED" && results.inspect.matched
   next: clear_flags
 ```
 
 | `operation` | Effect |
 |---|---|
-| `set` | Create or replace the value with the declared scalar type. |
-| `increment` | Add a signed integer delta to an integer State. Start at zero on confirmed absence. Check [integer bounds](context.md#numeric-values) after each addition. |
+| `SET` | Create or replace the value with the declared scalar type. |
+| `INCREMENT` | Add a signed integer delta to an integer State. Start at zero on confirmed absence. Check [integer bounds](context.md#numeric-values) after each addition. |
 
 Evaluate `value` once in step scope using the [value rules](expression.md#value-expressions-and-interpolation).
-For `increment` use an integer literal or a whole integer expression
+For `INCREMENT` use an integer literal or a whole integer expression
 such as `value: ${facts.delta}`. Interpolation produces text and is
-valid only for `set` on a string State.
+valid only for `SET` on a string State.
 Reject known incompatible types at compile time and check dynamic values before staging. A false guard skips the step.
 Stage writes in order. Later reads across parent and child Pipelines see
 the latest staged value and `found: true`. Only State steps can write State.
 
 ### Updating an existing policy
 
-A State step requires `id`, `name`, `type: state`, `state` (resource
-ID), `operation`, `value` and `next`. Only `when` is optional.
+A State step requires `id`, `state` (resource ID), `operation`, `value` and
+`next`. Both `name` and `when` are optional.
 This [next step](../../examples/agent-governance/knowledge-ingestion/pipelines/ingest.yaml)
 resets the counter for a completed miss.
 
 ```yaml
-step:
-  id: clear_flags
+- id: clear_flags
   name: "Reset the counter after a clean submission"
-  type: state
   state: strikes
-  operation: set
+  operation: SET
   value: 0
-  when: results.flagged_submission.status == "completed" && !results.flagged_submission.matched
+  when: results.inspect.status == "COMPLETED" && !results.inspect.matched
   next: end
 ```
 
@@ -94,7 +91,7 @@ step:
 | 2 | Miss | 0, with `found: true` |
 | 2 | Skipped | 2, with neither write staged |
 
-Reject `increment` with `value: 0.5`, `results.record_flag.status` and
+Reject `INCREMENT` with `value: 0.5`, `results.record_flag.status` and
 a Rule target of `state.strikes.value`. Changing the State ID, provider
 or typed key changes which stored record is addressed. Plan any required
 data migration separately.
@@ -103,7 +100,7 @@ data migration separately.
 
 - **Engine** — Stage writes until the entry decision and its response
   expressions succeed. Commit before returning any outcome, including
-  `decline`. Discard staged writes on evaluation failure.
+  `DECLINE`. Discard staged writes on evaluation failure.
 - **State provider** — Atomically apply the staged values only if each
   written key still matches its observed revision or absence. On conflict,
   apply none and return `E_STATE_CONFLICT`.

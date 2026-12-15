@@ -1,9 +1,9 @@
 name: "tool-call"
 fields:
-  operation: {type: string, required: true}
-  tool: {type: string, required: true}
-  user_permitted: {type: boolean, required: true}
-  agent_permitted: {type: boolean, required: true}
-  delegation_current: {type: boolean, required: true}
-  arguments_in_scope: {type: boolean, required: true}
-  confirmed: {type: boolean, required: true}
+  operation: {type: STRING, required: true}
+  tool: {type: STRING, required: true}
+  user_permitted: {type: BOOLEAN, required: true}
+  agent_permitted: {type: BOOLEAN, required: true}
+  delegation_current: {type: BOOLEAN, required: true}
+  arguments_in_scope: {type: BOOLEAN, required: true}
+  confirmed: {type: BOOLEAN, required: true}

@@ -1,5 +1,5 @@
 name: "transfer-verification"
 fields:
-  operation: {type: string, required: true}
-  fraud_probability: {type: number, required: true}
-  verification: {type: string, required: true}
+  operation: {type: STRING, required: true}
+  fraud_probability: {type: NUMBER, required: true}
+  verification: {type: STRING, required: true}

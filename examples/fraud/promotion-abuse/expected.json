@@ -1,9 +1,9 @@
 {
-  "outcome": "review",
+  "outcome": "REVIEW",
   "reasons": [
     {
       "code": "SHARED_DEVICE",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

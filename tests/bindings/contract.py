@@ -21,7 +21,7 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
     record = policy.record(facts, 0)
     assert result == policy.replay(record)
     assert calls == ["state", "state", "commit"] * 2
-    assert result == {"outcome": "approve", "actions": ["QUEUE_REVIEW"]}
+    assert result == {"outcome": "APPROVE", "actions": ["QUEUE_REVIEW"]}
     assert record["trace"]
     import asyncio
     assert policy.execute_batch([facts, facts], 0) == [result, result]

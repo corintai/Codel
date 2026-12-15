@@ -5,7 +5,7 @@ import:
     - rules/delegation-depth.yaml
 ruleset:
   id: delegation_bounds
-  mode: veto
+  mode: VETO
   rules:
     - untrusted_chain
     - excessive_lifetime

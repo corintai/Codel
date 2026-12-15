@@ -44,7 +44,7 @@ func main() {
 		Actions []string
 	}
 	check(json.Unmarshal(result, &decision))
-	if len(tape.Trace) == 0 || string(result) != string(replayed) || decision.Outcome != "approve" || !reflect.DeepEqual(decision.Actions, []string{"QUEUE_REVIEW"}) || !reflect.DeepEqual(calls, []string{"state", "state", "commit", "state", "state", "commit"}) {
+	if len(tape.Trace) == 0 || string(result) != string(replayed) || decision.Outcome != "APPROVE" || !reflect.DeepEqual(decision.Actions, []string{"QUEUE_REVIEW"}) || !reflect.DeepEqual(calls, []string{"state", "state", "commit", "state", "state", "commit"}) {
 		panic("contract mismatch")
 	}
 	batch, e := p.ExecuteBatch([]any{json.RawMessage(data), json.RawMessage(data)}, 0)

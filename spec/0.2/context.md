@@ -14,20 +14,20 @@ may be absent. If present, validate all its children.
 
 The contract requires a nonblank `name` and a `fields` map. Each field
 requires `type` and Boolean `required`. The contract and fields accept
-optional string descriptions. Use `boolean`, `string`, `integer`, `number`,
-`array` with a scalar `items` type, or `object` with nested `fields`.
+optional string descriptions. Use `BOOLEAN`, `STRING`, `INTEGER`, `NUMBER`,
+`ARRAY` with a scalar `items` type, or `OBJECT` with nested `fields`.
 Only arrays declare `items` and only objects declare nested `fields`.
 
 ```yaml
 name: "credit-request"
 fields:
-  amount_fen: {type: integer, required: true}
-  verified: {type: boolean, required: false}
+  amount_fen: {type: INTEGER, required: true}
+  verified: {type: BOOLEAN, required: false}
   customer:
-    type: object
+    type: OBJECT
     required: false
     fields:
-      id: {type: string, required: true}
+      id: {type: STRING, required: true}
 ```
 
 Validate the entire request before [Registry selection](registry.md).
@@ -50,7 +50,7 @@ Declare one scalar element type. This request contract accepts
 ```yaml
 name: "access"
 fields:
-  roles: {type: array, items: string, required: true}
+  roles: {type: ARRAY, items: STRING, required: true}
 ```
 
 Validate every element before routing. Reject nulls, objects, nested
@@ -65,7 +65,7 @@ decision fields and State values remain scalar.
 
 ## Numeric values
 
-Scalars are `boolean`, `string`, finite binary64 `number` and exact `integer` in the inclusive range
+Scalars are `BOOLEAN`, `STRING`, finite binary64 `NUMBER` and exact `INTEGER` in the inclusive range
 −9007199254740991 to 9007199254740991. Check every integer operation for
 overflow. Division produces a number. Narrowing a number to integer requires
 an explicit conversion outside Codel 0.2. No implicit parsing or rounding.
@@ -120,7 +120,7 @@ detected with `exists(results.check)`.
 
 At minimum, recognize direct presence and completion tests, negation,
 short-circuit implications and repeated identical immutable guards across
-branches. Drop a proof when a write can change its subject. A variable
+branches, including identical `all`, `any` and `not` groups. Drop a proof when a write can change its subject. A variable
 written on only one incoming path needs a fresh presence test unless
 the current guard excludes all other paths. Where proof is unavailable,
 report `E_INVALID_REF` at the read.
@@ -158,7 +158,7 @@ External references use the singular resource kind, as in
 | Registry | Declared `facts` only. |
 | Pipeline entry guard | Facts, available variables and external references except Service outputs. |
 | Rule condition or assignment | Entry guard scope plus available Service outputs from the invoking Pipeline. |
-| Ruleset conclusion | Facts, available variables and, only for a scored `all` invocation, `total_score`. |
+| Ruleset conclusion | Facts, available variables and, only for a scored `ALL` invocation, `total_score`. |
 | Pipeline step guard, State value, route, decision or response expression | Rule scope plus [local direct-call results](pipeline.md#32-direct-call-results). |
 | Feature arithmetic | Numeric facts and [Feature dependencies](feature.md#expression). |
 | Service parameters | [Parameter bindings](service.md#operation-defaults) only. |
@@ -167,7 +167,7 @@ Reading `service.<step_id>` or a configured output uses an existing value
 without invoking a Service. A null comparison cannot prove that a call
 ran. Check reachability first.
 
-In expressions, `results.<id>` refers to a direct call in the current Pipeline.
+In expressions, `results.<step_id>` identifies a direct call by its local step ID.
 A decision row's `results` defines the response. Its `set` cannot update
 `vars`. See [static checks](overall.md#static-checks).
 

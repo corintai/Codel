@@ -4,35 +4,32 @@ import:
 pipeline:
   id: exposure_control
   name: "Enforce a counterparty exposure limit"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate exposure ceiling"
-        type: ruleset
-        ruleset: exposure_ceiling
-        next: end
+    - id: check
+      name: "Evaluate exposure ceiling"
+      ruleset: exposure_ceiling
+      next: end
   decision:
-    - when: results.exposure_ceiling.signal != "pass"
+    - when: results.check.signal != "PASS"
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Invalid exposure data or insufficient headroom.
           - code: EXPOSURE_CHECK_FAILED
-            visibility: internal
+            visibility: INTERNAL
     - when: (facts.outstanding_cents + facts.pending_cents + facts.requested_cents) * 10 >= facts.limit_cents * 9
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Proposed utilization reaches at least ninety percent.
           - code: CONCENTRATION_REVIEW_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REVIEW_CONCENTRATION]
     - default: true
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Below the concentration review threshold.
           - code: EXPOSURE_CLEARED
-            visibility: internal
+            visibility: INTERNAL
         actions: [RESERVE_EXPOSURE]

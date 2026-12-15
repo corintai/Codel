@@ -19,7 +19,7 @@ model:
     link_count: facts.link_count
     text: facts.text
   fields:
-    flagged: boolean
+    flagged: BOOLEAN
 ```
 
 The [Model definition](schema/external.json#/definitions/model)
@@ -29,7 +29,7 @@ also requires these fields.
 |---|---|
 | `revision` | Nonblank string selecting the exact model revision. Never substitute a different revision. |
 | `params` | Nonempty map from model input names to scalar fact paths. Pass only these values, preserving their types. |
-| `fields` | Nonempty map from result names to `boolean`, `integer`, `number` or `string`. |
+| `fields` | Nonempty map from result names to `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. |
 
 ## Reading a prediction
 
@@ -60,6 +60,5 @@ rule:
 
 Reject `params: {text: vars.cleaned}` and `model.submission.score`.
 The former needs a scalar fact path. The latter needs a declared field.
-Use a guarded expression to request inference. There is no `type: model`
-Pipeline step. When changing `revision`, check every parameter and every
+Request inference through a guarded expression. Pipeline steps cannot call a Model directly. When changing `revision`, check every parameter and every
 field against the new binding, including fields no Rule reads.

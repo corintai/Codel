@@ -6,4 +6,4 @@ model:
     link_count: facts.link_count
     text: facts.text
   fields:
-    flagged: boolean
+    flagged: BOOLEAN

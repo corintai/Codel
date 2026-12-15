@@ -31,7 +31,7 @@ fn compare_and_check_a_policy_edit() {
     fs::write(old.join("request.json"), r#"[{"amount":100},{"amount":5}]"#).unwrap();
     fs::write(
         old.join("expected.json"),
-        r#"[{"outcome":"review"},{"outcome":"approve"}]"#,
+        r#"[{"outcome":"REVIEW"},{"outcome":"APPROVE"}]"#,
     )
     .unwrap();
     let source = old.join("registry.yaml");
@@ -51,7 +51,7 @@ fn compare_and_check_a_policy_edit() {
     assert_eq!(report["coverage"]["decision"]["covered"], 2);
     let delta = cli(&old, &["diff", "--against", new.to_str().unwrap()], true);
     assert_eq!(delta["changed"], 1);
-    assert_eq!(delta["transitions"]["review -> approve"], 1);
+    assert_eq!(delta["transitions"]["REVIEW -> APPROVE"], 1);
     assert_eq!(
         cli(&new, &["bench", "--iterations", "3"], true)["iterations"],
         3
@@ -105,7 +105,7 @@ fn routers_count_chosen_routes_and_defaults_separately() {
     let root = tmp.path();
     fs::write(
         root.join("input-schema.yaml"),
-        "name: sample\nfields: {manual: {type: boolean, required: true}}\n",
+        "name: sample\nfields: {manual: {type: BOOLEAN, required: true}}\n",
     )
     .unwrap();
     fs::write(
@@ -116,19 +116,17 @@ registry: [{pipeline: select_path, when: "true"}]
 pipeline:
   id: select_path
   name: "Select a path"
-  entry: branch
   steps:
-    - step:
-        id: branch
-        name: "Choose"
-        type: router
-        routes:
-          - when: facts.manual
-            next: end
-        default: end
+    - id: branch
+      name: "Choose"
+      routes:
+        - when: facts.manual
+          next: end
+        - default: true
+          next: end
   decision:
     - default: true
-      results: {outcome: approve}
+      results: {outcome: APPROVE}
 "#,
     )
     .unwrap();
@@ -139,10 +137,11 @@ pipeline:
     .unwrap();
     fs::write(
         root.join("expected.json"),
-        r#"[{"outcome":"approve"},{"outcome":"approve"}]"#,
+        r#"[{"outcome":"APPROVE"},{"outcome":"APPROVE"}]"#,
     )
     .unwrap();
     let report = cli(root, &["test", "--coverage"], true);
     assert_eq!(report["coverage"]["routes"]["covered"], 2);
+    assert_eq!(report["coverage"]["routes"]["total"], 2);
     assert_eq!(report["coverage"]["decision"]["covered"], 1);
 }

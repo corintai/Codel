@@ -2,4 +2,4 @@ state:
   id: strikes
   provider: moderation_store
   key: facts.author_id
-  value_type: integer
+  value_type: INTEGER

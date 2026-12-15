@@ -102,10 +102,10 @@ fn check_fields(fields: &V, data: &V) -> Result<()> {
             continue;
         };
         let ok = match text(&f["type"]) {
-            "array" => v
+            "ARRAY" => v
                 .as_array()
                 .is_some_and(|a| a.iter().all(|x| matches_type(x, text(&f["items"])))),
-            "object" => {
+            "OBJECT" => {
                 check_fields(&f["fields"], v)?;
                 true
             }
@@ -358,18 +358,18 @@ impl Run<'_> {
     }
     fn ruleset(&mut self, id: &str) -> Result<V> {
         let rs = self.p.get("ruleset", id)?;
-        let veto = rs["mode"] == "veto";
+        let veto = rs["mode"] == "VETO";
         self.total = 0;
         for name in items(&rs["rules"]) {
             if self.rule(text(name), !veto)? && veto {
                 if self.trace {
                     self.event("veto", name.clone());
                 }
-                return Ok(json!("decline"));
+                return Ok(json!("DECLINE"));
             }
         }
         if veto {
-            return Ok(json!("pass"));
+            return Ok(json!("PASS"));
         }
         Ok(self
             .choose(items(&rs["conclusion"]))?
@@ -399,28 +399,31 @@ impl Run<'_> {
             }
             return Ok(None);
         }
-        let steps = self.p.steps.get(pipeline);
+        let plan = self
+            .p
+            .steps
+            .get(pipeline)
+            .ok_or_else(|| failure("missing step plan"))?;
         let rows = items(&p["steps"]);
-        let mut next = p["entry"].as_str().unwrap_or("end");
+        let mut next = plan.entry(rows);
         while next != "end" {
-            let step = steps
-                .and_then(|m| m.get(next))
+            let step = plan
+                .offsets
+                .get(next)
                 .and_then(|i| rows.get(*i))
-                .and_then(|w| w.get("step"))
                 .ok_or_else(|| failure("invalid step"))?;
-            let kind = text(&step["type"]);
+            let kind = step_kind(step)?;
             let id = text(&step[kind]);
             let run = self.when(&step["when"])?;
             if self.trace {
                 self.event(if run { "step" } else { "skipped" }, json!(next));
             }
             if kind == "router" {
-                let r = if run {
-                    self.choose(items(&step["routes"]))?
-                } else {
-                    None
-                };
-                next = r.map_or_else(|| text(&step["default"]), |x| text(&x["next"]));
+                let (fallback, routes) = items(&step["routes"])
+                    .split_last()
+                    .ok_or_else(|| failure("missing default route"))?;
+                let selected = if run { self.choose(routes)? } else { None };
+                next = text(&selected.unwrap_or(fallback)["next"]);
                 if self.trace {
                     self.event("edge", json!(next));
                 }
@@ -439,9 +442,9 @@ impl Run<'_> {
                     }
                 }
                 _ => {
-                    let mut res = json!({"status":"skipped"});
+                    let mut res = json!({"status":"SKIPPED"});
                     if run {
-                        res = json!({"status":"completed"});
+                        res = json!({"status":"COMPLETED"});
                         match kind {
                             "rule" => res["matched"] = json!(self.rule(id, false)?),
                             "ruleset" => {
@@ -453,13 +456,13 @@ impl Run<'_> {
                                 if let Some(child) = self.pipeline(id)? {
                                     res["signal"] = child["outcome"].clone()
                                 } else {
-                                    res["status"] = json!("skipped")
+                                    res["status"] = json!("SKIPPED")
                                 }
                             }
                             _ => return Err(failure("invalid step")),
                         }
                     }
-                    self.results[id] = res;
+                    self.results[text(&step["id"])] = res;
                 }
             }
         }

@@ -4,7 +4,7 @@ import:
     - rules/blocked-device.yaml
 ruleset:
   id: coupon_exclusions
-  mode: veto
+  mode: VETO
   rules:
     - repeat_claim
     - blocked_device

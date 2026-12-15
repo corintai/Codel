@@ -47,15 +47,15 @@ after the first row established complete coverage.
 ```yaml
 decision:
   - when: "!content.document.complete"
-    results: {outcome: review}
+    results: {outcome: REVIEW}
   - when: content.document.matched
-    results: {outcome: decline}
+    results: {outcome: DECLINE}
   - default: true
-    results: {outcome: pass}
+    results: {outcome: PASS}
 ```
 
 Moving the second row first makes the read invalid. Checking only
 `content.document.complete && content.document.matched` and then
-defaulting to `pass` would also pass incomplete inspections. That is
+defaulting to `PASS` would also pass incomplete inspections. That is
 a different policy. Reject `source: vars.text` and
 `exists(content.document.matched)`.

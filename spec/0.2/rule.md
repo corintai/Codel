@@ -17,7 +17,7 @@ Signed 32-bit integers range from −2147483648 to 2147483647 inclusive.
 Normalize integral scores such as `60.0` after range checking. Reject `80.5`.
 
 Use a top-level `rule` object or [group of Rules](import.md#1-source-structure).
-Reference its ID in `ruleset.rules` or a `type: rule` step. See the
+Reference its ID in `ruleset.rules` or a Pipeline step with `rule: <rule_id>`. See the
 [Rule schema](schema/language.json#/definitions/rule). Omit `score` for
 an unscored Rule. Omitting `set` leaves variables untouched.
 
@@ -33,9 +33,9 @@ a skipped call have different [results](pipeline.md#32-direct-call-results).
 
 | Invocation | Effect of a match |
 |---|---|
-| `all` Ruleset | Add the declared score once if present. Continue in Rule order. |
-| `veto` Ruleset | Stop this Ruleset with `decline` regardless of the score. |
-| Direct Pipeline step | Report `status: completed` and `matched: true`. A completed miss reports `matched: false`. |
+| `ALL` Ruleset | Add the declared score once if present. Continue in Rule order. |
+| `VETO` Ruleset | Stop this Ruleset with `DECLINE` regardless of the score. |
+| Direct Pipeline step | Report `status: COMPLETED` and `matched: true`. A completed miss reports `matched: false`. |
 
 A zero-point match still counts as a hit. Publish reasons only in the selected
 [Pipeline row](pipeline.md#33-decision-rows-and-action-intents) under
@@ -61,7 +61,7 @@ Each target must be `vars.` followed by a single identifier matching
 `${facts.amount}` copies the value and `"amount-${facts.amount}"`
 produces text. Write `"facts.amount"` to store the path itself.
 
-For a scored match in `all`, check the proposed total for overflow first.
+For a scored match in `ALL`, check the proposed total for overflow first.
 Evaluate assignments in ascending ASCII target order against the same
 pre-write snapshot. Commit the assignments and score together on success. A failed expression aborts the request without partial writes.
 Later calls observe committed [request variables](context.md#request-variables).
@@ -71,7 +71,7 @@ Assignments cannot change the current match or its configured score.
 
 Assume a required integer `facts.batch_size` and an optional Boolean
 `facts.expedited`. Only a large expedited batch writes the marker and
-contributes points to a scored `all` Ruleset.
+contributes points to a scored `ALL` Ruleset.
 
 ```yaml
 rule:

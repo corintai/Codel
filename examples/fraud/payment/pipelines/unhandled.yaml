@@ -4,8 +4,8 @@ pipeline:
   decision:
     - default: true
       results:
-        outcome: pass
+        outcome: PASS
         reasons:
           # This policy only reviews payments.
           - code: NON_PAYMENT
-            visibility: internal
+            visibility: INTERNAL

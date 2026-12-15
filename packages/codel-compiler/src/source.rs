@@ -198,7 +198,7 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
                 }
                 "features" => {
                     integer_at(item, "percentile")?;
-                    if item["type"] == "temporal" {
+                    if item["type"] == "TEMPORAL" {
                         integer_at(item, "fallback")?;
                     }
                 }
@@ -213,7 +213,7 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
                 "pipeline" => {
                     if let Some(steps) = item.get_mut("steps").and_then(V::as_array_mut) {
                         for step in steps {
-                            integer_at(&mut step["step"], "timeout_ms")?;
+                            integer_at(step, "timeout_ms")?;
                         }
                     }
                 }

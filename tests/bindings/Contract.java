@@ -21,7 +21,7 @@ public class Contract {
             JsonObject result = p.execute(facts, 0);
             JsonObject tape = p.record(facts, 0);
             if (!result.equals(p.replay(tape)) || tape.getAsJsonArray("trace").size() == 0
-                || !result.equals(JsonParser.parseString("{\"outcome\":\"approve\",\"actions\":[\"QUEUE_REVIEW\"]}"))
+                || !result.equals(JsonParser.parseString("{\"outcome\":\"APPROVE\",\"actions\":[\"QUEUE_REVIEW\"]}"))
                 || !calls.equals(List.of("state", "state", "commit", "state", "state", "commit"))) {
                 throw new AssertionError();
             }

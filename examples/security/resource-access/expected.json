@@ -1,9 +1,9 @@
 {
-  "outcome": "decline",
+  "outcome": "DECLINE",
   "reasons": [
     {
       "code": "DOCUMENT_READ_DENIED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

@@ -32,9 +32,8 @@ pub fn link(g: &Graph) -> Result<()> {
                 }
             }
             "pipeline" => {
-                for w in items(&p.get(kind, id)?["steps"]) {
-                    let s = &w["step"];
-                    let k = text(&s["type"]);
+                for s in items(&p.get(kind, id)?["steps"]) {
+                    let k = step_kind(s)?;
                     if k != "router" {
                         let target = get(k, &s[k])?;
                         if k == "service"
@@ -56,49 +55,45 @@ pub fn link(g: &Graph) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn steps(v: &V) -> Result<Vec<&V>> {
-    let mut map = BTreeMap::new();
-    let mut calls = BTreeSet::new();
-    for w in items(&v["steps"]) {
-        let s = &w["step"];
-        let k = text(&s["type"]);
-        if map.insert(text(&s["id"]), s).is_some() {
+fn steps(v: &V) -> Result<StepPlan> {
+    let rows = items(&v["steps"]);
+    let mut offsets = BTreeMap::new();
+    for (i, s) in rows.iter().enumerate() {
+        if offsets.insert(text(&s["id"]).to_owned(), i).is_some() {
             return Err(graph("duplicate step"));
-        }
-        if matches!(k, "pipeline" | "rule" | "ruleset") && !calls.insert(text(&s[k])) {
-            return Err(graph("duplicate direct call"));
         }
     }
     let mut incoming = BTreeMap::new();
     let mut edges = BTreeMap::new();
-    for (&id, &s) in &map {
-        let targets = if s["type"] == "router" {
+    for s in rows {
+        let id = text(&s["id"]);
+        let targets = if s.get("routes").is_some() {
             items(&s["routes"])
                 .iter()
                 .map(|r| text(&r["next"]))
-                .chain([text(&s["default"])])
                 .collect()
         } else {
             vec![text(&s["next"])]
         };
         for &t in &targets {
-            if t != "end" && !map.contains_key(t) {
+            if t != "end" && !offsets.contains_key(t) {
                 return Err(graph("missing step target"));
             }
             *incoming.entry(t).or_insert(0usize) += 1;
         }
         edges.insert(id, targets);
     }
-    let mut queue = vec![];
-    let mut order = vec![];
-    if let Some(start) = v["entry"].as_str() {
-        if !map.contains_key(start) || incoming.contains_key(start) {
-            return Err(graph("invalid entry"));
-        }
-        queue.push(start)
+    let mut queue: Vec<_> = offsets
+        .keys()
+        .map(String::as_str)
+        .filter(|id| !incoming.contains_key(id))
+        .collect();
+    if !rows.is_empty() && queue.len() != 1 {
+        return Err(graph("expected exactly one step with no incoming edges"));
     }
+    let mut order = Vec::new();
     while let Some(id) = queue.pop() {
-        order.push(map[id]);
+        order.push(offsets[id]);
         for &t in &edges[id] {
             let n = incoming.get_mut(t).unwrap();
             *n -= 1;
@@ -107,10 +102,10 @@ pub(crate) fn steps(v: &V) -> Result<Vec<&V>> {
             }
         }
     }
-    if order.len() != map.len() {
+    if order.len() != rows.len() {
         return Err(graph("cycle or unreachable step"));
     }
-    Ok(order)
+    Ok(StepPlan { offsets, order })
 }
 fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()> {
     if depth > 16 {
@@ -118,9 +113,8 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
     }
     let q = p.get("pipeline", id)?;
     *nodes += 1 + items(&q["steps"]).len();
-    for w in items(&q["steps"]) {
-        let s = &w["step"];
-        match text(&s["type"]) {
+    for s in items(&q["steps"]) {
+        match step_kind(s)? {
             "pipeline" => expansion(p, text(&s["pipeline"]), depth + 1, nodes)?,
             "ruleset" => {
                 *nodes += 1 + items(&p.get("ruleset", text(&s["ruleset"]))?["rules"]).len()
@@ -136,6 +130,7 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
 }
 #[derive(Default)]
 struct Code {
+    steps: BTreeMap<String, StepPlan>,
     expr: BTreeMap<String, E>,
     tpl: BTreeMap<String, Vec<Part>>,
     patterns: BTreeMap<String, regex::Regex>,
@@ -256,7 +251,7 @@ impl Code {
             }
             self.tpl.insert(s.into(), parts);
         }
-        if v.is_number() && !matches_type(v, "number") {
+        if v.is_number() && !matches_type(v, "NUMBER") {
             return Err(ty("unsafe integer"));
         }
         Ok(())
@@ -274,7 +269,7 @@ impl Code {
         for key in ["decision", "conclusion", "routes"] {
             let rows = items(&x[key]);
             for (i, row) in rows.iter().enumerate() {
-                if key != "routes" && (row["default"] == true) != (i + 1 == rows.len()) {
+                if (row["default"] == true) != (i + 1 == rows.len()) {
                     return Err(bad("require one final default"));
                 }
                 self.condition(g, f, &row["when"])?;
@@ -289,8 +284,8 @@ impl Code {
                 }
             }
         }
-        for w in items(&x["steps"]) {
-            self.object(g, f, &w["step"])?
+        for step in items(&x["steps"]) {
+            self.object(g, f, step)?
         }
         Ok(())
     }
@@ -299,7 +294,7 @@ impl Code {
             "pipeline" | "rule" | "ruleset" => {
                 self.object(g, f, v)?;
                 if k == "pipeline" {
-                    steps(v)?;
+                    self.steps.insert(id.to_owned(), steps(v)?);
                     expansion(&g.program, id, 1, &mut 0)?
                 }
             }
@@ -335,7 +330,7 @@ impl Code {
                     window_seconds(s)?;
                 }
                 let q = &v["lookup"]["query_key"];
-                if v["lookup"]["method"] == "select"
+                if v["lookup"]["method"] == "SELECT"
                     && v["lookup"]["field"].is_null()
                     && id.len() > 63
                 {
@@ -363,7 +358,7 @@ impl Code {
                                 | Op::Le
                                 | Op::In
                                 | Op::NotIn
-                        ) && !(v["type"] == "aggregation"
+                        ) && !(v["type"] == "AGGREGATION"
                             && matches!(
                                 op,
                                 Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex
@@ -420,6 +415,7 @@ pub fn compile(g: &mut Graph) -> Result<()> {
         }
     }
     let p = &mut g.program;
+    p.steps = c.steps;
     p.expressions = c.expr;
     p.templates = c.tpl;
     p.patterns = c.patterns;

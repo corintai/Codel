@@ -63,20 +63,31 @@ pub fn number(n: f64) -> Result<V> {
 pub fn scalar_type(x: &V) -> &'static str {
     match x {
         V::Null => "null",
-        V::Bool(_) => "boolean",
-        V::String(_) => "string",
-        V::Object(_) => "object",
-        V::Array(_) => "array",
-        V::Number(n) if n.is_f64() => "number",
-        _ => "integer",
+        V::Bool(_) => "BOOLEAN",
+        V::String(_) => "STRING",
+        V::Object(_) => "OBJECT",
+        V::Array(_) => "ARRAY",
+        V::Number(n) if n.is_f64() => "NUMBER",
+        _ => "INTEGER",
     }
 }
 pub fn matches_type(x: &V, t: &str) -> bool {
-    (scalar_type(x) == t || (t == "number" && x.is_number()))
+    (scalar_type(x) == t || (t == "NUMBER" && x.is_number()))
         && (!x.is_number()
             || x.is_f64()
             || x.as_i64()
                 .is_some_and(|i| i.unsigned_abs() <= MAX_INT as u64))
+}
+/// The step schema requires exactly one selector. Routes have no resource ID.
+pub fn step_kind(step: &V) -> Result<&'static str> {
+    let mut selectors = ["rule", "ruleset", "pipeline", "service", "state", "routes"]
+        .into_iter()
+        .filter(|key| step.get(*key).is_some());
+    match (selectors.next(), selectors.next()) {
+        (Some("routes"), None) => Ok("router"),
+        (Some(key), None) => Ok(key),
+        _ => Err(err("E_INVALID_STRUCTURE", "expected one step selector")),
+    }
 }
 pub fn text(v: &V) -> &str {
     v.as_str().unwrap_or_default()
@@ -88,6 +99,17 @@ pub fn pairs(v: &V) -> impl Iterator<Item = (&String, &V)> {
     v.as_object().into_iter().flatten()
 }
 pub type Resources = BTreeMap<String, BTreeMap<String, V>>;
+/// Validated local graph. Offsets index the original, immutable steps array.
+#[derive(Debug, Clone, Default)]
+pub struct StepPlan {
+    pub offsets: BTreeMap<String, usize>,
+    pub order: Vec<usize>,
+}
+impl StepPlan {
+    pub fn entry<'a>(&self, rows: &'a [V]) -> &'a str {
+        self.order.first().map_or("end", |&i| text(&rows[i]["id"]))
+    }
+}
 #[derive(Debug, Clone, Default)]
 pub struct Program {
     pub resources: Resources,
@@ -98,8 +120,7 @@ pub struct Program {
     pub expressions: BTreeMap<String, Expression>,
     pub templates: BTreeMap<String, Vec<Part>>,
     pub patterns: BTreeMap<String, regex::Regex>,
-    /// Offsets into each validated Pipeline's immutable steps array.
-    pub steps: BTreeMap<String, BTreeMap<String, usize>>,
+    pub steps: BTreeMap<String, StepPlan>,
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {

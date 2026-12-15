@@ -14,9 +14,9 @@ ruleset:
     - loyalty_credit
   conclusion:
     - when: total_score >= 70
-      signal: decline
+      signal: DECLINE
     - when: total_score >= 40
-      signal: review
+      signal: REVIEW
     - default: true
-      signal: approve
-  mode: all
+      signal: APPROVE
+  mode: ALL

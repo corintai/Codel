@@ -4,44 +4,41 @@ import:
 pipeline:
   id: identity_fraud
   name: "Route identity checks during onboarding"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate identity conflicts"
-        type: ruleset
-        ruleset: identity_conflicts
-        next: end
+    - id: check
+      name: "Evaluate identity conflicts"
+      ruleset: identity_conflicts
+      next: end
   decision:
-    - when: results.identity_conflicts.signal != "pass"
+    - when: results.check.signal != "PASS"
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Revoked document or conflicting identity evidence.
           - code: IDENTITY_CONFLICT
-            visibility: internal
+            visibility: INTERNAL
     - when: facts.document_status == "match" && facts.face_status == "match"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Both required identity checks succeeded.
           - code: IDENTITY_VERIFIED
-            visibility: internal
+            visibility: INTERNAL
     - when:
         all:
           - facts.document_status in ["match", "unavailable"]
           - facts.face_status in ["match", "unavailable"]
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # At least one check was unavailable.
           - code: CHECK_UNAVAILABLE
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUEST_IDENTITY_REVIEW]
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Unsupported verification state.
           - code: UNSUPPORTED_VERIFICATION_STATE
-            visibility: internal
+            visibility: INTERNAL

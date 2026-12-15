@@ -4,34 +4,31 @@ import:
 pipeline:
   id: credit_scoring
   name: "Score repayment risk"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate repayment risk"
-        type: ruleset
-        ruleset: repayment_risk
-        next: end
+    - id: check
+      name: "Evaluate repayment risk"
+      ruleset: repayment_risk
+      next: end
   decision:
-    - when: results.repayment_risk.signal == "approve"
+    - when: results.check.signal == "APPROVE"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Low repayment risk on this scorecard.
           - code: REPAYMENT_RISK_LOW
-            visibility: internal
-    - when: results.repayment_risk.signal == "review"
+            visibility: INTERNAL
+    - when: results.check.signal == "REVIEW"
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Intermediate repayment risk.
           - code: REPAYMENT_RISK_INTERMEDIATE
-            visibility: internal
+            visibility: INTERNAL
         actions: [REVIEW_REPAYMENT_HISTORY]
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # No eligible repayment risk band.
           - code: NO_ELIGIBLE_RISK_BAND
-            visibility: internal
+            visibility: INTERNAL

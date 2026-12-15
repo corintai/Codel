@@ -1,9 +1,9 @@
 name: "data-export"
 fields:
-  operation: {type: string, required: true}
-  export_permitted: {type: boolean, required: true}
-  managed_device: {type: boolean, required: true}
-  record_count: {type: integer, required: true}
-  sensitive: {type: boolean, required: true}
-  security_approved: {type: boolean, required: true}
-  manager_approved: {type: boolean, required: true}
+  operation: {type: STRING, required: true}
+  export_permitted: {type: BOOLEAN, required: true}
+  managed_device: {type: BOOLEAN, required: true}
+  record_count: {type: INTEGER, required: true}
+  sensitive: {type: BOOLEAN, required: true}
+  security_approved: {type: BOOLEAN, required: true}
+  manager_approved: {type: BOOLEAN, required: true}

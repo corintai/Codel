@@ -4,36 +4,33 @@ import:
 pipeline:
   id: prompt_injection
   name: "Inspect retrieved content before use"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate content admission"
-        type: ruleset
-        ruleset: content_admission
-        next: end
+    - id: check
+      name: "Evaluate content admission"
+      ruleset: content_admission
+      next: end
   decision:
-    - when: results.content_admission.signal != "pass"
+    - when: results.check.signal != "PASS"
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # The source or payload failed an admission check.
           - code: CONTENT_CHECK_FAILED
-            visibility: internal
+            visibility: INTERNAL
         actions: [ISOLATE_CONTENT]
     - when: facts.injection_probability >= 0.75
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Inspect suspicious content before use.
           - code: INSPECTION_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [ISOLATE_CONTENT, REVIEW_SOURCE]
     - default: true
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # The approved use is data extraction only.
           - code: EXTRACTION_ONLY
-            visibility: internal
+            visibility: INTERNAL
         actions: [USE_AS_UNTRUSTED_DATA]

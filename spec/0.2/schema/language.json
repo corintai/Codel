@@ -74,7 +74,7 @@
         "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
-        "mode": {"enum": ["all", "veto"]},
+        "mode": {"enum": ["ALL", "VETO"]},
         "rules": {
           "type": "array",
           "minItems": 1,
@@ -88,7 +88,7 @@
       },
       "if": {
         "properties": {
-          "mode": {"const": "all"}
+          "mode": {"const": "ALL"}
         }
       },
       "then": {"required": ["conclusion"]},
@@ -113,7 +113,7 @@
       "additionalProperties": false,
       "properties": {
         "code": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*(?![\\s\\S])"},
-        "visibility": {"enum": ["internal", "public"]}
+        "visibility": {"enum": ["INTERNAL", "PUBLIC"]}
       }
     },
     "decisionResults": {
@@ -158,11 +158,10 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "name", "type", "rule", "next"],
+          "required": ["id", "rule", "next"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "type": {"const": "rule"},
             "rule": {"$ref": "common.json#/definitions/id"},
             "next": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
@@ -171,11 +170,10 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "name", "type", "ruleset", "next"],
+          "required": ["id", "ruleset", "next"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "type": {"const": "ruleset"},
             "ruleset": {"$ref": "common.json#/definitions/id"},
             "next": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
@@ -184,11 +182,10 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "name", "type", "pipeline", "next"],
+          "required": ["id", "pipeline", "next"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "type": {"const": "pipeline"},
             "pipeline": {"$ref": "common.json#/definitions/id"},
             "next": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
@@ -197,28 +194,24 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "name", "type", "routes", "default"],
+          "required": ["id", "routes"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "type": {"const": "router"},
             "routes": {
-              "type": "array",
-              "minItems": 1,
+              "allOf": [{"$ref": "#/definitions/orderedRows"}],
               "items": {"$ref": "#/definitions/route"}
             },
-            "default": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
           }
         },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "name", "type", "service", "operation", "next"],
+          "required": ["id", "service", "operation", "next"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "type": {"const": "service"},
             "service": {"$ref": "common.json#/definitions/identifier"},
             "operation": {"$ref": "common.json#/definitions/identifier"},
             "next": {"$ref": "common.json#/definitions/identifier"},
@@ -231,20 +224,19 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "name", "type", "state", "operation", "value", "next"],
+          "required": ["id", "state", "operation", "value", "next"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "type": {"const": "state"},
             "state": {"$ref": "common.json#/definitions/id"},
-            "operation": {"enum": ["set", "increment"]},
+            "operation": {"enum": ["SET", "INCREMENT"]},
             "value": {"$ref": "common.json#/definitions/value"},
             "next": {"$ref": "common.json#/definitions/identifier"},
             "when": {"$ref": "common.json#/definitions/condition"}
           },
           "if": {
             "properties": {
-              "operation": {"const": "increment"}
+              "operation": {"const": "INCREMENT"}
             }
           },
           "then": {
@@ -270,25 +262,16 @@
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "when": {"$ref": "common.json#/definitions/condition"},
-        "entry": {"$ref": "common.json#/definitions/id"},
         "steps": {
           "type": "array",
           "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["step"],
-            "properties": {
-              "step": {"$ref": "#/definitions/step"}
-            }
-          }
+          "items": {"$ref": "#/definitions/step"}
         },
         "decision": {
           "allOf": [{"$ref": "#/definitions/orderedRows"}],
           "items": {"$ref": "#/definitions/decision"}
         }
-      },
-      "dependencies": {"entry": ["steps"], "steps": ["entry"]}
+      }
     },
     "registryEntry": {
       "type": "object",
@@ -303,8 +286,10 @@
     "route": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["when", "next"],
+      "required": ["next"],
+      "oneOf": [{"required": ["when"]}, {"required": ["default"]}],
       "properties": {
+        "default": {"const": true},
         "when": {"$ref": "common.json#/definitions/condition"},
         "next": {"$ref": "common.json#/definitions/identifier"}
       }

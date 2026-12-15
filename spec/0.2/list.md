@@ -15,7 +15,7 @@ to one declaration before provider configuration.
 | `id` | Required identifier or dot-separated identifiers. Case-sensitive. |
 | `datasource` | Required nonblank logical host binding. |
 | `description` | Optional string. |
-| `match_type` | `exact` (default), `prefix` or `regex`. |
+| `match_type` | `EXACT` (default), `PREFIX` or `REGEX`. |
 | `cache_ttl`, `reload_interval` | Optional unsigned 64-bit durations in seconds. See [refresh rules](#refresh-rules). |
 
 ```yaml
@@ -59,13 +59,13 @@ operand and exposes no fields.
 ## Matching
 
 A lookup succeeds with true when at least one stored entry matches.
-For stored entry `"acct-"` and query `"acct-7"`, `exact` misses and `prefix` hits.
+For stored entry `"acct-"` and query `"acct-7"`, `EXACT` misses and `PREFIX` hits.
 
 | `match_type` | Operation |
 |---|---|
-| `exact` | Compare the complete query key with a stored key. |
-| `prefix` | Test whether the query string starts with the stored string. |
-| `regex` | Treat each stored string as a pattern and search the query string using [Codel regex semantics and limits](expression.md#string-operators). |
+| `EXACT` | Compare the complete query key with a stored key. |
+| `PREFIX` | Test whether the query string starts with the stored string. |
+| `REGEX` | Treat each stored string as a pattern and search the query string using [Codel regex semantics and limits](expression.md#string-operators). |
 
 Prefix and regex require strings. Reject invalid patterns when loading
 entries. A pattern error cannot establish a miss. No implicit trimming,

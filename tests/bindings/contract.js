@@ -12,7 +12,7 @@ try {
   const record = policy.record(facts, 0)
   assert.deepEqual(policy.replay(record), result)
   assert(record.trace.length > 0)
-  assert.deepEqual(result, { outcome: 'approve', actions: ['QUEUE_REVIEW'] })
+  assert.deepEqual(result, { outcome: 'APPROVE', actions: ['QUEUE_REVIEW'] })
   assert.deepEqual(calls, ['state', 'state', 'commit', 'state', 'state', 'commit'])
   assert.deepEqual(policy.executeBatch([facts,facts],0), [result,result])
   console.log(policy.revision)

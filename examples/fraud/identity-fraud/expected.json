@@ -1,9 +1,9 @@
 {
-  "outcome": "review",
+  "outcome": "REVIEW",
   "reasons": [
     {
       "code": "CHECK_UNAVAILABLE",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

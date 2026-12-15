@@ -23,7 +23,7 @@ How much financial exposure is acceptable?
 | [Credit admission](risk/credit-admission/registry.yaml) | Debt service at 40% passes, above 40% requires review, and above 50% declines. An active default overrides the ratio. |
 | [Credit scoring](risk/credit-scoring/registry.yaml) | Two late payments and 80% utilization give 80 risk points and decline. At 79.99% the same case scores 45 and goes to review. |
 | [Credit limit](risk/credit-limit/registry.yaml) | A credit score of 700 qualifies for the upper tier. An overdue balance blocks both tiers. |
-| [Risk pricing](risk/risk-pricing/registry.yaml) | An unscored `all` Ruleset sets a base quote and applies one term premium. Grade B at 24 months returns 650 basis points in `results.set.rate_bps`. |
+| [Risk pricing](risk/risk-pricing/registry.yaml) | An unscored `ALL` Ruleset sets a base quote and applies one term premium. Grade B at 24 months returns 650 basis points in `results.set.rate_bps`. |
 | [Exposure control](risk/exposure-control/registry.yaml) | Include pending reservations. Review starts at 90% utilization. Exceeding the limit declines. |
 | [Overdue management](risk/overdue-management/registry.yaml) | At 30 days past due, open a servicing review. A disputed balance suspends automated outreach. |
 
@@ -38,7 +38,7 @@ Can the identity, activity or transaction be trusted?
 | Entry point | What to compare |
 |---|---|
 | [Account takeover](fraud/account-takeover/registry.yaml) | A new device and five recent failures score 70 and trigger review. A confirmed fraud link alone scores 100 and declines. |
-| [Payment](fraud/payment/registry.yaml) | The [full walkthrough](fraud/payment/guide.md) combines online facts and an imported policy. The Ruleset scores 50 locally. The Pipeline returns `review` with `OPEN_REVIEW`. |
+| [Payment](fraud/payment/registry.yaml) | The [full walkthrough](fraud/payment/guide.md) combines online facts and an imported policy. The Ruleset scores 50 locally. The Pipeline returns `REVIEW` with `OPEN_REVIEW`. |
 | [Transfer verification](fraud/transfer-verification/registry.yaml) | At a model probability of 0.80, request verification. At 0.95, decline even with verified identity. |
 | [Promotion abuse](fraud/promotion-abuse/registry.yaml) | Three accounts sharing a device trigger review. A repeat claim for the same campaign declines. |
 | [Identity fraud](fraud/identity-fraud/registry.yaml) | Missing verification service results require review. A confirmed mismatch or revocation declines. |
@@ -83,12 +83,12 @@ for one author. Each row below follows the previous request.
 
 | Request | Provider observations | Outcome | Stored strikes |
 |---|---|---|---|
-| A | Complete coverage, detector hit | `review` | 1 |
-| B | Complete coverage, detector miss, two linked accounts | `review` | 2 |
-| C | Incomplete inspection | `review` | 2 |
-| D | Complete coverage, detector miss, one linked account, model flags | `decline` | 3 |
+| A | Complete coverage, detector hit | `REVIEW` | 1 |
+| B | Complete coverage, detector miss, two linked accounts | `REVIEW` | 2 |
+| C | Incomplete inspection | `REVIEW` | 2 |
+| D | Complete coverage, detector miss, one linked account, model flags | `DECLINE` | 3 |
 | D again | Host detects duplicate delivery before evaluation | No new decision | 3 |
-| E | Complete coverage, detector miss, no linked accounts, model clears | `approve` | 0 |
+| E | Complete coverage, detector miss, no linked accounts, model clears | `APPROVE` | 0 |
 
 ## Checking a scenario
 
@@ -128,6 +128,6 @@ Use probabilities from 0 to 1 and 100 basis points per percentage point. The hos
 claims and missing required facts. Represent a service outage explicitly where
 the policy defines that outcome, as in `verification: unavailable`.
 In these single-operation scenarios, an unmatched operation produces `E_NO_PIPELINE_MATCH`. In these examples only a final
-`approve` permits the host to proceed within the original scope. On `review` or
-`hold`, suspend the operation and re-evaluate with updated facts. On `decline` or
-any error, do not act. A local veto `pass` never grants permission by itself.
+`APPROVE` permits the host to proceed within the original scope. On `REVIEW` or
+`HOLD`, suspend the operation and re-evaluate with updated facts. On `DECLINE` or
+any error, do not act. A local veto `PASS` never grants permission by itself.

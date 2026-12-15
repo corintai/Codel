@@ -1,9 +1,9 @@
 {
-  "outcome": "review",
+  "outcome": "REVIEW",
   "reasons": [
     {
       "code": "SECURITY_APPROVAL_REQUIRED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

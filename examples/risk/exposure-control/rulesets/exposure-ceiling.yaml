@@ -4,7 +4,7 @@ import:
     - rules/over-ceiling.yaml
 ruleset:
   id: exposure_ceiling
-  mode: veto
+  mode: VETO
   rules:
     - invalid_balances
     - over_ceiling

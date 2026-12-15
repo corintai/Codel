@@ -5,7 +5,7 @@ import:
     - rules/below-minimum.yaml
 ruleset:
   id: credit_eligibility
-  mode: veto
+  mode: VETO
   rules:
     - invalid_request
     - overdue_debt

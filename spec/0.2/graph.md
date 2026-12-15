@@ -53,9 +53,9 @@ fewer than two matches passes. Incomplete coverage goes to review.
 ```yaml
 decision:
   - when: graph.authors.complete && graph.authors.count < 2
-    results: {outcome: pass}
+    results: {outcome: PASS}
   - default: true
-    results: {outcome: review}
+    results: {outcome: REVIEW}
 ```
 
 Reject `hops: 0`, `start: vars.author` and an unguarded

@@ -4,34 +4,31 @@ import:
 pipeline:
   id: credit_admission
   name: "Check loan affordability"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate affordability"
-        type: ruleset
-        ruleset: affordability
-        next: end
+    - id: check
+      name: "Evaluate affordability"
+      ruleset: affordability
+      next: end
   decision:
-    - when: results.affordability.signal != "pass"
+    - when: results.check.signal != "PASS"
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Income, debt or default status failed admission.
           - code: ADMISSION_DENIED
-            visibility: internal
+            visibility: INTERNAL
     - when: facts.projected_debt_cents * 5 > facts.verified_income_cents * 2
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Monthly debt payments exceed 40 percent of income.
           - code: DEBT_RATIO_HIGH
-            visibility: internal
+            visibility: INTERNAL
         actions: [REVIEW_AFFORDABILITY]
     - default: true
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # Passed the affordability checks.
           - code: AFFORDABILITY_PASSED
-            visibility: internal
+            visibility: INTERNAL

@@ -1,9 +1,9 @@
 {
-  "outcome": "review",
+  "outcome": "REVIEW",
   "reasons": [
     {
       "code": "ACCOUNT_CHALLENGE_REQUIRED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

@@ -79,14 +79,11 @@ impl Policy {
             }
         }
         for (_, p) in self.resources("pipeline") {
-            for row in items(&p["steps"]) {
-                let step = &row["step"];
-                let kind = text(&step["type"]);
-                if matches!(kind, "state" | "service") {
-                    refs.insert(
-                        (kind.to_owned(), text(&step[kind]).to_owned()),
-                        kind == "state",
-                    );
+            for step in items(&p["steps"]) {
+                for kind in ["state", "service"] {
+                    if let Some(id) = step.get(kind) {
+                        refs.insert((kind.to_owned(), text(id).to_owned()), kind == "state");
+                    }
                 }
             }
         }

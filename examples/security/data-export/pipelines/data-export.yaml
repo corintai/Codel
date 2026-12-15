@@ -4,42 +4,39 @@ import:
 pipeline:
   id: data_export
   name: "Control customer data exports"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate export restrictions"
-        type: ruleset
-        ruleset: export_restrictions
-        next: end
+    - id: check
+      name: "Evaluate export restrictions"
+      ruleset: export_restrictions
+      next: end
   decision:
-    - when: results.export_restrictions.signal == "pass" && facts.sensitive && facts.security_approved == false
+    - when: results.check.signal == "PASS" && facts.sensitive && facts.security_approved == false
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # Security must approve sensitive data exports.
           - code: SECURITY_APPROVAL_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUEST_SECURITY_APPROVAL]
-    - when: results.export_restrictions.signal == "pass" && facts.record_count > 1000 && facts.manager_approved == false
+    - when: results.check.signal == "PASS" && facts.record_count > 1000 && facts.manager_approved == false
       results:
-        outcome: review
+        outcome: REVIEW
         reasons:
           # More than one thousand records require manager approval.
           - code: MANAGER_APPROVAL_REQUIRED
-            visibility: internal
+            visibility: INTERNAL
         actions: [REQUEST_MANAGER_APPROVAL]
-    - when: results.export_restrictions.signal == "pass"
+    - when: results.check.signal == "PASS"
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # All required approvals cover this export.
           - code: EXPORT_APPROVED
-            visibility: internal
+            visibility: INTERNAL
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # An approval cannot override export restrictions.
           - code: EXPORT_RESTRICTED
-            visibility: internal
+            visibility: INTERNAL

@@ -8,7 +8,7 @@ precomputed request field through `facts` performs no query.
 
 Declare a nonempty `features` sequence.
 Each [Feature](schema/external.json#/definitions/feature) declares
-`type` (`aggregation`, `temporal`, `expression` or `lookup`) and a reference
+`type` (`AGGREGATION`, `TEMPORAL`, `EXPRESSION` or `LOOKUP`) and a reference
 key unique in the resolved Feature namespace.
 
 - With `feature_key`, use this identifier for `feature.<key>` and dependencies.
@@ -42,10 +42,10 @@ declared in another file.
 
 | `type` | Required beyond identity and type | Additional fields | Result |
 |---|---|---|---|
-| `aggregation` | `method`, `datasource`, `entity`, `dimension`, `dimension_value`, `field` except for `count` | `window`, `when`, `timestamp_field`, `percentile`, ignored `field` on `count` | Integer count or datasource aggregate, possibly null |
-| `temporal` | `method: time_since`, `datasource`, `entity`, `dimension`, `dimension_value`, `unit` | `when`, `timestamp_field`, `fallback` | Whole elapsed units or configured fallback |
-| `expression` | `expression` | `method: expression` | Numeric or null |
-| `lookup` | `datasource`, `lookup` | `fallback` | Stored value, fallback or null |
+| `AGGREGATION` | `method`, `datasource`, `entity`, `dimension`, `dimension_value`, `field` except for `COUNT` | `window`, `when`, `timestamp_field`, `percentile`, ignored `field` on `COUNT` | Integer count or datasource aggregate, possibly null |
+| `TEMPORAL` | `method: TIME_SINCE`, `datasource`, `entity`, `dimension`, `dimension_value`, `unit` | `when`, `timestamp_field`, `fallback` | Whole elapsed units or configured fallback |
+| `EXPRESSION` | `expression` | `method: EXPRESSION` | Numeric or null |
+| `LOOKUP` | `datasource`, `lookup` | `fallback` | Stored value, fallback or null |
 
 ### Collection example
 
@@ -55,30 +55,30 @@ orders, calculates elapsed days, derives a value and looks up a label.
 ```yaml
 features:
   - name: orders_24h
-    type: aggregation
-    method: count
+    type: AGGREGATION
+    method: COUNT
     datasource: history
     entity: orders
     dimension: customer_id
     dimension_value: ${facts.customer_id}
     window: 24h
   - name: age_days
-    type: temporal
-    method: time_since
+    type: TEMPORAL
+    method: TIME_SINCE
     datasource: history
     entity: customers
     dimension: customer_id
     dimension_value: ${facts.customer_id}
     timestamp_field: created_at
-    unit: days
+    unit: DAYS
   - name: orders_per_hour
-    type: expression
+    type: EXPRESSION
     expression: feature.orders_24h / 24
   - name: tier
-    type: lookup
+    type: LOOKUP
     datasource: profiles
     lookup:
-      method: get
+      method: GET
       query_key: ${facts.customer_id}
     fallback: "unknown"
 ```
@@ -97,16 +97,16 @@ value. This yields one result without grouping. Both support `when` and
 
 | `method` | Semantics |
 |---|---|
-| `count` | Count rows. Ignore `field`. |
-| `distinct` | Count distinct values of the required `field`. |
-| `sum`, `avg`, `min`, `max`, `stddev`, `median`, `percentile` | Aggregate the required numeric `field` as defined below. |
+| `COUNT` | Count rows. Ignore `field`. |
+| `DISTINCT` | Count distinct values of the required `field`. |
+| `SUM`, `AVG`, `MIN`, `MAX`, `STDDEV`, `MEDIAN`, `PERCENTILE` | Aggregate the required numeric `field` as defined below. |
 
 Use `timestamp_field` for windowed aggregation. The optional `percentile` is an integer from 0 to 100 (default 50) and
 affects only the corresponding method. Reject unsupported methods. All
-field aggregates ignore null inputs. With no matching rows, `count` is zero.
-With no non-null observations, `distinct` is zero and every numeric aggregate
-returns null, including `sum`. For three matching rows with a null field in
-each, `count` is 3, `distinct` is 0 and `avg` is null.
+field aggregates ignore null inputs. With no matching rows, `COUNT` is zero.
+With no non-null observations, `DISTINCT` is zero and every numeric aggregate
+returns null, including `SUM`. For three matching rows with a null field in
+each, `COUNT` is 3, `DISTINCT` is 0 and `AVG` is null.
 
 Averages divide the sum by the number of non-null observations.
 Use population standard deviation, including
@@ -167,13 +167,13 @@ fail with `E_AS_OF_UNAVAILABLE`.
 
 ## Temporal
 
-A `type: temporal` Feature reads historical timestamps. Use [State](state.md)
+A `type: TEMPORAL` Feature reads historical timestamps. Use [State](state.md)
 to store and update a value across requests.
 
-`method: time_since` measures elapsed time from the **earliest** matching
+`method: TIME_SINCE` measures elapsed time from the **earliest** matching
 timestamp across all history. Reject `window`. A cooldown since the latest
 change needs a separately supplied latest timestamp. The required `unit`
-is `minutes`, `hours` or `days`. Subtract the earliest timestamp visible
+is `MINUTES`, `HOURS` or `DAYS`. Subtract the earliest timestamp visible
 in the source snapshot from [`as_of`](#evaluation-time) and truncate toward
 zero. A future timestamp in that snapshot may yield a negative result. Accept ISO or supported
 SQL timestamp text and interpret missing offsets as UTC.
@@ -185,7 +185,7 @@ templates, bindings and unsupported methods fail without fallback.
 ## Expression
 
 `expression` supplies numeric arithmetic. Optional `method` defaults to
-`expression`. No datasource or window applies. Use the [expression tokens](expression.md#operator-precedence)
+`EXPRESSION`. No datasource or window applies. Use the [expression tokens](expression.md#operator-precedence)
 for numbers, identifiers and paths.
 
 ```text
@@ -225,10 +225,10 @@ bindings in ascending ASCII column order before querying.
 ```yaml
 features:
   - feature_key: user_transaction_sum_24h
-    type: lookup
+    type: LOOKUP
     datasource: risingwave_features
     lookup:
-      method: select
+      method: SELECT
       table: public.user_transaction_metrics
       query_key:
         user_id: ${facts.user_id}
@@ -236,11 +236,11 @@ features:
 
 | Method | Query and return value |
 |---|---|
-| `select` | PostgreSQL, SQLite or RisingWave. Require `table` and a nonempty `query_key` mapping. Return `field`, defaulting to the Feature reference key. |
-| `get` | Redis. Use the complete string `query_key` and return its stored value. Reject `field` and `table`. |
-| `hget` | Redis. Use `query_key` for the Hash and `field` for its member, defaulting to the Feature reference key. Reject `table`. |
+| `SELECT` | PostgreSQL, SQLite or RisingWave. Require `table` and a nonempty `query_key` mapping. Return `field`, defaulting to the Feature reference key. |
+| `GET` | Redis. Use the complete string `query_key` and return its stored value. Reject `field` and `table`. |
+| `HGET` | Redis. Use `query_key` for the Hash and `field` for its member, defaulting to the Feature reference key. Reject `table`. |
 
-For `select`, use `schema.table` or a table with a configured default schema.
+For `SELECT`, use `schema.table` or a table with a configured default schema.
 Treat `query_key` keys as literal column names. Each column, table
 component and selected field matches `^[A-Za-z_][A-Za-z0-9_]{0,62}$`.
 Check the effective field at compile time, including a defaulted Feature key.
@@ -265,5 +265,5 @@ interpolation. Bound each query by the datasource timeout. Cache only found
 values, including null. Scope cache entries by host access scope, datasource
 binding and method. For SQL include the resolved table, selected field and
 all column names paired with their typed values in ASCII column order.
-For Redis include the exact key and, for `hget`, the resolved member.
+For Redis include the exact key and, for `HGET`, the resolved member.
 The host sets cache lifetimes. Expiration never changes an observation already made in this request.

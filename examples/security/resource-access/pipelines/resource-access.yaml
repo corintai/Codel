@@ -4,30 +4,27 @@ import:
 pipeline:
   id: resource_access
   name: "Authorize reading one document"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Evaluate document access"
-        type: ruleset
-        ruleset: document_access
-        next: end
+    - id: check
+      name: "Evaluate document access"
+      ruleset: document_access
+      next: end
   decision:
     - when:
         all:
-          - results.document_access.signal == "pass"
+          - results.check.signal == "PASS"
           - facts.classification in ["public", "internal", "confidential"]
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           # The grant, tenant and document classification permit reading.
           - code: DOCUMENT_READ_ALLOWED
-            visibility: internal
+            visibility: INTERNAL
     - default: true
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           # Access denied or classification unknown.
           - code: DOCUMENT_READ_DENIED
-            visibility: internal
+            visibility: INTERNAL
         actions: [BLOCK_READ]

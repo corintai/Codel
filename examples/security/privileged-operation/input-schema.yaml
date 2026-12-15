@@ -1,9 +1,9 @@
 name: "privileged-operation"
 fields:
-  operation: {type: string, required: true}
-  grant_current: {type: boolean, required: true}
-  approved_change: {type: boolean, required: true}
-  requester_id: {type: string, required: true}
-  approver_id: {type: string, required: true}
-  mfa_verified: {type: boolean, required: true}
-  mfa_age_seconds: {type: integer, required: true}
+  operation: {type: STRING, required: true}
+  grant_current: {type: BOOLEAN, required: true}
+  approved_change: {type: BOOLEAN, required: true}
+  requester_id: {type: STRING, required: true}
+  approver_id: {type: STRING, required: true}
+  mfa_verified: {type: BOOLEAN, required: true}
+  mfa_age_seconds: {type: INTEGER, required: true}

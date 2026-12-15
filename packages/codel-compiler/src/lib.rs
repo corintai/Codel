@@ -223,17 +223,5 @@ pub fn compile(
         Sha256::digest(serde_json::to_vec(&(entries, &g.files, contract)).unwrap())
     );
     check::compile(&mut g)?;
-    g.program.steps = g
-        .program
-        .all("pipeline")
-        .map(|(id, pipeline)| {
-            let offsets = items(&pipeline["steps"])
-                .iter()
-                .enumerate()
-                .map(|(index, wrapper)| (text(&wrapper["step"]["id"]).to_owned(), index))
-                .collect();
-            (id.clone(), offsets)
-        })
-        .collect();
     Ok(g.program)
 }

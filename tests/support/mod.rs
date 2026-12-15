@@ -35,7 +35,7 @@ pub fn expect(label: &str, record: &Record, expected: &Value) {
     );
 }
 pub fn decision(outcome: &str, code: &str, actions: &[&str]) -> Value {
-    json!({"outcome":outcome,"reasons":[{"code":code,"visibility":"internal"}],"actions":actions})
+    json!({"outcome":outcome,"reasons":[{"code":code,"visibility":"INTERNAL"}],"actions":actions})
 }
 pub mod db;
 pub fn calls(record: &Record) -> Vec<&str> {

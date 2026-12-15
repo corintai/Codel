@@ -28,7 +28,7 @@ fn main() {
     let policy = Policy::load(std::path::Path::new("examples/risk/risk-pricing"),
                               "registry.yaml", "input-schema.yaml").unwrap();
     let facts: Value = r#"{"operation":"credit.quote","grade":"B","term_months":24}"#.parse().unwrap();
-    assert_eq!(policy.execute(facts, 1767225600, &Unbound).unwrap()["outcome"], "approve");
+    assert_eq!(policy.execute(facts, 1767225600, &Unbound).unwrap()["outcome"], "APPROVE");
     assert_eq!(codel::VERSION_JSON, std::fs::read_to_string("version.json").unwrap());
 }
 RS

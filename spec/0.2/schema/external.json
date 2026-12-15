@@ -43,14 +43,14 @@
           "items": {"$ref": "common.json#/definitions/text"}
         },
         "version": {"type": "string"},
-        "type": {"const": "aggregation"},
+        "type": {"const": "AGGREGATION"},
         "datasource": {"$ref": "common.json#/definitions/text"},
         "entity": {"$ref": "common.json#/definitions/text"},
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
         "timestamp_field": {"$ref": "common.json#/definitions/text"},
         "when": {"$ref": "#/definitions/rowFilter"},
-        "method": {"enum": ["count", "sum", "avg", "min", "max", "distinct", "stddev", "median", "percentile"]},
+        "method": {"enum": ["COUNT", "SUM", "AVG", "MIN", "MAX", "DISTINCT", "STDDEV", "MEDIAN", "PERCENTILE"]},
         "field": {"$ref": "common.json#/definitions/text"},
         "window": {"type": "string", "pattern": "^(last_)?[1-9][0-9]*(s|m|h|d|w|mo)(?![\\s\\S])"},
         "percentile": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -67,7 +67,7 @@
         {
           "if": {
             "properties": {
-              "method": {"const": "count"}
+              "method": {"const": "COUNT"}
             }
           },
           "else": {"required": ["field"]}
@@ -100,15 +100,15 @@
           "items": {"$ref": "common.json#/definitions/text"}
         },
         "version": {"type": "string"},
-        "type": {"const": "temporal"},
+        "type": {"const": "TEMPORAL"},
         "datasource": {"$ref": "common.json#/definitions/text"},
         "entity": {"$ref": "common.json#/definitions/text"},
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
         "timestamp_field": {"$ref": "common.json#/definitions/text"},
         "when": {"$ref": "#/definitions/rowFilter"},
-        "method": {"const": "time_since"},
-        "unit": {"enum": ["minutes", "hours", "days"]},
+        "method": {"const": "TIME_SINCE"},
+        "unit": {"enum": ["MINUTES", "HOURS", "DAYS"]},
         "fallback": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
         "feature_key": {"$ref": "common.json#/definitions/identifier"},
         "id": {"$ref": "common.json#/definitions/text"}
@@ -148,9 +148,9 @@
           "items": {"$ref": "common.json#/definitions/text"}
         },
         "version": {"type": "string"},
-        "type": {"const": "expression"},
+        "type": {"const": "EXPRESSION"},
         "expression": {"$ref": "common.json#/definitions/text"},
-        "method": {"const": "expression"},
+        "method": {"const": "EXPRESSION"},
         "feature_key": {"$ref": "common.json#/definitions/identifier"},
         "id": {"$ref": "common.json#/definitions/text"}
       },
@@ -189,7 +189,7 @@
           "items": {"$ref": "common.json#/definitions/text"}
         },
         "version": {"type": "string"},
-        "type": {"const": "lookup"},
+        "type": {"const": "LOOKUP"},
         "datasource": {"$ref": "common.json#/definitions/text"},
         "fallback": {},
         "feature_key": {"$ref": "common.json#/definitions/identifier"},
@@ -221,7 +221,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "method": {"const": "select"},
+            "method": {"const": "SELECT"},
             "query_key": {
               "type": "object",
               "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}(?![\\s\\S])"},
@@ -240,7 +240,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "method": {"const": "get"},
+            "method": {"const": "GET"},
             "query_key": {"$ref": "common.json#/definitions/redisKey"}
           },
           "required": ["method", "query_key"]
@@ -249,7 +249,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "method": {"const": "hget"},
+            "method": {"const": "HGET"},
             "query_key": {"$ref": "common.json#/definitions/redisKey"},
             "field": {"$ref": "common.json#/definitions/text"}
           },
@@ -265,7 +265,7 @@
         "id": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*(?![\\s\\S])"},
         "description": {"type": "string"},
         "datasource": {"$ref": "common.json#/definitions/text"},
-        "match_type": {"enum": ["exact", "prefix", "regex"], "default": "exact"},
+        "match_type": {"enum": ["EXACT", "PREFIX", "REGEX"], "default": "EXACT"},
         "cache_ttl": {
           "description": "Seconds to reuse a successful lookup. Zero disables caching.",
           "type": "integer",
@@ -285,8 +285,7 @@
       "additionalProperties": false,
       "properties": {
         "method": {
-          "type": "string",
-          "pattern": "^([Gg][Ee][Tt]|[Pp][Oo][Ss][Tt]|[Pp][Uu][Tt]|[Pp][Aa][Tt][Cc][Hh]|[Dd][Ee][Ll][Ee][Tt][Ee])(?![\\s\\S])"
+          "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]
         },
         "path": {"$ref": "common.json#/definitions/text"},
         "timeout_ms": {"$ref": "common.json#/definitions/timeout"},
@@ -323,7 +322,7 @@
       "required": ["method", "path"],
       "if": {
         "properties": {
-          "method": {"pattern": "^([Gg][Ee][Tt]|[Dd][Ee][Ll][Ee][Tt][Ee])(?![\\s\\S])"}
+          "method": {"enum": ["GET", "DELETE"]}
         }
       },
       "then": {

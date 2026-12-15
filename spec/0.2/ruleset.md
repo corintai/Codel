@@ -7,9 +7,9 @@ local signal. File and import order have no effect.
 |---|---|
 | `id` | Required [ID](overall.md#document-and-resource-constraints) unique across Rules, Rulesets and Pipelines |
 | `name`, `description` | Optional nonblank name and optional string description |
-| `mode` | Required `all` or `veto` |
+| `mode` | Required `ALL` or `VETO` |
 | `rules` | Required nonempty sequence of unique Rule IDs |
-| `conclusion` | Ordered rows required only for `all` |
+| `conclusion` | Ordered rows required only for `ALL` |
 
 See the [Ruleset schema](schema/language.json#/definitions/ruleset).
 A Rule in another file needs a direct `import.rules` entry.
@@ -22,15 +22,15 @@ resolve to a Rule. The following example uses the [standalone payment Rules](ove
 ```yaml
 ruleset:
   id: large_payment_demo
-  mode: all
+  mode: ALL
   rules:
     - mark_large_payment
     - score_large_payment
   conclusion:
     - when: total_score >= 30
-      signal: review
+      signal: REVIEW
     - default: true
-      signal: pass
+      signal: PASS
 ```
 
 Block and flow sequences are equivalent. For example,
@@ -41,15 +41,15 @@ Reject duplicate IDs and empty sequences.
 
 | `mode` | Evaluation | `conclusion` |
 |---|---|---|
-| `all` | Run every Rule, then select a signal. A match does not stop evaluation. | Required |
-| `veto` | Stop at the first match and signal `decline`. Signal `pass` if all miss. Ignore scores. | Forbidden |
+| `ALL` | Run every Rule, then select a signal. A match does not stop evaluation. | Required |
+| `VETO` | Stop at the first match and signal `DECLINE`. Signal `PASS` if all miss. Ignore scores. | Forbidden |
 
 Check a scored addition before evaluating its assignments.
 Each match commits its assignments before the next Rule, conclusion or
 return, including a veto hit. Errors stop execution. On success the caller
 follows `next` regardless of the signal. The [Pipeline](pipeline.md) chooses how to act.
 
-An `all` invocation has a local `total_score` only if at least one referenced
+An `ALL` invocation has a local `total_score` only if at least one referenced
 Rule declares `score`, including zero. Start at zero on each invocation and
 add each matching Rule's declared score once, in order. Negative totals
 are valid. A shared Rule runs separately in each invocation. Check signed 32-bit bounds after **each** addition and fail with
@@ -62,14 +62,14 @@ Assume `blocked` and `expired` are the [two Rules in this source](import.md#1-so
 ```yaml
 ruleset:
   id: admission
-  mode: veto
+  mode: VETO
   rules:
     - blocked
     - expired
 ```
 
 A hit on `blocked` skips `expired`. Adding `conclusion` is invalid.
-Switching to `all` requires an explicit conclusion and runs both Rules,
+Switching to `ALL` requires an explicit conclusion and runs both Rules,
 including assignments on a second hit.
 
 ### Order and availability

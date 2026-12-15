@@ -47,8 +47,8 @@ and [expression grammar](../../../spec/0.2/expression.md).
 - Use `feature.score != null && feature.score >= 70` for a nullable value.
   Prove the call ran before reading a Service output. A null test cannot
   handle an absent input, a bypass or an unhandled provider failure.
-- Use `all` for ordered assignments and local scoring, `veto` for first-hit
-  rejection. Only scored `all` conclusions can read `total_score`. Order
+- Use `ALL` for ordered assignments and local scoring, `VETO` for first-hit
+  rejection. Only scored `ALL` conclusions can read `total_score`. Order
   Rules in `rules`. Put decision reasons only in `results.reasons` with
   explicit `code` and `visibility`. Explain individual hits from the trace.
 - Keep `service` and `results` local to the current Pipeline invocation.
@@ -65,12 +65,17 @@ and [expression grammar](../../../spec/0.2/expression.md).
   with `!`. Block and flow sequences preserve the same Rule order.
 - Write text, display names and descriptions with double quotes, as in
   `name: "Check stock"` and `vars.label: "hello"`. Leave identifiers,
-  references, enums, numbers and Booleans bare. Use `|-` for multiline
+  references, numbers and Booleans bare. Use `|-` for multiline
   text or `|` to retain a final newline. Avoid triple quotes. Apply
   interpolation after YAML decoding, including any retained line breaks.
   Preserve equivalent existing quoting during unrelated edits.
-- Declare request fields once, e.g. `amount: {type: integer, required: true}`.
-  Arrays use `items: string` or another scalar type. Objects use nested
+- Use bare uppercase enums in YAML, e.g. `mode: ALL`,
+  `signal: APPROVE`, `outcome: APPROVE` and `visibility: INTERNAL`.
+  Quote expression literals, e.g. `results.risk.status == "COMPLETED" &&
+  results.risk.signal == "APPROVE"`. Preserve keys such as `all:`, identifiers,
+  Service operation names and the case of business strings.
+- Declare request fields once, e.g. `amount: {type: INTEGER, required: true}`.
+  Arrays use `items: STRING` or another scalar type. Objects use nested
   `fields`. Agree business units with the host before comparing values.
 - Use a Boolean string or condition group for guards and conclusions.
   The `when` on a Feature row filter has its own limited grammar.
@@ -104,10 +109,19 @@ and [expression grammar](../../../spec/0.2/expression.md).
   field with `exists(vars.stock.available)` and guard null separately.
   Split dependent assignments into ordered Rules. Map keys evaluate
   in ASCII order against one snapshot.
-- Use resource IDs for `results`, step IDs for edges and default
-  Service outputs. Prove reachability before status, then completion
-  before signal or match. Omit both `entry` and `steps` in a pure
-  decision. Keep one final default and check for shadowed rows.
+- Write each step directly under `steps`, e.g. `- {id: check, ruleset: risk, next: end}`.
+  Use exactly one of `rule`, `ruleset`, `pipeline`, `service`, `state` or `routes`.
+  Omit the `step` wrapper and `type`. The step's `name` is optional.
+  Omit `entry`. When steps are present, exactly one must have no incoming edges.
+  Follow explicit `next` targets independent of declaration order. Keep `end` lowercase.
+  Omit `steps` for a decision-only Pipeline.
+- End each `routes`, `decision` and `conclusion` list with one `default: true` row.
+  Each route needs `next`, including the default. A Router has no step-level
+  `next` or `default`. Check for shadowed rows.
+- Use local step IDs for edges, `results.check.signal` and default Service
+  outputs. The same resource may be called by several distinct steps.
+  Rename result reads with the step, even in nested expressions. Prove
+  reachability before status, then completion before signal or match.
 
 ## Organize and connect the change
 

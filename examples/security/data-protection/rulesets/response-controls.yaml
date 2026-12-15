@@ -4,7 +4,7 @@ import:
     - rules/unsafe-payload.yaml
 ruleset:
   id: response_controls
-  mode: veto
+  mode: VETO
   rules:
     - missing_case_access
     - unsafe_payload

@@ -25,10 +25,10 @@ as `{"batch_size": 100}`. The policy reads it through `facts.batch_size`.
 Follow that request through `triage.yaml`.
 
 1. The Registry selects the `triage` Pipeline.
-2. The Pipeline starts at the step named `check`, which calls the Rule
+2. The Pipeline starts at the step with ID `check`, which calls the Rule
    `large_batch`. Its condition includes 100, so the Rule matches.
-3. The Pipeline reads `results.large_batch.matched` and returns `review`.
-   A smaller batch reaches the default row and returns `pass`.
+3. The Pipeline reads `results.check.matched` and returns `REVIEW`.
+   A smaller batch reaches the default row and returns `PASS`.
 
 Suppose batches of exactly 100 can now pass. Change just the Rule condition.
 
@@ -50,8 +50,8 @@ the file each have a different name. What changes if you rename one?
 
 | Rename | Update | Preserve |
 |---|---|---|
-| Step `check` | Local `id` and every edge to it, including `entry` | `rule: large_batch` and `results.large_batch.matched` |
-| Rule `large_batch` | Definition, step selectors, Ruleset lists and direct result reads | Local step IDs and filenames |
+| Step `check` | Local `id`, incoming edges and `results.check.matched` | `rule: large_batch` |
+| Rule `large_batch` | Definition, step selectors and Ruleset lists | Local step IDs, result reads and filenames |
 | File `rules/large-batch.yaml` after [splitting](../../spec/0.2/import.md#moving-a-rule-to-a-new-file) | Direct import paths from every caller | All IDs and result reads |
 
 A Service step also controls its default `service.<step_id>` path.
@@ -133,7 +133,10 @@ cases check that existing customers still receive the same quotes.
 
 Use double quotes for text such as `name: "Review a batch"` and
 `vars.label: "hello"`. Keep IDs, references and enums such as
-`id: triage`, `rule: large_batch` and `outcome: review` bare.
+`id: triage`, `rule: large_batch` and `outcome: REVIEW` bare.
+Write enums in uppercase. Compare them as strings in expressions, e.g.
+`when: results.risk.signal == "REVIEW"`. The `all:` condition key stays
+lowercase even when the Ruleset uses `mode: ALL`.
 `"100"` is text, while `100` is a number.
 
 Write a condition directly, for example `when: facts.amount > 100`.
@@ -175,8 +178,20 @@ output untouched. Store the whole response at `vars.review_note` and use
 `exists(vars.review_note.text)` to check that particular field before
 reading it. The application binds the Service address and credentials.
 
+Write a [step](../../spec/0.2/pipeline.md#2-supported-steps) directly in
+`steps`. For example, `- {id: check, rule: large_batch, next: end}` calls the
+Rule and then evaluates the Pipeline decision. Add a display `name` if it
+helps explain the call. Keep the reserved target `end` lowercase.
+
+The compiler starts at the only step with no incoming edges. Follow
+`next` to trace the flow, even if steps appear in a different file order.
+For a [branch](../../examples/fraud/payment/pipelines/payment.yaml),
+put `next` on each route and finish with `- {default: true, next: risk_check}`.
+Use distinct step IDs when calling the same resource twice. Each call has
+its own `results.<step_id>` entry if reached.
+
 For a [decision without steps](../../examples/fraud/payment/pipelines/unhandled.yaml)
-omit both `entry` and `steps`. Use a final default even for a single outcome.
+omit `steps`. Use a final default even for a single outcome.
 
 ## Working with optional data
 
@@ -185,8 +200,8 @@ schema's `fields` map.
 
 ```yaml
 roles:
-  type: array
-  items: string
+  type: ARRAY
+  items: STRING
   required: false
 ```
 
@@ -202,7 +217,7 @@ can then distinguish an absent average from a measured zero.
 
 To explain a decision, follow the [engine trace](../../packages/codel-engine/README.md#trace-and-replay)
 to the selected row. Keep customer-facing codes under `results.reasons`
-with `visibility: public`. A hit in a Rule never publishes a reason by itself.
+with `visibility: PUBLIC`. A hit in a Rule never publishes a reason by itself.
 If execution failed, start with the [diagnostic code](../../spec/0.2/errors.md).
 
 ## FAQ

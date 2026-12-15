@@ -1,5 +1,5 @@
 name: "risk-pricing"
 fields:
-  operation: {type: string, required: true}
-  grade: {type: string, required: true}
-  term_months: {type: integer, required: true}
+  operation: {type: STRING, required: true}
+  grade: {type: STRING, required: true}
+  term_months: {type: INTEGER, required: true}

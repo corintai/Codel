@@ -1,9 +1,9 @@
 {
-  "outcome": "decline",
+  "outcome": "DECLINE",
   "reasons": [
     {
       "code": "NO_ELIGIBLE_RISK_BAND",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": []

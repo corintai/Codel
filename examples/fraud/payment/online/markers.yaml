@@ -6,5 +6,5 @@ ruleset:
   rules: [email_on_blocklist, loyal_customer_marker]
   conclusion:
     - default: true
-      signal: pass
-  mode: all
+      signal: PASS
+  mode: ALL

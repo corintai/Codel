@@ -21,7 +21,7 @@
       "additionalProperties": false,
       "required": ["type", "required"],
       "properties": {
-        "type": {"enum": ["boolean", "string", "integer", "number", "array", "object"]},
+        "type": {"enum": ["BOOLEAN", "STRING", "INTEGER", "NUMBER", "ARRAY", "OBJECT"]},
         "required": {"type": "boolean"},
         "description": {"type": "string"},
         "items": {"$ref": "common.json#/definitions/scalarType"},
@@ -31,7 +31,7 @@
         {
           "if": {
             "properties": {
-              "type": {"const": "array"}
+              "type": {"const": "ARRAY"}
             }
           },
           "then": {"required": ["items"]},
@@ -42,7 +42,7 @@
         {
           "if": {
             "properties": {
-              "type": {"const": "object"}
+              "type": {"const": "OBJECT"}
             }
           },
           "then": {"required": ["fields"]},

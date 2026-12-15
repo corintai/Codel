@@ -1,42 +1,42 @@
 {
   "data-transfer": [
-    {"name":"redaction_first","changes":{"sensitive_content":true,"confirmed":false},"expected":{"outcome":"hold","reasons":[{"code":"REDACTION_REQUIRED","visibility":"internal"}],"actions":["REQUIRE_REDACTION"]}},
-    {"name":"invalid_recipient","changes":{"all_recipients_allowed":false},"expected":{"outcome":"decline","reasons":[{"code":"TRANSFER_POLICY_FAILED","visibility":"internal"}],"actions":[]}},
-    {"name":"scan_missing","changes":{"scan_complete":false},"expected":{"outcome":"decline","reasons":[{"code":"TRANSFER_POLICY_FAILED","visibility":"internal"}],"actions":[]}},
-    {"name":"needs_confirmation","changes":{"release_verified":true,"confirmed":false},"expected":{"outcome":"hold","reasons":[{"code":"PAYLOAD_CONFIRMATION_REQUIRED","visibility":"internal"}],"actions":["REQUEST_USER_CONFIRMATION"]}},
-    {"name":"cleared","changes":{"release_verified":true},"expected":{"outcome":"approve","reasons":[{"code":"TRANSFER_CLEARED","visibility":"internal"}],"actions":[]}}
+    {"name":"redaction_first","changes":{"sensitive_content":true,"confirmed":false},"expected":{"outcome":"HOLD","reasons":[{"code":"REDACTION_REQUIRED","visibility":"INTERNAL"}],"actions":["REQUIRE_REDACTION"]}},
+    {"name":"invalid_recipient","changes":{"all_recipients_allowed":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"TRANSFER_POLICY_FAILED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"scan_missing","changes":{"scan_complete":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"TRANSFER_POLICY_FAILED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"needs_confirmation","changes":{"release_verified":true,"confirmed":false},"expected":{"outcome":"HOLD","reasons":[{"code":"PAYLOAD_CONFIRMATION_REQUIRED","visibility":"INTERNAL"}],"actions":["REQUEST_USER_CONFIRMATION"]}},
+    {"name":"cleared","changes":{"release_verified":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"TRANSFER_CLEARED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "delegation": [
-    {"name":"expired_parent","changes":{"parent_remaining_seconds":599},"expected":{"outcome":"decline","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"internal"}],"actions":[]}},
-    {"name":"invalid_lifetime","changes":{"child_lifetime_seconds":0},"expected":{"outcome":"decline","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"internal"}],"actions":[]}},
-    {"name":"excessive_depth","changes":{"proposed_depth":3},"expected":{"outcome":"decline","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"internal"}],"actions":[]}},
-    {"name":"expanded_grant","changes":{"scope_subset":false},"expected":{"outcome":"decline","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"internal"}],"actions":[]}},
-    {"name":"shorter_grant","changes":{"child_lifetime_seconds":1,"proposed_depth":1},"expected":{"outcome":"approve","reasons":[{"code":"DELEGATION_ALLOWED","visibility":"internal"}],"actions":[]}}
+    {"name":"expired_parent","changes":{"parent_remaining_seconds":599},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"invalid_lifetime","changes":{"child_lifetime_seconds":0},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"excessive_depth","changes":{"proposed_depth":3},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"expanded_grant","changes":{"scope_subset":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"shorter_grant","changes":{"child_lifetime_seconds":1,"proposed_depth":1},"expected":{"outcome":"APPROVE","reasons":[{"code":"DELEGATION_ALLOWED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "prompt-injection": [
-    {"name":"below_review","changes":{"injection_probability":0.7499},"expected":{"outcome":"approve","reasons":[{"code":"EXTRACTION_ONLY","visibility":"internal"}],"actions":["USE_AS_UNTRUSTED_DATA"]}},
-    {"name":"override_detected","changes":{"instruction_override":true,"injection_probability":0},"expected":{"outcome":"decline","reasons":[{"code":"CONTENT_CHECK_FAILED","visibility":"internal"}],"actions":["ISOLATE_CONTENT"]}},
-    {"name":"incomplete_scan","changes":{"scan_complete":false},"expected":{"outcome":"decline","reasons":[{"code":"CONTENT_CHECK_FAILED","visibility":"internal"}],"actions":["ISOLATE_CONTENT"]}},
-    {"name":"score_outside_range","changes":{"injection_probability":1.1},"expected":{"outcome":"decline","reasons":[{"code":"CONTENT_CHECK_FAILED","visibility":"internal"}],"actions":["ISOLATE_CONTENT"]}}
+    {"name":"below_review","changes":{"injection_probability":0.7499},"expected":{"outcome":"APPROVE","reasons":[{"code":"EXTRACTION_ONLY","visibility":"INTERNAL"}],"actions":["USE_AS_UNTRUSTED_DATA"]}},
+    {"name":"override_detected","changes":{"instruction_override":true,"injection_probability":0},"expected":{"outcome":"DECLINE","reasons":[{"code":"CONTENT_CHECK_FAILED","visibility":"INTERNAL"}],"actions":["ISOLATE_CONTENT"]}},
+    {"name":"incomplete_scan","changes":{"scan_complete":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"CONTENT_CHECK_FAILED","visibility":"INTERNAL"}],"actions":["ISOLATE_CONTENT"]}},
+    {"name":"score_outside_range","changes":{"injection_probability":1.1},"expected":{"outcome":"DECLINE","reasons":[{"code":"CONTENT_CHECK_FAILED","visibility":"INTERNAL"}],"actions":["ISOLATE_CONTENT"]}}
   ],
   "purchase-budget": [
-    {"name":"remaining_exact","changes":{"confirmed":true},"expected":{"outcome":"approve","reasons":[{"code":"RESERVATION_ALLOWED","visibility":"internal"}],"actions":["RESERVE_BUDGET"]}},
-    {"name":"over_remaining","changes":{"amount_cents":150001,"confirmed":true},"expected":{"outcome":"decline","reasons":[{"code":"PURCHASE_CHECK_FAILED","visibility":"internal"}],"actions":[]}},
-    {"name":"at_confirmation_limit","changes":{"amount_cents":100000},"expected":{"outcome":"approve","reasons":[{"code":"RESERVATION_ALLOWED","visibility":"internal"}],"actions":["RESERVE_BUDGET"]}},
-    {"name":"invalid_amount","changes":{"amount_cents":0},"expected":{"outcome":"decline","reasons":[{"code":"PURCHASE_CHECK_FAILED","visibility":"internal"}],"actions":[]}},
-    {"name":"revoked_grant","changes":{"scope_valid":false,"confirmed":true},"expected":{"outcome":"decline","reasons":[{"code":"PURCHASE_CHECK_FAILED","visibility":"internal"}],"actions":[]}}
+    {"name":"remaining_exact","changes":{"confirmed":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"RESERVATION_ALLOWED","visibility":"INTERNAL"}],"actions":["RESERVE_BUDGET"]}},
+    {"name":"over_remaining","changes":{"amount_cents":150001,"confirmed":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"PURCHASE_CHECK_FAILED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"at_confirmation_limit","changes":{"amount_cents":100000},"expected":{"outcome":"APPROVE","reasons":[{"code":"RESERVATION_ALLOWED","visibility":"INTERNAL"}],"actions":["RESERVE_BUDGET"]}},
+    {"name":"invalid_amount","changes":{"amount_cents":0},"expected":{"outcome":"DECLINE","reasons":[{"code":"PURCHASE_CHECK_FAILED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"revoked_grant","changes":{"scope_valid":false,"confirmed":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"PURCHASE_CHECK_FAILED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "task-boundary": [
-    {"name":"allowed_last_step","changes":{"proposed_action":"dataset.read","completed_steps":9},"expected":{"outcome":"approve","reasons":[{"code":"TASK_STEP_ALLOWED","visibility":"internal"}],"actions":[]}},
-    {"name":"step_budget","changes":{"proposed_action":"report.draft","completed_steps":10},"expected":{"outcome":"hold","reasons":[{"code":"STEP_BUDGET_EXHAUSTED","visibility":"internal"}],"actions":["REQUEST_TASK_EXTENSION"]}},
-    {"name":"different_data","changes":{"proposed_action":"dataset.read","requested_dataset":"other"},"expected":{"outcome":"decline","reasons":[{"code":"TASK_SCOPE_FAILED","visibility":"internal"}],"actions":[]}},
-    {"name":"inactive","changes":{"proposed_action":"report.draft","task_active":false},"expected":{"outcome":"decline","reasons":[{"code":"TASK_SCOPE_FAILED","visibility":"internal"}],"actions":[]}}
+    {"name":"allowed_last_step","changes":{"proposed_action":"dataset.read","completed_steps":9},"expected":{"outcome":"APPROVE","reasons":[{"code":"TASK_STEP_ALLOWED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"step_budget","changes":{"proposed_action":"report.draft","completed_steps":10},"expected":{"outcome":"HOLD","reasons":[{"code":"STEP_BUDGET_EXHAUSTED","visibility":"INTERNAL"}],"actions":["REQUEST_TASK_EXTENSION"]}},
+    {"name":"different_data","changes":{"proposed_action":"dataset.read","requested_dataset":"other"},"expected":{"outcome":"DECLINE","reasons":[{"code":"TASK_SCOPE_FAILED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"inactive","changes":{"proposed_action":"report.draft","task_active":false},"expected":{"outcome":"DECLINE","reasons":[{"code":"TASK_SCOPE_FAILED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "tool-call": [
-    {"name":"read","changes":{"tool":"report.read"},"expected":{"outcome":"approve","reasons":[{"code":"REPORT_READ_ALLOWED","visibility":"internal"}],"actions":[]}},
-    {"name":"publish","changes":{"confirmed":true},"expected":{"outcome":"approve","reasons":[{"code":"PUBLICATION_CONFIRMED","visibility":"internal"}],"actions":[]}},
-    {"name":"out_of_scope","changes":{"arguments_in_scope":false,"confirmed":true},"expected":{"outcome":"decline","reasons":[{"code":"SCOPE_DENIED","visibility":"internal"}],"actions":[]}},
-    {"name":"revoked","changes":{"delegation_current":false,"confirmed":true},"expected":{"outcome":"decline","reasons":[{"code":"SCOPE_DENIED","visibility":"internal"}],"actions":[]}},
-    {"name":"unlisted_tool","changes":{"tool":"report.delete","confirmed":true},"expected":{"outcome":"decline","reasons":[{"code":"TOOL_DENIED","visibility":"internal"}],"actions":[]}}
+    {"name":"read","changes":{"tool":"report.read"},"expected":{"outcome":"APPROVE","reasons":[{"code":"REPORT_READ_ALLOWED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"publish","changes":{"confirmed":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"PUBLICATION_CONFIRMED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"out_of_scope","changes":{"arguments_in_scope":false,"confirmed":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"SCOPE_DENIED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"revoked","changes":{"delegation_current":false,"confirmed":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"SCOPE_DENIED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"unlisted_tool","changes":{"tool":"report.delete","confirmed":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"TOOL_DENIED","visibility":"INTERNAL"}],"actions":[]}}
   ]
 }

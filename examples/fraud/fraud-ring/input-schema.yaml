@@ -1,7 +1,7 @@
 name: "fraud-ring"
 fields:
-  operation: {type: string, required: true}
-  graph_complete: {type: boolean, required: true}
-  linked_fraud_accounts_2hops: {type: integer, required: true}
-  shares_payout_instrument: {type: boolean, required: true}
-  devices_24h: {type: integer, required: true}
+  operation: {type: STRING, required: true}
+  graph_complete: {type: BOOLEAN, required: true}
+  linked_fraud_accounts_2hops: {type: INTEGER, required: true}
+  shares_payout_instrument: {type: BOOLEAN, required: true}
+  devices_24h: {type: INTEGER, required: true}

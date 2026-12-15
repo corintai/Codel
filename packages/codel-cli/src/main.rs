@@ -111,19 +111,19 @@ pipeline:
   name: "Review large amounts"
   decision:
     - when: facts.amount >= 100
-      results: {outcome: review}
+      results: {outcome: REVIEW}
     - default: true
-      results: {outcome: approve}
+      results: {outcome: APPROVE}
 "#;
         fs::create_dir(&a.root)?;
         for (name, text) in [
             ("registry.yaml", policy),
             (
                 "input-schema.yaml",
-                "name: purchase\nfields: {amount: {type: integer, required: true}}\n",
+                "name: purchase\nfields: {amount: {type: INTEGER, required: true}}\n",
             ),
             ("request.json", "{\"amount\":100}\n"),
-            ("expected.json", "{\"outcome\":\"review\"}\n"),
+            ("expected.json", "{\"outcome\":\"REVIEW\"}\n"),
         ] {
             use std::io::Write;
             fs::OpenOptions::new()

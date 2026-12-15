@@ -22,13 +22,13 @@ by hand while the engine is under development.
 2. Follow the import to the [Pipeline](../examples/risk/risk-pricing/pipelines/risk-pricing.yaml).
    Its entry step calls the `price_offer` Ruleset.
 3. Read the [Ruleset](../examples/risk/risk-pricing/rulesets/price-offer.yaml)
-   in order. In `all` mode, every Rule runs. For grade B and 24 months,
+   in order. In `ALL` mode, every Rule runs. For grade B and 24 months,
    the [grade A Rule](../examples/risk/risk-pricing/rules/grade-a-rate.yaml)
    misses and the [grade B Rule](../examples/risk/risk-pricing/rules/grade-b-rate.yaml)
    writes 550 to `vars.rate_bps`.
 4. The [term premium Rule](../examples/risk/risk-pricing/rules/term-premium.yaml)
    reads the old value in `${vars.rate_bps + 100}` and adds 100 for terms over 12 months. The Ruleset
-   signals `approve` because a rate now exists.
+   signals `APPROVE` because a rate now exists.
 5. Return to the Pipeline's `decision` rows. The first row checks the signal
    and the variable, then returns the rate through `results.set` and requests
    `PRESENT_QUOTE`. The application decides how to show the quote.
@@ -47,9 +47,9 @@ before changing the grade or term.
 
 | Change from the sample | Outcome | Returned rate | Action intent |
 |---|---|---|---|
-| None | `approve` | 650 basis points (6.50%) | `PRESENT_QUOTE` |
-| Set the term to 12 months | `approve` | 550 basis points (5.50%) | `PRESENT_QUOTE` |
-| Set the grade to C | `decline` | None | None |
+| None | `APPROVE` | 650 basis points (6.50%) | `PRESENT_QUOTE` |
+| Set the term to 12 months | `APPROVE` | 550 basis points (5.50%) | `PRESENT_QUOTE` |
+| Set the grade to C | `DECLINE` | None | None |
 
 ## FAQ
 

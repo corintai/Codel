@@ -26,7 +26,7 @@ headers belong to that binding. Reject an invalid binding with `E_BINDING`.
 
 | Field | Contract |
 | --- | --- |
-| `method` | Required HTTP method, case-insensitive, GET, POST, PUT, PATCH or DELETE. |
+| `method` | Required HTTP method. Use `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `path` | Required non-empty request path appended to the base URL's path prefix. `{name}` placeholders use resolved parameters. |
 | `timeout_ms` | Optional positive timeout overriding the service default. |
 | `params` | Optional [parameter defaults](#operation-defaults). Invocation parameters override these defaults. |
@@ -36,10 +36,10 @@ headers belong to that binding. Reject an invalid binding with `E_BINDING`.
 
 ## Service invocation in a Pipeline
 
-A [Service step](pipeline.md#2-supported-steps) requires `id`, `name`,
-`type: service`, `service`, `operation` and `next`. The `service` and `operation`
+A [Service step](pipeline.md#2-supported-steps) requires `id`,
+`service`, `operation` and `next`. The `service` and `operation`
 identifiers must match the declaration and one of its operation keys exactly.
-Optional fields are `params`, `when`, a positive `timeout_ms` and `output`.
+Optional fields are `name`, `params`, `when`, a positive `timeout_ms` and `output`.
 Evaluate the guard in Pipeline scope before resolving parameters. A false
 guard follows `next` without a call, output write or `results` entry.
 
@@ -57,7 +57,10 @@ the same immutable guard when reading a conditional output. Reading
 never invokes the operation. A missing output raises `E_RESULT_UNAVAILABLE`.
 
 For a nonempty response mapping, reject references to unknown mapped
-keys at compile time. A successful mapped object contains every key,
+keys at compile time. After a conditional overwrite or branch join,
+an unguarded read must be valid for every possible mapped response.
+A matching immutable guard can establish which write ran.
+A successful mapped object contains every key,
 including keys mapped to null. An absent or null fallback disables recovery.
 
 | `response.mapping` | Non-null `response.fallback` |
@@ -110,31 +113,28 @@ service:
 pipeline:
   id: check_stock
   name: "Check stock"
-  entry: lookup
   steps:
-    - step:
-        id: lookup
-        name: "Check availability"
-        type: service
-        service: catalog
-        operation: stock
-        params: {item_id: "${facts.item_id}"}
-        next: end
+    - id: lookup
+      name: "Check availability"
+      service: catalog
+      operation: stock
+      params: {item_id: "${facts.item_id}"}
+      next: end
   decision:
     - when: service.lookup.available != null && service.lookup.available
-      results: {outcome: pass}
+      results: {outcome: PASS}
     - default: true
-      results: {outcome: hold}
+      results: {outcome: HOLD}
 ```
 
 An unavailable item, a mapped null and the configured fallback all select
-`hold`. Without the null guard, using null as a Boolean raises `E_TYPE`.
+`HOLD`. Without the null guard, using null as a Boolean raises `E_TYPE`.
 A timeout fails the call before any decision row is selected.
 
 | Edit | Consequence |
 |---|---|
 | Set `output: vars.stock` | Read `vars.stock.available`. The default output path is no longer written. |
-| Rename step `lookup` | Update `entry`, incoming edges and reads of the default output. The Service name stays `catalog`. |
+| Rename step `lookup` | Update incoming edges and reads of the default output. The Service name stays `catalog`. |
 | Use `results.lookup.signal` | Invalid. A Service creates no direct-call result. |
 | Add `when` to the step | Guard reads of the response on all paths where the step may skip. |
 | Add a body to `stock` | Invalid for GET. |

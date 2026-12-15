@@ -111,10 +111,9 @@ pub fn lint(p: &Policy) -> Value {
             rows(&pipe["decision"]),
             &mut warnings,
         );
-        for wrapper in rows(&pipe["steps"]) {
-            let step = &wrapper["step"];
-            if step["type"] == "rule" {
-                used.insert(text(&step["rule"]));
+        for step in rows(&pipe["steps"]) {
+            if let Some(rule) = step.get("rule") {
+                used.insert(text(rule));
             }
             conditions(
                 &format!("pipeline/{id}/{}", text(&step["id"])),
@@ -220,16 +219,15 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
                     .or_default()
                     .push(format!("row/{id}/{i}"));
             }
-            for w in rows(&obj["steps"]) {
-                let s = &w["step"];
+            for s in rows(&obj["steps"]) {
                 let name = text(&s["id"]);
                 targets
                     .entry("steps")
                     .or_default()
                     .push(format!("step/{id}/{name}"));
-                if s["type"] == "router" {
+                if s.get("routes").is_some() {
                     let routes = targets.entry("routes").or_default();
-                    for i in 0..rows(&s["routes"]).len() {
+                    for i in 0..rows(&s["routes"]).len().saturating_sub(1) {
                         routes.push(format!("route/{id}/{name}/{i}"));
                     }
                     routes.push(format!("route/{id}/{name}/default"));

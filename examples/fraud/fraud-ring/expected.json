@@ -1,9 +1,9 @@
 {
-  "outcome": "decline",
+  "outcome": "DECLINE",
   "reasons": [
     {
       "code": "NETWORK_RISK_HIGH",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [

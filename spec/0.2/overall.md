@@ -65,10 +65,18 @@ checking operate on decoded values, independent of quote style.
 |---|---|
 | Display name or description | `name: "Approve small orders"` |
 | Text value | `vars.label: "hello"` or `vars.code: "100"` |
-| Identifier, reference or enum | `id: small_order`, `rule: small_order`, `outcome: approve` |
+| Identifier or reference | `id: small_order`, `rule: small_order` |
+| Enum | `mode: ALL`, `outcome: APPROVE`, `visibility: INTERNAL` |
 | Boolean or number | `vars.ready: true`, `vars.count: 100` |
 | Condition | `when: facts.country == "US"` |
 | Typed expression or interpolated text | `vars.amount: ${facts.amount}`, `vars.label: "Order ${facts.id}"` |
+
+Enum values are case-sensitive and use `UPPER_SNAKE_CASE`. Write them bare
+in YAML. Quotes do not change the value. Reject lowercase and mixed-case
+spellings. In expressions, compare an enum with a quoted string, as in
+`results.risk.signal == "APPROVE"`. Keep keys, operators, the `end` target,
+identifiers and business data in their declared spelling. For example,
+`mode: ALL` selects a Ruleset mode and `all:` groups conditions.
 
 Service names, operation keys and Feature names used as reference keys are identifiers.
 For multiline text, `|` preserves line breaks and keeps a final newline
@@ -94,19 +102,15 @@ registry:
 pipeline:
   id: triage
   name: "Route batches"
-  entry: check
   steps:
-    - step:
-        id: check
-        name: "Check batch size"
-        type: rule
-        rule: large_batch
-        next: end
+    - id: check
+      rule: large_batch
+      next: end
   decision:
-    - when: results.large_batch.matched
-      results: {outcome: review}
+    - when: results.check.matched
+      results: {outcome: REVIEW}
     - default: true
-      results: {outcome: pass}
+      results: {outcome: PASS}
 rule:
   id: large_batch
   name: "Large batch"
@@ -118,12 +122,12 @@ Supply the [request schema](context.md#facts-and-results) separately.
 ```yaml
 name: "batch"
 fields:
-  batch_size: {type: integer, required: true}
+  batch_size: {type: INTEGER, required: true}
 ```
 
 For `{"batch_size": 99}` the Rule completes with `matched: false`.
 At 100 it matches. Missing input fails before routing. The step ID `check`
-names an edge destination. The Rule ID `large_batch` names the result.
+identifies the call and its result. The Rule ID `large_batch` selects the definition.
 
 Use [authoring.json](schema/authoring.json) for the source above. Splitting
 it into three files requires [direct imports](import.md#4-resolution)
@@ -136,7 +140,7 @@ shows the separate **normalized** documents after resolution.
 |---|---|
 | [Registry](registry.md) | Select the first matching entry Pipeline from validated facts. |
 | [Pipeline](pipeline.md) | Route calls and select a decision with an outcome, optional reasons, returned values and action intents. |
-| [Ruleset](ruleset.md) | Evaluate every Rule in order and select a conclusion in `all`, or decline on the first hit and otherwise pass in `veto`. |
+| [Ruleset](ruleset.md) | Evaluate every Rule in order and select a conclusion in `ALL`, or decline on the first hit and otherwise pass in `VETO`. |
 | [Rule](rule.md) | Test a condition and optionally assign variables or supply a fixed score on a match. |
 
 ### Document and resource constraints
@@ -201,12 +205,12 @@ provider calls, state changes, errors and decision results.
 |---|---|---|
 | Facts | `facts.customer.id` | Read the validated, immutable inputs shared by the entire request. |
 | Variables | `vars.limit_fen` | Store Rule assignments and explicitly shared Service responses. |
-| Results | `results.admission.signal` and a decision row's `results` | Inspect direct calls and select the final outcome, returned values, reasons and actions. |
+| Results | `results.screen.signal` and a decision row's `results` | Inspect direct calls and select the final outcome, returned values, reasons and actions. |
 
 The [request schema](schema/input.json) declares inputs once. All calls
 share immutable facts and mutable [request variables](context.md#request-variables).
 Each Pipeline owns its [direct-call results](pipeline.md#32-direct-call-results).
-Only a scored `all` Ruleset accumulates a local total. The Pipeline uses
+Only a scored `ALL` Ruleset accumulates a local total. The Pipeline uses
 the resulting signal to select a [decision](#decision-results).
 
 ### Signals and outcomes
@@ -216,11 +220,11 @@ outcome as a signal. Only the entry Pipeline selects the final outcome.
 
 | Value | Meaning |
 |---|---|
-| `approve` | Explicit approval of the decision under consideration. |
-| `decline` | Explicit rejection. |
-| `review` | Further assessment is recommended. |
-| `hold` | Defer the decision pending more information or a prerequisite. |
-| `pass` | This check raises no objection or makes no substantive decision. It grants no approval by itself. |
+| `APPROVE` | Explicit approval of the decision under consideration. |
+| `DECLINE` | Explicit rejection. |
+| `REVIEW` | Further assessment is recommended. |
+| `HOLD` | Defer the decision pending more information or a prerequisite. |
+| `PASS` | This check raises no objection or makes no substantive decision. It grants no approval by itself. |
 
 All five values represent completed assessments. None executes an action,
 skips a step or overrides the caller's decision.
@@ -237,7 +241,7 @@ rules apply regardless of which provider or storage backend the
 | [List](list.md) | Whether a value belongs to a named collection | Query only when the condition is evaluated. A failed lookup cannot establish a negative match. |
 | [Service](service.md) | The result of an operation with explicit parameters | Invoke the operation at its Pipeline step, apply the mapping and store the response at `service.<step_id>` or the specified output path. |
 | [Model](model.md) | A prediction from a specific revision | Run inference on mapped facts and validate the declared result fields. |
-| [State](state.md) | A keyed value shared across requests | Read on demand. Stage `set` and `increment` steps. Commit through one provider before returning the decision. |
+| [State](state.md) | A keyed value shared across requests | Read on demand. Stage `SET` and `INCREMENT` steps. Commit through one provider before returning the decision. |
 | [Graph](graph.md) | A count of connected entities | Traverse a named relation within the hop limit. Only complete coverage exposes the distinct count. |
 | [Content](content.md) | A detector finding for supplied text | Inspect the exact text once. Only a complete inspection exposes a match. |
 
@@ -296,15 +300,15 @@ field, calling path and expected values where applicable.
   through short circuits, caller guards, Rule misses, veto exits and branch
   joins. Check response expressions under their own row's condition.
 - Check [call scope](pipeline.md#32-direct-call-results), including reachability
-  before status and completion before match or signal. Validate comparison
+  before status and completion before match or signal. Validate equality, inequality
   and membership literals against the called resource's possible values.
 - Resolve Rule references before allowing `total_score` in a conclusion.
-  Reject `results.<id>.score`, `results.<id>.total_score` and aliases everywhere.
+  Reject `results.<step_id>.score`, `results.<step_id>.total_score` and aliases everywhere.
   Declared facts such as `facts.total_score` remain ordinary data.
 - Resolve [external reads](context.md#external-reads) by kind and ID.
   Verify fact paths, model field names, coverage guards and State value
-  types. Reject `increment` on non-integer State, even in skipped steps.
-- Require one final default in each decision and conclusion. Report shadowed
+  types. Reject `INCREMENT` on non-integer State, even in skipped steps.
+- Require one final default in each `routes`, `decision` and `conclusion` table. Report shadowed
   rows, impossible score ranges and untested reachable cases separately.
   Identify uncertain coverage explicitly.
 
@@ -334,51 +338,46 @@ registry:
 pipeline:
   id: credit_offer
   name: "Decide the credit offer"
-  entry: screen
   steps:
-    - step:
-        id: screen
-        name: "Check the applicant against the blocklist"
-        type: ruleset
-        ruleset: admission
-        when: exists(facts.blocked)
-        next: calculate
-    - step:
-        id: calculate
-        name: "Calculate a limit only after clearance"
-        type: ruleset
-        ruleset: limit_table
-        when: results.admission.status == "completed" && results.admission.signal == "pass"
-        next: end
+    - id: screen
+      name: "Check the applicant against the blocklist"
+      ruleset: admission
+      when: exists(facts.blocked)
+      next: calculate
+    - id: calculate
+      name: "Calculate a limit only after clearance"
+      ruleset: limit_table
+      when: results.screen.status == "COMPLETED" && results.screen.signal == "PASS"
+      next: end
   decision:
-    - when: results.admission.status == "completed" && results.admission.signal == "decline"
+    - when: results.screen.status == "COMPLETED" && results.screen.signal == "DECLINE"
       results:
-        outcome: decline
+        outcome: DECLINE
         reasons:
           - code: BLOCKLIST_HIT
-            visibility: internal
-    - when: results.limit_table.status == "completed" && results.limit_table.signal == "pass" && exists(vars.limit_fen)
+            visibility: INTERNAL
+    - when: results.calculate.status == "COMPLETED" && results.calculate.signal == "PASS" && exists(vars.limit_fen)
       results:
-        outcome: approve
+        outcome: APPROVE
         reasons:
           - code: LIMIT_ASSIGNED
-            visibility: public
+            visibility: PUBLIC
         set:
           credit_limit: ${vars.limit_fen}
         actions:
           - CREATE_OFFER
     - default: true
       results:
-        outcome: hold
+        outcome: HOLD
         reasons:
           - code: CHECK_INCOMPLETE
-            visibility: internal
+            visibility: INTERNAL
 ```
 
 ```yaml
 ruleset:
   id: admission
-  mode: veto
+  mode: VETO
   rules:
     - listed_applicant
 ```
@@ -393,16 +392,16 @@ rule:
 ```yaml
 ruleset:
   id: limit_table
-  mode: all
+  mode: ALL
   rules:
     - upper_limit
     - middle_limit
     - base_limit
   conclusion:
     - when: exists(vars.limit_fen)
-      signal: pass
+      signal: PASS
     - default: true
-      signal: hold
+      signal: HOLD
 ```
 
 ```yaml
@@ -433,18 +432,18 @@ The guard on `screen` proves that the optional boolean exists when
 `listed_applicant` reads it. A present `false` passes the veto. A present
 `true` skips `calculate` and selects the decline row. If the field is
 absent, both calls are reached and skipped, so the default row returns
-`hold`. A malformed input fails validation before Registry selection.
+`HOLD`. A malformed input fails validation before Registry selection.
 
 The `limit_table` Ruleset evaluates all three Rules. Their credit score ranges are
 mutually exclusive and cover every valid credit score, so exactly one Rule
 writes `vars.limit_fen`. The Pipeline approves only after the Ruleset
-completes with `pass` and the limit exists. The selected [decision results](#decision-results)
+completes with `PASS` and the limit exists. The selected [decision results](#decision-results)
 return the limit in fen as `credit_limit` and request `CREATE_OFFER`.
 
 ## Ruleset modes
 
-The credit example uses `veto` to stop on a hit, then `all` to apply a limit
-table. Only an `all` [Ruleset](ruleset.md) with a scored Rule has a local
+The credit example uses `VETO` to stop on a hit, then `ALL` to apply a limit
+table. Only an `ALL` [Ruleset](ruleset.md) with a scored Rule has a local
 total. In the following example, the threshold belongs to the conclusion.
 A Pipeline can use the resulting signal without knowing the threshold.
 
@@ -457,15 +456,15 @@ The second scores only large payments.
 ```yaml
 ruleset:
   id: large_payment_demo
-  mode: all
+  mode: ALL
   rules:
     - mark_large_payment
     - score_large_payment
   conclusion:
     - when: total_score >= 30
-      signal: review
+      signal: REVIEW
     - default: true
-      signal: pass
+      signal: PASS
 ```
 
 ```yaml
@@ -487,18 +486,18 @@ rule:
 
 ## Decision results
 
-In this fragment, `credit_risk` always completes. Its `pass` signal guarantees
+In this fragment, the step `credit_risk` always completes. Its `PASS` signal guarantees
 that `vars.limit` and `vars.rate` were assigned. Where those guarantees do
 not hold, guard reads with [status and presence checks](context.md#expression-scope).
 
 ```yaml
 decision:
-  - when: results.credit_risk.signal == "pass"
+  - when: results.credit_risk.signal == "PASS"
     results:
-      outcome: approve
+      outcome: APPROVE
       reasons:
         - code: CREDIT_APPROVED
-          visibility: public
+          visibility: PUBLIC
       set:
         credit_limit: ${vars.limit}
         annual_rate: ${vars.rate}
@@ -507,7 +506,7 @@ decision:
 
   - default: true
     results:
-      outcome: decline
+      outcome: DECLINE
 ```
 
 In an expression, `results.credit_risk.signal` reads a completed call. The
@@ -534,17 +533,19 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A shared Rule is checked on its own | Use the selected language or the latest supported version for this check only. |
 | A policy reads an unknown namespace | Reject the reference before execution. |
 | A policy redeclares `facts` inside a Pipeline or adds an unsupported field to a Ruleset step | Reject the unsupported fields. |
-| Credit decision fragment falls through to its default | Return only `outcome: decline`. Do not evaluate the approval fields or request an offer. |
+| Credit decision fragment falls through to its default | Return only `outcome: DECLINE`. Do not evaluate the approval fields or request an offer. |
 | A selected `results.set` expression fails | Return the evaluation error without partial values or actions. |
-| [`large_payment_demo`](#ruleset-modes) at 99999 and 100000 cents | Local totals 0 and 30 produce signals `pass` and `review` respectively. |
-| An `all` Ruleset with only assignments | Run every Rule in order. Reject reads of its score. |
-| A `veto` matches before the last Rule | Skip later Rules, return a local `decline` and follow the caller's `next`. |
-| Two matching Rules worth 20 and 30 in one `all` Ruleset | Its conclusion sees 50. The Pipeline receives the selected signal. |
-| Two Rulesets with local totals 20 and 30, both below their own review threshold of 40 | Both signal `pass`. No Pipeline total exists. |
+| [`large_payment_demo`](#ruleset-modes) at 99999 and 100000 cents | Local totals 0 and 30 produce signals `PASS` and `REVIEW` respectively. |
+| An `ALL` Ruleset with only assignments | Run every Rule in order. Reject reads of its score. |
+| A `VETO` matches before the last Rule | Skip later Rules, return a local `DECLINE` and follow the caller's `next`. |
+| Two matching Rules worth 20 and 30 in one `ALL` Ruleset | Its conclusion sees 50. The Pipeline receives the selected signal. |
+| Two Rulesets with local totals 20 and 30, both below their own review threshold of 40 | Both signal `PASS`. No Pipeline total exists. |
 | A direct Rule, veto or child Pipeline completes | No score fields are available to the caller. |
 | A Pipeline guard, route or decision reads `total_score` or `results.large_payment_demo.score` | Reject before evaluation. |
 | Child skipped after a prior parent write | The shared value remains unchanged. Its presence does not prove the child ran. |
 | Typo in signal, duplicate default, conflicting assignment types or unguarded optional read | Reject before evaluation. |
+| Two steps call the same resource | Preserve separate results under their local step IDs. |
+| Reorder the steps without changing any edges | Start at the unique step with no incoming edges. Preserve behavior. |
 | A Router bypasses a call on one incoming path | Reject an unconditional read of that call's status after the join. |
 | Matching Rules add 2147483647, 1 and −1 | Fail on the second addition with `E_SCORE_OVERFLOW`. |
 | `facts.n` is integer 7 and the values are `${facts.n}`, `"${facts.n}"` and `"n=${facts.n}"` | Return integer 7, integer 7 and string `"n=7"` respectively. |
@@ -558,11 +559,11 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A Rule ID, assignment target, import path, Feature window or HTTP method ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
 | A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
 | A Service maps `risk` only and supplies a fallback | Accept null or an object with the single key `risk`. Reject scalars at schema validation and mismatched object keys at compilation. |
-| A Pipeline omits both `entry` and `steps` | Run its guard and decision. Reject either field alone. |
+| A Pipeline omits `steps` | Run its guard and decision. Reject explicit `entry` and empty step lists. |
 | A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
 | A Router bypasses a call only when `facts.manual` is true | In the [routing example](pipeline.md#4-routing-and-guarded-calls), short-circuiting protects the read on the manual path. Reversing the operands is invalid. |
 | A zero divisor occurs in an evaluated expression | Return null in Feature arithmetic. Raise `E_DIVISION_BY_ZERO` in a Rule. |
-| A selected row returns `hold` with an action intent | Return the outcome and the declared intent without executing the action. |
+| A selected row returns `HOLD` with an action intent | Return the outcome and the declared intent without executing the action. |
 
 ### Release conformance
 
@@ -586,7 +587,7 @@ the external calls that actually occurred.
 | A mapped field is null, a Service is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate the timeout. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | A window ends at a fixed cutoff and a child reads elapsed days | Include the lower boundary, exclude the upper one and use the same cutoff for elapsed time. |
-| A zero-point veto hit precedes another Rule | Signal `decline` and skip the following Rule. |
+| A zero-point veto hit precedes another Rule | Signal `DECLINE` and skip the following Rule. |
 | A List stores `"abc"` and receives `"abcd"` | Exact matching misses. Prefix and regex search hit. |
 | A dependency redeclares `codel` or a Registry requests an unlisted version | Reject before evaluating any step or calling a connector. |
 | A policy imports a Rule and a child Pipeline and calls both directly | All toolchain stages agree on the resolved graph. The compiled policy produces the specified result and actions. |
@@ -596,7 +597,7 @@ the external calls that actually occurred.
 | A null Feature result is compared with a number in a Rule | Raise `E_TYPE` on evaluation. A short-circuited comparison performs no read. |
 | A Lookup with a fallback finds no row, then a row containing SQL NULL | Return the fallback for the miss and null for the found value. |
 | Two Lookups select the same field and value using different datasources or different key columns | Keep their cache entries separate. |
-| Three matching rows have only nulls in the selected field | Return 3 for `count`, 0 for `distinct` and null for every numeric aggregate. |
+| Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
 | An HTTP Service with a fallback times out | Fail the call without returning the fallback. |
 | Two calls read different fields of the same Model | Invoke the pinned revision once. Reject any missing or mistyped declared field. |

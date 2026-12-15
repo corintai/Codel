@@ -5,15 +5,15 @@ import:
     - rules/fraud-link.yaml
 ruleset:
   id: login_risk
-  mode: all
+  mode: ALL
   rules:
     - new_device
     - repeated_failures
     - fraud_link
   conclusion:
     - when: total_score >= 100
-      signal: decline
+      signal: DECLINE
     - when: total_score >= 40
-      signal: review
+      signal: REVIEW
     - default: true
-      signal: approve
+      signal: APPROVE

@@ -7,7 +7,7 @@ pipeline:
   decision:
     - default: true
       results:
-        outcome: approve
+        outcome: APPROVE
         set:
           half: ${facts.amount / 2}
           label: ${facts.label}

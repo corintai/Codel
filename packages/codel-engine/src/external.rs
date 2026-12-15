@@ -123,7 +123,7 @@ impl Run<'_> {
             .into_iter()
             .find_map(|x| x["timeout_ms"].as_u64())
             .unwrap_or(10000);
-        let mut args = json!({"method":text(&op["method"]).to_ascii_uppercase(),"operation":name,"path":path(text(&op["path"]),&params)?,"query":query.join("&"),"timeout_ms":timeout});
+        let mut args = json!({"method":text(&op["method"]),"operation":name,"path":path(text(&op["path"]),&params)?,"query":query.join("&"),"timeout_ms":timeout});
         if let Some(t) = op["request_body"].as_str() {
             args["body"] = body(t, &params)?
         }
@@ -166,7 +166,7 @@ impl Run<'_> {
         scalar(key)?;
         let d = self.p.get("list", id)?;
         let mode = text(&d["match_type"]);
-        if matches!(mode, "regex" | "prefix") && !key.is_string() {
+        if matches!(mode, "REGEX" | "PREFIX") && !key.is_string() {
             return Err(failure("List requires string"));
         }
         let result = self.call("list", id, text(&d["datasource"]), d, key.clone())?;
@@ -260,7 +260,7 @@ impl Run<'_> {
             return Err(failure("State type mismatch"));
         }
         let old = self.observe("state", id)?;
-        if s["operation"] == "increment" {
+        if s["operation"] == "INCREMENT" {
             value = integer(
                 old["value"].as_i64().unwrap_or(0) as i128
                     + value.as_i64().ok_or_else(|| failure("invalid delta"))? as i128,
@@ -330,7 +330,7 @@ impl StaticList {
             .get_or_init(|| self.entries.iter().map(index_key).collect())
     }
     pub fn validate_mode(&self, mode: &str) -> Result<()> {
-        if matches!(mode, "exact" | "") {
+        if matches!(mode, "EXACT" | "") {
             self.exact();
             return Ok(());
         }
@@ -342,12 +342,12 @@ impl StaticList {
             equal(key, first)?;
         }
         match mode {
-            "exact" | "" => Ok(self.exact().contains(&index_key(key))),
-            "prefix" | "regex" => {
+            "EXACT" | "" => Ok(self.exact().contains(&index_key(key))),
+            "PREFIX" | "REGEX" => {
                 let s = key
                     .as_str()
                     .ok_or_else(|| failure("List requires string"))?;
-                if mode == "prefix" {
+                if mode == "PREFIX" {
                     // Drop descendants of shorter prefixes. Only the immediate
                     // predecessor in the remaining sorted set can match.
                     let names = self.prefixes.get_or_init(|| {
@@ -401,9 +401,9 @@ impl StaticList {
 #[test]
 fn static_list_validates_all_patterns_before_matching() {
     let list = StaticList::new(vec![json!("acct"), json!("[")]).unwrap();
-    assert!(list.matches("regex", &json!("acct-1")).is_err());
-    assert!(list.matches("prefix", &json!("acct-1")).unwrap());
-    assert!(list.matches("exact", &json!(2)).is_err());
+    assert!(list.matches("REGEX", &json!("acct-1")).is_err());
+    assert!(list.matches("PREFIX", &json!("acct-1")).unwrap());
+    assert!(list.matches("EXACT", &json!(2)).is_err());
     assert!(StaticList::new(vec![json!(1), json!("1")]).is_err());
 }
 
@@ -411,18 +411,18 @@ fn static_list_validates_all_patterns_before_matching() {
 fn list_indexes_preserve_membership() {
     let numbers = StaticList::new(vec![json!(1), json!(-0.0)]).unwrap();
     for key in [json!(1.0), json!(0)] {
-        assert!(numbers.matches("exact", &key).unwrap());
+        assert!(numbers.matches("EXACT", &key).unwrap());
     }
-    assert!(numbers.matches("exact", &json!(true)).is_err());
+    assert!(numbers.matches("EXACT", &json!(true)).is_err());
     let keys = ["abc", "a", "aa", "ac", "你好", "你好呀", "你好", "abc"];
     let list = StaticList::new(keys.iter().map(|s| json!(s)).collect()).unwrap();
     for key in ["", "a", "aaz", "abc", "az", "b", "你好世界", "你"] {
-        for mode in ["exact", "prefix", "regex"] {
+        for mode in ["EXACT", "PREFIX", "REGEX"] {
             assert_eq!(
                 list.matches(mode, &json!(key)).unwrap(),
                 keys.iter().any(|k| match mode {
-                    "exact" => key == *k,
-                    "prefix" => key.starts_with(k),
+                    "EXACT" => key == *k,
+                    "PREFIX" => key.starts_with(k),
                     _ => key.contains(k),
                 })
             );

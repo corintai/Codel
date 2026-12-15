@@ -1,9 +1,9 @@
 {
-  "outcome": "decline",
+  "outcome": "DECLINE",
   "reasons": [
     {
       "code": "TASK_SCOPE_FAILED",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": []

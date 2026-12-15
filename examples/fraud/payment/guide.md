@@ -3,7 +3,7 @@
 The [Codel 0.2 example](../../../spec/0.2/overall.md) uses two requests. The first
 prepares facts through Feature, List and Service bindings. The second applies
 the payment policy to immutable facts. With the supplied data, the Ruleset
-scores **50 locally**. The final decision is **`review`** with the internal
+scores **50 locally**. The final decision is **`REVIEW`** with the internal
 reason `PAYMENT_PATTERN_REVIEW` and the intent `OPEN_REVIEW`.
 
 ## 1. Two entry points
@@ -51,27 +51,30 @@ aborts evaluation.
 Both history queries bind the string array `facts.settled_statuses`.
 The sample includes only settled transactions. An empty array selects
 no rows. The average formula shares the same count as the selected
-response. The two null branches omit the average on both `hold` and `pass`.
+response. The two null branches omit the average on both `HOLD` and `PASS`.
 
 A successful assessment with absent or null availability or score
-returns `hold` with `INCOMPLETE_ASSESSMENT` and no prepared values.
+returns `HOLD` with `INCOMPLETE_ASSESSMENT` and no prepared values.
 Stop there. Do not construct a second request. A missing reference skips
 only the explanation. A stored null trust score confers no loyalty credit.
 
 A complete unsuccessful HTTP response can use the configured fallback.
-Preparation then returns `hold`. The host still supplies availability to
+Preparation then returns `HOLD`. The host still supplies availability to
 the payment decision, which determines whether this provider is required.
 A transport failure has no such fallback.
 
 ## 3. Combining risk without Pipeline scores
 
 1. The direct [blocklist Rule](rules/blocked-email.yaml) exposes `matched`.
-   A hit skips both remaining calls and causes an explicit decline.
-2. If required, the [identity child](pipelines/identity-review.yaml) checks
+   A hit prevents both remaining calls and causes an explicit decline.
+2. The Router sends requests requiring a provider to `identity_check`.
+   The default goes straight to `risk_check`. The decision tests
+   `facts.evidence.provider_required` before reading `results.identity_check`
+   because the bypass creates no result. If required, the [identity child](pipelines/identity-review.yaml) checks
    provider availability. Its [Rule](rules/provider-risk.yaml) marks
    `vars.provider_high` at a provider score of 70 or more. The child returns
    a review signal on a match. A skipped child writes nothing.
-3. [payment_risk](rulesets/payment-risk.yaml) runs four Rules in `all` mode.
+3. [payment_risk](rulesets/payment-risk.yaml) runs four Rules in `ALL` mode.
    [Velocity](rules/payment-velocity.yaml) adds 50 and [device](rules/device-pattern.yaml)
    adds 25. Each hit also writes its flag. [Provider points](rules/provider-points.yaml)
    add 40 once when the child marked high risk.
@@ -79,7 +82,7 @@ A transport failure has no such fallback.
    without high provider risk and without both payment hits. The two hits
    together reach 75, so loyalty cannot reverse that decline. Revisit this
    guard if weights or thresholds change.
-4. The conclusion selects `decline` at 70, `review` at 40 and `approve` below.
+4. The conclusion selects `DECLINE` at 70, `REVIEW` at 40 and `APPROVE` below.
    The parent checks blocklist and missing required provider data first,
    then the decline signal, provider review and payment review, in order.
    It checks completion before reading guarded signals. A child intent
@@ -121,9 +124,9 @@ Codel’s `exists` and short-circuit rules prevent it from being read. There is 
 
 The Registry selects `payment` for a payment of 150000 cents. The blocklist
 misses. The provider is required and available, with a score of 20, so the
-child returns `pass`. Three recent payments trigger the velocity Rule.
+child returns `PASS`. Three recent payments trigger the velocity Rule.
 The ordinary device, low provider score and absence of loyalty leave the
-local total at 50. Its `review` signal selects the payment-pattern reason.
+local total at 50. Its `REVIEW` signal selects the payment-pattern reason.
 The host decides how to handle `OPEN_REVIEW`.
 
 ## 6. Scenario Variations and Expected Results
@@ -132,25 +135,25 @@ Unless otherwise stated, all changes below are relative to the fixed data in sec
 
 | Scenario | Change | Ruleset total | Result | Action intent |
 |---|---|---:|---|---|
-| Main scenario | None | 50 | review | OPEN_REVIEW |
-| Threshold boundary | Amount is 100000 cents; comparison is strictly greater than | 0 | approve | None |
-| Trusted loyal customer | Change customer ID to trusted/001 | 30 | approve | None |
-| Blocklist | Change email to blocked@example.test | skipped | decline | BLOCK_PAYMENT |
-| Suspicious device | Change device.id to emulator-42 | 75 | decline | BLOCK_PAYMENT |
-| High provider risk | Change assess score to 80 | 90 | decline | BLOCK_PAYMENT |
-| Provider risk only | Amount is 50000 cents; provider score is 80 | 40 | review | OPEN_REVIEW |
-| Provider explicitly not required | Set provider_required to false in the preceding scenario | 0 | approve | None |
-| Null trust score | Trusted customer with a stored null trust score and otherwise identical history | 50 | review | OPEN_REVIEW |
-| Missing assessment field | HTTP 200 returns only `{"available":false}` | skipped | hold during preparation | None |
-| Missing reference | The normal available response omits `reference`. Skip explanation and return `explanation_present: false`. | 50 | review | OPEN_REVIEW |
-| Provider unavailable | assess returns a complete HTTP 503 response, using the explicit fallback | 50 | hold | REQUEST_IDENTITY_CHECK |
-| Loyalty cannot reverse a decline | Trusted customer with emulator-42 | 75 | decline | BLOCK_PAYMENT |
-| Loyalty cannot reverse provider review | Trusted customer, amount 50000 and provider score 70 | 40 | review | OPEN_REVIEW |
-| Missing device | Omit the entire optional device object | 50 | review | OPEN_REVIEW |
-| Empty status filter | Supply `settled_statuses: []`. Count is zero and the average is absent. | 0 | approve | None |
-| Unavailable provider and empty history | Use HTTP 503 and `settled_statuses: []`. The preparation returns `hold` without an average. | 0 | hold | REQUEST_IDENTITY_CHECK |
-| Customer without history | Change customer to no-history and omit device | 0 | approve | None |
-| Non-payment event | Change type to refund | skipped | pass | None |
+| Main scenario | None | 50 | REVIEW | OPEN_REVIEW |
+| Threshold boundary | Amount is 100000 cents; comparison is strictly greater than | 0 | APPROVE | None |
+| Trusted loyal customer | Change customer ID to trusted/001 | 30 | APPROVE | None |
+| Blocklist | Change email to blocked@example.test | SKIPPED | DECLINE | BLOCK_PAYMENT |
+| Suspicious device | Change device.id to emulator-42 | 75 | DECLINE | BLOCK_PAYMENT |
+| High provider risk | Change assess score to 80 | 90 | DECLINE | BLOCK_PAYMENT |
+| Provider risk only | Amount is 50000 cents; provider score is 80 | 40 | REVIEW | OPEN_REVIEW |
+| Provider explicitly not required | Set provider_required to false in the preceding scenario | 0 | APPROVE | None |
+| Null trust score | Trusted customer with a stored null trust score and otherwise identical history | 50 | REVIEW | OPEN_REVIEW |
+| Missing assessment field | HTTP 200 returns only `{"available":false}` | SKIPPED | HOLD during preparation | None |
+| Missing reference | The normal available response omits `reference`. Skip explanation and return `explanation_present: false`. | 50 | REVIEW | OPEN_REVIEW |
+| Provider unavailable | assess returns a complete HTTP 503 response, using the explicit fallback | 50 | HOLD | REQUEST_IDENTITY_CHECK |
+| Loyalty cannot reverse a decline | Trusted customer with emulator-42 | 75 | DECLINE | BLOCK_PAYMENT |
+| Loyalty cannot reverse provider review | Trusted customer, amount 50000 and provider score 70 | 40 | REVIEW | OPEN_REVIEW |
+| Missing device | Omit the entire optional device object | 50 | REVIEW | OPEN_REVIEW |
+| Empty status filter | Supply `settled_statuses: []`. Count is zero and the average is absent. | 0 | APPROVE | None |
+| Unavailable provider and empty history | Use HTTP 503 and `settled_statuses: []`. The preparation returns `HOLD` without an average. | 0 | HOLD | REQUEST_IDENTITY_CHECK |
+| Customer without history | Change customer to no-history and omit device | 0 | APPROVE | None |
+| Non-payment event | Change type to refund | SKIPPED | PASS | None |
 
 On a blocklist match both subsequent call guards are false.
 When the provider is unavailable, the child Pipeline's own guard is false. Neither case runs the skipped resources,

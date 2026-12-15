@@ -1,9 +1,9 @@
 {
-  "outcome": "review",
+  "outcome": "REVIEW",
   "reasons": [
     {
       "code": "PAYMENT_PATTERN_REVIEW",
-      "visibility": "internal"
+      "visibility": "INTERNAL"
     }
   ],
   "actions": [
