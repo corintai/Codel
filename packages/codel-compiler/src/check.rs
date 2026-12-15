@@ -180,6 +180,10 @@ impl Code {
         match e {
             E::FieldAccess(a) => {
                 let k = a[0].as_str();
+                // Registry expressions have no resource scope, even in unreachable rows.
+                if f.is_empty() && k != "facts" {
+                    return Err(invalid(&a.join(".")));
+                }
                 // Resolve fact names even in defaults overridden at every call site.
                 if k == "facts" && a.len() > 1 {
                     let mut field = &g.program.input;
@@ -482,7 +486,10 @@ impl Code {
                     {
                         return Err(invalid("invalid row filter"));
                     }
-                    if !matches!(**r, E::Literal(_))
+                    let negative = matches!(&**r, E::Unary(UnaryOperator::Negate, n)
+                        if matches!(&**n, E::Literal(v) if v.is_number()));
+                    if !negative
+                        && !matches!(**r, E::Literal(_))
                         && !matches!(&**r,E::FieldAccess(a) if a[0]=="facts")
                     {
                         return Err(invalid("invalid predicate operand"));
@@ -521,8 +528,10 @@ fn check_path(path: &str) -> Result<()> {
 }
 pub fn compile(g: &mut Graph) -> Result<()> {
     let mut c = Code::default();
-    for row in items(&g.program.registry) {
-        c.condition(g, "", &row["when"])?
+    let registry = &g.program.origins[&("registry".into(), String::new())];
+    for (i, row) in items(&g.program.registry).iter().enumerate() {
+        c.condition(g, "", &row["when"])
+            .map_err(|e| e.at(registry, &format!("/registry/{i}/when")))?;
     }
     for ((k, id), f) in &g.program.origins {
         if k != "registry" {

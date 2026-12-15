@@ -124,9 +124,12 @@ impl Run<'_> {
             });
         }
         self.reserve_calls(calls.len() as u64)?;
-        let replies = self.provider.parallel(&calls).await;
+        let mut replies = self.provider.parallel(&calls).await;
         if replies.len() != calls.len() {
-            return Err(err("E_PROVIDER", "wrong number of parallel replies"));
+            // A malformed batch cannot be paired reliably. Record the protocol
+            // failure for every issued call so offline replay follows the same path.
+            let error = provider_error("wrong number of parallel replies");
+            replies = vec![Err(error); calls.len()];
         }
         // Record the entire group before applying fallbacks or returning the first error.
         if self.trace {

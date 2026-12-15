@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import corint_codel as codel
 
+expected = json.loads(Path("tests/bindings/expected.json").read_text())
 calls = []
 
 
@@ -22,7 +23,7 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
     assert result == policy.replay(record)
     assert calls == ["state", "state", "commit"] * 2
     assert result == {"outcome": "APPROVE", "actions": ["QUEUE_REVIEW"]}
-    assert record["trace"]
+    assert record["trace_enabled"] and record["trace"]
     import asyncio
     assert policy.execute_batch([facts, facts], 0) == [result, result]
     calls.clear()
@@ -30,7 +31,7 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
         policy.execute_batch([facts, {}, facts], 0)
         raise AssertionError("invalid batch passed")
     except codel.CodelError as e:
-        assert e.diagnostic["code"] == "E_INPUT_SCHEMA"
+        assert e.diagnostic["code"] == expected["batchError"]
         assert e.diagnostic["message"].startswith("batch[1] ")
         assert calls == ["state", "state", "commit"]
     assert asyncio.run(policy.execute_async(facts,0)) == result
@@ -63,7 +64,7 @@ if folder := os.getenv("CODEL_TAPES"):
         if os.getenv("CODEL_VERIFY_TAPES"):
             for name in ("python","java","go","node"):
                 data=json.loads((Path(folder)/f"{name}.json").read_text())
-                assert p.replay(data)["set"]==dict(half=325.0,label="审批",limit=9007199254740991)
+                assert p.replay(data) == expected["numeric"], name
         else:
             tape=p.record({"amount":650,"label":"审批"},0)
             (Path(folder)/"python.json").write_text(json.dumps(tape))
@@ -83,6 +84,48 @@ async def verify_parallel():
 
     with codel.Policy("tests/policies/parallel-table", respond) as p:
         decision = await p.execute_async({"amount": 10}, 0)
-        assert decision == {"outcome": "APPROVE", "set": {"limit": 500000}}
+        assert decision == expected["parallel"]
 
 asyncio.run(verify_parallel())
+
+
+history_calls = []
+
+
+def unavailable(call):
+    history_calls.append(call["id"])
+    raise codel.AsOfUnavailable()
+
+
+with codel.Policy("tests/bindings/history", unavailable) as history:
+    for run in (history.execute, lambda data, at: asyncio.run(history.execute_async(data, at))):
+        try:
+            run({}, 0)
+            raise AssertionError("historical failure used a fallback")
+        except codel.CodelError as e:
+            assert e.diagnostic["code"] == "E_AS_OF_UNAVAILABLE"
+
+assert history_calls == ["score", "score"]
+
+with codel.Policy("tests/bindings/numeric") as numbers:
+    for token in ("100000", "100000.0", "1e5"):
+        n = json.loads(token)
+        assert numbers.execute({"amount": n, "label": "x"}, 0)["set"]["half"] == 50000
+
+def lost_ack(call):
+    calls.append(call["kind"])
+    if call["kind"] == "commit":
+        raise TimeoutError()
+    return {"found": False}
+
+
+calls.clear()
+with codel.Policy("tests/policies/case-review", lost_ack) as p:
+    failed = p.record(facts, 0)
+    try:
+        p.replay(failed)
+        raise AssertionError("uncertain commit released decision")
+    except codel.CodelError as e:
+        assert e.diagnostic["code"] == expected["unknownCommit"]
+        assert "commit outcome unknown" in e.diagnostic["message"]
+    assert calls == ["state", "state", "commit"]

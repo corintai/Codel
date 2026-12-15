@@ -5,17 +5,35 @@ import java.util.*;
 
 public class Contract {
     public static void main(String[] args) throws Exception {
+        var expected = JsonParser.parseString(Files.readString(Path.of("tests/bindings/expected.json"))).getAsJsonObject();
         JsonObject facts = JsonParser.parseString(Files.readString(Path.of("tests/bindings/request.json"))).getAsJsonObject();
         try (Policy group = new Policy(Path.of("tests/policies/parallel-table"))) {
-            var gate = new java.util.concurrent.CompletableFuture<JsonElement>();
+            var gate = new java.util.concurrent.CompletableFuture<Void>();
+            var entered = new java.util.concurrent.atomic.AtomicInteger();
             var in = JsonParser.parseString("{\"amount\":10}").getAsJsonObject();
             var decision = group.executeAsync(in, 0, java.util.concurrent.ForkJoinPool.commonPool(), call -> {
-                if (call.getAsJsonObject("args").get("operation").getAsString().equals("credit")) return gate;
-                gate.complete(JsonParser.parseString("{\"status\":200,\"body\":{\"score\":750}}"));
-                return java.util.concurrent.CompletableFuture.completedFuture(
-                    JsonParser.parseString("{\"status\":200,\"body\":{\"monthly\":20000}}"));
+                boolean credit = call.getAsJsonObject("args").get("operation").getAsString().equals("credit");
+                if (entered.incrementAndGet() == 2) gate.complete(null);
+                return gate.thenApply(ignored -> JsonParser.parseString(credit
+                    ? "{\"status\":200,\"body\":{\"score\":750}}"
+                    : "{\"status\":200,\"body\":{\"monthly\":20000}}"));
             }).get(3, java.util.concurrent.TimeUnit.SECONDS);
-            if (decision.getAsJsonObject("set").get("limit").getAsInt() != 500000) throw new AssertionError();
+            if (!decision.equals(expected.get("parallel"))) throw new AssertionError();
+        }
+        try (Policy history = new Policy(Path.of("tests/bindings/history"), call -> {
+            throw new Policy.AsOfUnavailable();
+        })) {
+            for (boolean async : List.of(false, true)) {
+                try {
+                    if (async) history.executeAsync(new JsonObject(), 0, java.util.concurrent.ForkJoinPool.commonPool()).join();
+                    else history.execute(new JsonObject(), 0);
+                    throw new AssertionError("historical failure used a fallback");
+                } catch (Policy.Diagnostic | java.util.concurrent.CompletionException e) {
+                    var failure = e instanceof Policy.Diagnostic ? e : e.getCause();
+                    if (!(failure instanceof Policy.Diagnostic)
+                        || !((Policy.Diagnostic) failure).error.get("code").getAsString().equals("E_AS_OF_UNAVAILABLE")) throw e;
+                }
+            }
         }
         List<String> calls = new ArrayList<>();
         try (Policy p = new Policy(Path.of("tests/policies/case-review"), call -> {
@@ -42,6 +60,14 @@ public class Contract {
             if (!p.executeBatch(batch,0).get(1).equals(result)
                 || !p.executeAsync(facts,0,java.util.concurrent.ForkJoinPool.commonPool()).join().equals(result))
                 throw new AssertionError("batch or async mismatch");
+            batch.set(1, new JsonObject());
+            try {
+                p.executeBatch(batch, 0);
+                throw new AssertionError("invalid batch passed");
+            } catch (Policy.Diagnostic e) {
+                if (!e.error.get("code").equals(expected.get("batchError"))
+                    || !e.error.get("message").getAsString().startsWith("batch[1] ")) throw e;
+            }
             JsonObject deferred = p.executeAsync(facts, 0, java.util.concurrent.ForkJoinPool.commonPool(),
                 call -> java.util.concurrent.CompletableFuture.supplyAsync(() ->
                     JsonParser.parseString(call.get("kind").getAsString().equals("commit")
@@ -49,12 +75,30 @@ public class Contract {
             if (!result.equals(deferred)) throw new AssertionError("deferred result mismatch");
             System.out.println(p.revision);
         }
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        try (Policy lost = new Policy(Path.of("tests/policies/case-review"), call -> {
+            if (call.get("kind").getAsString().equals("commit")) {
+                attempts.incrementAndGet();
+                throw new java.util.concurrent.CompletionException(new java.util.concurrent.TimeoutException());
+            }
+            return JsonParser.parseString("{\"found\":false}");
+        })) {
+            var failed = lost.record(facts, 0);
+            try {
+                lost.replay(failed);
+                throw new AssertionError("uncertain commit released decision");
+            } catch (Policy.Diagnostic e) {
+                if (!e.error.get("code").equals(expected.get("unknownCommit"))
+                    || !e.error.get("message").getAsString().contains("commit outcome unknown")) throw e;
+            }
+            if (attempts.get() != 1) throw new AssertionError("repeated commit");
+        }
         String folder = System.getenv("CODEL_TAPES");
         if (folder != null) try (Policy p = new Policy(Path.of("tests/bindings/numeric"))) {
             if (System.getenv("CODEL_VERIFY_TAPES") != null) {
                 for (String name : List.of("python","java","node","go")) {
                     JsonObject tape = JsonParser.parseString(Files.readString(Path.of(folder,name+".json"))).getAsJsonObject();
-                    if (p.replay(tape).getAsJsonObject("set").get("half").getAsDouble()!=325) throw new AssertionError();
+                    if (!p.replay(tape).equals(expected.get("numeric"))) throw new AssertionError();
                 }
             } else {
                 JsonObject input = new JsonObject();

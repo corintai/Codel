@@ -21,7 +21,10 @@ Optional fields include `description` (default empty), `tags`, `version`
 Build each dependency list from the declared sequence followed by
 arithmetic references in left-to-right source order. Keep each key's
 first occurrence. Reject cycles and unresolved dependencies even for
-disabled Features. Visit dependencies depth first in this order before
+disabled Features. Limit the longest dependency path to 128 Features,
+including both endpoints and disabled nodes. Check cached subgraphs at
+their full depth. Reject cycles and excessive depth with `E_INVALID_GRAPH`.
+Visit dependencies depth first in this order before
 computing an enabled Feature. Stop at the first failure. A disabled Feature returns null
 without computing dependencies. A missing dependency at evaluation is an error.
 
@@ -108,9 +111,16 @@ With no non-null observations, `DISTINCT` is zero and every numeric aggregate
 returns null, including `SUM`. For three matching rows with a null field in
 each, `COUNT` is 3, `DISTINCT` is 0 and `AVG` is null.
 
-Averages divide the sum by the number of non-null observations.
-Use population standard deviation, including
-zero for one value. For percentile `p`, sort ascending and linearly
+The order of rows must not change a result. For `SUM` of integers,
+accumulate exactly and check the exact integer range on the final result.
+For a mixed or binary64 sum, round the exact sum once to binary64.
+For `AVG`, divide the exact sum by the number of observations before
+rounding. For `STDDEV`, compute the exact population variance, round it
+to binary64, then take its square root. One value gives zero. Round to
+nearest, ties to even. Nonfinite results raise `E_NUMBER_OVERFLOW`.
+For example, every permutation of `[1e16, 1.0, -1e16]` sums to 1.0.
+
+For percentile `p`, sort ascending and linearly
 interpolate at zero-based index `(n - 1) * p / 100`. Median uses 50.
 Bindings must honor the selected method or report `E_BINDING`.
 
@@ -123,7 +133,18 @@ or `not in`. Aggregation also accepts `contains`, `starts_with`, `ends_with`
 and `matches` where supported. Reject nested groups, `any`, `not` and
 compound predicate text.
 
-Use a literal or a bare typed `facts.path` on the right of a predicate.
+Use a literal (including negative numbers) or a bare typed `facts.path`
+on the right of a predicate. Order comparisons require numbers.
+A missing field never matches. For present fields, `status == null`
+matches only null and `status != null` matches only non-null scalars.
+A null field fails every other predicate, including `!= "paid"` and
+`not in`. Null tests on objects or arrays raise `E_TYPE`.
+
+For aggregation filters, use `matches` in place of `regex`. It accepts
+a string literal or a string fact path. Apply the [regex search rules
+and limits](expression.md#string-operators) to both. Check literal patterns
+at compilation and resolved patterns before querying.
+
 Quoted paths are literal text. Membership requires a homogeneous literal
 array or a declared scalar array, as in `status in facts.settled_statuses`.
 Check element compatibility even for empty arrays. An empty array makes
@@ -175,12 +196,15 @@ timestamp across all history. Reject `window`. A cooldown since the latest
 change needs a separately supplied latest timestamp. The required `unit`
 is `MINUTES`, `HOURS` or `DAYS`. Subtract the earliest timestamp visible
 in the source snapshot from [`as_of`](#evaluation-time) and truncate toward
-zero. A future timestamp in that snapshot may yield a negative result. Accept ISO or supported
+zero in the declared unit. Preserve fractional seconds through subtraction
+(up to nanosecond precision). An elapsed 59.1 seconds is zero whole minutes.
+A future timestamp in that snapshot may yield a negative result. Accept ISO or supported
 SQL timestamp text and interpret missing offsets as UTC.
 
 If no timestamp matches, parsing or calculation fails, or the query fails,
 return the configured integer `fallback` or fail. Invalid units, filters,
 templates, bindings and unsupported methods fail without fallback.
+See [query failures](#query-failures) for the handling of provider errors.
 
 ## Expression
 
@@ -267,3 +291,18 @@ binding and method. For SQL include the resolved table, selected field and
 all column names paired with their typed values in ASCII column order.
 For Redis include the exact key and, for `HGET`, the resolved member.
 The host sets cache lifetimes. Expiration never changes an observation already made in this request.
+
+### Query failures
+
+For Lookup and Temporal, a provider reporting a query failure
+(`E_PROVIDER`), connection or transfer failure (`E_TRANSPORT`), or
+deadline expiry (`E_TIMEOUT`) uses the configured non-null fallback.
+Without a fallback, propagate the original error. These rules do not
+change [Service recovery](service.md#selective-fallback).
+
+A missing historical snapshot (`E_AS_OF_UNAVAILABLE`), invalid binding
+(`E_BINDING`) or exhausted budget (`E_EXECUTION_LIMIT`) always stops
+evaluation. Preserve these errors across SDK and native boundaries. A
+malformed success envelope also fails without recovery. A valid Lookup
+that finds a null returns null. Temporal timestamp parsing failures
+follow the separate [Temporal rules](#temporal).

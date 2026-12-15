@@ -2,12 +2,37 @@ use codel_lang::*;
 use std::sync::OnceLock;
 use yaml_rust2::{
     parser::{Event, Parser},
-    scanner::TScalarStyle,
+    scanner::{Scanner, TScalarStyle, TokenType},
 };
 fn bad(m: impl Into<String>) -> Error {
     err("E_INVALID_STRUCTURE", m).stage("validate")
 }
-fn scalar(s: String, style: TScalarStyle) -> Result<V> {
+// Policy data uses safe integers. Only schema-defined durations allow all u64s.
+fn duration_field(stack: &[(V, Option<String>)]) -> bool {
+    let path: Vec<_> = stack.iter().map(|(_, key)| key.as_deref()).collect();
+    matches!(
+        path.as_slice(),
+        [Some("lists"), None, Some("cache_ttl" | "reload_interval")]
+            | [Some("service"), Some("timeout_ms")]
+            | [
+                Some("service"),
+                Some("operations"),
+                Some(_),
+                Some("timeout_ms")
+            ]
+            | [Some("pipeline"), Some("steps"), None, Some("timeout_ms")]
+            | [
+                Some("pipeline"),
+                Some("steps"),
+                None,
+                Some("parallel"),
+                None,
+                Some("timeout_ms")
+            ]
+    )
+}
+
+fn scalar(s: String, style: TScalarStyle, stack: &[(V, Option<String>)]) -> Result<V> {
     if style != TScalarStyle::Plain {
         return Ok(V::String(s));
     }
@@ -26,7 +51,10 @@ fn scalar(s: String, style: TScalarStyle) -> Result<V> {
         .is_match(&s)
     {
         let v: V = serde_json::from_str(&s).map_err(|_| bad("number out of range"))?;
-        if v.is_f64() && !s.contains(['.', 'e', 'E']) {
+        if !matches_type(&v, "INTEGER") && !s.contains(['.', 'e', 'E']) {
+            if v.is_u64() && duration_field(stack) {
+                return Ok(v);
+            }
             if s == "-0" {
                 return Ok(json!(0));
             }
@@ -49,7 +77,18 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
     if src.len() > 1 << 20 {
         return Err(err("E_IMPORT_LIMIT", "source exceeds 1 MiB").stage("validate"));
     }
-    if src.lines().any(|s| s.starts_with('%')) {
+    // Only a directive token is forbidden. A quoted continuation may also start with '%'.
+    if (src.starts_with('%')
+        || src.contains("\n%")
+        || src.contains("\r%")
+        || src.starts_with("\u{feff}%"))
+        && Scanner::new(src.chars()).any(|t| {
+            matches!(
+                t.1,
+                TokenType::VersionDirective(..) | TokenType::TagDirective(..)
+            )
+        })
+    {
         return Err(bad("YAML directives forbidden"));
     }
     let mut parser = Parser::new_from_str(src);
@@ -80,7 +119,7 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
                 {
                     return Err(bad("empty YAML node"));
                 }
-                scalar(s, style)?
+                scalar(s, style, &stack)?
             }
             _ => return Err(bad("tags, aliases and anchors forbidden")),
         };
@@ -138,6 +177,52 @@ fn localize(v: &mut V, name: &str) {
         _ => (),
     }
 }
+// oneOf wraps errors from grouped resources and step selectors. Walk the
+// failed branches only for diagnostics tied to a specific language construct.
+fn language_error(e: &jsonschema::ValidationError<'_>) -> Option<Error> {
+    use jsonschema::error::ValidationErrorKind as Kind;
+    let mut path = e.instance_path().to_string();
+    let schema = e.schema_path().as_str();
+    let (code, message) = match e.kind() {
+        Kind::OneOfNotValid { context } | Kind::AnyOf { context } => {
+            return context.iter().flatten().find_map(language_error)
+        }
+        Kind::AdditionalProperties { unexpected } if schema.contains("/condition/") => {
+            let key = unexpected.first()?.replace('~', "~0").replace('/', "~1");
+            path.push('/');
+            path.push_str(&key);
+            ("E_UNKNOWN_FIELD", "unknown condition group operator")
+        }
+        Kind::Not { .. } if schema.contains("/condition/") && e.instance().is_string() => {
+            ("E_INVALID_EXPRESSION", "use a bare condition")
+        }
+        Kind::Pattern { .. }
+            if [
+                "/valueString/",
+                "/expressionValue/",
+                "/factString/",
+                "/lookupColumn/",
+            ]
+            .iter()
+            .any(|part| schema.contains(part)) =>
+        {
+            let s = e.instance().as_str()?;
+            if template(s).is_ok_and(|parts| {
+                !parts
+                    .iter()
+                    .any(|x| matches!(x, Part::Expr(expr) if expr.is_empty()))
+            }) {
+                return None;
+            }
+            ("E_INVALID_EXPRESSION", "invalid substitution")
+        }
+        _ => return None,
+    };
+    let mut error = err(code, message).stage("validate");
+    error.field = path;
+    Some(error)
+}
+
 fn check(k: &str, v: &V) -> Result<()> {
     static VALIDATORS: OnceLock<std::collections::HashMap<&'static str, jsonschema::Validator>> =
         OnceLock::new();
@@ -149,6 +234,9 @@ fn check(k: &str, v: &V) -> Result<()> {
  (key,jsonschema::draft7::new(&s).expect("bundled schema"))}).collect()
  });
     if let Err(e) = vs[k].validate(v) {
+        if let Some(error) = language_error(&e) {
+            return Err(error);
+        }
         let path = e.instance_path().to_string();
         let code = if k == "import-header" || path.starts_with("/import") {
             "E_INVALID_IMPORT"
@@ -231,9 +319,11 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
     Ok(())
 }
 pub fn validate(src: &str) -> Result<Vec<V>> {
-    let mut docs = decode(src)?;
-    let single = docs.len() == 1;
-    for (i, d) in docs.iter_mut().enumerate() {
+    validate_documents(decode(src)?)
+}
+
+pub(super) fn check_versions(docs: &[V]) -> Result<()> {
+    for d in docs {
         if d.get("registry").is_some() != d.get("codel").is_some()
             || d.get("codel").is_some() && d["codel"] != "0.1"
         {
@@ -243,6 +333,14 @@ pub fn validate(src: &str) -> Result<Vec<V>> {
             )
             .stage("validate"));
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_documents(mut docs: Vec<V>) -> Result<Vec<V>> {
+    check_versions(&docs)?;
+    let single = docs.len() == 1;
+    for (i, d) in docs.iter_mut().enumerate() {
         if d.get("import").is_some() && i > 0 {
             return Err(err("E_INVALID_IMPORT", "imports only in first document").stage("validate"));
         }

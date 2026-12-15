@@ -14,6 +14,26 @@ cargo test --locked -p codel-tests contracts::
 cargo test --locked --workspace --all-features
 ```
 
+## Focused regression tests
+
+The workspace command above includes each suite below. Run an individual
+suite when changing the corresponding behavior.
+
+| Behavior | Command |
+|---|---|
+| Expression precedence, mapping paths, interpolation and limits | `cargo test --locked -p codel-lang --test expressions` |
+| YAML decoding, input schemas, import limits and diagnostics | `cargo test --locked -p codel-compiler --test contracts` |
+| Numeric semantics, input validation and concurrent providers | `cargo test --locked -p codel-engine --lib` |
+| Service fallback, table thresholds, request isolation and replay | `cargo test --locked -p codel --all-features --test parallel_table` |
+| State transactions, failed reads and lost commit acknowledgements | `cargo test --locked -p codel-tests --test scenarios cases::` |
+| C ABI request handling, callbacks and continuation tokens | `cargo test --locked -p codel-ffi --lib` |
+
+Run `bash tests/bindings/run.sh` to check Python, Node, Java and Go against
+[shared expectations](bindings/expected.json). Each binding replays all
+four numeric records and checks the full decision, including the maximum
+exact integer. The suite also checks overlapping calls, the failing batch
+index and a lost commit acknowledgement without a second write.
+
 ## Business cases
 
 [The matrix runner](matrix.rs) loads the policy and input contract from

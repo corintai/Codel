@@ -2,6 +2,7 @@ const { Policy } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : 
 const assert = require('node:assert/strict')
 const calls = []
 const facts = require('./request.json')
+const contract = require('./expected.json')
 const policy = new Policy('tests/policies/case-review', call => {
   calls.push(call.kind)
   return call.kind === 'commit' ? { committed: true } : { found: false }
@@ -11,10 +12,12 @@ try {
   const result = policy.execute(facts, 0)
   const record = policy.record(facts, 0)
   assert.deepEqual(policy.replay(record), result)
-  assert(record.trace.length > 0)
+  assert(record.trace_enabled && record.trace.length > 0)
   assert.deepEqual(result, { outcome: 'APPROVE', actions: ['QUEUE_REVIEW'] })
   assert.deepEqual(calls, ['state', 'state', 'commit', 'state', 'state', 'commit'])
   assert.deepEqual(policy.executeBatch([facts,facts],0), [result,result])
+  assert.throws(() => policy.executeBatch([facts, {}, facts], 0),
+    e => e.diagnostic.code === contract.batchError && e.diagnostic.message.startsWith('batch[1] '))
   console.log(policy.revision)
 } finally {
   policy.close()
@@ -26,18 +29,49 @@ if (process.env.CODEL_TAPES) {
   const path = name => process.env.CODEL_TAPES + '/' + name + '.json'
   try {
     const tape = p.record({amount: 650, label: '审批'}, 0)
-    const expected = {half:325, label:'审批', limit:Number.MAX_SAFE_INTEGER}
+    const expected = contract.numeric.set
     assert.deepEqual(p.replay(tape).set, expected)
     assert.deepEqual(p.replay(JSON.parse(JSON.stringify(tape))).set, expected)
     assert.throws(() => p.replay(tape.raw.replace('325.0','326.0')), e => e.diagnostic.code === 'E_REPLAY')
     if (process.env.CODEL_VERIFY_TAPES) {
       for (const name of ['python','java','go','node'])
-        assert.deepEqual(p.replay(fs.readFileSync(path(name),'utf8')).set, expected)
+        assert.deepEqual(p.replay(fs.readFileSync(path(name),'utf8')), contract.numeric)
     } else fs.writeFileSync(path('node'), tape.raw)
   } finally { p.close() }
 }
 
+let attempts = 0
+const lostAck = new Policy('tests/policies/case-review', call => {
+  if (call.kind !== 'commit') return {found: false}
+  attempts++
+  throw Object.assign(new Error(), {code: 'E_TIMEOUT'})
+})
+try {
+  const failed = lostAck.record(facts, 0)
+  assert.throws(() => lostAck.replay(failed),
+    e => e.diagnostic.code === contract.unknownCommit && e.diagnostic.message.includes('commit outcome unknown'))
+  assert.equal(attempts, 1)
+} finally { lostAck.close() }
+
 async function checkAsync() {
+  const historyCalls = []
+  const history = new Policy('tests/bindings/history', call => {
+    historyCalls.push(call.id)
+    throw Object.assign(new Error('missing history'), {code:'E_AS_OF_UNAVAILABLE'})
+  })
+  const numbers = new Policy('tests/bindings/numeric')
+  try {
+    const unavailable = e => e.diagnostic.code === 'E_AS_OF_UNAVAILABLE'
+    assert.throws(() => history.execute({}, 0), unavailable)
+    await assert.rejects(history.executeAsync({}, 0), unavailable)
+    assert.deepEqual(historyCalls, ['score', 'score'])
+    for (const token of ['100000', '100000.0', '1e5']) {
+      assert.equal(numbers.execute({amount: JSON.parse(token), label:'x'}, 0).set.half, 50000)
+    }
+  } finally {
+    history.close()
+    numbers.close()
+  }
   const started = []
   const group = new Policy('tests/policies/parallel-table', async call => {
     started.push(call.args.operation)
@@ -46,7 +80,7 @@ async function checkAsync() {
     return { status: 200, body: call.args.operation === 'credit' ? {score:750} : {monthly:20000} }
   })
   try {
-    assert.deepEqual(await group.executeAsync({amount:10},0), {outcome:'APPROVE',set:{limit:500000}})
+    assert.deepEqual(await group.executeAsync({amount:10},0), contract.parallel)
   } finally { group.close() }
   const p = new Policy('tests/policies/case-review', call =>
     call.kind === 'commit' ? {committed:true} : {found:false})

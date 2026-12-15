@@ -327,7 +327,12 @@
           },
           "then": {
             "properties": {
-              "fallback": {"type": ["object", "null"], "minProperties": 1}
+              "fallback": {
+                "type": ["object", "null"],
+                "minProperties": 1,
+                "if": {"type": "object", "required": ["on"]},
+                "then": {"properties": {"value": {"type": "object", "minProperties": 1}}}
+              }
             }
           }
         }

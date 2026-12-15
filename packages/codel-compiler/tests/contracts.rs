@@ -1,0 +1,330 @@
+use codel_compiler::{compile, decode, input, label, resolve, validate, Graph};
+use codel_lang::{json, Result};
+use std::cell::Cell;
+
+const ROOT: &str = r#"codel: "0.1"
+import: {pipelines: [main.yaml]}
+registry: [{when: "true", pipeline: main}]
+"#;
+const PIPE: &str = r#"pipeline:
+  id: main
+  name: "Default decision"
+  decision: [{default: true, results: {outcome: REVIEW}}]
+"#;
+const INPUT: &str = "name: request\nfields: {amount: {type: INTEGER, required: true}}";
+
+fn graph(root: &str, child: &str) -> Result<Graph> {
+    resolve(&["registry.yaml"], |path| match path {
+        "registry.yaml" => Ok(root.to_owned()),
+        "main.yaml" => Ok(child.to_owned()),
+        _ => panic!("unexpected read of {path}"),
+    })
+}
+
+#[test]
+fn yaml_distinguishes_quoted_scalars_and_plain_decimals() {
+    let docs =
+        decode(r#"[NO, on, 2026-12-15, "012", "true", 'null', true, false, null, -0, 1.0, 2e2]"#)
+            .unwrap();
+    assert_eq!(
+        docs[0],
+        json!([
+            "NO",
+            "on",
+            "2026-12-15",
+            "012",
+            "true",
+            "null",
+            true,
+            false,
+            null,
+            0,
+            1.0,
+            200.0
+        ])
+    );
+    assert!(docs[0][9].is_i64());
+    assert!(docs[0][10].is_f64() && docs[0][11].is_f64());
+}
+
+#[test]
+fn ambiguous_yaml_is_rejected_before_schema_validation() {
+    for source in [
+        "id: a\n'id': b",
+        "flag:",
+        "{true: 1}",
+        "x: &a 1\ny: *a",
+        "x: !!str 12",
+        "<<: {a: 2}",
+        "%YAML 1.2\n---\nx: 0",
+        "x: 01",
+        "x: -01",
+        "x: .NaN",
+        "x: -.INF",
+        "x: 1e999",
+    ] {
+        let error = decode(source).unwrap_err();
+        assert_eq!(error.operation, "validate", "{source}");
+        assert_eq!(error.code, "E_INVALID_STRUCTURE", "{source}");
+    }
+}
+
+#[test]
+fn source_limit_counts_original_bytes_including_comments() {
+    let mut doc = String::from("x: 0\n#");
+    doc.push_str(&"a".repeat((1 << 20) - doc.len()));
+    assert_eq!(decode(&doc).unwrap(), [json!({"x":0})]);
+    doc.push('a');
+    assert_eq!(decode(&doc).unwrap_err().code, "E_IMPORT_LIMIT");
+}
+
+#[test]
+fn input_schema_has_a_total_field_limit() {
+    let schema = |count| {
+        let mut s = String::from("name: sample\nfields:\n");
+        for n in 0..count {
+            s.push_str(&format!("  f{n}: {{type: STRING, required: false}}\n"));
+        }
+        s
+    };
+    input(&schema(1024)).unwrap();
+    assert_eq!(
+        input(&schema(1025)).unwrap_err().code,
+        "E_INVALID_STRUCTURE"
+    );
+}
+
+#[test]
+fn input_contract_error_identifies_the_schema() {
+    let error = compile(
+        &["registry.yaml"],
+        &INPUT.replace("INTEGER", "INT"),
+        |path| Ok(if path == "registry.yaml" { ROOT } else { PIPE }.to_owned()),
+    )
+    .unwrap_err();
+    assert_eq!(error.source, "input-schema");
+    assert_eq!(error.operation, "validate");
+    assert!(error.field.starts_with("/fields/amount"), "{error}");
+}
+
+#[test]
+fn registry_and_language_declaration_must_be_paired_in_each_document() {
+    for src in [
+        ROOT.replace("codel: \"0.1\"\n", ""),
+        ROOT.replace("\"0.1\"", "0.1"),
+        format!("{ROOT}---\ncodel: \"0.1\"\n{PIPE}"),
+    ] {
+        assert_eq!(validate(&src).unwrap_err().code, "E_INVALID_VERSION");
+    }
+    assert_eq!(validate(&format!("{ROOT}---\n{PIPE}")).unwrap().len(), 2);
+}
+
+#[test]
+fn import_header_requires_resources_and_must_come_first() {
+    let header = "import: {pipelines: [main.yaml]}\n";
+    validate(&format!("{header}---\n{PIPE}")).unwrap();
+    assert_eq!(validate(header).unwrap_err().code, "E_INVALID_STRUCTURE");
+    assert_eq!(
+        validate(&format!("{PIPE}---\n{header}")).unwrap_err().code,
+        "E_INVALID_IMPORT"
+    );
+}
+
+#[test]
+fn invalid_source_labels_never_reach_the_loader() {
+    assert!(label(&format!("{}.yml", "x".repeat(252))));
+    for path in [
+        "../main.yaml",
+        "a//b.cdl",
+        "a/./b.yaml",
+        "/root.yaml",
+        "a\\b.yml",
+        "main.json",
+        &format!("{}.yml", "x".repeat(253)),
+    ] {
+        let error = resolve(&[path], |_| panic!("invalid path was loaded"))
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "E_INVALID_IMPORT", "{path}");
+        assert_eq!(error.operation, "resolve");
+    }
+}
+
+#[test]
+fn imported_document_reports_its_origin_and_import_chain() {
+    let error = graph(ROOT, &PIPE.replace("  name:", "  typo: 1\n  name:"))
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "E_UNKNOWN_FIELD");
+    assert_eq!(error.operation, "validate");
+    assert_eq!(error.source, "main.yaml");
+    assert_eq!(error.field, "/pipeline");
+    assert!(error.message.contains("registry.yaml"));
+}
+
+#[test]
+fn imports_require_the_declared_resource_kind_and_cannot_supply_a_registry() {
+    let wrong = graph(&ROOT.replace("pipelines:", "rules:"), PIPE)
+        .err()
+        .unwrap();
+    assert_eq!(wrong.code, "E_IMPORT_KIND");
+    assert_eq!(wrong.operation, "resolve");
+    assert_eq!(graph(ROOT, ROOT).err().unwrap().code, "E_INVALID_IMPORT");
+}
+
+#[test]
+fn shared_import_is_loaded_once_but_duplicate_entry_labels_are_errors() {
+    let reads = Cell::new(0);
+    let load = |path: &str| {
+        if path == "registry.yaml" {
+            return Ok(ROOT.to_owned());
+        }
+        assert_eq!(path, "main.yaml");
+        reads.set(reads.get() + 1);
+        Ok(PIPE.to_owned())
+    };
+    let result = resolve(&["registry.yaml", "main.yaml"], load).unwrap();
+    assert_eq!(result.files.len(), 2);
+    assert_eq!(reads.get(), 1);
+    let duplicate = resolve(&["registry.yaml", "registry.yaml"], load)
+        .err()
+        .unwrap();
+    assert_eq!(duplicate.code, "E_DUPLICATE_SOURCE");
+}
+
+#[test]
+fn duplicate_resource_ids_are_not_silently_overwritten() {
+    let error = graph(ROOT, &format!("{PIPE}---\n{PIPE}")).err().unwrap();
+    assert_eq!(error.code, "E_DUPLICATE_ID");
+    assert_eq!(error.source, "main.yaml");
+}
+
+#[test]
+fn active_import_depth_counts_the_registry_as_level_one() {
+    let chain = |depth: usize, entries: &[&str]| {
+        resolve(entries, |path| {
+            if path == "registry.yaml" {
+                return Ok(ROOT.replace("main.yaml", "2.yaml"));
+            }
+            let i: usize = path.strip_suffix(".yaml").unwrap().parse().unwrap();
+            let header = if i < depth {
+                format!("import: {{pipelines: [{}.yaml]}}\n", i + 1)
+            } else {
+                String::new()
+            };
+            let pipeline = if i == 2 {
+                PIPE.to_owned()
+            } else {
+                PIPE.replace("id: main", &format!("id: p{i}"))
+            };
+            Ok(header + &pipeline)
+        })
+    };
+    for entries in [
+        &["registry.yaml"][..],
+        &["17.yaml", "registry.yaml"],
+        &["registry.yaml", "17.yaml"],
+    ] {
+        assert_eq!(chain(32, entries).unwrap().files.len(), 32);
+        assert_eq!(chain(33, entries).err().unwrap().code, "E_IMPORT_LIMIT");
+    }
+}
+
+#[test]
+fn revision_covers_raw_import_and_input_bytes() {
+    let revision = |pipe: &str, contract: &str| {
+        compile(&["registry.yaml"], contract, |path| {
+            Ok(if path == "registry.yaml" { ROOT } else { pipe }.to_owned())
+        })
+        .unwrap()
+        .revision
+    };
+    let original = revision(PIPE, INPUT);
+    assert_eq!(original, revision(PIPE, INPUT));
+    assert_ne!(original, revision(&format!("# revised\n{PIPE}"), INPUT));
+    assert_ne!(original, revision(PIPE, &format!("{INPUT}\n")));
+}
+
+#[test]
+fn registry_rejects_non_fact_paths_even_after_an_unconditional_route() {
+    let policy = include_str!("../../../tests/policies/case-review/registry.yaml");
+    let schema = include_str!("../../../tests/policies/case-review/input-schema.yaml");
+    for path in [
+        "state.attempts.found",
+        "feature.score",
+        "service.check.ok",
+        "model.rating",
+        "content.text",
+        "graph.link",
+        "vars.x",
+        "results.step.signal",
+        "list.blocked",
+    ] {
+        for (i, first) in ["", "  - {when: \"true\", pipeline: review_case}\n"]
+            .iter()
+            .enumerate()
+        {
+            let doc = policy.replace(
+                "  - when: facts.operation == \"case.review\"",
+                &format!("{first}  - when: {path}"),
+            );
+            let e = compile(&["entry.yaml"], schema, |_| Ok(doc.clone())).unwrap_err();
+            assert_eq!(e.code, "E_INVALID_REF", "{path}: {e}");
+            assert_eq!(e.operation, "compile");
+            assert_eq!(e.source, "entry.yaml");
+            assert_eq!(e.field, format!("/registry/{i}/when"));
+        }
+    }
+}
+
+#[test]
+fn cached_registry_cannot_be_imported_in_either_entry_order() {
+    let a = format!(
+        "{}---\n{PIPE}",
+        ROOT.replace("import: {pipelines: [main.yaml]}\n", "")
+    );
+    let b = format!(
+        "import: {{pipelines: [a.yaml]}}\n{}",
+        PIPE.replace("id: main", "id: other")
+    );
+    for entries in [["a.yaml", "b.yaml"], ["b.yaml", "a.yaml"]] {
+        let e = resolve(&entries, |s| {
+            Ok(if s == "a.yaml" { a.clone() } else { b.clone() })
+        })
+        .err()
+        .unwrap();
+        assert_eq!(e.code, "E_INVALID_IMPORT");
+        assert_eq!(e.operation, "resolve");
+    }
+}
+
+#[test]
+fn integer_limits_apply_to_nested_configuration_values() {
+    for n in [
+        "9007199254740992",
+        "-9007199254740992",
+        "18446744073709551615",
+    ] {
+        for src in [
+            format!("fallback: {{score: {n}}}"),
+            format!("params: {{ids: [1, {n}]}}"),
+        ] {
+            assert_eq!(decode(&src).unwrap_err().code, "E_INVALID_STRUCTURE");
+        }
+    }
+    decode("[9007199254740991, -9007199254740991, 1e20, \"9007199254740992\"]").unwrap();
+}
+
+#[test]
+fn quoted_percent_continuations_are_not_yaml_directives() {
+    assert_eq!(
+        decode("\"rate\n% per day\"").unwrap(),
+        [json!("rate % per day")]
+    );
+    assert_eq!(
+        decode("%TAG !x! tag:example.org,2026:\n---\nx: 1")
+            .unwrap_err()
+            .code,
+        "E_INVALID_STRUCTURE"
+    );
+}

@@ -29,7 +29,7 @@ for the equivalent file layout.
 | Question | Reference |
 |---|---|
 | How does a request enter a policy? | [Registry](0.1/registry.md), [Pipeline](0.1/pipeline.md) |
-| Which conditions run and how do they combine? | [Rule](0.1/rule.md), [Ruleset](0.1/ruleset.md), [Expressions](0.1/expression.md) |
+| Which conditions run and how do they combine? | [Rule](0.1/rule.md), [Ruleset](0.1/ruleset.md), [Decision Table](0.1/table.md), [Expressions](0.1/expression.md) |
 | Where are inputs, variables and decisions visible? | [Context](0.1/context.md), [Decision results](0.1/overall.md#decision-results) |
 | How do files form a complete policy? | [Imports](0.1/import.md) |
 | How do I diagnose a failure? | [Errors](0.1/errors.md) |

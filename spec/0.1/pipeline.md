@@ -112,8 +112,10 @@ steps:
 Declare 2–8 independent, read-only [Service](service.md) GETs. Each
 member requires `id` and `service: <name>.<operation>`. Only `params` and
 `timeout_ms` are optional. Member IDs are unique across steps and
-groups in this Pipeline. They cannot be edge targets. Reserve each
-`service.<member_id>` for its member, including against explicit outputs.
+groups in this Pipeline. They cannot be edge targets. Use a
+[response mapping](service.md#output-scope) for optional nested fields.
+Reserve each `service.<member_id>` for its member, including against
+explicit outputs.
 
 1. Evaluate the group guard once. A skipped group produces no outputs.
 2. Prepare requests in declaration order using only data available before

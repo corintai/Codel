@@ -25,6 +25,7 @@ public final class Policy implements AutoCloseable {
         void codel_free(Pointer result);
     }
     public static final class StateConflict extends RuntimeException {}
+    public static final class AsOfUnavailable extends RuntimeException {}
     public static final class Diagnostic extends RuntimeException {
         public final JsonObject error;
         Diagnostic(JsonObject error) {
@@ -41,6 +42,7 @@ public final class Policy implements AutoCloseable {
 
     private static String code(Throwable failure) {
         if (failure instanceof CompletionException) failure = failure.getCause();
+        if (failure instanceof AsOfUnavailable) return "E_AS_OF_UNAVAILABLE";
         if (failure instanceof StateConflict) return "E_STATE_CONFLICT";
         if (failure instanceof TimeoutException || failure instanceof java.net.SocketTimeoutException) return "E_TIMEOUT";
         if (failure instanceof java.io.IOException) return "E_TRANSPORT";

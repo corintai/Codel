@@ -57,58 +57,6 @@ impl Proof {
         self.guarded.retain(|(_, xs)| !xs.is_empty());
     }
 }
-fn prove(b: &mut Proof, e: &E, yes: bool) {
-    if immutable(e) && !matches!(e, E::Literal(_)) {
-        let inverse = match e {
-            E::Unary(UnaryOperator::Not, inner) => inner.as_ref().clone(),
-            _ => E::Unary(UnaryOperator::Not, Box::new(e.clone())),
-        };
-        let (holds, excluded) = if yes { (e, &inverse) } else { (&inverse, e) };
-        if let Some((_, fields)) = b.guarded.iter().find(|(key, _)| key.as_ref() == holds) {
-            b.known.extend(fields.iter().cloned());
-        }
-        if !b.excluded.iter().any(|x| x.as_ref() == excluded) {
-            b.excluded.push(std::sync::Arc::new(excluded.clone()));
-        }
-    }
-    match e {
-        E::Unary(UnaryOperator::Not, x) => prove(b, x, !yes),
-        E::Binary(l, op, r) if *op == if yes { Op::And } else { Op::Or } => {
-            prove(b, l, yes);
-            prove(b, r, yes)
-        }
-        E::Call(n, x) if yes && n == "exists" => {
-            if let E::FieldAccess(a) = &x[0] {
-                for i in 2..=a.len() {
-                    b.insert(a[..i].join("."));
-                }
-            }
-        }
-        E::FieldAccess(a) if yes => {
-            b.insert(a.join("."));
-        }
-        E::Binary(l, op, r) if matches!(op, Op::Eq | Op::Ne) => {
-            for (x, y) in [(l, r), (r, l)] {
-                if let E::FieldAccess(a) = &**x {
-                    let eq = yes == (*op == Op::Eq);
-                    if let E::Literal(v) = &**y {
-                        if a.len() == 3
-                            && a[0] == "results"
-                            && a[2] == "status"
-                            && ((v == "COMPLETED" && eq) || (v == "SKIPPED" && !eq))
-                        {
-                            b.insert(format!("completed.{}", a[1]));
-                        }
-                        if let Some(t) = v.as_bool() {
-                            prove(b, x, t == eq)
-                        }
-                    }
-                }
-            }
-        }
-        _ => (),
-    }
-}
 // Use the same proof representation for YAML groups and inline conditions.
 // Balance large groups so their width cannot turn into recursive depth.
 fn guard_expr<'a>(p: &'a Program, w: &V) -> Option<std::borrow::Cow<'a, E>> {
@@ -141,11 +89,6 @@ fn guard_expr<'a>(p: &'a Program, w: &V) -> Option<std::borrow::Cow<'a, E>> {
         "any" => group(p, xs, Op::Or)?,
         _ => return None,
     }))
-}
-fn refine(p: &Program, b: &mut Proof, w: &V, yes: bool) {
-    if let Some(guard) = guard_expr(p, w) {
-        prove(b, &guard, yes);
-    }
 }
 fn require(t: &str, want: &str) -> Result<()> {
     if t == want || t == "?" || want == "?" || t == "INTEGER" && want == "NUMBER" {
@@ -206,6 +149,102 @@ struct Check<'a> {
     anonymous: bool,
 }
 impl Check<'_> {
+    // The result read has already passed reachability and completion checks.
+    // Recover root presence only. A later overwrite can invalidate field proofs.
+    fn prove_writes(&self, b: &mut Proof, step: &str, signal: Option<&str>) {
+        let Some((kind, target)) = self.calls.get(step) else {
+            return;
+        };
+        let p = self.p.unwrap();
+        match (kind.as_str(), signal) {
+            ("rule", None) => {
+                let rule = &p.resources["rule"][target];
+                b.extend(pairs(&rule["set"]).map(|(key, _)| key.clone()));
+            }
+            ("table", Some(signal)) => {
+                let mut rows = p.table_rows[target]
+                    .iter()
+                    .filter(|r| r["signal"].as_str().unwrap_or("PASS") == signal);
+                if let Some(first) = rows.next() {
+                    let mut keys: BTreeSet<_> =
+                        pairs(&first["set"]).map(|(k, _)| k.clone()).collect();
+                    for row in rows {
+                        keys.retain(|k| row["set"].get(k).is_some());
+                    }
+                    b.extend(keys);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn refine(&self, b: &mut Proof, w: &V, yes: bool) {
+        if let Some(guard) = guard_expr(self.p.unwrap(), w) {
+            self.prove(b, &guard, yes);
+        }
+    }
+    fn prove(&self, b: &mut Proof, e: &E, yes: bool) {
+        if immutable(e) && !matches!(e, E::Literal(_)) {
+            let inverse = match e {
+                E::Unary(UnaryOperator::Not, inner) => inner.as_ref().clone(),
+                _ => E::Unary(UnaryOperator::Not, Box::new(e.clone())),
+            };
+            let (holds, excluded) = if yes { (e, &inverse) } else { (&inverse, e) };
+            if let Some((_, fields)) = b.guarded.iter().find(|(key, _)| key.as_ref() == holds) {
+                b.known.extend(fields.iter().cloned());
+            }
+            if !b.excluded.iter().any(|x| x.as_ref() == excluded) {
+                b.excluded.push(std::sync::Arc::new(excluded.clone()));
+            }
+        }
+        match e {
+            E::Unary(UnaryOperator::Not, x) => self.prove(b, x, !yes),
+            E::Binary(l, op, r) if *op == if yes { Op::And } else { Op::Or } => {
+                self.prove(b, l, yes);
+                self.prove(b, r, yes)
+            }
+            E::Call(n, x) if yes && n == "exists" => {
+                if let E::FieldAccess(a) = &x[0] {
+                    for i in 2..=a.len() {
+                        b.insert(a[..i].join("."));
+                    }
+                }
+            }
+            E::FieldAccess(a) if yes => {
+                b.insert(a.join("."));
+                if let [kind, step, field] = a.as_slice() {
+                    if kind == "results" && field == "matched" {
+                        self.prove_writes(b, step, None);
+                    }
+                }
+            }
+            E::Binary(l, op, r) if matches!(op, Op::Eq | Op::Ne) => {
+                for (x, y) in [(l, r), (r, l)] {
+                    if let E::FieldAccess(a) = &**x {
+                        let eq = yes == (*op == Op::Eq);
+                        if let E::Literal(v) = &**y {
+                            if a.len() == 3
+                                && a[0] == "results"
+                                && a[2] == "status"
+                                && ((v == "COMPLETED" && eq) || (v == "SKIPPED" && !eq))
+                            {
+                                b.insert(format!("completed.{}", a[1]));
+                            }
+                            if eq && a.len() == 3 && a[0] == "results" && a[2] == "signal" {
+                                if let Some(signal) = v.as_str() {
+                                    self.prove_writes(b, &a[1], Some(signal));
+                                }
+                            }
+                            if let Some(t) = v.as_bool() {
+                                self.prove(b, x, t == eq)
+                            }
+                        }
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+
     fn fact(&self, path: &str, b: &Proof, test: bool) -> Result<String> {
         let mut field = &self.p.unwrap().input;
         let mut part = String::from("facts");
@@ -256,6 +295,10 @@ impl Check<'_> {
         if kind == "service" || kind == "vars" {
             if kind == "service" && self.scope == "entry" {
                 return Err(issue());
+            }
+            // Pipeline-local outputs have no type until a caller is selected.
+            if self.anonymous && kind == "service" {
+                return Ok("?".into());
             }
             let t = self.vars.get(&root).ok_or_else(issue)?;
             if !test && !self.anonymous && !b.contains(&root) && !b.contains(&path) {
@@ -317,11 +360,13 @@ impl Check<'_> {
         match (kind, a[2].as_str()) {
             ("model", s) => Ok(v["fields"][s].as_str().ok_or_else(issue)?.into()),
             ("state", "found") | ("graph" | "content", "complete") => Ok("BOOLEAN".into()),
-            ("state", "value") if b.contains(&format!("{root}.found")) => {
+            ("state", "value") if self.anonymous || b.contains(&format!("{root}.found")) => {
                 Ok(text(&v["value_type"]).into())
             }
-            ("graph", "count") if b.contains(&format!("{root}.complete")) => Ok("INTEGER".into()),
-            ("content", "matched") if b.contains(&format!("{root}.complete")) => {
+            ("graph", "count") if self.anonymous || b.contains(&format!("{root}.complete")) => {
+                Ok("INTEGER".into())
+            }
+            ("content", "matched") if self.anonymous || b.contains(&format!("{root}.complete")) => {
                 Ok("BOOLEAN".into())
             }
             _ => Err(issue()),
@@ -344,7 +389,11 @@ impl Check<'_> {
             if let Some(s) = val.as_str() {
                 for part in &p.templates[s] {
                     if let Part::Expr(x) = part {
-                        scalar(&self.fact(x, b, false)?)?
+                        let t = self.fact(x, b, false)?;
+                        scalar(&t)?;
+                        if q.is_string() && p.templates[s].len() == 1 {
+                            require(&t, "STRING")?;
+                        }
                     }
                 }
             }
@@ -371,6 +420,12 @@ impl Check<'_> {
                 let t = self.expression(r, b)?;
                 if matches!(op, Op::Regex | Op::Contains | Op::StartsWith | Op::EndsWith) {
                     require(&t, "STRING")?;
+                }
+                if matches!(op, Op::Gt | Op::Ge | Op::Lt | Op::Le) {
+                    require(&t, "NUMBER")?;
+                }
+                if matches!(op, Op::Eq | Op::Ne) && t != "null" {
+                    scalar(&t)?;
                 }
                 if matches!(op, Op::In | Op::NotIn) != t.starts_with("ARRAY") {
                     return Err(ty("invalid row predicate operand"));
@@ -417,7 +472,7 @@ impl Check<'_> {
                 let left = self.expression(l, b)?;
                 let mut right_env = b.clone();
                 if matches!(op, Op::And | Op::Or) {
-                    prove(&mut right_env, l, *op == Op::And)
+                    self.prove(&mut right_env, l, *op == Op::And)
                 }
                 if matches!(op, Op::In | Op::NotIn) {
                     scalar(&left)?;
@@ -536,7 +591,7 @@ impl Check<'_> {
             let mut env = b.clone();
             for x in items(xs) {
                 self.cond(x, &env)?;
-                refine(self.p.unwrap(), &mut env, x, k == "all")
+                self.refine(&mut env, x, k == "all")
             }
         }
         Ok(())
@@ -561,10 +616,103 @@ impl Check<'_> {
         Ok(scalar_type(x).into())
     }
 
+    // Collect request-wide writer types before following any route. Presence
+    // remains caller-specific. Revisit a dependent expression only when one
+    // of its inputs acquires a type or widens from INTEGER to NUMBER.
+    fn declarations(&mut self) -> Result<()> {
+        let p = self.p.unwrap();
+        self.anonymous = true;
+        self.scope = "rule";
+        let writes: Vec<_> =
+            p.all("rule")
+                .map(|(id, r)| (id, None, r))
+                .chain(p.table_rows.iter().flat_map(|(id, rows)| {
+                    rows.iter().enumerate().map(move |(i, r)| (id, Some(i), r))
+                }))
+                .flat_map(|(id, row, r)| pairs(&r["set"]).map(move |(k, v)| (id, row, k, v)))
+                .collect();
+        let mut readers: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, &(_, _, key, val)) in writes.iter().enumerate() {
+            self.vars.insert(key.clone(), "?".into());
+            if let Some(s) = val.as_str() {
+                if let [Part::Expr(expr)] = p.templates[s].as_slice() {
+                    let mut todo = vec![&p.expressions[expr]];
+                    while let Some(e) = todo.pop() {
+                        match e {
+                            E::FieldAccess(a) if a.len() >= 2 && a[0] == "vars" => {
+                                readers.entry(a[..2].join(".")).or_default().push(index)
+                            }
+                            E::Binary(l, _, r) => {
+                                todo.push(l);
+                                todo.push(r);
+                            }
+                            E::Unary(_, x) => todo.push(x),
+                            E::Call(_, args) => todo.extend(args),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        for (_, pipe) in p.all("pipeline") {
+            for step in items(&pipe["steps"]) {
+                let key = text(&step["output"]);
+                if key.starts_with("vars.") {
+                    let (id, op) = service_target(step)?;
+                    let mapping = &p.get("service", id)?["operations"][op]["response"]["mapping"];
+                    let t = if pairs(mapping).next().is_some() {
+                        "OBJECT"
+                    } else {
+                        "?"
+                    };
+                    self.writer(key, t.into())?;
+                }
+            }
+        }
+        let empty = Proof::new();
+        let mut pending: BTreeSet<_> = (0..writes.len()).collect();
+        while let Some(i) = pending.pop_first() {
+            let (id, row, key, val) = writes[i];
+            let locate = |e: Error| {
+                let (kind, path) = match row {
+                    Some(i) => ("table", format!("/table/rows/{i}/set/{key}")),
+                    None => ("rule", format!("/rule/set/{key}")),
+                };
+                e.at(&p.origins[&(kind.into(), id.clone())], &path)
+            };
+            let t = self.value(val, &empty).map_err(locate)?;
+            scalar(&t).map_err(locate)?;
+            let old = self.vars[key].clone();
+            self.writer(key, t).map_err(locate)?;
+            if self.vars[key] != old {
+                if let Some(deps) = readers.get(key) {
+                    pending.extend(deps);
+                }
+            }
+        }
+        // Defaults must be valid even when unused or overridden. Caller
+        // availability is checked separately for winning parameters only.
+        self.scope = "params";
+        for (id, service) in p.all("service") {
+            for (op, decl) in pairs(&service["operations"]) {
+                for (key, value) in pairs(&decl["params"]) {
+                    self.value(value, &empty).map_err(|e| {
+                        e.at(
+                            &p.origins[&("service".into(), id.clone())],
+                            &format!("/service/operations/{op}/params/{key}"),
+                        )
+                    })?;
+                }
+            }
+        }
+        self.anonymous = false;
+        Ok(())
+    }
+
     fn writer(&mut self, key: &str, t: String) -> Result<()> {
         if let Some(old) = self.vars.get(key) {
             compatible(&t, old)?;
-            if old == "NUMBER" && t == "INTEGER" {
+            if t == "?" || old == "NUMBER" && t == "INTEGER" {
                 return Ok(());
             }
         }
@@ -578,7 +726,7 @@ impl Check<'_> {
         let v = p.get("rule", id)?;
         self.cond(&v["when"], b)?;
         let mut matched = b.clone();
-        refine(p, &mut matched, &v["when"], true);
+        self.refine(&mut matched, &v["when"], true);
         let mut writes = vec![];
         for (key, val) in pairs(&v["set"]) {
             let t = self.value(val, &matched)?;
@@ -605,7 +753,7 @@ impl Check<'_> {
         for row in &p.table_rows[id] {
             self.cond(&row["when"], b)?;
             let mut hit = b.clone();
-            refine(p, &mut hit, &row["when"], true);
+            self.refine(&mut hit, &row["when"], true);
             let mut writes = Vec::new();
             for (key, val) in pairs(&row["set"]) {
                 let t = self.value(val, &hit)?;
@@ -622,7 +770,7 @@ impl Check<'_> {
                 Some(prior) => intersect(prior, &hit),
                 None => exits = Some(hit),
             }
-            refine(p, b, &row["when"], false);
+            self.refine(b, &row["when"], false);
         }
         *b = exits.ok_or_else(|| bad("empty table"))?;
         Ok(())
@@ -646,7 +794,7 @@ impl Check<'_> {
             self.rule(text(rule), &mut hit)?;
             let when = &r["when"];
             if reachable && when != "false" {
-                refine(p, &mut hit, when, true);
+                self.refine(&mut hit, when, true);
                 hit.extend(pairs(&r["set"]).map(|(k, _)| k.clone()));
                 match &mut exits {
                     Some(prior) => intersect(prior, &hit),
@@ -654,7 +802,7 @@ impl Check<'_> {
                 }
             }
             reachable &= when != "true";
-            refine(p, b, when, false);
+            self.refine(b, when, false);
         }
         if let Some(hit) = exits {
             if reachable {
@@ -668,7 +816,7 @@ impl Check<'_> {
         let mut env = b.clone();
         for row in items(&v["conclusion"]) {
             self.cond(&row["when"], &env)?;
-            refine(p, &mut env, &row["when"], false)
+            self.refine(&mut env, &row["when"], false)
         }
         Ok(())
     }
@@ -678,7 +826,7 @@ impl Check<'_> {
         let v = p.get("pipeline", id)?;
         self.scope = "entry";
         self.cond(&v["when"], b)?;
-        refine(p, b, &v["when"], true);
+        self.refine(b, &v["when"], true);
         let plan = &p.steps[id];
         let rows = items(&v["steps"]);
         let mut incoming = BTreeMap::from([(plan.entry(rows), b.clone())]);
@@ -693,7 +841,7 @@ impl Check<'_> {
             let guard = &s["when"];
             self.cond(guard, &current)?;
             let mut env = current.clone();
-            refine(p, &mut env, guard, true);
+            self.refine(&mut env, guard, true);
             let k = step_kind(s)?;
             let target = text(&s[k]);
             let mut conditional = guard.as_str() != Some("true") && !guard.is_null();
@@ -705,9 +853,9 @@ impl Check<'_> {
                     for route in routes {
                         self.cond(&route["when"], &env)?;
                         let mut branch = env.clone();
-                        refine(p, &mut branch, &route["when"], true);
+                        self.refine(&mut branch, &route["when"], true);
                         merge(&mut incoming, text(&route["next"]), branch);
-                        refine(p, &mut env, &route["when"], false)
+                        self.refine(&mut env, &route["when"], false)
                     }
                     if conditional {
                         intersect(&mut env, &current)
@@ -816,11 +964,11 @@ impl Check<'_> {
         for row in items(&v["decision"]) {
             self.cond(&row["when"], &env)?;
             let mut selected = env.clone();
-            refine(p, &mut selected, &row["when"], true);
+            self.refine(&mut selected, &row["when"], true);
             for (_, x) in pairs(&row["results"]["set"]) {
                 scalar(&self.value(x, &selected)?)?
             }
-            refine(p, &mut env, &row["when"], false)
+            self.refine(&mut env, &row["when"], false)
         }
         Ok(())
     }
@@ -831,19 +979,32 @@ fn merge<'a>(paths: &mut BTreeMap<&'a str, Proof>, key: &'a str, b: Proof) {
         .and_modify(|x| intersect(x, &b))
         .or_insert(b);
 }
-fn deps(p: &Program, id: &str, active: &mut Proof, done: &mut Proof) -> Result<()> {
-    if done.contains(id) {
-        return Ok(());
+// Cache the longest suffix, not just whether a node has been visited.
+fn dependency_depth<'a>(
+    p: &'a Program,
+    id: &'a str,
+    active: &mut BTreeSet<&'a str>,
+    depths: &mut BTreeMap<&'a str, usize>,
+) -> Result<usize> {
+    if let Some(&depth) = depths.get(id) {
+        return Ok(depth);
     }
-    if !active.insert(id.into()) || active.len() > 128 {
-        return Err(graph("cyclic or excessive Feature dependencies"));
+    if !active.insert(id) {
+        return Err(graph("cyclic Feature dependencies"));
     }
+    if active.len() > 128 {
+        return Err(graph("Feature dependency depth exceeds 128"));
+    }
+    let mut depth = 1;
     for x in &p.dependencies[id] {
-        deps(p, x, active, done)?
+        depth = depth.max(1 + dependency_depth(p, x, active, depths)?);
+    }
+    if depth > 128 {
+        return Err(graph("Feature dependency depth exceeds 128"));
     }
     active.remove(id);
-    done.insert(id.into());
-    Ok(())
+    depths.insert(id, depth);
+    Ok(depth)
 }
 pub fn verify(p: &Program) -> Result<()> {
     let mut c = Check {
@@ -851,11 +1012,14 @@ pub fn verify(p: &Program) -> Result<()> {
         scope: "registry",
         ..Default::default()
     };
+    let mut depths = BTreeMap::new();
     let mut seen = Proof::new();
+    c.anonymous = true;
     for id in p.dependencies.keys() {
-        deps(p, id, &mut Proof::new(), &mut seen)?;
-        c.anonymous = true;
-        c.feature_facts(id, &Proof::new(), &mut Proof::new())?
+        let locate = |e: Error| e.at(&p.origins[&("feature".into(), id.clone())], "/features");
+        dependency_depth(p, id, &mut BTreeSet::new(), &mut depths).map_err(locate)?;
+        c.feature_facts(id, &Proof::new(), &mut seen)
+            .map_err(locate)?
     }
     c.anonymous = false;
     for (k, key) in [
@@ -877,23 +1041,15 @@ pub fn verify(p: &Program) -> Result<()> {
             }
         }
     }
-    for r in p
-        .all("rule")
-        .map(|(_, r)| r)
-        .chain(p.table_rows.values().flatten())
-    {
-        for (k, _) in pairs(&r["set"]) {
-            c.vars.insert(k.clone(), "?".into());
-        }
-    }
+    c.declarations()?;
     let declared = c.vars.clone();
     let mut prior = Proof::new();
     for row in items(&p.registry) {
         c.scope = "registry";
         c.cond(&row["when"], &prior)?;
         let mut b = prior.clone();
-        refine(p, &mut b, &row["when"], true);
-        refine(p, &mut prior, &row["when"], false);
+        c.refine(&mut b, &row["when"], true);
+        c.refine(&mut prior, &row["when"], false);
         let id = text(&row["pipeline"]);
         c.calls.clear();
         c.vars.clone_from(&declared);

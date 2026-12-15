@@ -19,6 +19,19 @@ type Callback = extern "C" fn(usize, *const c_char, *mut c_void);
 fn bad() -> codel::Error {
     err("E_SDK", "invalid SDK request or closed policy")
 }
+fn resume_answer(data: Value, commit: bool) -> Result<Result<Value>> {
+    if !data.as_object().is_some_and(|m| {
+        m.len() == 1
+            && (m.contains_key("ok")
+                || m.get("error")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty()))
+    }) {
+        return Err(bad());
+    }
+    Ok(answer(data, commit))
+}
+
 fn answer(mut data: Value, commit: bool) -> Result<Value> {
     if let Some(value) = data.get_mut("ok") {
         return Ok(value.take());
@@ -28,6 +41,12 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
         Some("E_TIMEOUT") => Err(err("E_TIMEOUT", "provider timeout")),
         Some("E_TRANSPORT") => Err(err("E_TRANSPORT", "transport failure")),
         Some("E_BINDING") => Err(err("E_BINDING", "provider not registered")),
+        Some("E_AS_OF_UNAVAILABLE") => Err(err(
+            "E_AS_OF_UNAVAILABLE",
+            "historical snapshot unavailable",
+        )),
+        Some("E_EXECUTION_LIMIT") => Err(err("E_EXECUTION_LIMIT", "provider budget exhausted")),
+        Some("E_LIST_UNAVAILABLE") => Err(err("E_LIST_UNAVAILABLE", "List unavailable")),
         _ => Err(err("E_PROVIDER", "provider failed")),
     }
 }
@@ -101,16 +120,26 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         if op == "cancel" {
             return Ok(Value::Null);
         }
+        if req.get("response").is_some() == req.get("responses").is_some() {
+            return Err(bad());
+        }
         if let Some(responses) = req.get_mut("responses") {
             let Value::Array(data) = responses.take() else {
                 return Err(bad());
             };
             return emit(
                 id,
-                next.resume_batch(data.into_iter().map(|v| answer(v, commit)).collect())?,
+                next.resume_batch(
+                    data.into_iter()
+                        .map(|v| resume_answer(v, commit))
+                        .collect::<Result<_>>()?,
+                )?,
             );
         }
-        return emit(id, next.resume(answer(req["response"].take(), commit)));
+        return emit(
+            id,
+            next.resume(resume_answer(req["response"].take(), commit)?),
+        );
     }
     if op == "replay" {
         let tape: Record = match req["record"].take() {
@@ -232,3 +261,6 @@ mod tests {
         assert!(!HANDLES.lock().unwrap().pending.contains_key(&left));
     }
 }
+
+#[cfg(test)]
+mod abi_tests;

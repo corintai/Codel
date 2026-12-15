@@ -30,8 +30,10 @@ class CodelError extends Error {
 class StateConflict extends Error {}
 function failure(error) {
   if (error instanceof StateConflict) return { error: 'E_STATE_CONFLICT' }
-  if (error?.code === 'E_TIMEOUT' || error?.name === 'TimeoutError') return { error: 'E_TIMEOUT' }
-  if (error?.code === 'E_TRANSPORT') return { error: 'E_TRANSPORT' }
+  const code = error instanceof CodelError ? error.diagnostic.code : error?.code
+  if (['E_AS_OF_UNAVAILABLE', 'E_BINDING', 'E_EXECUTION_LIMIT', 'E_LIST_UNAVAILABLE',
+       'E_TIMEOUT', 'E_TRANSPORT'].includes(code)) return { error: code }
+  if (error?.name === 'TimeoutError') return { error: 'E_TIMEOUT' }
   return { error: 'E_PROVIDER' }
 }
 async function advance(args) {
@@ -85,6 +87,7 @@ class CodelRecord {
     this.raw = raw
     Object.freeze(this)
   }
+  get trace_enabled() { return JSON.parse(this.raw).trace_enabled }
   get trace() { return JSON.parse(this.raw).trace }
   get revision() { return JSON.parse(this.raw).revision }
   get result() { return JSON.parse(this.raw).result }

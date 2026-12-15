@@ -7,6 +7,8 @@ import (
 	"github.com/corintai/Codel/packages/codel-sdk-go"
 	"os"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,30 +18,56 @@ func check(e error) {
 	}
 }
 func main() {
+	var expected struct {
+		Numeric, Parallel         json.RawMessage
+		BatchError, UnknownCommit string
+	}
+	fixture, err := os.ReadFile("tests/bindings/expected.json")
+	check(err)
+	check(json.Unmarshal(fixture, &expected))
+	assertDecision := func(actual, want json.RawMessage) {
+		var a, b any
+		check(json.Unmarshal(actual, &a))
+		check(json.Unmarshal(want, &b))
+		if !reflect.DeepEqual(a, b) {
+			panic(fmt.Sprintf("got %s, expected %s", actual, want))
+		}
+	}
+	history, err := codel.Compile("tests/bindings/history", func(json.RawMessage) (any, error) {
+		return nil, codel.ErrAsOfUnavailable
+	})
+	check(err)
+	defer history.Close()
+	_, syncErr := history.Execute(map[string]int{}, 0)
+	_, asyncErr := history.ExecuteContext(context.Background(), map[string]int{}, 0)
+	for _, e := range []error{syncErr, asyncErr} {
+		if d, ok := e.(*codel.Diagnostic); !ok || d.Code != "E_AS_OF_UNAVAILABLE" {
+			panic("historical failure used a fallback")
+		}
+	}
 	ready := make(chan struct{})
+	var entered atomic.Int32
 	group, err := codel.Compile("tests/policies/parallel-table", func(call json.RawMessage) (any, error) {
 		var c struct{ Args struct{ Operation string } }
 		check(json.Unmarshal(call, &c))
+		if entered.Add(1) == 2 {
+			close(ready)
+		}
+		select {
+		case <-ready:
+		case <-time.After(3 * time.Second):
+			return nil, fmt.Errorf("requests did not overlap")
+		}
 		if c.Args.Operation == "credit" {
-			select {
-			case <-ready:
-			case <-time.After(3 * time.Second):
-				return nil, fmt.Errorf("requests did not overlap")
-			}
 			return map[string]any{"status": 200, "body": map[string]int{"score": 750}}, nil
 		}
-		close(ready)
 		return map[string]any{"status": 200, "body": map[string]int{"monthly": 20000}}, nil
 	})
 	check(err)
 	defer group.Close()
 	parallelDecision, err := group.ExecuteContext(context.Background(), map[string]int{"amount": 10}, 0)
 	check(err)
-	var got struct{ Set struct{ Limit int } }
-	check(json.Unmarshal(parallelDecision, &got))
-	if got.Set.Limit != 500000 {
-		panic("wrong table row")
-	}
+	assertDecision(parallelDecision, expected.Parallel)
 	var calls []string
 	p, e := codel.Compile("tests/policies/case-review", func(call json.RawMessage) (any, error) {
 		var c struct{ Kind string }
@@ -80,6 +108,28 @@ func main() {
 	if len(batch) != 2 || string(batch[1]) != string(result) || string(async.Decision) != string(result) {
 		panic("batch or async mismatch")
 	}
+	_, err = p.ExecuteBatch([]any{json.RawMessage(data), map[string]any{}, json.RawMessage(data)}, 0)
+	if d, ok := err.(*codel.Diagnostic); !ok || d.Code != expected.BatchError || !strings.HasPrefix(d.Message, "batch[1] ") {
+		panic("invalid batch diagnostic")
+	}
+	attempts := 0
+	lost, err := codel.Compile("tests/policies/case-review", func(call json.RawMessage) (any, error) {
+		var c struct{ Kind string }
+		check(json.Unmarshal(call, &c))
+		if c.Kind == "commit" {
+			attempts++
+			return nil, context.DeadlineExceeded
+		}
+		return map[string]bool{"found": false}, nil
+	})
+	check(err)
+	defer lost.Close()
+	failed, err := lost.Record(json.RawMessage(data), 0)
+	check(err)
+	_, err = lost.Replay(failed)
+	if d, ok := err.(*codel.Diagnostic); !ok || d.Code != expected.UnknownCommit || !strings.Contains(d.Message, "commit outcome unknown") || attempts != 1 {
+		panic("wrong commit diagnostic or repeated commit")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	n := len(calls)
@@ -95,8 +145,9 @@ func main() {
 			for _, name := range []string{"go", "node", "java", "python"} {
 				raw, e := os.ReadFile(folder + "/" + name + ".json")
 				check(e)
-				_, e = q.Replay(raw)
+				decision, e := q.Replay(raw)
 				check(e)
+				assertDecision(decision, expected.Numeric)
 			}
 		} else {
 			raw, e := q.Record(map[string]any{"amount": 650, "label": "审批"}, 0)

@@ -95,6 +95,9 @@ pub struct Record {
     pub facts: V,
     pub as_of: i64,
     pub observations: Vec<Observation>,
+    /// Absent on legacy recordings which inferred tracing from the events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace_enabled: Option<bool>,
     pub trace: Vec<V>,
     pub result: Result<V>,
 }
@@ -121,6 +124,39 @@ fn failure(msg: &str) -> Error {
 fn provider_error(msg: &str) -> Error {
     err("E_PROVIDER", msg)
 }
+// Host JSON libraries disagree about the representation of 1, 1.0 and 1e0.
+// Canonicalize only request fields. Policy literals and provider values retain
+// their types, and the ordinary contract check still rejects invalid inputs.
+fn decode_request(fields: &V, data: &mut V) {
+    fn decode_number(t: &str, v: &mut V) {
+        if !matches_type(v, "NUMBER") {
+            return;
+        }
+        let Some(n) = v.as_f64() else { return };
+        match t {
+            "INTEGER" if v.is_f64() && n.fract() == 0.0 && n.abs() <= MAX_INT as f64 => {
+                *v = json!(n as i64);
+            }
+            "NUMBER" if !v.is_f64() || n == 0.0 => *v = json!(if n == 0.0 { 0.0 } else { n }),
+            _ => {}
+        }
+    }
+    for (k, f) in pairs(fields) {
+        let Some(v) = data.get_mut(k) else { continue };
+        match text(&f["type"]) {
+            "OBJECT" => decode_request(&f["fields"], v),
+            "ARRAY" => {
+                if let Some(xs) = v.as_array_mut() {
+                    for x in xs {
+                        decode_number(text(&f["items"]), x);
+                    }
+                }
+            }
+            t => decode_number(t, v),
+        }
+    }
+}
+
 fn check_fields(fields: &V, data: &V) -> Result<()> {
     let bad = || err("E_INPUT_SCHEMA", "request does not satisfy input contract");
     if !data.is_object() || pairs(data).any(|(k, _)| fields.get(k).is_none()) {
@@ -209,6 +245,7 @@ async fn run_policy(
             facts,
             as_of,
             observations: vec![],
+            trace_enabled: Some(trace),
             trace: vec![],
             result: Ok(V::Null),
         },
@@ -246,15 +283,17 @@ pub fn replay(p: &Program, rec: &Record) -> Result<Record> {
             .ok_or_else(mismatch)?;
         item.response.clone()
     };
-    let actual = execute_with(
+    let mut actual = execute_with(
         p,
         &OrderedProvider(tape),
         rec.facts.clone(),
         rec.as_of,
         rec.limits.clone(),
         true,
-        !rec.trace.is_empty(),
+        rec.trace_enabled.unwrap_or(!rec.trace.is_empty()),
     );
+    // Preserve the wire representation when replaying recordings predating the flag.
+    actual.trace_enabled = rec.trace_enabled;
     if cursor.load(Ordering::Relaxed) != rec.observations.len() || actual != *rec {
         return Err(mismatch());
     }
@@ -299,6 +338,7 @@ impl Run<'_> {
         }
     }
     async fn decision(&mut self) -> Result<V> {
+        decode_request(&self.p.input["fields"], &mut self.record.facts);
         check_fields(&self.p.input["fields"], &self.record.facts)?;
         let p = self.p;
         let row = self
@@ -318,7 +358,10 @@ impl Run<'_> {
                 batch.push(json!({"id":id,"key":self.fact(text(&d["key"]))?,"baseline":self.baseline[id],"value":value}));
             }
             if providers.len() != 1 {
-                return Err(err("E_STATE_COMMIT", "multiple State providers"));
+                return Err(err(
+                    "E_STATE_COMMIT",
+                    "commit not attempted: multiple State providers",
+                ));
             }
             let result = self
                 .call(
@@ -329,26 +372,31 @@ impl Run<'_> {
                     json!(batch),
                 )
                 .await;
-            let result = result.and_then(|v| {
-                if v["committed"] == true {
-                    Ok(())
-                } else {
-                    Err(err("E_STATE_COMMIT", "provider did not confirm commit"))
+            // After dispatch, only an explicit rejection establishes that no writes occurred.
+            let result = match result {
+                Ok(v) if v["committed"] == true => Ok(()),
+                Ok(v) if v["committed"] == false => Err(err("E_STATE_COMMIT", "commit rejected")),
+                Err(e)
+                    if matches!(
+                        e.code.as_str(),
+                        "E_STATE_CONFLICT" | "E_REPLAY" | "E_EXECUTION_LIMIT"
+                    ) =>
+                {
+                    Err(e)
                 }
-            });
+                Err(e) => Err(err(
+                    "E_STATE_COMMIT",
+                    format!("commit outcome unknown: {}", e.message),
+                )),
+                Ok(_) => Err(err(
+                    "E_STATE_COMMIT",
+                    "commit outcome unknown: missing confirmation",
+                )),
+            };
             if self.trace {
                 self.event("commit", json!(result.is_ok()));
             }
-            result.map_err(|e| {
-                if matches!(
-                    e.code.as_str(),
-                    "E_STATE_CONFLICT" | "E_REPLAY" | "E_EXECUTION_LIMIT"
-                ) {
-                    e
-                } else {
-                    err("E_STATE_COMMIT", e.message)
-                }
-            })?;
+            result?;
         }
         Ok(result)
     }
@@ -572,3 +620,5 @@ impl Run<'_> {
         Ok(Some(response))
     }
 }
+#[cfg(test)]
+mod tests;

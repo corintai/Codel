@@ -116,6 +116,7 @@ impl ExpressionParser {
             tokens,
             position: 0,
             depth: 0,
+            groups: 0,
         };
         let expression = parser.expression(1)?;
         if parser.peek().is_some() {
@@ -316,6 +317,7 @@ struct Parser {
     tokens: Vec<Token>,
     position: usize,
     depth: usize,
+    groups: usize,
 }
 
 impl Parser {
@@ -373,7 +375,9 @@ impl Parser {
 
     fn expression(&mut self, minimum: u8) -> Result<Expression> {
         self.depth += 1;
-        if self.depth > 128 {
+        // A valid path may contain both 128 AST nodes and 128 groups.
+        // Bound recursion before building the tree, then check each limit separately.
+        if self.depth > 256 {
             return Err(invalid("Expression nesting exceeds 128"));
         }
         let result = self.expression_inner(minimum);
@@ -410,6 +414,38 @@ impl Parser {
                 let operand = self.expression(7)?;
                 Ok(Expression::unary(UnaryOperator::Negate, operand))
             }
+            Token::Open => {
+                self.groups += 1;
+                if self.groups > 128 {
+                    return Err(invalid("Grouping exceeds 128 levels"));
+                }
+                let value = self.expression(1)?;
+                self.groups -= 1;
+                self.expect(Token::Close)?;
+                Ok(value)
+            }
+            Token::Word(name) if self.peek() == Some(&Token::Open) => {
+                self.position += 1;
+                let mut args = Vec::new();
+                if self.peek() != Some(&Token::Close) {
+                    loop {
+                        args.push(self.expression(1)?);
+                        if self.peek() != Some(&Token::Comma) {
+                            break;
+                        }
+                        self.position += 1;
+                    }
+                }
+                self.expect(Token::Close)?;
+                Ok(Expression::Call(name, args))
+            }
+            atom => self.atom(atom),
+        }
+    }
+
+    // Keep literal and field parsing off recursive frames.
+    fn atom(&mut self, token: Token) -> Result<Expression> {
+        match token {
             Token::Number(text) => {
                 let v: Value =
                     serde_json::from_str(&text).map_err(|_| invalid("Invalid number"))?;
@@ -419,11 +455,6 @@ impl Parser {
                 Ok(Expression::Literal(v))
             }
             Token::String(value) => Ok(Expression::Literal(Value::String(value))),
-            Token::Open => {
-                let value = self.expression(1)?;
-                self.expect(Token::Close)?;
-                Ok(value)
-            }
             Token::ArrayOpen => {
                 let mut values = Vec::new();
                 if self.peek() != Some(&Token::ArrayClose) {
@@ -441,7 +472,8 @@ impl Parser {
                         ) {
                             return Err(invalid("Expected scalar"));
                         }
-                        let Expression::Literal(mut value) = self.primary()? else {
+                        let token = self.take()?;
+                        let Expression::Literal(mut value) = self.atom(token)? else {
                             return Err(invalid("Expected a literal"));
                         };
                         if neg {
@@ -465,21 +497,6 @@ impl Parser {
                 Ok(Expression::Literal(Value::Array(values)))
             }
             Token::Word(name) => {
-                if self.peek() == Some(&Token::Open) {
-                    self.position += 1;
-                    let mut args = Vec::new();
-                    if self.peek() != Some(&Token::Close) {
-                        loop {
-                            args.push(self.expression(1)?);
-                            if self.peek() != Some(&Token::Comma) {
-                                break;
-                            }
-                            self.position += 1;
-                        }
-                    }
-                    self.expect(Token::Close)?;
-                    return Ok(Expression::Call(name, args));
-                }
                 let mut fields = vec![name];
                 while matches!(self.peek(), Some(Token::Dot | Token::ArrayOpen)) {
                     if self.peek() == Some(&Token::ArrayOpen) {

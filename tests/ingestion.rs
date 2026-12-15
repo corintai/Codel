@@ -153,6 +153,7 @@ fn malformed_observations_and_lost_acknowledgements_are_errors() {
             "E_PROVIDER",
         ),
         ("commit", json!({"committed":false}), "E_STATE_COMMIT"),
+        ("commit", json!({}), "E_STATE_COMMIT"),
     ] {
         let provider = |c: &Call| {
             if c.kind == kind {
@@ -162,7 +163,14 @@ fn malformed_observations_and_lost_acknowledgements_are_errors() {
             }
         };
         let rec = run(&p, request(), &provider);
-        assert_eq!(rec.result.as_ref().unwrap_err().code, code, "{kind}");
+        let error = rec.result.as_ref().unwrap_err();
+        assert_eq!(error.code, code, "{kind}");
+        if kind == "commit" {
+            assert_eq!(
+                error.message.contains("commit outcome unknown"),
+                response.get("committed").is_none()
+            );
+        }
         assert_eq!(calls(&rec).last(), Some(&kind));
         assert_eq!(strikes(&db), json!({"found":false}));
     }
@@ -175,7 +183,9 @@ fn malformed_observations_and_lost_acknowledgements_are_errors() {
             Ok(value)
         }
     });
-    assert_eq!(rec.result.unwrap_err().code, "E_STATE_COMMIT");
+    let error = rec.result.unwrap_err();
+    assert_eq!(error.code, "E_STATE_COMMIT");
+    assert!(error.message.contains("commit outcome unknown"));
     assert_eq!(strikes(&db)["revision"], 1);
 }
 

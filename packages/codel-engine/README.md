@@ -37,6 +37,15 @@ Recompute staged State values without committing them. Never call live
 providers, dispatch actions or fill gaps with current data. Return the
 engine diagnostic `E_REPLAY` if required records are missing or inconsistent.
 
+New records carry a `trace_enabled` flag. When tracing was enabled,
+deleting events makes replay fail. For older records without the flag,
+the engine infers the setting from the events. Replay checks consistency.
+Hosts that require proof of origin must also protect the stored record.
+
+If a parallel provider returns the wrong number of replies, the engine
+discards the ambiguous batch and records an `E_PROVIDER` failure for
+each issued call. Replaying this record reproduces the provider failure.
+
 Replay diagnostics belong to the engine API. Pass `E_REPLAY` through
 the SDK and CLI separately from policy compilation and evaluation errors.
 

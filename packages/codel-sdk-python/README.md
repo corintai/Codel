@@ -21,4 +21,5 @@ Use `policy.execute_batch(requests, as_of)` for ordered requests. Use
 provider or an `async def` callback. Coroutine providers are awaited outside
 the native engine. Each synchronous provider call runs in a worker. Independent GETs in a `parallel` group may overlap.
 Report timeouts with `TimeoutError` and transfer failures with `ConnectionError`.
+Raise `AsOfUnavailable` when the requested historical snapshot is unavailable.
 Wait for completion before leaving the context manager.

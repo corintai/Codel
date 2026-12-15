@@ -1,20 +1,76 @@
 use super::*;
 use chrono::{DateTime, NaiveDateTime};
 use eval::{apply, equal, scalar};
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::ToPrimitive;
 use Expression as E;
 
-fn timestamp(v: &V) -> Result<i64> {
+const NANOS: i128 = 1_000_000_000;
+
+fn instant(dt: DateTime<chrono::Utc>) -> i128 {
+    i128::from(dt.timestamp()) * NANOS + i128::from(dt.timestamp_subsec_nanos())
+}
+
+fn timestamp(v: &V) -> Result<i128> {
     let s = text(v);
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
-        return Ok(dt.timestamp());
+        return Ok(instant(dt.to_utc()));
     }
     for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
         if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
-            return Ok(dt.and_utc().timestamp());
+            return Ok(instant(dt.and_utc()));
         }
     }
     Err(provider_error("invalid timestamp"))
 }
+// A finite binary64 is an integer multiple of 2^-1074. Accumulate in
+// those units so cancellation and even temporary overflow are order independent.
+fn units(x: f64) -> BigInt {
+    let bits = x.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as usize;
+    let fraction = bits & ((1 << 52) - 1);
+    let significand = if exponent == 0 {
+        fraction
+    } else {
+        fraction | (1 << 52)
+    };
+    let value = BigInt::from(significand) << exponent.saturating_sub(1);
+    if x.is_sign_negative() {
+        -value
+    } else {
+        value
+    }
+}
+
+fn reduce_numeric(method: &str, xs: &[f64]) -> Result<V> {
+    let mut sum = BigInt::default();
+    let mut squares = BigInt::default();
+    for x in xs {
+        let v = units(*x);
+        if method == "STDDEV" {
+            squares += &v * &v;
+        }
+        sum += v;
+    }
+    let n = BigInt::from(xs.len());
+    let ratio = match method {
+        "SUM" => BigRational::new_raw(sum, BigInt::from(1) << 1074),
+        "AVG" => BigRational::new_raw(sum, n << 1074),
+        // Population variance, rounded once before taking the square root.
+        "STDDEV" => BigRational::new_raw(squares * &n - &sum * &sum, (&n * &n) << 2148),
+        _ => unreachable!(),
+    };
+    let value = ratio
+        .to_f64()
+        .ok_or_else(|| err("E_NUMBER_OVERFLOW", "aggregate out of range"))?;
+    number(if method == "STDDEV" {
+        value.sqrt()
+    } else {
+        value
+    })
+}
+
 fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
     let method = text(&d["method"]);
     if method == "COUNT" {
@@ -37,7 +93,12 @@ fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
         return Ok(json!(keys.len()));
     }
     let mut xs = Vec::new();
+    let mut integers = Some(0i128);
     for v in &mut data {
+        if !matches_type(v, "NUMBER") {
+            return Err(provider_error("numeric field required within range"));
+        }
+        integers = integers.zip(v.as_i64()).map(|(sum, i)| sum + i128::from(i));
         xs.push(
             v.as_f64()
                 .ok_or_else(|| provider_error("numeric field required"))?,
@@ -46,17 +107,14 @@ fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
     if xs.is_empty() {
         return Ok(V::Null);
     }
+    if let ("SUM", Some(total)) = (method, integers) {
+        return integer(total);
+    }
     let n = xs.len() as f64;
-    let mean = || xs.iter().sum::<f64>() / n;
     match method {
-        "SUM" => number(xs.iter().sum()),
-        "AVG" => number(mean()),
+        "SUM" | "AVG" | "STDDEV" => reduce_numeric(method, &xs),
         "MIN" => number(xs.into_iter().reduce(f64::min).unwrap()),
         "MAX" => number(xs.into_iter().reduce(f64::max).unwrap()),
-        "STDDEV" => {
-            let m = mean();
-            number((xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n).sqrt())
-        }
         "MEDIAN" | "PERCENTILE" => {
             xs.sort_by(f64::total_cmp);
             let percentile = if method == "MEDIAN" {
@@ -77,9 +135,41 @@ impl Run<'_> {
         if d["enabled"] == false {
             return Ok(V::Null);
         }
-        for key in &self.p.dependencies[id] {
-            self.observe("feature", key).await?;
+        // The caller owns the root's observation and cache entry. Walk its
+        // dependencies depth first without nesting a future per graph level.
+        let p = self.p;
+        let mut pending = vec![(id, d, p.dependencies[id].iter())];
+        while let Some((_, _, deps)) = pending.last_mut() {
+            if let Some(child) = deps.next() {
+                let key = format!("feature.{child}");
+                if self.cache.contains_key(&key) {
+                    if self.trace {
+                        self.event("reuse", json!(key));
+                    }
+                    continue;
+                }
+                let decl = p.get("feature", child)?;
+                if self.trace {
+                    self.event("observe", json!(key));
+                }
+                if decl["enabled"] == false {
+                    self.cache.insert(key, V::Null);
+                } else {
+                    pending.push((child.as_str(), decl, p.dependencies[child].iter()));
+                }
+            } else {
+                let (name, decl, _) = pending.pop().unwrap();
+                let value = self.compute_feature(name, decl).await?;
+                if pending.is_empty() {
+                    return Ok(value);
+                }
+                self.cache.insert(format!("feature.{name}"), value);
+            }
         }
+        unreachable!()
+    }
+
+    async fn compute_feature(&mut self, id: &str, d: &V) -> Result<V> {
         let kind = text(&d["type"]);
         if kind == "EXPRESSION" {
             let old = std::mem::replace(&mut self.formula, true);
@@ -94,7 +184,9 @@ impl Run<'_> {
         let binding = text(&d["datasource"]);
         let fb = &d["fallback"];
         let fallback = |e: Error| {
-            if !fb.is_null() && e.code == "E_PROVIDER" {
+            if !fb.is_null()
+                && matches!(e.code.as_str(), "E_PROVIDER" | "E_TRANSPORT" | "E_TIMEOUT")
+            {
                 Ok(fb.clone())
             } else {
                 Err(e)
@@ -167,6 +259,7 @@ impl Run<'_> {
             .ok_or_else(|| provider_error("Feature provider must return rows"))?;
         let mut selected = vec![];
         let mut earliest = None;
+        let cutoff = i128::from(self.record.as_of) * NANOS;
         'rows: for row in rows {
             let key = &row[text(&d["dimension"])];
             if key.is_null() || !equal(key, &dimension)? {
@@ -176,10 +269,14 @@ impl Run<'_> {
                 let Some(left) = eval::lookup(row, path)? else {
                     continue 'rows;
                 };
-                if left.is_null() {
+                let matches = if x.is_null() {
+                    if left.is_object() || left.is_array() {
+                        return Err(failure("null comparison requires scalar"));
+                    }
+                    left.is_null() == (*op == Operator::Eq)
+                } else if left.is_null() {
                     continue 'rows;
-                }
-                let matches = if let Some(re) = pattern {
+                } else if let Some(re) = pattern {
                     re.is_match(
                         left.as_str()
                             .ok_or_else(|| failure("expected regex input string"))?,
@@ -200,9 +297,7 @@ impl Run<'_> {
                     earliest = Some(t.min(earliest.unwrap_or(t)));
                     continue;
                 }
-                if t >= self.record.as_of
-                    || window.is_some_and(|w| t < self.record.as_of.saturating_sub(w))
-                {
+                if t >= cutoff || window.is_some_and(|w| t < cutoff - i128::from(w) * NANOS) {
                     continue;
                 }
             }
@@ -215,7 +310,7 @@ impl Run<'_> {
                 _ => 60,
             };
             return match earliest {
-                Some(t) => integer((self.record.as_of as i128 - t as i128) / unit)
+                Some(t) => integer((cutoff - t) / (NANOS * unit))
                     .or_else(|_| fallback(provider_error("invalid elapsed time"))),
                 None => fallback(provider_error("no timestamp")),
             };

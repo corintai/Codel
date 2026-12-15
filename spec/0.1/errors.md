@@ -52,7 +52,8 @@ source and normalized policies. The operation identifies the stage.
 | `E_STATE_COMMIT` | Other commit failure, multiple write providers or uncertain commit. Indicate whether the commit outcome is unknown. |
 
 Apply the resource's explicit fallback rules before reporting an unhandled
-provider failure. A successful [Service mapping](service.md#http-response-mapping)
+provider failure. For [Lookup and Temporal](feature.md#query-failures),
+a historical visibility failure always stops execution. A successful [Service mapping](service.md#http-response-mapping)
 that yields null is a value. Using it as a Boolean raises `E_TYPE`.
 An unhandled timeout still fails even inside `service.lookup.score == null` because
 the call must have completed before the expression can run.

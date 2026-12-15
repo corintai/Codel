@@ -7,6 +7,7 @@ export function validate(source: string): number
 export class CodelRecord {
   constructor(raw: string)
   readonly raw: string
+  readonly trace_enabled?: boolean
   readonly trace: Json[]
   readonly revision: string
   readonly result: Data

@@ -73,7 +73,8 @@ Boolean in a value field. `"true"` is a string.
 Keep conditions bare. Quote `when: "!facts.disabled"` to avoid a YAML
 tag and `when: "true"` for a constant condition. The
 [Service request body](service.md#http-request-mapping) uses resolved
-parameter names in JSON slots and has its own escaping rules.
+parameter names in JSON slots. Escape literal substitutions in the parameter
+value before inserting it into the body.
 
 ## Array indices
 
@@ -81,7 +82,9 @@ In expressions, index an array after a named field of `facts`, `vars` or
 `service`. Use an unsigned decimal integer literal from 0 to 4294967295,
 without leading zeros. Reject negative indices, computed indices and wildcards.
 Facts have scalar array elements. Dynamic Service data can contain nested
-arrays and objects, such as `service.lookup.items[0].score`.
+arrays and objects, such as `service.lookup.items[0].score`. For optional
+Service fields use [response mapping](service.md#output-scope).
+`exists(service.lookup.items[0])` is invalid.
 
 Guard optional elements with `exists(facts.scores[0])` or
 `exists(vars.items[0])`. On an out-of-range read, `exists` returns false.

@@ -50,6 +50,7 @@ pub(super) fn equal(a: &V, b: &V) -> Result<bool> {
     }
 }
 fn num(x: &V) -> Result<f64> {
+    scalar(x)?;
     x.as_f64().ok_or_else(|| failure("expected number"))
 }
 fn boolean(x: &V) -> Result<bool> {
