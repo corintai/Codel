@@ -54,7 +54,7 @@ before changing the grade or term.
 ## FAQ
 
 **Why does grade C produce no rate?** Neither base Rule writes a value.
-The premium Rule checks `exists(vars.rate_bps)` before reading it, so
+The premium Rule checks `vars.rate_bps != null` before reading it, so
 the Ruleset and Pipeline both select their defaults.
 
 **How do I check another policy?** Choose a [scenario](../examples/README.md)
@@ -65,6 +65,7 @@ lists structural checks. Execution requires a Codel 0.1 implementation.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Use direct null checks for optional request variables. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Show the expression used for the term premium. |
 | 2026-12-14 | Link the request contract and expected pricing result. |

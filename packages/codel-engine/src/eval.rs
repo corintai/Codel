@@ -272,6 +272,16 @@ impl Run<'_> {
                 }
             }
             E::Binary(l, op, r) => {
+                if let Some(path) = e.variable_null_path() {
+                    // Account for both operands even though lookup bypasses ordinary reads.
+                    Self::charge(&mut self.remaining.max_evaluations)?;
+                    Self::charge(&mut self.remaining.max_evaluations)?;
+                    let value = lookup(&self.vars, &path[1..])?;
+                    if value.is_some_and(|v| v.is_array() || v.is_object()) {
+                        return Err(failure("null comparison requires scalar"));
+                    }
+                    return Ok(json!(value.is_none_or(V::is_null) == (*op == Eq)));
+                }
                 let a = Box::pin(self.eval(l)).await?;
                 if matches!(op, And | Or) {
                     if boolean(&a)? == (*op == Or) {

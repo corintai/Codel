@@ -175,8 +175,8 @@ that requires a path, such as a State key, still takes `facts.id` directly.
 The [payment example](../../examples/fraud/payment/online/prepare.yaml)
 guards a Service step with `when`. A skipped step leaves the previous
 output untouched. Store the whole response at `vars.review_note` and use
-`exists(vars.review_note.text)` to check that particular field before
-reading it. The application binds the Service address and credentials.
+`vars.review_note.text != null` to check that the field is present
+and non-null. The application binds the Service address and credentials.
 
 Write a [step](../../spec/0.1/pipeline.md#2-supported-steps) directly in
 `steps`. For example, `- {id: check, rule: large_batch, next: end}` calls the
@@ -208,6 +208,12 @@ roles:
 Use `when: exists(facts.roles) && "admin" in facts.roles` in the Rule.
 An omitted field skips the membership check. An empty array is present
 and has no matches. A numeric element fails request validation.
+
+When a Rule may skip a write, test the variable directly. For example,
+`vars.limit != null && vars.limit > 0` skips the numeric check if the
+limit is absent or null. A zero limit reaches the numeric check.
+Use `exists(vars.limit)` if an explicit null counts as present.
+See [null comparisons](../../spec/0.1/expression.md#null-comparisons).
 
 For an external value, decide what a successful null result means. The
 [payment example](../../examples/fraud/payment/online/prepare.yaml) tests
@@ -279,6 +285,7 @@ the expected results above to trace each example by hand.
 
 | Date | Changes |
 |---|---|
+| 2026-12-16 | Use direct null checks for optional request variables. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Explain Registry language selection and standalone resource checks. |
 | 2026-12-14 | Add scalar membership, nullable Feature results and decision explanations. |

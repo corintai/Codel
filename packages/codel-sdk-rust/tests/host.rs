@@ -325,3 +325,62 @@ fn commit_deadline_withholds_the_decision_and_never_retries() {
     assert_eq!(e.code, "E_STATE_COMMIT");
     assert!(e.message.contains("commit outcome unknown"));
 }
+
+#[test]
+fn null_comparisons_distinguish_presence_without_masking_service_errors() {
+    let doc = r#"codel: "0.1"
+registry: [{pipeline: evaluate, when: "true"}]
+service:
+  name: scoring
+  operations:
+    lookup: {method: GET, path: /risk}
+pipeline:
+  id: evaluate
+  name: Check
+  steps:
+    - {id: check, service: scoring.lookup, when: "exists(facts.scores[0])", output: vars.raw, next: end}
+  decision:
+    - when: null == vars.raw.items[0].score
+      results:
+        outcome: REVIEW
+        set: {present: "${exists(vars.raw.items[0].score)}"}
+    - default: true
+      results:
+        outcome: APPROVE
+        set: {score: "${vars.raw.items[0].score}"}
+"#;
+    let p = compile(doc).unwrap();
+    let missing = json!({"outcome":"REVIEW","set":{"present":false}});
+    assert_eq!(
+        p.execute(json!({"scores":[]}), 0, &codel::Unbound).unwrap(),
+        missing
+    );
+    let evaluate = |body: Value| {
+        p.execute(input(), 0, &|_: &Call| {
+            Ok(json!({"status":200,"body":body}))
+        })
+    };
+    for body in [json!({}), json!({"items":[]}), json!({"items":[{}]})] {
+        assert_eq!(evaluate(body).unwrap(), missing);
+    }
+    assert_eq!(
+        evaluate(json!({"items":[{"score":null}]})).unwrap()["set"]["present"],
+        true
+    );
+    for score in [json!(0), json!(false), json!(""), json!("null")] {
+        let result = evaluate(json!({"items":[{"score":score}]})).unwrap();
+        assert_eq!(result["set"]["score"], score);
+    }
+    for body in [
+        json!({"items":false}),
+        json!({"items":[null]}),
+        json!({"items":[{"score":{}}]}),
+        json!({"items":[{"score":[]}]}),
+    ] {
+        assert_eq!(evaluate(body).unwrap_err().code, "E_TYPE");
+    }
+    let error = p
+        .execute(input(), 0, &|_: &Call| Err(err("E_TIMEOUT", "late")))
+        .unwrap_err();
+    assert_eq!(error.code, "E_TIMEOUT");
+}

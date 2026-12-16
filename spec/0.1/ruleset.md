@@ -76,7 +76,7 @@ including assignments on a second hit.
 
 Put writers before readers. In [pricing](../../examples/risk/risk-pricing/rulesets/price-offer.yaml)
 a new base-rate Rule must run before `term_premium` for the premium to
-apply. A conditional writer may miss. Check `exists(vars.rate_bps)`
+apply. A conditional writer may miss. Check `vars.rate_bps != null`
 before reading its value unless all paths assign it. Inserting a writer
 after the premium is legal syntax but changes the quote.
 

@@ -308,7 +308,9 @@ field, calling path and expected values where applicable.
   [Service paths](service.md#http-request-mapping), [fallback keys](service.md#output-scope)
   and [effective SQL field names](feature.md#lookup).
   Validate [graph limits](pipeline.md#23-call-sites-and-graph-limits) independently of guards.
-- Prove optional inputs and variables available at each read. Track presence
+- Prove optional inputs and variables available at each ordinary read.
+  A direct [variable null comparison](expression.md#null-comparisons)
+  can establish availability for later reads. Track presence
   through short circuits, caller guards, Rule misses, veto exits and branch
   joins. Check response expressions under their own row's condition.
 - Check [call scope](pipeline.md#32-direct-call-results), including reachability
@@ -381,7 +383,7 @@ pipeline:
         reasons:
           - code: BLOCKLIST_HIT
             visibility: INTERNAL
-    - when: results.calculate.status == "COMPLETED" && results.calculate.signal == "PASS" && exists(vars.limit_fen)
+    - when: results.calculate.status == "COMPLETED" && results.calculate.signal == "PASS" && vars.limit_fen != null
       results:
         outcome: APPROVE
         reasons:
@@ -583,7 +585,9 @@ the external calls that actually occurred.
 | A required string array contains `["admin"]`, `[]` or `[1]` | `"admin" in facts.roles` is true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
 | A null Feature is read in `feature.score != null && feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
-| A mapped field is null, a Service is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
+| A declared variable is unassigned, explicitly null or zero | `vars.limit == null` is true for the first two. `exists(vars.limit)` is true for the last two. |
+| A conditional Rule writes a positive limit | Allow `vars.limit != null && vars.limit > 0` even when the Rule can miss. Reject a comparison with an undeclared variable. |
+| A mapped `service.lookup.score` is null, the call is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | An INTEGER request contains `100000`, `100000.0` or `1e5` | Every SDK evaluates the same integer. A fractional value fails before routing. |
 | A Lookup or Temporal query has a fallback | Recover from query, transport and timeout failures. Propagate historical snapshot, binding and budget failures without returning a decision. |

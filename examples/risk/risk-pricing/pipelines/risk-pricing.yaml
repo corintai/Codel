@@ -10,7 +10,7 @@ pipeline:
       ruleset: price_offer
       next: end
   decision:
-    - when: results.check.signal == "APPROVE" && exists(vars.rate_bps)
+    - when: results.check.signal == "APPROVE" && vars.rate_bps != null
       results:
         outcome: APPROVE
         reasons:

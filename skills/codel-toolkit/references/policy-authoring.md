@@ -113,7 +113,8 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Host configuration supplies connections, storage and credentials.
 - Write a whole variable or local Service output, never a subfield.
   A replacement invalidates old child paths. Check the exact dynamic
-  field with `exists(vars.stock.available)` and guard null separately.
+  scalar field with `vars.stock.available != null`. Use
+  `exists(vars.stock.available)` to distinguish a present null from absence.
   Split dependent assignments into ordered Rules. Map keys evaluate
   in ASCII order against one snapshot.
 - Write each step directly under `steps`, e.g. `- {id: check, ruleset: risk, next: end}`.

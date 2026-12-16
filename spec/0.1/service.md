@@ -64,7 +64,9 @@ Read nested responses using dot paths such as `vars.stock.available`.
 
 Each Pipeline invocation starts with empty `service` outputs. Only
 [`vars`](context.md#request-variables) crosses calls. A bypass or skip
-preserves earlier writes. Prove a write on every path to a read. Reuse
+preserves earlier writes. Prove a write on every path to an ordinary
+read. A [direct null comparison](expression.md#null-comparisons) on
+a declared `vars` path also handles an absent output. Reuse
 the same immutable guard when reading a conditional output. Reading
 never invokes the operation. A missing output raises `E_RESULT_UNAVAILABLE`.
 

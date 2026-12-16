@@ -27,7 +27,7 @@ service:
 rule:
   id: limit_to_request
   name: "Never offer more than requested"
-  when: exists(vars.cap) && facts.requested_cents < vars.cap
+  when: vars.cap != null && facts.requested_cents < vars.cap
   set: {vars.cap: "${facts.requested_cents}"}
 ---
 pipeline:
@@ -57,7 +57,7 @@ pipeline:
       results:
         outcome: DECLINE
         reasons: [{code: INELIGIBLE, visibility: INTERNAL}]
-    - when: results.price.status == "COMPLETED" && results.price.signal == "APPROVE" && exists(vars.cap)
+    - when: results.price.status == "COMPLETED" && results.price.signal == "APPROVE" && vars.cap != null
       results:
         outcome: APPROVE
         reasons: [{code: LIMIT_ASSIGNED, visibility: INTERNAL}]

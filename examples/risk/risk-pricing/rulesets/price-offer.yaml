@@ -11,7 +11,7 @@ ruleset:
     - grade_b_rate
     - term_premium
   conclusion:
-    - when: exists(vars.rate_bps)
+    - when: vars.rate_bps != null
       signal: APPROVE
     - default: true
       signal: DECLINE

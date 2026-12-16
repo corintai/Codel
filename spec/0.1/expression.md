@@ -87,7 +87,7 @@ Service fields use [response mapping](service.md#output-scope).
 `exists(service.lookup.items[0])` is invalid.
 
 Guard optional elements with `exists(facts.scores[0])` or
-`exists(vars.items[0])`. On an out-of-range read, `exists` returns false.
+`vars.items[0] != null`. An out-of-range index makes both tests false.
 A direct read raises `E_MISSING_INPUT` for facts and `E_RESULT_UNAVAILABLE`
 for other outputs. Indexing a non-array raises `E_TYPE`. A [Service mapping](service.md#http-response-mapping)
 has its own missing-value rules. Bare binding paths retain their own grammar.
@@ -225,11 +225,32 @@ when: feature.credit_score != null && feature.credit_score >= 700
 
 A null score skips the ordering comparison. Both reads use the same
 Feature observation. A mapped `service.check.score == null` can test
-a missing source field after a successful mapping. A missing path,
-bypassed call, incomplete observation or unhandled provider error never
-becomes null. Require the usual scope, presence and completion proofs
-before testing a value. Use `exists` for an optional fact or variable.
-A present null at a Service-written variable path satisfies `exists`.
+a missing source field after a successful mapping.
+
+A declared `vars` path compared directly with the null literal may be
+unassigned. A missing path segment or out-of-range index also counts as
+absent. The result is the same with the operands reversed.
+
+| State of `vars.limit` | `vars.limit == null` | `vars.limit != null` | `exists(vars.limit)` |
+|---|---|---|---|
+| Never assigned | true | false | false |
+| Present with value null | true | false | true |
+| Present with a non-null scalar, including zero | false | true | true |
+
+```yaml
+when: vars.limit != null && vars.limit > 0
+```
+
+The non-null branch establishes presence for subsequent reads of that
+path. This also applies after a failed `vars.limit == null` test. Use
+`exists` when a present null must be distinguished from absence.
+
+Only this direct comparison permits an absent variable. An undeclared
+variable, a misspelled mapped key or an unguarded read in an expression
+such as `vars.limit + 1 != null` remains invalid. Traversal through a
+value of the wrong type still raises `E_TYPE`. Guard optional facts with
+`exists`. Other namespaces retain their scope, presence and completion
+requirements. Unhandled provider errors still propagate.
 
 The literal cannot stand alone, enter a literal array, serve as an arithmetic
 operand or be assigned or returned. In YAML, `when: null` is invalid.

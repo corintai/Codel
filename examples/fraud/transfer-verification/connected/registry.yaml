@@ -43,11 +43,11 @@ pipeline:
       results:
         outcome: DECLINE
         reasons: [{code: TRANSFER_RISK_HIGH, visibility: INTERNAL}]
-    - when: model.transfer.probability < 0.80 || (exists(vars.proof.status) && vars.proof.status != null && vars.proof.status == "verified")
+    - when: model.transfer.probability < 0.80 || (vars.proof.status != null && vars.proof.status == "verified")
       results:
         outcome: APPROVE
         reasons: [{code: TRANSFER_VERIFIED, visibility: INTERNAL}]
-    - when: exists(vars.proof.status) && vars.proof.status != null && vars.proof.status == "mismatch"
+    - when: vars.proof.status != null && vars.proof.status == "mismatch"
       results:
         outcome: DECLINE
         reasons: [{code: IDENTITY_MISMATCH, visibility: INTERNAL}]

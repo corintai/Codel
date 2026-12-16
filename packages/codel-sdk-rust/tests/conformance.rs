@@ -411,3 +411,42 @@ fn integer_configuration_does_not_relax_payload_limits() {
     }
     assert!(validate("service: {name: api, operations: {get: {method: GET, path: /, params: {timeout_ms: 18446744073709551615}}}}").is_err());
 }
+
+#[test]
+fn variable_null_guards_refine_only_the_non_null_branch() {
+    for guard in [
+        "vars.limit != null",
+        "null != vars.limit && vars.limit > 0",
+        "'!(vars.limit == null)'",
+        "'!(null == vars.limit || vars.limit <= 0)'",
+        "{all: [vars.limit != null, vars.limit > 0]}",
+    ] {
+        let p = compile(&BASE.replace("results.check.matched", guard)).unwrap();
+        for n in [0, 1] {
+            let rec = p.record(json!({"n":n}), 0, &Unbound);
+            let result = rec.result.as_ref().unwrap();
+            if n == 0 {
+                assert_eq!(result["outcome"], "PASS", "{guard}");
+            } else {
+                assert_eq!(result["set"]["limit"], 500, "{guard}");
+            }
+            assert_eq!(p.replay(&rec).unwrap(), rec);
+        }
+    }
+    for invalid in [
+        "vars.unknown == null",
+        "vars.limit.amount != null",
+        "vars.limit > 0",
+        "vars.limit + 1 != null",
+        "vars.limit == null && vars.limit > 0",
+        "vars.limit != null || vars.limit > 0",
+        "null == vars.limit",
+    ] {
+        let error = compile(&BASE.replace("results.check.matched", invalid)).unwrap_err();
+        assert_eq!(error.code, "E_INVALID_REF", "{invalid}");
+    }
+    let optional = INPUT.replace("required: true", "required: false");
+    let doc = BASE.replace("facts.n > 0", "facts.n != null");
+    let error = Policy::compile(&["registry.yaml"], &optional, |_| Ok(doc.clone())).unwrap_err();
+    assert_eq!(error.code, "E_INVALID_REF");
+}

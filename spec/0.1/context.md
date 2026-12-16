@@ -105,9 +105,10 @@ actual type at consumption. Traversing a non-object raises `E_TYPE`.
 An absent result field raises `E_RESULT_UNAVAILABLE` on an ordinary read.
 
 `exists(vars.stock)` proves only the root is present. For a dynamic
-child use `exists(vars.stock.available)` before reading it. A missing
-segment returns false, a present null returns true. When a successful
-mapping guarantees that key, test for null separately. Test freshness
+scalar child use `vars.stock.available != null` before reading it.
+This [null comparison](expression.md#null-comparisons) requires a declared
+variable and accepts an absent path. Use `exists(vars.stock.available)`
+to distinguish a present null from a missing field. Test freshness
 using the writer's guard or call result where applicable.
 
 ## Availability at a read
@@ -125,13 +126,14 @@ again. A skipped operation supplies no new output values.
 | Shared callee | Check every caller. A guarantee from one call site alone cannot justify a read at another. |
 | Selected table row | Earlier rows missed. This row's condition holds for its response expressions. |
 
-For example, `exists(vars.limit) && vars.limit > 0` tests any available
-limit. To require a new limit from a particular Rule, also prove that
+For example, `vars.limit != null && vars.limit > 0` checks for a positive
+limit even if the writer skipped. To require a new limit from a particular Rule, also prove that
 the Rule completed, matched and assigned it. Recheck assumptions about
 mutable values after intervening writes. A Router bypass cannot be
 detected with `exists(results.check)`.
 
-At minimum, recognize direct presence and completion tests, negation,
+At minimum, recognize direct presence and completion tests, non-null
+branches of direct variable comparisons, negation,
 short-circuit implications and repeated identical immutable guards across
 branches, including identical `all`, `any` and `not` groups. Drop a proof when a write can change its subject. A variable
 written on only one incoming path needs a fresh presence test unless

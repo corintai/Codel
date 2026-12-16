@@ -34,7 +34,7 @@ pipeline:
       results:
         outcome: DECLINE
         reasons: [{code: TENANT_BOUNDARY, visibility: INTERNAL}]
-    - when: "!exists(vars.grant.allowed) || vars.grant.allowed == null"
+    - when: vars.grant.allowed == null
       results:
         outcome: HOLD
         reasons: [{code: GRANT_UNKNOWN, visibility: INTERNAL}]

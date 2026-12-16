@@ -36,6 +36,22 @@ pub enum Expression {
     Unary(UnaryOperator, Box<Self>),
 }
 impl Expression {
+    /// Only a direct variable path can be absent in a comparison with literal null.
+    pub fn variable_null_path(&self) -> Option<&[String]> {
+        let Self::Binary(left, Operator::Eq | Operator::Ne, right) = self else {
+            return None;
+        };
+        match (left.as_ref(), right.as_ref()) {
+            (Self::FieldAccess(path), Self::Literal(Value::Null))
+            | (Self::Literal(Value::Null), Self::FieldAccess(path))
+                if path.len() >= 2 && path[0] == "vars" =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
     fn binary(l: Self, op: Operator, r: Self) -> Self {
         Self::Binary(Box::new(l), op, Box::new(r))
     }

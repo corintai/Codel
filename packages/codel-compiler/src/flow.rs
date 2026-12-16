@@ -34,6 +34,11 @@ fn immutable(e: &E) -> bool {
     }
 }
 impl Proof {
+    fn present(&mut self, path: &[String]) {
+        for i in 2..=path.len() {
+            self.insert(path[..i].join("."));
+        }
+    }
     fn new() -> Self {
         Self::default()
     }
@@ -204,9 +209,7 @@ impl Check<'_> {
             }
             E::Call(n, x) if yes && n == "exists" => {
                 if let E::FieldAccess(a) = &x[0] {
-                    for i in 2..=a.len() {
-                        b.insert(a[..i].join("."));
-                    }
+                    b.present(a);
                 }
             }
             E::FieldAccess(a) if yes => {
@@ -218,6 +221,12 @@ impl Check<'_> {
                 }
             }
             E::Binary(l, op, r) if matches!(op, Op::Eq | Op::Ne) => {
+                if let Some(path) = e.variable_null_path() {
+                    if yes == (*op == Op::Ne) {
+                        b.present(path);
+                    }
+                    return;
+                }
                 for (x, y) in [(l, r), (r, l)] {
                     if let E::FieldAccess(a) = &**x {
                         let eq = yes == (*op == Op::Eq);
@@ -469,6 +478,10 @@ impl Check<'_> {
                 t
             }
             E::Binary(l, op, r) => {
+                if let Some(path) = e.variable_null_path() {
+                    scalar(&self.path(path, b, true)?)?;
+                    return Ok("BOOLEAN".into());
+                }
                 let left = self.expression(l, b)?;
                 let mut right_env = b.clone();
                 if matches!(op, Op::And | Op::Or) {

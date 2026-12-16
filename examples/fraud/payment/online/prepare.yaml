@@ -55,7 +55,7 @@ pipeline:
           - code: PROVIDER_UNAVAILABLE
             visibility: INTERNAL
         set:
-          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          explanation_present: ${vars.review_note.text != null}
           blocked_email: ${exists(vars.blocked_email)}
           loyal_customer: ${exists(vars.loyal_customer)}
           provider_available: ${service.lookup.available}
@@ -68,7 +68,7 @@ pipeline:
           - code: PROVIDER_UNAVAILABLE
             visibility: INTERNAL
         set:
-          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          explanation_present: ${vars.review_note.text != null}
           blocked_email: ${exists(vars.blocked_email)}
           loyal_customer: ${exists(vars.loyal_customer)}
           provider_available: ${service.lookup.available}
@@ -82,7 +82,7 @@ pipeline:
           - code: FACTS_READY
             visibility: INTERNAL
         set:
-          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          explanation_present: ${vars.review_note.text != null}
           blocked_email: ${exists(vars.blocked_email)}
           loyal_customer: ${exists(vars.loyal_customer)}
           provider_available: ${service.lookup.available}
@@ -95,7 +95,7 @@ pipeline:
           - code: FACTS_READY
             visibility: INTERNAL
         set:
-          explanation_present: ${exists(vars.review_note.text) && vars.review_note.text != null}
+          explanation_present: ${vars.review_note.text != null}
           blocked_email: ${exists(vars.blocked_email)}
           loyal_customer: ${exists(vars.loyal_customer)}
           provider_available: ${service.lookup.available}
