@@ -15,8 +15,17 @@ else
 fi
 cli="$work/bin/codel"
 [[ $("$cli" --version) = "codel-cli $version" ]]
-"$cli" init --root "$work/policy demo"
-"$cli" test --root "$work/policy demo"
+export HOME="$work/home"
+spec=$("$cli" spec --path)
+skill=$("$cli" skill --path)
+[[ "$spec" = "$HOME/.corint/codel/spec" && "$spec" -ef "$skill/../../spec" ]]
+[[ "$skill" = "$HOME/.corint/codel/skills/codel-toolkit" ]]
+"$cli" skill --link "$work/agent/skills" >/dev/null
+[[ "$(readlink "$work/agent/skills/codel-toolkit")" = "$skill" ]]
+python3 scripts/release/check_bundle.py --cli "$work/lib/node_modules/@corint/codel-cli" "${skill%/skills/codel-toolkit}"
+"$cli" init --policy "$work/policy demo"
+"$cli" test -p "$work/policy demo" -f request.json
+(cd "$work/policy demo" && "$cli" execute)
 if "$cli" invalid-command >/dev/null 2>&1; then
   echo 'The npm CLI failed to forward the exit status' >&2
   exit 1

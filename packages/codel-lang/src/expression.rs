@@ -18,6 +18,7 @@ pub enum Operator {
     In,
     NotIn,
     Contains,
+    NotContains,
     StartsWith,
     EndsWith,
     Regex,
@@ -36,6 +37,22 @@ pub enum Expression {
     Unary(UnaryOperator, Box<Self>),
 }
 impl Expression {
+    /// Only a direct variable path can be absent in a comparison with literal null.
+    pub fn variable_null_path(&self) -> Option<&[String]> {
+        let Self::Binary(left, Operator::Eq | Operator::Ne, right) = self else {
+            return None;
+        };
+        match (left.as_ref(), right.as_ref()) {
+            (Self::FieldAccess(path), Self::Literal(Value::Null))
+            | (Self::Literal(Value::Null), Self::FieldAccess(path))
+                if path.len() >= 2 && path[0] == "vars" =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+
     fn binary(l: Self, op: Operator, r: Self) -> Self {
         Self::Binary(Box::new(l), op, Box::new(r))
     }
@@ -93,7 +110,7 @@ impl ExpressionParser {
         Self::parse_tokens(lex(input)?)
     }
 
-    /// A predicate has a single datasource field on the left. Normalize only
+    /// A predicate has a single provider field on the left. Normalize only
     /// the operator token, leaving field names and quoted data untouched.
     pub fn predicate(input: &str) -> Result<Expression> {
         let mut tokens = lex(input)?;
@@ -346,11 +363,16 @@ impl Parser {
                 match word.as_str() {
                     "in" => Operator::In,
                     "not_in" => Operator::NotIn,
-                    "not"
-                        if self.tokens.get(self.position + 1)
-                            == Some(&Token::Word("in".into())) =>
-                    {
-                        return Some((Operator::NotIn, 4, 2))
+                    "not" => {
+                        let Token::Word(next) = self.tokens.get(self.position + 1)? else {
+                            return None;
+                        };
+                        let op = match next.as_str() {
+                            "in" => Operator::NotIn,
+                            "contains" => Operator::NotContains,
+                            _ => return None,
+                        };
+                        return Some((op, 4, 2));
                     }
                     "contains" => Operator::Contains,
                     "starts_with" => Operator::StartsWith,

@@ -1,4 +1,5 @@
 name: credit_limit
+
 fields:
   operation: {type: STRING, required: true}
   customer_id: {type: STRING, required: true}

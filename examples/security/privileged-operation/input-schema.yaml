@@ -1,4 +1,5 @@
 name: "privileged-operation"
+
 fields:
   operation: {type: STRING, required: true}
   grant_current: {type: BOOLEAN, required: true}

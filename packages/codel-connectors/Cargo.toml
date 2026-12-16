@@ -1,0 +1,21 @@
+[package]
+name = "codel-connectors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = ["crates-io"]
+repository.workspace = true
+description = "Bound SQL, Redis and HTTP connectors for Codel"
+exclude = ["tests/"]
+
+[dependencies]
+num-traits = "0.2"
+codel-lang.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+codel-engine.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite", "mysql", "json", "bigdecimal", "chrono"] }
+redis = { version = "1", default-features = false, features = ["tokio-comp"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+sha2.workspace = true

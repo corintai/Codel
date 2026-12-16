@@ -4,6 +4,9 @@ members = [
     "packages/codel-lang",
     "packages/codel-compiler",
     "packages/codel-engine",
+    "packages/codel-connectors",
+    "packages/codel-inference",
+    "packages/codel-runtime",
     "packages/codel-sdk-rust",
     "packages/codel-cli",
     "packages/codel-ffi",
@@ -11,17 +14,20 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
 repository = "https://github.com/corintai/Codel"
 
 [workspace.dependencies]
-codel-lang = { version = "=0.1.1", path = "packages/codel-lang" }
-codel-compiler = { version = "=0.1.1", path = "packages/codel-compiler" }
-codel-engine = { version = "=0.1.1", path = "packages/codel-engine" }
-codel = { version = "=0.1.1", path = "packages/codel-sdk-rust" }
+codel-connectors = { version = "=0.1.2", path = "packages/codel-connectors" }
+codel-inference = { version = "=0.1.2", path = "packages/codel-inference" }
+codel-runtime = { version = "=0.1.2", path = "packages/codel-runtime" }
+codel-lang = { version = "=0.1.2", path = "packages/codel-lang" }
+codel-compiler = { version = "=0.1.2", path = "packages/codel-compiler" }
+codel-engine = { version = "=0.1.2", path = "packages/codel-engine" }
+codel = { version = "=0.1.2", path = "packages/codel-sdk-rust" }
 serde = {version = "1", features = ["derive"]}
 serde_json = {version = "1", features = ["float_roundtrip"]}
 regex = "1"

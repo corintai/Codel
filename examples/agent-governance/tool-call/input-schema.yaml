@@ -1,6 +1,6 @@
 name: "tool-call"
+
 fields:
-  operation: {type: STRING, required: true}
   tool: {type: STRING, required: true}
   user_permitted: {type: BOOLEAN, required: true}
   agent_permitted: {type: BOOLEAN, required: true}

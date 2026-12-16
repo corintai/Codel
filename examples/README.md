@@ -14,6 +14,11 @@ business requirements with these resources and which checks belong to the host.
 Each scenario has its own Registry. Follow its imports to the Pipeline,
 Ruleset and Rules. The thresholds are synthetic.
 
+Each request file contains the business object passed to the SDK. Its fields
+are available as `facts.*`. The [document access request](security/resource-access/request.json)
+uses `action` to select a Pipeline. The [tool request](agent-governance/tool-call/request.json)
+needs no routing field. Its Pipeline evaluates the tool against the verified permissions.
+
 ## Examples with external providers
 
 Ten scenarios include a second, self-contained policy under `connected/`.
@@ -30,9 +35,9 @@ and outcomes illustrate different policy choices across variants.
 | [Account takeover](fraud/account-takeover/connected/registry.yaml) | List, Feature, Ruleset | Block a known device before querying history. Advance the clock one second to move a failure outside the ten-minute window. |
 | [Fraud ring](fraud/fraud-ring/connected/registry.yaml) | Graph, List, Feature | Compare two hops of account links, a shared payout instrument and distinct devices. Incomplete coverage prevents approval. |
 | [Transfer verification](fraud/transfer-verification/connected/registry.yaml) | Model, Service | Only probabilities in `[0.80, 0.95)` trigger the POST. Simulate a timeout or a missing verification status. |
-| [Resource access](security/resource-access/connected/registry.yaml) | Service, List | A tenant mismatch skips the directory. A confidential document requires both a read grant and administrator membership. |
-| [Data export](security/data-export/connected/registry.yaml) | List, Content | Inspect the entire export before considering approvals. A truncated scan requires a rescan. |
-| [Prompt injection](agent-governance/prompt-injection/connected/registry.yaml) | List, Content, Model | Check the source and scan coverage before running inference. Even a low-risk result permits data extraction only. |
+| [Resource access](security/resource-access/connected/registry.yaml) | Service, List | A project mismatch skips the directory. A confidential document requires both a read grant and administrator membership. |
+| [Data export](security/data-export/connected/registry.yaml) | List, Service | Inspect the entire export before considering approvals. A truncated scan requires a rescan. |
+| [Prompt injection](agent-governance/prompt-injection/connected/registry.yaml) | List, Service, Model | Check the source and scan coverage before running inference. Even a low-risk result permits data extraction only. |
 | [Purchase budget](agent-governance/purchase-budget/connected/registry.yaml) | List, State | Reserve the exact remaining budget. Compare pending confirmation, a one-cent excess and a revision conflict. |
 
 ### Run the examples locally
@@ -40,7 +45,7 @@ and outcomes illustrate different policy choices across variants.
 From the repository root, compile one policy and run the SDK example suite.
 
 ```sh
-cargo run --locked -p codel-cli -- compile --root examples/risk/credit-limit/connected
+cargo run --locked -p codel-cli -- compile --policy examples/risk/credit-limit/connected
 cargo test --locked -p codel --test scenarios
 ```
 
@@ -104,7 +109,7 @@ May this principal perform the requested operation on this resource?
 
 | Entry point | What to compare |
 |---|---|
-| [Resource access](security/resource-access/registry.yaml) | A security administrator still needs the correct tenant and a document grant. |
+| [Resource access](security/resource-access/registry.yaml) | A security administrator still needs the correct project and a document grant. |
 | [Data export](security/data-export/registry.yaml) | Re-evaluate after each required approval. No approval overrides the hard record limit. |
 | [Privileged operation](security/privileged-operation/registry.yaml) | An independent approver and a current grant are mandatory. Authentication aged 300 seconds requires a fresh challenge. |
 | [Data protection](security/data-protection/registry.yaml) | Mask personal data and inspect the final response again. A secret or incomplete scan blocks delivery. |
@@ -120,13 +125,13 @@ Does this exact action fit the delegated task, budget and data boundaries?
 | [Data transfer](agent-governance/data-transfer/registry.yaml) | A clean scan of a summary cannot release a confidential source. |
 | [Delegation](agent-governance/delegation/registry.yaml) | A child grant cannot broaden the scope, outlive its parent or add a third delegation hop. |
 | [Prompt injection](agent-governance/prompt-injection/registry.yaml) | Suspicious material is isolated for review. Even accepted text can only be used as untrusted data. |
-| [Knowledge ingestion](agent-governance/knowledge-ingestion/registry.yaml) | Incomplete Content or Graph coverage requires review. The third flag since the last clean submission triggers a decline. A clean submission resets State. |
+| [Knowledge ingestion](agent-governance/knowledge-ingestion/registry.yaml) | Incomplete scan or Graph coverage requires review. The third flag since the last clean submission triggers a decline. A clean submission resets State. |
 | [Task boundary](agent-governance/task-boundary/registry.yaml) | Drafting a report is in scope. Emailing it is denied. An eligible step pauses when the task exhausts its budget. |
 
 ### Knowledge ingestion across requests
 
 The [Pipeline](agent-governance/knowledge-ingestion/pipelines/ingest.yaml)
-checks [Content](agent-governance/knowledge-ingestion/contents/document.yaml)
+calls the [inspection Service](agent-governance/knowledge-ingestion/services/document.yaml)
 and [Graph](agent-governance/knowledge-ingestion/graphs/authors.yaml) coverage.
 With complete coverage, the [Rule](agent-governance/knowledge-ingestion/rules/flagged.yaml)
 consults the [Model](agent-governance/knowledge-ingestion/models/submission.yaml)
@@ -181,7 +186,7 @@ verified claims, and nonnegative whole numbers for counts, credit scores and cen
 Use probabilities from 0 to 1 and 100 basis points per percentage point. The host must reject untrusted
 claims and missing required facts. Represent a service outage explicitly where
 the policy defines that outcome, as in `verification: unavailable`.
-In these single-operation scenarios, an unmatched operation produces `E_NO_PIPELINE_MATCH`. In these examples only a final
+A request that matches no Registry entry produces `E_NO_PIPELINE_MATCH`. The tool-call policy routes every valid request and explicitly declines unlisted tools. In these examples only a final
 `APPROVE` permits the host to proceed within the original scope. On `REVIEW` or
 `HOLD`, suspend the operation and re-evaluate with updated facts. On `DECLINE` or
 any error, do not act. A local veto `PASS` never grants permission by itself.

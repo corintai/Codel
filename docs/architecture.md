@@ -21,6 +21,7 @@ and diagnostics for the same policy, facts and provider responses.
 | **Codel** | Defines versioned syntax, semantics and conformance cases. |
 | **Codel Compiler** | Parses sources, resolves imports, checks types and control flow, and compiles policies. |
 | **Codel Engine** | Executes compiled policies and implements all semantics of each released version, including external calls and failures. |
+| **[Codel Runtime](../packages/codel-runtime/README.md)** | Implements the standard Provider, resolves trusted bindings, runs connectors and verifies data freshness. |
 | **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
@@ -54,6 +55,10 @@ flowchart TB
         Compiler --> Lang[codel-lang]
         Engine --> Lang
         Engine --> Providers[Provider interfaces]
+        Runtime[Codel Runtime] -. implements .-> Providers
+        Runtime --> Drivers[SQL, Redis and HTTP connectors]
+        Runtime --> Inference[HTTP model client or local worker]
+        SDK --> Runtime
     end
     Connectors[Host-provided connectors] -. implement .-> Providers
 ```
@@ -80,6 +85,94 @@ Only successfully compiled policies reach the engine.
 | Test | A policy, sample requests, controlled providers and expected outcomes | Per-case results and differences from the expected decisions |
 | Explain and replay | A trace or the policy, input and recorded provider observations | A decision explanation or a reproduced evaluation |
 
+### Snapshots and hot reload
+
+Use a fixed `Policy` for one version or open a long-lived `Engine` for one
+publication unit. The Rust SDK implements the lifecycle for all bindings.
+Opening an engine compiles the initial policy. Evaluation reads a snapshot
+without scanning files. Explicit `reload` works in every mode. Use an
+immutable package and change its manifest atomically when several files
+must become visible together. Debouncing alone cannot guarantee that a
+multi-file update is complete.
+
+| SDK | Open | Pin a fixed version | Read current revision | Reload |
+| --- | --- | --- | --- | --- |
+| Rust | `Engine::open(root)?` | `engine.snapshot()` | `engine.revision()` | `engine.reload()?` |
+| Python | `Engine(root)` | `engine.snapshot()` | `engine.revision` | `engine.reload()` |
+| TypeScript | `new Engine(root)` | `engine.snapshot()` | `engine.revision` | `engine.reload()` |
+| Java | `new Engine(root)` | `engine.snapshot()` | `engine.revision()` | `engine.reload()` |
+| Go | `codel.Open(root, nil)` | `engine.Snapshot()` | `engine.Revision()` | `engine.Reload()` |
+
+On reload, the SDK checks the entry label, input contract and SHA-256
+fingerprints of every resolved source. Matching programs are reused.
+Native bindings are prepared and validated again even on a cache hit.
+When the application owns external calls, pass a provider when opening the
+engine (Rust uses `Engine::open_for_provider`). Keep callback repositories
+free of `bindings.yaml`. A policy revision identifies
+source and contract bytes. Changing a connector alone can change behavior
+without changing that revision. The cache is local to an engine and retains
+the programs of its current deployment. It stores no decision results.
+
+A single writer prepares the candidate while readers keep using the active
+snapshot. A second concurrent reload reports busy. A failure leaves both
+the previous cache and snapshot active. Successful publication switches
+policy and runtime together. An execution, batch or suspended continuation
+keeps its original version. Pin a snapshot to use one version across several
+calls. Close it separately in each non-Rust SDK. Pins survive engine closure.
+A snapshot fixes resource bindings, not the data returned by live services.
+
+A Rust host can use `Engine::with_loader` to assemble multiple policies,
+resource grants and deployment metadata as a single snapshot. The loader
+receives a scoped `CompilationCache`. The host supplies deployment checks to
+`reload_if` and controls tenant routing and rollout. The SDK publishes the
+complete candidate only after the loader succeeds.
+
+#### Automatic reload
+
+Each live engine can run one background worker. All SDKs share the Rust
+implementation through the [native ABI](../packages/codel-ffi/README.md).
+
+| Mode | Trigger | Typical use |
+| --- | --- | --- |
+| `manual` (default) | An explicit reload call | Coordinated releases |
+| `watch` | Native filesystem events with periodic digest checks to catch missed events | Local policy editing |
+| `poll` | Periodic digest checks | Network shares and mounted directories |
+
+The default debounce window is 500 ms. The default polling interval is
+5,000 ms in both automatic modes. The interval must be positive. Both
+values are in milliseconds and can be at most one day. A watch registration
+failure fails the open call. Choose `poll` where native events are unavailable.
+
+The worker observes the Registry candidates, input schema, resolved imports
+and applicable bindings file, including an explicit bindings path outside the
+repository. Saving identical bytes or editing an unrelated file does not
+publish a snapshot. Adding a missing import can repair a failed load. Once
+a new snapshot is active, removed imports no longer trigger reloads. Use
+manual reload for changes to environment variables or external services.
+
+| SDK | Enable notifications | Read status |
+| --- | --- | --- |
+| [Rust](../packages/codel-sdk-rust/README.md) | `Engine::builder().repository(root).watch().build()?` | `engine.reload_status()` |
+| [Python](../packages/codel-sdk-python/README.md) | `Engine(root, reload="watch")` | `engine.reload_status()` |
+| [TypeScript](../packages/codel-sdk-typescript/README.md) | `new Engine(root, { reload: 'watch' })` | `engine.reloadStatus()` |
+| [Java](../packages/codel-sdk-java/README.md) | `new Engine(root, new Engine.ReloadConfig("watch"))` | `engine.reloadStatus()` |
+| [Go](../packages/codel-sdk-go/README.md) | `codel.Open(root, nil, codel.ReloadConfig{Mode: "watch"})` | `engine.ReloadStatus()` |
+
+Status includes `mode`, `status` (manual, watching or polling), the running
+`revision`, `attempts`, `last_reload_at` (UTC), `last_reload_success` and
+`last_error` (a diagnostic code). The last three fields start as null. Failed
+loads preserve the active revision. A corrected file triggers another
+attempt. Closing the engine stops the worker and releases native watches.
+Fixed policy handles never start workers.
+
+A custom Rust loader tracks repository sources with `cache.load_with`. For a
+release store, call `cache.track_file(&manifest)` before reading the pointer,
+then use `cache.from_sources_with` for each immutable package. Attach the
+worker with `engine.with_reload(config, &manifest)?`. Only the manifest
+triggers automatic publication in this arrangement.
+
+### Compilation and execution
+
 The SDK delegates language checks to the compiler and evaluation to the engine.
 The Registry's `codel` declaration selects the language for the whole
 policy. Resolve all resources under that selection, including shared
@@ -92,9 +185,13 @@ separate `E_REPLAY` diagnostic.
 The host supplies one [evaluation time](../spec/0.1/feature.md#evaluation-time)
 per request. The engine owns [trace recording and replay](../packages/codel-engine/README.md#trace-and-replay).
 The SDK exposes tracing controls and replay to applications and the CLI.
-Replay uses the recorded time and observations without repeating external effects.
+Replay uses the recorded time, typed facts and ordered observations,
+including Model predictions, without repeating external effects.
+Use the same normalized Feature declarations for provider calls, catalog
+inspection and replay. Preserve [query errors](../spec/0.1/feature.md#query-failures)
+across SDK and native boundaries, even when a tool combines stages.
 
-The [Codel CLI](../packages/codel-cli/) will expose validation, resolution,
+The [Codel CLI](../packages/codel-cli/) exposes validation, resolution,
 compilation, execution, testing and explanation through this API.
 
 ## Resumable evaluation
@@ -114,10 +211,21 @@ run against a closed set of observations, without accessing a live connector.
 
 ## Providers and production services
 
-Codel owns the provider interfaces. Each host registers implementations
-through the SDK. A policy using only request facts can run locally without a
+The standard runtime supports all six
+[external resource kinds](../spec/0.1/overall.md#external-capabilities)
+in an embedded application. The host chooses trusted configuration and can register custom
+providers for additional sources. The CLI and native SDK bindings share the
+Rust runtime. The Rust SDK also supports a driver-free build. A policy using only request facts can run locally without a
 network service. A policy that uses external data needs bindings for the
 operations it invokes.
+
+The [provider registry](../packages/codel-runtime/README.md#named-providers)
+resolves a binding name and required capability to a connector. The runtime
+builds it for each deployment snapshot. It checks the required operations
+before activation and authorizes live calls, including batch members and
+State writes. An application can inspect the original references and the
+normalized configuration before any environment or connector access.
+The host remains responsible for approving the deployment and its credentials.
 
 Compile from declarations alone. A host binding cannot supply an
 undeclared List or change a declared matching mode. Keep endpoints,
@@ -128,18 +236,91 @@ must implement the specified aggregation and null behavior.
 For example, an embedded application can supply an in-memory blocklist while
 a decision service binds the same List to a database. Codel Engine decides when
 to query it, applies negation only to a successful result and propagates
-lookup failures according to the [List contract](../spec/0.1/list.md). The provider
-performs the lookup. A skipped branch makes no request.
+lookup failures according to the [List contract](../spec/0.1/list.md). The standard runtime can perform the lookup from an inline array,
+a file, a versioned SQL snapshot or an HTTP Provider. A skipped branch makes no request.
+
+For a published [HTTP model](../packages/codel-runtime/README.md#http-model-service),
+the runtime verifies the configured model identity at activation.
+Under a read-only batch it groups predictions by binding after the engine
+reaches them. It checks the returned inputs' digest, invocation ID and model
+identity before exposing scores. The independent model service owns
+publication, artifacts and inference. A local model binding still supports
+embedded deployment.
 
 When you build your own service, you control connector credentials, policy
-deployment and rollback, authentication, tenant isolation, request limits
+deployment and rollback, authentication, resource isolation, request limits
 and audit storage. Corint Decision manages these functions for its users.
 In every deployment, the host decides how to act on returned intents.
 The engine never performs those actions on its own.
 
+### Provider configuration
+
+The host binds logical provider IDs to data, connectors and credentials.
+In `bindings.yaml`, the top-level `provider` key declares a list. Each entry
+has a unique `id` and a `type`. In a policy, `provider: inventory_api` resolves
+one entry by ID. The host checks duplicates before installing any connector
+and indexes declarations by ID for authorization. Declaration order grants
+no precedence. Provider permissions such as `access.operations` remain lists
+of allowed IDs.
+
+The [naming guide](guides/policy-authoring.md#naming-declarations-and-collections)
+covers the same distinction for `operation`, `step`, `route` and `row`.
+For the binding format and authorization callback, see the
+[runtime contract](../packages/codel-runtime/README.md#binding-contract).
+
+Keep HTTP authentication headers, connection settings and file parsing
+in those bindings. When moving a List between backends, preserve its
+[matching and refresh rules](../spec/0.1/list.md#matching).
+
+For a policy [migrating a text scanner](guides/policy-authoring.md#inspecting-text-with-a-service-and-a-model),
+bind the scanner to an HTTP base URL with `service.invoke`. Remove the
+former memory detector and `content.inspect` capability from that binding.
+
+The host can bind [State](../spec/0.1/state.md) to an embedded store or
+remote provider. Configure the namespace and handle request IDs, duplicate
+delivery and retries in the host. Keep retry keys outside the business
+object. Reconcile an uncertain [commit](../spec/0.1/state.md#commit-and-retries)
+before retrying a request.
+
+### Feature queries and caching
+
+For [Feature lookups](../spec/0.1/feature.md#lookup), SQL providers such
+as PostgreSQL, SQLite and RisingWave support `SELECT`. Redis supports
+`GET` and `HGET`. Quote SQL table components separately, bind scalar
+parameters and apply the host's row scopes. When a database computes an
+aggregate, apply the same [evaluation cutoff](../spec/0.1/feature.md#evaluation-time)
+as the policy.
+
+The host sets cache lifetimes. Follow the [Lookup reuse rules](../spec/0.1/feature.md#lookup-results)
+and separate entries by host access scope, provider binding and method.
+For SQL, include the resolved table, selected field and all column names
+with their typed values in ASCII column order. For Redis, include the
+exact key and the resolved member for `HGET`. Keep this cache separate
+from the value a request has already observed.
+
+### Resource design principles
+
+Codel groups external resources by the operation a policy requests and
+the guarantees it needs. One data store can support a List membership
+test, a Feature lookup and a State update. Each operation has its own
+rules for missing data, errors and writes.
+
+The host manages connections and caches. The language defines what a
+policy can observe, including [List refresh limits](../spec/0.1/list.md#refresh-rules),
+[Service failures](../spec/0.1/service.md#selective-fallback) and
+[State commits and retries](../spec/0.1/state.md#commit-and-retries).
+
+Before proposing a new resource kind, identify the evaluation rule or
+consistency guarantee that the [existing kinds](guides/policy-authoring.md#choosing-a-resource)
+cannot express. A new data source or protocol usually calls for a provider
+binding. A new business task can often use existing kinds. For example,
+a policy can [inspect text](../spec/0.1/service.md#text-inspection) through
+a Service or request a prediction from a specific Model revision.
+
 ### Execution limits
 
-The frontend enforces source limits independently of parser stack layout.
+The frontend enforces [source limits](../spec/0.1/expression.md#limits)
+independently of parser stack layout and compiled representation.
 The engine owns VM budgets, cache capacities and memory management.
 Keep operational limits explicit in configuration and record them with
 replay inputs. A host budget failure stops the request with
@@ -148,8 +329,11 @@ because an optimization changed its compiled instruction count.
 
 ## Impact
 
-A change to the language starts in [`spec/`](../spec/README.md). Update the
-affected package implementations, examples and package tests together.
+For a new language construct, define its syntax, scope, evaluation order,
+errors and acceptance cases in the [versioned specification](../spec/README.md).
+Update the matching schema if the decoded shape changes. Keep the six
+[schema files](../spec/0.1/schema/) together so relative references resolve.
+Update the affected packages, examples and tests together.
 Keep tests close to the code they exercise. For example, compiler tests
 cover illegal score references, while engine tests cover score accumulation
 and overflow.
@@ -157,19 +341,31 @@ and overflow.
 ## Verification
 
 1. Build and test Codel independently. Run the [version-specific conformance
-   suite](../spec/0.1/overall.md#release-conformance) with controlled providers.
+   suite](../spec/0.1/overall.md#evaluation-conformance) with controlled providers.
 2. Run the same policy, input and provider responses through each available
    SDK language binding and the CLI. Compare decisions, errors, action
    intents and provider calls.
 3. Each service can repeat the cases through its own API and verify that
    its integration preserves the same language behavior.
 
-Codel release conformance is independent of service integration tests.
+Check the compiler and engine against the same language version before
+claiming support. The compiler must accept every valid policy and reject
+invalid ones. The engine must implement all specified operations, including
+external calls. Block the release if a valid policy compiles but cannot run
+with valid bindings. Service integration tests are independent of this check.
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Document provider IDs, list declarations and host authorization. |
+| 2026-12-16 | Collect provider setup, query caching and implementation conformance checks. |
+| 2026-12-16 | Document how Codel classifies external resources and when to add a new kind. |
+| 2026-12-16 | Align the provider overview with the six external resource kinds. |
+| 2026-12-16 | Describe automatic reload, dependency tracking and monitoring across all SDKs. |
+| 2026-12-16 | Document the shared SDK compilation cache, snapshot lifetime and explicit reload. |
+| 2026-12-15 | Document HTTP model activation and batched inference. |
+| 2026-12-15 | Describe the embedded runtime, scoped connectors and model execution. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Add the shared ABI and language bindings. |
 | 2026-12-14 | Document the standalone Rust implementation and SDK integration. |

@@ -1,57 +1,74 @@
 codel: "0.1"
+
 registry:
   - pipeline: exposure_control
     when: facts.operation == "exposure.reserve"
+
 ---
 # The ledger returns all live reservations, independent of their age.
-features:
-  - name: outstanding
-    type: LOOKUP
-    datasource: balances
-    lookup: {method: GET, query_key: "${facts.account_id}"}
-  - name: pending
-    type: AGGREGATION
-    method: SUM
-    datasource: ledger
-    entity: reservations
-    dimension: account_id
-    dimension_value: ${facts.account_id}
-    field: amount_cents
-    when:
-      all:
-        - status == "pending"
+feature:
+  - id: outstanding
+    provider: balances
+    lookup:
+      method: GET
+      key: "${facts.account_id}"
+
+  - id: pending
+    provider: ledger
+    aggregate:
+      method: SUM
+      field: amount_cents
+      from: reservations
+      by:
+        account_id: ${facts.account_id}
+      where: status == "pending"
+
 ---
 rule:
   id: reserve_total
   name: "Treat an empty reservation set as zero"
   when: "true"
-  set: {vars.pending: 0}
+  set:
+    vars.pending: 0
+
 ---
 rule:
   id: include_holds
   name: "Include reservations before checking the ceiling"
   when: feature.pending != null
-  set: {vars.pending: "${feature.pending}"}
+  set:
+    vars.pending: "${feature.pending}"
+
 ---
 pipeline:
   id: exposure_control
   name: "Check projected exposure with open reservations"
-  steps:
-    - {id: start, rule: reserve_total, next: count}
-    - {id: count, rule: include_holds, next: end}
+
+  step:
+    - id: start
+      rule: reserve_total
+      next: count
+
+    - id: count
+      rule: include_holds
+      next: end
+
   decision:
     - when: feature.outstanding == null || feature.outstanding < 0 || vars.pending < 0
       results:
         outcome: HOLD
         reasons: [{code: BALANCE_UNKNOWN, visibility: INTERNAL}]
+
     - when: facts.requested_cents <= 0 || facts.requested_cents + vars.pending + feature.outstanding > facts.limit_cents
       results:
         outcome: DECLINE
         reasons: [{code: CEILING_EXCEEDED, visibility: INTERNAL}]
+
     - when: (facts.requested_cents + vars.pending + feature.outstanding) * 10 >= facts.limit_cents * 9
       results:
         outcome: REVIEW
         reasons: [{code: HIGH_UTILIZATION, visibility: INTERNAL}]
+
     - default: true
       results:
         outcome: APPROVE

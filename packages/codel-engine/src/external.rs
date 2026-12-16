@@ -107,18 +107,21 @@ impl Run<'_> {
         let (id, name) = service_target(s)?;
         let args = self.service_args(id, name, s).await?;
         let decl = self.p.get("service", id)?;
-        let response = self.call("service", id, id, decl, args).await;
+        let response = self
+            .call("service", id, text(&decl["provider"]), decl, args)
+            .await;
         self.apply_service(s, response)
     }
     pub(super) async fn parallel(&mut self, members: &[V]) -> Result<()> {
         let mut calls = Vec::with_capacity(members.len());
         for member in members {
             let (id, name) = service_target(member)?;
+            let decl = self.p.get("service", id)?;
             calls.push(Call {
                 kind: "service".into(),
                 id: id.into(),
-                binding: id.into(),
-                declaration: self.p.get("service", id)?.clone(),
+                binding: text(&decl["provider"]).into(),
+                declaration: decl.clone(),
                 args: self.service_args(id, name, member).await?,
                 as_of: self.record.as_of,
             });
@@ -197,7 +200,16 @@ impl Run<'_> {
                     for (k, v) in pairs(mapping) {
                         data[k] = mapping_value(&wire["body"], text(v))?.clone();
                     }
-                    Ok(data)
+                    if pairs(&op["response"]["fields"])
+                        .any(|(k, t)| !matches_type(&data[k], text(t)))
+                    {
+                        Err((
+                            "INVALID_RESPONSE",
+                            provider_error("invalid Service response field"),
+                        ))
+                    } else {
+                        Ok(data)
+                    }
                 } else {
                     Ok(wire["body"].clone())
                 }
@@ -238,7 +250,7 @@ impl Run<'_> {
             return Err(failure("List requires string"));
         }
         let result = self
-            .call("list", id, text(&d["datasource"]), d, key.clone())
+            .call("list", id, text(&d["provider"]), d, key.clone())
             .await?;
         if let Some(hit) = result.as_bool() {
             return Ok(hit);
@@ -264,39 +276,55 @@ impl Run<'_> {
         let result = match k {
             "feature" => Box::pin(self.feature(id, d)).await?,
             "model" => {
-                let mut params = json!({});
-                for (k, v) in pairs(&d["params"]) {
-                    params[k] = self.fact(text(v))?
-                }
-                let v = self.call(k, id, binding, d, params).await?;
-                let mut out = json!({});
-                for (name, t) in pairs(&d["fields"]) {
-                    if !matches_type(&v[name], text(t)) {
-                        return Err(provider_error("invalid model field"));
+                for name in &self.p.model_plans[id] {
+                    let cache_key = format!("model.{name}");
+                    if self.cache.contains_key(&cache_key) {
+                        continue;
                     }
-                    out[name] = v[name].clone()
+                    let decl = self.p.get("model", name)?;
+                    let mut params = json!({});
+                    for (param, source) in pairs(&decl["params"]) {
+                        let path = text(source);
+                        let value = if let Some(feature) = path.strip_prefix("feature.") {
+                            Box::pin(self.observe("feature", feature)).await?
+                        } else if let Some((model, field)) = path
+                            .rsplit_once('.')
+                            .filter(|(x, _)| x.starts_with("model."))
+                        {
+                            self.cache[model][field].clone()
+                        } else {
+                            self.fact(path)?
+                        };
+                        scalar(&value)?;
+                        params[param] = value;
+                    }
+                    let v = self
+                        .call("model", name, text(&decl["provider"]), decl, params)
+                        .await?;
+                    let mut out = json!({});
+                    for (field, t) in pairs(&decl["fields"]) {
+                        if !matches_type(&v[field], text(t)) {
+                            return Err(provider_error("invalid model field"));
+                        }
+                        out[field] = v[field].clone();
+                    }
+                    self.cache.insert(cache_key, out);
                 }
-                out
+                return Ok(self.cache[&key].clone());
             }
-            "content" | "graph" => {
-                let x = self.fact(text(&d[if k == "graph" { "start" } else { "source" }]))?;
+            "graph" => {
+                let x = self.fact(text(&d["start"]))?;
                 let response = self.call(k, id, binding, d, x).await?;
                 let complete = response["complete"]
                     .as_bool()
                     .ok_or_else(|| provider_error("invalid coverage"))?;
                 let mut v = json!({"complete":complete});
                 if complete {
-                    if k == "content" {
-                        v["matched"] = json!(response["matched"]
-                            .as_bool()
-                            .ok_or_else(|| provider_error("invalid detector result"))?)
-                    } else {
-                        let count = response["count"]
-                            .as_u64()
-                            .filter(|x| *x <= MAX_INT as u64)
-                            .ok_or_else(|| provider_error("invalid Graph count"))?;
-                        v["count"] = json!(count)
-                    }
+                    let count = response["count"]
+                        .as_u64()
+                        .filter(|x| *x <= MAX_INT as u64)
+                        .ok_or_else(|| provider_error("invalid Graph count"))?;
+                    v["count"] = json!(count)
                 }
                 v
             }

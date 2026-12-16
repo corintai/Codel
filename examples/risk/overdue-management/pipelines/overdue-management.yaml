@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/outreach-restrictions.yaml
+
 pipeline:
   id: overdue_management
   name: "Route an overdue account for servicing"
-  steps:
+
+  step:
     - id: check
       name: "Evaluate outreach restrictions"
       ruleset: outreach_restrictions
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -18,6 +21,7 @@ pipeline:
           - code: OUTREACH_RESTRICTED
             visibility: INTERNAL
         actions: [SUSPEND_OUTREACH]
+
     - when: facts.days_past_due >= 30
       results:
         outcome: REVIEW
@@ -26,6 +30,7 @@ pipeline:
           - code: SPECIALIST_REQUIRED
             visibility: INTERNAL
         actions: [OPEN_SERVICING_REVIEW]
+
     - when: facts.days_past_due > 0
       results:
         outcome: APPROVE
@@ -34,6 +39,7 @@ pipeline:
           - code: REMINDER_ALLOWED
             visibility: INTERNAL
         actions: [QUEUE_REMINDER]
+
     - default: true
       results:
         outcome: DECLINE

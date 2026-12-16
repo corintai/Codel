@@ -259,3 +259,71 @@ fn commit_conflict_and_lost_ack_are_distinct_across_the_abi() {
     }
     assert_eq!(call(json!({"op":"close","handle":id})), json!({"ok":null}));
 }
+
+#[test]
+fn pending_callbacks_and_reserved_runs_keep_their_original_version() {
+    let root = std::env::temp_dir().join(format!("codel-ffi-reload-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    struct Fixture(std::path::PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = Fixture(root.clone());
+    let source = root.join("registry.yaml");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/policies/parallel-table");
+    for name in ["registry.yaml", "limits.yaml", "input-schema.yaml"] {
+        std::fs::copy(fixture.join(name), root.join(name)).unwrap();
+    }
+    let live = call(json!({"op":"open","root":root,"host_provider":true}))["ok"].clone();
+    let id = live["handle"].as_u64().unwrap();
+    let start = call(json!({"op":"start","handle":id,"as_of":0,"facts":{"amount":1}}));
+    let updated = std::fs::read_to_string(&source)
+        .unwrap()
+        .replace("outcome: REVIEW", "outcome: DECLINE");
+    std::fs::write(&source, updated).unwrap();
+    let reload = call(json!({"op":"reload","handle":id}));
+    assert_ne!(
+        reload["ok"].as_str().unwrap(),
+        live["revision"].as_str().unwrap()
+    );
+    let answer = call(
+        json!({"op":"resume","handle":id,"pending":start["ok"]["pending"],"responses":[
+            {"error":"E_TIMEOUT"},{"ok":{"status":200,"body":{"monthly":20000}}}
+        ]}),
+    );
+    assert_eq!(answer["ok"]["result"]["outcome"], "REVIEW");
+    assert_eq!(call(json!({"op":"close","handle":id})), json!({"ok":null}));
+
+    let simple = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: Example
+  decision:
+    - default: true
+      results: {outcome: PASS}
+"#;
+    std::fs::write(&source, simple).unwrap();
+    let id = call(json!({"op":"open","root":root}))["ok"]["handle"]
+        .as_u64()
+        .unwrap();
+    let run = call(json!({"op":"reserve_run","handle":id}))["ok"]
+        .as_u64()
+        .unwrap();
+    std::fs::write(&source, simple.replace("PASS", "DECLINE")).unwrap();
+    assert!(call(json!({"op":"reload","handle":id}))["ok"].is_string());
+    let result = call(json!({"op":"start","handle":id,"run":run,"facts":{"amount":1},"as_of":0}));
+    assert_eq!(result["ok"]["result"]["outcome"], "PASS");
+    assert_eq!(
+        call(json!({"op":"interrupt_run","handle":id,"run":run})),
+        json!({"ok":null})
+    );
+    assert_eq!(
+        call(json!({"op":"execute","handle":id,"facts":{"amount":1},"as_of":0}))["ok"]["outcome"],
+        "DECLINE"
+    );
+    assert_eq!(call(json!({"op":"close","handle":id})), json!({"ok":null}));
+}

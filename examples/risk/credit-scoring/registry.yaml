@@ -3,9 +3,11 @@
 # Expected: 45 + 35 = 80 risk points and decline. At 7999 bps only 45 apply, so review.
 # A short history alone scores 20 and yields approve. Higher points mean higher risk in this scorecard.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/credit-scoring.yaml
+
 registry:
   - pipeline: credit_scoring
     when: facts.operation == "credit.score"

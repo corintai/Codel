@@ -13,23 +13,34 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-codel = "=$version"
+codel = { version = "=$version", features = ["runtime"] }
 EOF
 if [[ ${1:-} != --registry ]]; then
   echo '[patch.crates-io]' >> "$work/Cargo.toml"
-  for name in codel codel-lang codel-compiler codel-engine; do
-    tar -xzf "${CODEL_DIST:-dist}/$name-$version.crate" -C "$work"
+  for name in codel codel-lang codel-compiler codel-engine codel-connectors codel-inference codel-runtime; do
+    # Crates normalize mtimes. Use extraction time so Cargo rebuilds changed
+    # sources when we verify an unreleased version again in the shared target.
+    tar -xmzf "${CODEL_DIST:-dist}/$name-$version.crate" -C "$work"
+    if [[ $name = codel ]]; then
+      python3 scripts/release/check_bundle.py "$work/$name-$version"
+    fi
     echo "$name = { path = \"$name-$version\" }" >> "$work/Cargo.toml"
   done
 fi
 cat > "$work/src/main.rs" <<'RS'
 use codel::{Policy, Unbound, Value};
 fn main() {
+    let _ = codel::Runtime::default();
     let policy = Policy::load(std::path::Path::new("examples/risk/risk-pricing"),
                               "registry.yaml", "input-schema.yaml").unwrap();
     let facts: Value = r#"{"operation":"credit.quote","grade":"B","term_months":24}"#.parse().unwrap();
     assert_eq!(policy.execute(facts, 1767225600, &Unbound).unwrap()["outcome"], "APPROVE");
     assert_eq!(codel::VERSION_JSON, std::fs::read_to_string("version.json").unwrap());
+    assert_eq!(codel::spec::get("versions.json").unwrap(),
+               std::fs::read_to_string("spec/versions.json").unwrap());
+    for (path, text) in codel::spec::FILES {
+        assert!(*text == std::fs::read_to_string(format!("spec/{path}")).unwrap(), "spec/{path}");
+    }
 }
 RS
 cargo run --manifest-path "$work/Cargo.toml" --target-dir "$PWD/target/sdk-consumer"

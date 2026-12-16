@@ -72,12 +72,27 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
             }
             Ok(json!(op == NotIn))
         }
-        Contains | StartsWith | EndsWith | Regex => {
+        Contains | NotContains => {
+            let found = match a {
+                V::String(s) => s.contains(b.as_str().ok_or_else(|| failure("text required"))?),
+                V::Array(items) => {
+                    scalar(b)?;
+                    // Dynamically supplied arrays may have invalid elements after a hit.
+                    let mut found = false;
+                    for item in items {
+                        found |= equal(item, b)?;
+                    }
+                    found
+                }
+                _ => return Err(failure("expected string or scalar array")),
+            };
+            Ok(json!(found == (op == Contains)))
+        }
+        StartsWith | EndsWith | Regex => {
             let (Some(x), Some(y)) = (a.as_str(), b.as_str()) else {
                 return Err(failure("text required"));
             };
             Ok(json!(match op {
-                Contains => x.contains(y),
                 StartsWith => x.starts_with(y),
                 EndsWith => x.ends_with(y),
                 _ => compile_regex(y)?.is_match(x),
@@ -183,7 +198,17 @@ impl Run<'_> {
             || rhs.is_null()
             || !matches!(
                 op,
-                Lt | Le | Gt | Ge | Eq | Ne | In | NotIn | Contains | StartsWith | EndsWith
+                Lt | Le
+                    | Gt
+                    | Ge
+                    | Eq
+                    | Ne
+                    | In
+                    | NotIn
+                    | Contains
+                    | NotContains
+                    | StartsWith
+                    | EndsWith
             )
         {
             return None;
@@ -272,9 +297,22 @@ impl Run<'_> {
                 }
             }
             E::Binary(l, op, r) => {
+                if let Some(path) = e.variable_null_path() {
+                    // Account for both operands even though lookup bypasses ordinary reads.
+                    Self::charge(&mut self.remaining.max_evaluations)?;
+                    Self::charge(&mut self.remaining.max_evaluations)?;
+                    let value = lookup(&self.vars, &path[1..])?;
+                    if value.is_some_and(|v| v.is_array() || v.is_object()) {
+                        return Err(failure("null comparison requires scalar"));
+                    }
+                    return Ok(json!(value.is_none_or(V::is_null) == (*op == Eq)));
+                }
                 let a = Box::pin(self.eval(l)).await?;
                 if matches!(op, And | Or) {
                     if boolean(&a)? == (*op == Or) {
+                        if let Some(log) = self.diagnostics.as_mut() {
+                            log.push(json!({"kind":"skip","reason":"short_circuit","operator":format!("{op:?}"),"operand":"right"}));
+                        }
                         return Ok(a);
                     }
                     return Ok(json!(boolean(&Box::pin(self.eval(r)).await?)?));
@@ -300,7 +338,13 @@ impl Run<'_> {
                     let s = a.as_str().ok_or_else(|| failure("regex requires text"))?;
                     return Ok(json!(self.p.patterns[text(&b)].is_match(s)));
                 }
-                apply(&a, *op, &b, self.formula)
+                let result = apply(&a, *op, &b, self.formula)?;
+                if result.is_boolean() {
+                    if let Some(log) = self.diagnostics.as_mut() {
+                        log.push(json!({"kind":"comparison","operator":format!("{op:?}"),"left":a,"right":b,"result":result}));
+                    }
+                }
+                Ok(result)
             }
         }
     }

@@ -4,20 +4,23 @@ use serde_json::json;
 const DOC: &str = r#"codel: "0.1"
 registry: [{pipeline: evaluate, when: "true"}]
 service:
-  name: scoring
-  operations:
-    lookup:
-      method: GET
-      path: /risk
-      response:
-        mapping: {score: "items[0].scores[1]"}
-        fallback:
-          on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]
-          value: {score: null}
+  - id: scoring
+    provider: scoring
+    operation:
+      - id: lookup
+        name: Check customer risk
+        description: Retrieve a score for the customer
+        method: GET
+        path: /risk
+        response:
+          mapping: {score: "items[0].scores[1]"}
+          fallback:
+            on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]
+            value: {score: null}
 pipeline:
   id: evaluate
   name: "Check customer"
-  steps:
+  step:
     - {id: lookup, service: scoring.lookup, next: end}
   decision:
     - when: service.lookup.score == null
@@ -39,6 +42,73 @@ fn input() -> Value {
 }
 fn valid() -> Value {
     json!({"status":200,"body":{"items":[{"scores":[3,7]}]}})
+}
+
+#[test]
+fn typed_service_checks_output_mapping_and_fallback() {
+    let doc = DOC
+        .replace(
+            "          mapping:",
+            "          fields: {score: INTEGER}\n          mapping:",
+        )
+        .replace("value: {score: null}", "value: {score: 0}");
+    let policy = compile(&doc).unwrap();
+    let good = policy.record(input(), 0, &|_: &Call| Ok(valid()));
+    assert_eq!(good.result.unwrap()["outcome"], "APPROVE");
+    for body in [
+        json!({}),
+        json!({"items":[{"scores":[1,null]}]}),
+        json!({"items":[{"scores":[1,"7"]}]}),
+    ] {
+        let rec = policy.record(input(), 0, &|_: &Call| {
+            Ok(json!({"status":200, "body":body}))
+        });
+        assert_eq!(rec.result.as_ref().unwrap()["outcome"], "DECLINE");
+        assert!(rec
+            .trace
+            .iter()
+            .any(|v| v["event"] == "fallback" && v["data"]["reason"] == "INVALID_RESPONSE"));
+        assert_eq!(policy.replay(&rec).unwrap(), rec);
+    }
+    for bad in [
+        doc.replace("score: INTEGER", "rank: INTEGER"),
+        doc.replace("score: INTEGER", "score: OBJECT"),
+        doc.replace("score: INTEGER", "score: INTEGER, rank: STRING"),
+        doc.replace("score: 0", "score: null"),
+        doc.replace("score: 0", "score: false"),
+        doc.replace(
+            "service.lookup.score == null",
+            "service.lookup.score.child == null",
+        ),
+        doc.replace("service.lookup.score == null", "service.lookup.score"),
+    ] {
+        assert!(compile(&bad).is_err(), "accepted {bad}");
+    }
+}
+
+#[test]
+fn typed_service_identity_fields_follow_the_output_path() {
+    let doc = DOC
+        .replace(
+            "mapping: {score: \"items[0].scores[1]\"}",
+            "fields: {score: INTEGER}",
+        )
+        .replace("value: {score: null}", "value: {score: 0}");
+    for (selector, path) in [
+        ("{id: lookup, service: scoring.lookup, next: end}", "service.lookup"),
+        ("{id: lookup, service: scoring.lookup, output: vars.risk, next: end}", "vars.risk"),
+        ("{id: lookup, service: scoring.lookup, output: service.risk, next: end}", "service.risk"),
+        ("{id: collect, parallel: [{id: lookup, service: scoring.lookup}, {id: second, service: scoring.lookup}], next: end}", "service.second"),
+    ] {
+        let src = doc.replace("{id: lookup, service: scoring.lookup, next: end}", selector)
+            .replace("service.lookup.", &format!("{path}."));
+        let policy = compile(&src).unwrap();
+        let result = policy.execute(input(),0,&|_: &Call|Ok(json!({"status":200, "body":{"score":7,"other":false}}))).unwrap();
+        assert_eq!(result["outcome"],"APPROVE");
+        for field in ["score", "other"] {
+            assert!(compile(&src.replace(&format!("{path}.score == null"), &format!("{path}.{field}"))).is_err());
+        }
+    }
 }
 
 #[test]
@@ -197,7 +267,7 @@ fn read_batch_requires_ordered_replies_and_never_writes() {
 #[test]
 fn service_and_request_deadlines_are_distinct() {
     use tokio::time::{Duration, Instant};
-    let p = compile(&DOC.replace("method: GET", "method: GET\n      timeout_ms: 2")).unwrap();
+    let p = compile(&DOC.replace("method: GET", "method: GET\n        timeout_ms: 2")).unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -257,8 +327,8 @@ fn service_selector_and_parameter_overrides() {
         .replace(
             "path: /risk",
             r#"path: "/risk/{id}"
-      params: {months: 12, currency: "USD"}
-      query_params: [months, currency]"#,
+        params: {months: 12, currency: "USD"}
+        query_params: [months, currency]"#,
         )
         .replace(
             "service: scoring.lookup",
@@ -324,4 +394,66 @@ fn commit_deadline_withholds_the_decision_and_never_retries() {
     assert_eq!(commits.load(Ordering::SeqCst), 1);
     assert_eq!(e.code, "E_STATE_COMMIT");
     assert!(e.message.contains("commit outcome unknown"));
+}
+
+#[test]
+fn null_comparisons_distinguish_presence_without_masking_service_errors() {
+    let doc = r#"codel: "0.1"
+registry: [{pipeline: evaluate, when: "true"}]
+service:
+  - id: scoring
+    provider: scoring
+    operation:
+      - id: lookup
+        method: GET
+        path: /risk
+pipeline:
+  id: evaluate
+  name: Check
+  step:
+    - {id: check, service: scoring.lookup, when: "exists(facts.scores[0])", output: vars.raw, next: end}
+  decision:
+    - when: null == vars.raw.items[0].score
+      results:
+        outcome: REVIEW
+        set: {present: "${exists(vars.raw.items[0].score)}"}
+    - default: true
+      results:
+        outcome: APPROVE
+        set: {score: "${vars.raw.items[0].score}"}
+"#;
+    let p = compile(doc).unwrap();
+    let missing = json!({"outcome":"REVIEW","set":{"present":false}});
+    assert_eq!(
+        p.execute(json!({"scores":[]}), 0, &codel::Unbound).unwrap(),
+        missing
+    );
+    let evaluate = |body: Value| {
+        p.execute(input(), 0, &|_: &Call| {
+            Ok(json!({"status":200,"body":body}))
+        })
+    };
+    for body in [json!({}), json!({"items":[]}), json!({"items":[{}]})] {
+        assert_eq!(evaluate(body).unwrap(), missing);
+    }
+    assert_eq!(
+        evaluate(json!({"items":[{"score":null}]})).unwrap()["set"]["present"],
+        true
+    );
+    for score in [json!(0), json!(false), json!(""), json!("null")] {
+        let result = evaluate(json!({"items":[{"score":score}]})).unwrap();
+        assert_eq!(result["set"]["score"], score);
+    }
+    for body in [
+        json!({"items":false}),
+        json!({"items":[null]}),
+        json!({"items":[{"score":{}}]}),
+        json!({"items":[{"score":[]}]}),
+    ] {
+        assert_eq!(evaluate(body).unwrap_err().code, "E_TYPE");
+    }
+    let error = p
+        .execute(input(), 0, &|_: &Call| Err(err("E_TIMEOUT", "late")))
+        .unwrap_err();
+    assert_eq!(error.code, "E_TIMEOUT");
 }

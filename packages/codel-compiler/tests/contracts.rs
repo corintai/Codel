@@ -131,6 +131,233 @@ fn import_header_requires_resources_and_must_come_first() {
 }
 
 #[test]
+fn resources_require_ids_and_allow_optional_display_metadata() {
+    for (kind, body) in [
+        ("pipeline", "decision: [{default: true, results: {outcome: PASS}}]"),
+        ("rule", "when: 'true'"),
+        ("ruleset", "mode: VETO, rules: [check]"),
+        ("table", "columns: [facts.amount], row: [{conditions: ['> 1'], signal: REVIEW}, {default: true, signal: PASS}]"),
+        ("feature", "expression: '1'"),
+        ("feature", "type: EXPRESSION, expression: '1'"),
+        ("feature_group", "provider: db, source: {from: events, by: {amount: '${facts.amount}'}}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
+        ("list", "provider: db"),
+        ("service", "provider: api, operation: [{id: query, method: GET, path: /}]"),
+        ("model", "provider: ml, revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}"),
+        ("state", "provider: db, key: facts.amount, value_type: INTEGER"),
+        ("graph", "provider: db, start: facts.amount, relation: links, target: banned, hops: 2"),
+    ] {
+        let source = |header: &str| {
+            let item = format!("{{{header}, {body}}}");
+            if matches!(kind, "pipeline" | "rule" | "ruleset" | "table") {
+                format!("{kind}: {item}")
+            } else {
+                format!("{kind}: [{item}]")
+            }
+        };
+        for header in ["id: item", "id: item, name: 风险", "id: item, description: Details", "id: item, name: 风险, description: Details"] {
+            validate(&source(header)).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        }
+        for header in ["name: item", "id: item, name: ' '", "id: item, description: 3", "id: item, feature_key: item"] {
+            assert!(validate(&source(header)).is_err(), "{kind}: {header}");
+        }
+    }
+}
+
+#[test]
+fn duplicate_display_names_are_allowed_and_never_resolve_as_ids() {
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+feature:
+  - {id: base, name: label, expression: "1"}
+  - {id: total, name: label, dependencies: [base], expression: "feature.base + 1"}
+pipeline:
+  id: main
+  step: [{id: run, rule: check, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+rule:
+  id: check
+  when: feature.total > 0
+"#;
+    let build = |src: &str| compile(&["registry.yaml"], INPUT, |_| Ok(src.to_owned()));
+    build(src).unwrap();
+    assert!(build(&src.replace("feature.total", "feature.label")).is_err());
+    assert!(build(&src.replace("[base]", "[label]")).is_err());
+    let duplicate = src.replace("id: total, name: label", "id: base, name: another");
+    assert_eq!(build(&duplicate).err().unwrap().code, "E_DUPLICATE_ID");
+}
+
+#[test]
+fn group_ids_are_unique_across_files() {
+    let src =
+        format!("{ROOT}{PIPE}").replace("pipelines: [main.yaml]", "features: [a.yaml, b.yaml]");
+    let build = |second: &str| {
+        resolve(&["registry.yaml"], |path| {
+            if path == "registry.yaml" {
+                return Ok(src.clone());
+            }
+            let (id, member) = if path == "a.yaml" {
+                ("group_a", "first")
+            } else {
+                (second, "second")
+            };
+            Ok(format!("feature_group:\n  - id: {id}\n    name: Shared\n    provider: db\n    source: {{from: events, by: {{amount: '${{facts.amount}}'}}}}\n    feature: [{{id: {member}, aggregate: {{method: COUNT}}}}]\n"))
+        })
+    };
+    build("group_b").unwrap();
+    let duplicate = build("group_a").err().unwrap();
+    assert_eq!(duplicate.code, "E_DUPLICATE_ID");
+    assert_eq!(duplicate.field, "/feature_group/0/id");
+}
+
+#[test]
+fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
+    for (kind, options) in [
+        (
+            "model",
+            "revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}",
+        ),
+        (
+            "graph",
+            "start: facts.amount, relation: links, target: blocked, hops: 2",
+        ),
+        ("state", "key: facts.amount, value_type: INTEGER"),
+        ("list", "cache_ttl: 60"),
+        (
+            "service",
+            "operation: [{id: lookup, method: GET, path: /check}]",
+        ),
+    ] {
+        let item = format!("{{id: first, provider: backend, {options}}}");
+        let second = item.replace("first", "second");
+        let src = format!("{PIPE}{kind}: [{item}, {second}]\n");
+        let resolved = graph(ROOT, &src).unwrap();
+        for name in ["first", "second"] {
+            assert_eq!(
+                resolved.program.get(kind, name).unwrap()["provider"],
+                "backend"
+            );
+        }
+        let duplicate = graph(ROOT, &src.replace("second", "first")).err().unwrap();
+        assert_eq!(duplicate.code, "E_DUPLICATE_ID");
+        assert_eq!(duplicate.field, format!("/{kind}/1"));
+        for bad in [
+            format!("{kind}: {item}"),
+            format!("{kind}s: {item}"),
+            format!("{kind}: []"),
+            format!("{kind}s: [{item}]"),
+        ] {
+            assert!(validate(&bad).is_err(), "{bad}");
+        }
+    }
+    assert!(
+        validate("content: {id: scan, provider: scanner, source: facts.text, detector: tags}")
+            .is_err()
+    );
+    assert!(validate(&format!("import: {{contents: [scan.yaml]}}\n{PIPE}")).is_err());
+}
+
+#[test]
+fn declarations_require_singular_keys() {
+    for (key, doc) in [
+        ("step", "pipeline: {id: p, step: [{id: check, rule: r, next: end}], decision: [{default: true, results: {outcome: PASS}}]}"),
+        ("route", "pipeline: {id: p, step: [{id: check, route: [{default: true, next: end}]}], decision: [{default: true, results: {outcome: PASS}}]}"),
+        ("row", "table: {id: t, columns: [facts.amount], row: [{conditions: ['> 0'], signal: REVIEW}, {default: true, signal: PASS}]}"),
+        ("operation", "service: [{id: api, provider: h, operation: [{id: check, method: GET, path: /}]}]"),
+    ] {
+        validate(doc).unwrap();
+        let old = doc.replace(&format!("{key}:"), &format!("{key}s:"));
+        assert!(validate(&old).is_err(), "{old}");
+    }
+}
+
+#[test]
+fn service_operations_require_unique_local_ids() {
+    let declarations = r#"service:
+  - id: catalog
+    provider: api
+    operation:
+      - id: check
+        name: Check inventory
+        description: Check available items
+        method: GET
+        path: /stock
+  - id: orders
+    provider: api
+    operation:
+      - id: check
+        method: POST
+        path: /reserve
+"#;
+    validate(declarations).unwrap();
+    let duplicate = format!("{declarations}      - {{id: check, method: GET, path: /other}}\n");
+    let error = validate(&duplicate).unwrap_err();
+    assert_eq!(error.code, "E_DUPLICATE_ID");
+    assert_eq!(error.field, "/service/1/operation/1/id");
+    for invalid in [
+        "[]",
+        "{check: {method: GET, path: /stock}}",
+        "[{name: check, method: GET, path: /stock}]",
+        "[{id: invalid.id, method: GET, path: /stock}]",
+        "[{id: check, name: ' ', method: GET, path: /stock}]",
+        "[{id: check, description: false, method: GET, path: /stock}]",
+    ] {
+        assert!(
+            validate(&format!(
+                "service: [{{id: catalog, provider: api, operation: {invalid}}}]"
+            ))
+            .is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn singular_declarations_keep_plural_import_groups() {
+    let root = r#"codel: "0.1"
+import:
+  services: [inventory.yaml]
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Stock check
+  step:
+    - {id: check, service: catalog.stock, next: reserve}
+    - {id: reserve, service: orders.create, next: end}
+  decision: [{default: true, results: {outcome: PASS}}]
+"#;
+    let services = r#"service:
+  - id: catalog
+    provider: api
+    operation:
+      - id: stock
+        method: GET
+        path: /stock
+
+  - id: orders
+    provider: api
+    operation:
+      - id: create
+        method: POST
+        path: /reserve
+"#;
+    let build = |root: &str| {
+        compile(&["registry.yaml"], INPUT, |path| {
+            Ok(if path == "registry.yaml" {
+                root
+            } else {
+                services
+            }
+            .to_owned())
+        })
+    };
+    let program = build(root).unwrap();
+    assert_eq!(program.all("service").count(), 2);
+    assert!(build(&root.replace("services:", "service:")).is_err());
+    assert!(validate("features: [{id: old, expression: '1'}]").is_err());
+    assert!(validate("feature_groups: [{id: old, provider: db, source: {from: events, by: {id: '${facts.id}'}}, feature: [{id: total, aggregate: {method: COUNT}}]}]").is_err());
+}
+
+#[test]
 fn invalid_source_labels_never_reach_the_loader() {
     assert!(label(&format!("{}.yml", "x".repeat(252))));
     for path in [

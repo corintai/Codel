@@ -27,6 +27,9 @@ pub struct Options {
     /// Restore the last standalone backup without contacting GitHub.
     #[arg(long)]
     rollback: bool,
+    /// Show the full release notes for the selected version.
+    #[arg(long)]
+    changelog: bool,
     /// Confirm installation or rollback without prompting.
     #[arg(short, long)]
     yes: bool,
@@ -147,7 +150,9 @@ pub fn run(options: &Options) -> Result<()> {
     let current = Release::current();
     let pin = options.version.as_deref();
     // Lock the original executable before waiting for the network or confirmation.
-    let _guard = if method == install::Method::Standalone && !options.check {
+    let _guard = if matches!(method, install::Method::Standalone | install::Method::Cargo)
+        && !options.check
+    {
         Some(install::lock(&exe)?)
     } else {
         None
@@ -161,16 +166,15 @@ pub fn run(options: &Options) -> Result<()> {
     let platform = format!("{}-{}", env::consts::OS, env::consts::ARCH);
     let change = options.rollback || newer || (pin.is_some() && !target.same(&current));
     if !options.json {
-        println!(
-            "Codel {} (build {})\nTarget {} (build {})\nPlatform: {platform}\nInstallation: {} ({})",
-            current.version,
-            current.build,
-            target.version,
-            target.build,
-            method.name(),
-            exe.display()
-        );
         if change {
+            println!(
+                "Codel CLI {} → {} ({})",
+                current.version,
+                target.version,
+                method.name()
+            );
+        }
+        if options.changelog {
             for line in &target.changelog {
                 println!(
                     "{}",
@@ -207,6 +211,12 @@ pub fn run(options: &Options) -> Result<()> {
             install::restore(&exe, &target)?;
             "rolled_back"
         } else {
+            if method == install::Method::Cargo && !options.json {
+                println!(
+                    "Building Codel CLI from tag v{} with Cargo…",
+                    target.version
+                );
+            }
             method.install(&exe, &current, &target)?;
             "installed"
         }
@@ -223,9 +233,13 @@ pub fn run(options: &Options) -> Result<()> {
     } else {
         match status {
             "cancelled" => println!("Cancelled."),
-            "up_to_date" => println!("Codel is up to date."),
-            "installed" => println!("Installed Codel {}.", target.version),
-            "rolled_back" => println!("Restored Codel {}.", target.version),
+            "up_to_date" => println!(
+                "Codel CLI {} ({}) is up to date.",
+                current.version,
+                method.name()
+            ),
+            "installed" => println!("Installed Codel CLI {}.", target.version),
+            "rolled_back" => println!("Restored Codel CLI {}.", target.version),
             _ => match restriction {
                 Some(message) => println!("{message}"),
                 None => println!(

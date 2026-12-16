@@ -19,8 +19,7 @@
         "services": {"$ref": "#/definitions/paths"},
         "models": {"$ref": "#/definitions/paths"},
         "states": {"$ref": "#/definitions/paths"},
-        "graphs": {"$ref": "#/definitions/paths"},
-        "contents": {"$ref": "#/definitions/paths"}
+        "graphs": {"$ref": "#/definitions/paths"}
       }
     }
   },

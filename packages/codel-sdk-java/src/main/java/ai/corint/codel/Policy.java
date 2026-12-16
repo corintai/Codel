@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 /** A compiled policy with synchronous and resumable host calls. */
-public final class Policy implements AutoCloseable {
+public class Policy implements AutoCloseable {
     public interface Provider extends Function<JsonObject, JsonElement> {}
     public interface AsyncProvider extends Function<JsonObject, CompletionStage<JsonElement>> {}
     public interface CallbackFn extends Callback {
@@ -25,6 +25,7 @@ public final class Policy implements AutoCloseable {
         void codel_free(Pointer result);
     }
     public static final class StateConflict extends RuntimeException {}
+    public static final class FeatureFreshness extends RuntimeException {}
     public static final class AsOfUnavailable extends RuntimeException {}
     public static final class Diagnostic extends RuntimeException {
         public final JsonObject error;
@@ -38,10 +39,12 @@ public final class Policy implements AutoCloseable {
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
     private final long handle;
     private final Provider provider;
-    public final String revision;
+    private final boolean managed;
+
 
     private static String code(Throwable failure) {
         if (failure instanceof CompletionException) failure = failure.getCause();
+        if (failure instanceof FeatureFreshness) return "E_FEATURE_FRESHNESS";
         if (failure instanceof AsOfUnavailable) return "E_AS_OF_UNAVAILABLE";
         if (failure instanceof StateConflict) return "E_STATE_CONFLICT";
         if (failure instanceof TimeoutException || failure instanceof java.net.SocketTimeoutException) return "E_TIMEOUT";
@@ -76,11 +79,31 @@ public final class Policy implements AutoCloseable {
         this(root, provider, "registry.yaml", "input-schema.yaml");
     }
     public Policy(Path root, Provider provider, String entry, String input) {
+        this(provider, Map.of("op", "compile", "root", root.toString(), "entry", entry, "input", input));
+    }
+    public static Policy withBindings(Path root, Path bindings) {
+        return withBindings(root, bindings, "registry.yaml", "input-schema.yaml");
+    }
+    public static Policy withBindings(Path root, Path bindings, String entry, String input) {
+        return new Policy(null, Map.of("op", "compile", "root", root.toString(),
+            "bindings", bindings.toString(), "entry", entry, "input", input));
+    }
+    Policy(Provider provider, Map<String, Object> command) {
+        this(provider, request(command, null).getAsJsonObject());
+    }
+    private Policy(Provider provider, JsonObject result) {
         this.provider = provider;
-        JsonObject result = request(Map.of("op", "compile", "root", root.toString(),
-            "entry", entry, "input", input), null).getAsJsonObject();
+        this.managed = result.get("managed").getAsBoolean();
         handle = result.get("handle").getAsLong();
-        revision = result.get("revision").getAsString();
+    }
+    final JsonElement operation(String op) {
+        return request(Map.of("op", op, "handle", handle), null);
+    }
+    final Policy pin() {
+        return new Policy(provider, operation("snapshot").getAsJsonObject());
+    }
+    public final String revision() {
+        return operation("revision").getAsString();
     }
     public JsonObject execute(JsonObject facts, long asOf) {
         return request(Map.of("op", "execute", "handle", handle, "facts", facts, "as_of", asOf),
@@ -91,6 +114,23 @@ public final class Policy implements AutoCloseable {
             provider).getAsJsonArray();
     }
     public CompletableFuture<JsonObject> executeAsync(JsonObject facts, long asOf, Executor executor) {
+        if (managed) {
+            JsonObject snapshot = facts.deepCopy();
+            long run = request(Map.of("op", "reserve_run", "handle", handle), null).getAsLong();
+            CompletableFuture<JsonObject> future = new CompletableFuture<>();
+            future.whenComplete((v, e) -> request(Map.of("op", "interrupt_run", "handle", handle, "run", run), null));
+            try {
+                executor.execute(() -> {
+                    if (future.isDone()) return;
+                    try {
+                        JsonObject step = request(Map.of("op", "start", "handle", handle, "run", run,
+                            "facts", snapshot, "as_of", asOf), null).getAsJsonObject();
+                        future.complete(step.getAsJsonObject("result"));
+                    } catch (Throwable e) { future.completeExceptionally(e); }
+                });
+            } catch (RuntimeException e) { future.completeExceptionally(e); }
+            return future;
+        }
         if (provider == null) {
             JsonObject snapshot = facts.deepCopy();
             return CompletableFuture.supplyAsync(() -> execute(snapshot, asOf), executor);
@@ -99,6 +139,7 @@ public final class Policy implements AutoCloseable {
     }
     public CompletableFuture<JsonObject> executeAsync(JsonObject facts, long asOf, Executor executor,
                                                        AsyncProvider handler) {
+        if (managed) throw new IllegalArgumentException("choose bindings or a callback");
         CompletableFuture<JsonObject> result = new CompletableFuture<>();
         class Driver {
             final AtomicLong pending = new AtomicLong();

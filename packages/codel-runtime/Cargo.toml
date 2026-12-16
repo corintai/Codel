@@ -1,0 +1,26 @@
+[package]
+name = "codel-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = ["crates-io"]
+repository.workspace = true
+description = "Configurable resource bindings for the Codel SDK"
+exclude = ["tests/"]
+
+[dependencies]
+codel-compiler.workspace = true
+codel-lang.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+codel-engine.workspace = true
+codel-connectors.workspace = true
+codel-inference.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+sha2.workspace = true
+uuid = { version = "1", features = ["v4"] }
+regex.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

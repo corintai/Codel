@@ -3,9 +3,11 @@
 # Expected: hold for release evidence, even after a clean scan and user confirmation.
 # An unauthorized recipient or secret source always declines. A changed payload needs fresh proof.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/data-transfer.yaml
+
 registry:
   - pipeline: data_transfer
     when: facts.operation == "email.send_external"

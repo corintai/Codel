@@ -5,25 +5,34 @@ object per document. See the [Pipeline schema](schema/language.json#/definitions
 
 | Field | Type and presence |
 |---|---|
-| `id`, `name` | Required [resource ID](overall.md#document-and-resource-constraints) and nonblank display name |
+| `id` | Required [resource ID](overall.md#document-and-resource-constraints) |
+| `name` | Optional nonblank display name |
 | `description` | Optional string |
 | `when` | Optional entry condition, evaluated before steps or a direct decision |
-| `steps` | Optional nonempty sequence of step objects |
+| `step` | Optional nonempty sequence of step objects |
 | `decision` | Required ordered sequence ending in one default row |
 
 ## 1. Graph
 
-Omit `steps` for a [decision-only Pipeline](../../examples/fraud/payment/pipelines/unhandled.yaml).
+Omit `step` for a decision-only Pipeline.
 After a successful entry guard, evaluate its decision immediately with
-empty local results and Service outputs. Reject `steps: []`.
+empty local results and Service outputs. Reject `step: []`.
+
+```yaml
+pipeline:
+  id: unhandled_event
+  decision:
+    - default: true
+      results: {outcome: PASS}
+```
 
 With steps, execution starts at the unique step with no incoming edges.
 Reject an explicit `entry`. Reject graphs with zero or multiple starting steps.
 Count all edges, including guarded calls and default routes, regardless
-of conditions. Each item in `steps` is
+of conditions. Each item in `step` is
 a mapping with a unique local `id` and exactly one selector from the table
 below. The selector determines the operation. A display `name` is optional
-and must be nonblank when present. Reject a `step` wrapper, a `type` field,
+and must be nonblank when present. Reject a nested `- step:` wrapper around an item, a `type` field,
 missing selectors and multiple selectors.
 
 Each `next` targets a local step ID or the reserved
@@ -40,9 +49,9 @@ order. Reject missing targets, unreachable steps and cycles.
 | [`table: <table_id>`](table.md) | `next` | Applies the first matching row and returns status and a local signal. |
 | [`parallel`](#25-parallel-reads) | `next` | Groups independent GETs. Each member writes `service.<member_id>`. |
 | `pipeline: <pipeline_id>` | `next` | Returns status and the completed child's outcome as a signal. |
-| [`service: <name>.<operation>`](service.md#service-invocation-in-a-pipeline) | `next` | Stores mapped data at `service.<step_id>` or the explicit output path. |
+| [`service: <service_id>.<operation_id>`](service.md#service-invocation-in-a-pipeline) | `next` | Validates [typed response fields](service.md#typed-response-fields) when declared and stores data at `service.<step_id>` or the explicit output path. |
 | [`state: <state_id>`](state.md#writes) | `operation`, `value`, `next` | Stage a typed write. Subsequent steps read the updated value through `state.<id>`. |
-| `routes` (ordered list ending in one default row) | None | Selects one successor without creating a call result. |
+| `route` (ordered list ending in one default row) | None | Selects one successor without creating a call result. |
 
 Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service steps and parallel members accept `params` and `timeout_ms`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
 [Service](service.md#call-example) and [State](state.md#writes)
@@ -58,7 +67,7 @@ single [commit](state.md#commit-and-retries) through one State provider.
 
 ### 2.2 Routers
 
-A Router has a nonempty `routes` list. Each row has `next` and exactly
+A Router has a nonempty `route` list. Each row has `next` and exactly
 one selector, `when` or `default: true`. Require exactly one default in
 the final position, as in `decision` and `conclusion`. Select the first
 matching row. If the Router's own guard fails, go directly to the last
@@ -96,7 +105,7 @@ See [direct-call results](#32-direct-call-results) for call scoping.
 ### 2.5 Parallel reads
 
 ```yaml
-steps:
+step:
   - id: collect
     parallel:
       - id: bureau
@@ -110,7 +119,7 @@ steps:
 ```
 
 Declare 2–8 independent, read-only [Service](service.md) GETs. Each
-member requires `id` and `service: <name>.<operation>`. Only `params` and
+member requires `id` and `service: <service_id>.<operation_id>`. Only `params` and
 `timeout_ms` are optional. Member IDs are unique across steps and
 groups in this Pipeline. They cannot be edge targets. Use a
 [response mapping](service.md#output-scope) for optional nested fields.
@@ -133,9 +142,9 @@ explicit outputs.
 ### 3.1 Combining signals
 
 Pipelines never aggregate or expose scores. A [Ruleset](ruleset.md) signal
-does not override the caller's decision or stop its steps. On every approving
-path, require each mandatory check to complete with an acceptable result.
-For a `VETO` Ruleset, require `PASS`. Only the decision grants approval.
+does not override the caller's decision or stop its steps. A `VETO`
+Ruleset returns `PASS` or `DECLINE`. Only the entry Pipeline selects the
+final outcome.
 
 ### 3.2 Direct-call results
 
@@ -191,21 +200,18 @@ display text only. Rule hits never add reasons automatically.
 
 ## 4. Routing and guarded calls
 
-Assume a required Boolean `facts.manual`, a directly imported Ruleset
-`screening` with `PASS` and `DECLINE` signals, and a child `inspect`
+Assume a required Boolean `facts.manual`. The same file declares a Ruleset
+`screening` with `PASS` and `DECLINE` signals and a child Pipeline `inspect`
 that can return `APPROVE`. Manual requests bypass screening and skip the child.
 
 ```yaml
-import:
-  rulesets: [rulesets/screening.yaml]
-  pipelines: [pipelines/inspect.yaml]
 pipeline:
   id: intake
   name: "Screen incoming requests"
-  steps:
+  step:
     - id: select_path
       name: "Choose screening path"
-      routes:
+      route:
         - when: facts.manual
           next: inspect_request
         - default: true
@@ -241,4 +247,4 @@ Only a completed approval avoids review.
 | Add `results.screen.score` to the decision | Put the threshold in the Ruleset conclusion. |
 
 For direct Rule calls see the [minimal policy](overall.md#minimal-policy).
-For a full multi-file example see [payment screening](../../examples/fraud/payment/pipelines/payment.yaml).
+For a Pipeline that imports a Rule and a Feature see [import resolution](import.md#4-resolution).

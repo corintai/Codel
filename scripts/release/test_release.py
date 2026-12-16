@@ -89,6 +89,7 @@ class Sandbox(unittest.TestCase):
     def test_npm_package_names(self):
         sdk = version.NODE
         sdk.mkdir(parents=True)
+        shutil.copytree(ROOT / "spec", "spec")
         for filename in ("package.json", "package-lock.json", "index.js", "index.d.ts", "README.md"):
             shutil.copy(ROOT / sdk / filename, sdk)
         for filename in ("version.json", "LICENSE"):
@@ -108,6 +109,9 @@ class Sandbox(unittest.TestCase):
             main = json.loads((work / "codel/package.json").read_text())
             runtime = json.loads((work / f"codel-{target}/package.json").read_text())
             self.assertEqual(main["name"], "@corint/codel")
+            self.assertIn("spec", main["files"])
+            self.assertEqual((work / "codel/spec/versions.json").read_bytes(),
+                             Path("spec/versions.json").read_bytes())
             self.assertEqual(main["optionalDependencies"], expected)
             self.assertEqual(runtime["name"], f"@corint/codel-{target}")
 

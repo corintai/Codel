@@ -22,7 +22,7 @@ publish. A tag push alone does not start it.
   [crates.io](https://crates.io/docs/trusted-publishing). For a new PyPI
   project, configure a pending publisher for `corint-codel`.
 - Confirm ownership of the npm scope `@corint` and availability of the
-  four crate names. When an initial upload requires credentials, configure
+  seven crate names. When an initial upload requires credentials, configure
   GitHub environment secrets `CARGO_REGISTRY_TOKEN` and/or `NPM_TOKEN`
   with publish access. Remove them once trusted publishing is configured
   for every package, including the SDK and CLI platform packages. Keep
@@ -57,6 +57,20 @@ of Markdown lines, including empty lines. Build zero is reserved for the
 initial checkout. Each new release uses a later minute. Language versions
 remain in [spec/versions.json](../../spec/versions.json).
 
+### Changing a language version's status
+
+A product release leaves the language version unchanged unless you also
+change the [language manifest](../../spec/versions.json). See the
+[version fields](../../spec/README.md) for their meanings.
+
+- Find proposed versions by filtering for `status: "draft"`.
+- To release a draft, set its status to `released` and update `latest_supported`.
+- To retire a version, remove its entry. If it was the latest supported
+  version, select another released entry or set `latest_supported` to `null`.
+
+Keep the existing policy files and version directory names. Check that the
+manifest still identifies the intended supported versions.
+
 ## Verification
 
 The workflow tests the unpacked CLI, Python wheels and npm packages on
@@ -64,9 +78,34 @@ Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
 consumer. Java and Go stay in source contract tests.
 
-A draft contains four CLI archives, four crates, four wheels, ten npm
+### Offline specification and toolkit
+
+Build all artifacts from the same checkout. Compare the full
+[specification](../../spec/README.md) with each package, including
+`versions.json`, every language version and its nested schemas. The CLI
+also ships [Codel Toolkit](../../skills/codel-toolkit/SKILL.md). The
+installation checks compare the files with the checkout byte for byte.
+
+| Distribution | How to locate the bundled files |
+|---|---|
+| CLI archive and main npm CLI package | `spec/` and `skills/codel-toolkit/` at the package root |
+| Standalone executable | [`codel spec --path` and `codel skill --path`](../../packages/codel-cli/README.md#offline-specification-and-agent-skill) |
+| Rust crate | `spec/` at the crate root and `codel::spec::FILES` in the library |
+| Python wheel | `importlib.resources.files("corint_codel").joinpath("spec")` |
+| TypeScript npm package | `require.resolve("@corint/codel/spec/versions.json")` |
+| Java source build | `/spec/versions.json` and sibling documents on the JAR classpath |
+| Go source build | `codel.Spec()` returns files from the linked native library keyed by relative path |
+
+The CLI installer never links skills into an agent directory. Test
+`codel skill --link DIR` only with a disposable skills directory. A
+backfill uses the documents in the original CLI archive, if present.
+
+### Release artifacts
+
+A draft contains four CLI archives, seven crates, four wheels, ten npm
 archives, the notes, version, manifest and SHA256SUMS. Rust publishes
-`codel-lang`, `codel-compiler`, `codel-engine` and `codel` in that order.
+`codel-lang`, `codel-compiler`, `codel-engine`, `codel-connectors`,
+`codel-inference`, `codel-runtime` and `codel` in that order.
 npm publishes `@corint/codel-linux-x64`, `@corint/codel-linux-arm64`,
 `@corint/codel-darwin-x64` and `@corint/codel-darwin-arm64` before the
 main SDK `@corint/codel`. The CLI uses the same four suffixes under
@@ -88,7 +127,8 @@ export CODEL_DIST="$(mktemp -d)"
 ./scripts/package-bindings.sh
 ./scripts/release/check-install.sh
 ./scripts/release/check-cli.sh
-cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel
+cargo package --locked -p codel-lang -p codel-compiler -p codel-engine \
+  -p codel-connectors -p codel-inference -p codel-runtime -p codel
 cp target/package/*.crate "$CODEL_DIST/"
 ./scripts/release/check-rust.sh
 ```
@@ -164,6 +204,9 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Verify the offline language specification and opt-in CLI toolkit in release packages. |
+| 2026-12-16 | Separate language version status changes from product releases. |
+| 2026-12-15 | Include the runtime, connectors and inference crates in packaging and consumer checks. |
 | 2026-12-15 | Document CLI installation, npm packaging and Homebrew updates. |
 | 2026-12-15 | Account for delayed npm processing. |
 | 2026-12-15 | Clarify independent PyPI and npm uploads. |

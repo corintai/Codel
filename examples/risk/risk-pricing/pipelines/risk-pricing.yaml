@@ -1,16 +1,19 @@
 import:
   rulesets:
     - rulesets/price-offer.yaml
+
 pipeline:
   id: risk_pricing
   name: "Select an illustrative annual rate"
-  steps:
+
+  step:
     - id: check
       name: "Evaluate price offer"
       ruleset: price_offer
       next: end
+
   decision:
-    - when: results.check.signal == "APPROVE" && exists(vars.rate_bps)
+    - when: results.check.signal == "APPROVE" && vars.rate_bps != null
       results:
         outcome: APPROVE
         reasons:
@@ -20,6 +23,7 @@ pipeline:
         set:
           rate_bps: ${vars.rate_bps}
         actions: [PRESENT_QUOTE]
+
     - default: true
       results:
         outcome: DECLINE

@@ -1,38 +1,151 @@
 # Codel Service
 
-A Service defines named operations. The host supplies a connector and
-credentials. Each logical name must resolve to one binding. Missing or
+A Service defines named operations. Each logical name must resolve to one binding. Missing or
 ambiguous bindings fail. No automatic discovery, retry or cache applies.
 
 ## HTTP definition
 
-Put the definition under `service`. See the [payment Service](../../examples/fraud/payment/online/customer-risk.yaml)
-and [HTTP schema](schema/external.json#/definitions/service).
+Declare one or more named Services in a nonempty `service` sequence.
+Each item has its own provider and operation list. Service IDs must be
+unique across the resolved policy. Different Services may share a provider.
+Import files with `import.services`. In a Pipeline step, `service` remains a
+single `<service_id>.<operation_id>` selector.
+
+```yaml
+service:
+  - id: catalog
+    name: Product catalog
+    provider: inventory_api
+
+    operation:
+      - id: stock
+        name: Check stock
+        description: Return the available quantity
+        method: GET
+        path: /stock
+
+  - id: orders
+    provider: orders_api
+
+    operation:
+      - id: reserve
+        method: POST
+        path: /reserve
+```
+
+Use `service: catalog.stock` to call `GET /stock` and `service: orders.reserve`
+to call `POST /reserve`. The [HTTP schema](schema/external.json#/definitions/service)
+defines the fields of each Service.
 
 | Field | Contract |
 | --- | --- |
-| `name` | Required Service identifier, referenced by Pipeline steps. |
+| `id` | Required [resource ID](overall.md#document-and-resource-constraints), referenced by Pipeline steps. |
+| `name`, `description` | Optional nonblank display name and optional description string. |
+| `provider` | Required nonblank host binding name. |
 | `timeout_ms` | Positive default timeout in milliseconds. Defaults to 10000. |
-| `operations` | Required nonempty map keyed by operation identifier. |
+| `operation` | Required nonempty sequence of [operations](#operation-fields), even for a single operation. |
 
-Service names and operation keys are case-sensitive [identifiers](schema/common.json#/definitions/identifier).
-Use `customer_risk` for a logical name. A hyphenated HTTP route belongs in `path`.
+Service IDs and operation IDs are case-sensitive [identifiers](schema/common.json#/definitions/identifier).
+Use `customer_risk` for a Service ID. A hyphenated HTTP route belongs in `path`.
 
-The host binds `name` to an HTTP or HTTPS base URL with a host, optional
-path prefix and query, and no fragment. Credentials and authentication
-headers belong to that binding. Reject an invalid binding with `E_BINDING`.
+The host binds the selected provider to an HTTP or HTTPS base URL with a host, optional
+path prefix and query, and no fragment. Reject an invalid binding with `E_BINDING`.
 
 ### Operation fields
 
+Each [operation](schema/external.json#/definitions/operation) has an ID local
+to its Service. Different Services may reuse an operation ID. Reject duplicate
+IDs within a Service with `E_DUPLICATE_ID`. A map keyed by operation ID is
+invalid. Declaration order has no effect on invocation. The Pipeline selects
+each operation by ID.
+
 | Field | Contract |
 | --- | --- |
+| `id` | Required case-sensitive [identifier](schema/common.json#/definitions/identifier) unique within the Service. |
+| `name` | Optional nonblank display text. |
+| `description` | Optional string. |
 | `method` | Required HTTP method. Use `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `path` | Required non-empty request path appended to the base URL's path prefix. `{name}` placeholders use resolved parameters. |
 | `timeout_ms` | Optional positive timeout overriding the service default. |
 | `params` | Optional [parameter defaults](#operation-defaults). Invocation parameters override these defaults. |
 | `query_params` | Optional list of parameter names to include in the query string. |
 | `request_body` | Optional string containing a JSON template with whole-value `${name}` placeholders. Allowed only for POST, PUT and PATCH. GET and DELETE reject it. |
-| `response` | Optional object with optional `mapping` (identifier keys to nonblank response paths) and optional [`fallback`](#output-scope). |
+| `response` | Optional object with [`fields`](#typed-response-fields), `mapping` (identifier keys to nonblank response paths) and [`fallback`](#selective-fallback). |
+
+### Typed response fields
+
+`response.fields` is an optional nonempty map of output identifiers to
+`BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. With no `mapping`, each key
+selects the same top-level field in the JSON body. An explicit mapping
+must name exactly those keys, even when extracting nested values.
+
+```yaml
+response:
+  fields:
+    available: BOOLEAN
+    score: NUMBER
+  mapping:
+    available: ready
+    score: risk.value
+  fallback:
+    on: [INVALID_RESPONSE]
+    value: {available: false, score: 0}
+```
+
+Apply the mapping before checking the declared types. Ignore extra body
+fields. A missing, null or mistyped selected field triggers `INVALID_RESPONSE`.
+Check the exact keys and scalar types of any fallback value at compilation.
+The compiler uses these types for step outputs, parallel members and explicit
+output paths. It rejects unknown fields and traversal through a typed scalar.
+Without `fields`, mapped values remain dynamic and may be null.
+
+### Text inspection
+
+The following Service requires two Boolean fields. The Pipeline passes
+`facts.text` as JSON data and reads both fields from a single response.
+
+```yaml
+service:
+  - id: document
+    provider: document_scanner
+
+    operation:
+      - id: inspect
+        method: POST
+        path: /inspect
+        request_body: '{"text": ${text}, "detector": "restricted_material"}'
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN
+
+pipeline:
+  id: screen
+  name: Screen a document
+
+  step:
+    - id: scan
+      service: document.inspect
+      params:
+        text: "${facts.text}"
+      next: end
+
+  decision:
+    - when: "!service.scan.complete"
+      results:
+        outcome: REVIEW
+
+    - when: service.scan.matched
+      results:
+        outcome: DECLINE
+
+    - default: true
+      results:
+        outcome: APPROVE
+```
+
+Both fields are required in this example. The policy decides how to handle
+an incomplete inspection. Service fields have no cross-field access guards.
 
 ## Service invocation in a Pipeline
 
@@ -40,14 +153,16 @@ For independent read-only GETs, a [parallel step](pipeline.md#25-parallel-reads)
 uses the same request, timeout, mapping and fallback rules per member.
 
 A [Service step](pipeline.md#2-supported-steps) requires `id`,
-`service: <name>.<operation>` and `next`. Both identifiers are
-case-sensitive. Resolve the first against the Service name and the second
-against its `operations` map. Reject a bare name or a separate `operation`
+`service: <service_id>.<operation_id>` and `next`. Both identifiers are
+case-sensitive. Resolve the first against the Service ID and the second
+against the operation IDs declared by that Service. Reject a bare ID or a separate `operation`
 field. A parallel member uses the same selector and inherits the group's
 control flow.
 
 Put `params` beside `service` on the step or individual parallel member.
 Values override [operation defaults](#operation-defaults) by name.
+The Service ID remains the operation selector and call ID even when several
+Services share a provider. Single and parallel calls use the same provider resolution.
 The operation controls which parameters enter the URL path, query string
 and JSON request body.
 
@@ -64,7 +179,9 @@ Read nested responses using dot paths such as `vars.stock.available`.
 
 Each Pipeline invocation starts with empty `service` outputs. Only
 [`vars`](context.md#request-variables) crosses calls. A bypass or skip
-preserves earlier writes. Prove a write on every path to a read. Reuse
+preserves earlier writes. Prove a write on every path to an ordinary
+read. A [direct null comparison](expression.md#null-comparisons) on
+a declared `vars` path also handles an absent output. Reuse
 the same immutable guard when reading a conditional output. Reading
 never invokes the operation. A missing output raises `E_RESULT_UNAVAILABLE`.
 
@@ -73,9 +190,9 @@ keys at compile time. After a conditional overwrite or branch join,
 an unguarded read must be valid for every possible mapped response.
 A matching immutable guard can establish which write ran.
 A successful mapped object contains every key,
-including keys mapped to null. An absent or null fallback disables recovery.
+including keys mapped to null when no types are declared. An absent or null fallback disables recovery.
 
-| `response.mapping` | Non-null fallback value (plain or explicit) |
+| Effective `response.mapping` (including implicit field selection) | Non-null fallback value (plain or explicit) |
 |---|---|
 | Omitted or empty | Any JSON value. Check raw field presence at runtime. |
 | Nonempty | The Schema requires a nonempty object. The compiler requires exactly the mapping's output keys, regardless of order. |
@@ -96,7 +213,7 @@ must be distinguished, a standalone step can write the raw response to
 `output: vars.lookup` and use `exists(vars.lookup.items[0].score)` before
 comparing the value. Parallel members cannot specify `output`.
 
-Check dynamic types at consumption. For `mapping: {risk: data.risk}`,
+For untyped mappings check dynamic types at consumption. For `mapping: {risk: data.risk}`,
 `fallback: {risk: 0}` is valid. Reject `0`, `{other: 0}` and `{risk: 0, extra: 1}`.
 
 ### Operation defaults
@@ -132,20 +249,25 @@ Assume a required string `facts.item_id`. The binding supplies a Boolean
 
 ```yaml
 service:
-  name: catalog
-  operations:
-    stock:
-      method: GET
-      path: "/items/{item_id}"
-      params: {warehouse: "central"}
-      query_params: [warehouse]
-      response:
-        mapping: {available: stock.available}
-        fallback: {available: false}
+  - id: catalog
+    provider: catalog
+
+    operation:
+      - id: stock
+        method: GET
+        path: "/items/{item_id}"
+        params: {warehouse: "central"}
+        query_params: [warehouse]
+        response:
+          mapping:
+            available: stock.available
+          fallback: {available: false}
+
 pipeline:
   id: check_stock
   name: "Check stock"
-  steps:
+
+  step:
     - id: lookup
       name: "Check availability"
       service: catalog.stock
@@ -153,11 +275,15 @@ pipeline:
         item_id: ${facts.item_id}
         warehouse: "east"
       next: end
+
   decision:
     - when: service.lookup.available != null && service.lookup.available
-      results: {outcome: PASS}
+      results:
+        outcome: PASS
+
     - default: true
-      results: {outcome: HOLD}
+      results:
+        outcome: HOLD
 ```
 
 For `facts.item_id` equal to `"A/42"`, this call requests
@@ -171,7 +297,7 @@ A timeout fails the call before any decision row is selected.
 | Edit | Consequence |
 |---|---|
 | Set `output: vars.stock` | Read `vars.stock.available`. The default output path is no longer written. |
-| Rename step `lookup` | Update incoming edges and reads of the default output. The Service name stays `catalog`. |
+| Rename step `lookup` | Update incoming edges and reads of the default output. The Service ID stays `catalog`. |
 | Use `results.lookup.signal` | Invalid. A Service creates no direct-call result. |
 | Add `when` to the step | Guard reads of the response on all paths where the step may skip. |
 | Add a body to `stock` | Invalid for GET. |
@@ -199,8 +325,7 @@ invalid JSON before sending. Never rescan inserted data. To send literal
 
 ## HTTP response mapping
 
-Read the entire response before parsing JSON. Without a nonempty
-`response.mapping`, return the parsed value unchanged. With a mapping,
+Read the entire response before parsing JSON. Without a nonempty mapping or `fields`, return the parsed value unchanged. With a mapping,
 require a JSON object or raise `E_PROVIDER`. Return only the mapped keys. Output keys are literal.
 Paths traverse object fields separated by dots. Use zero-based unsigned
 decimal indices such as `items[0].scores[1]` with no leading zeros (maximum
@@ -231,11 +356,11 @@ response:
 | `TIMEOUT` | The host reports `E_TIMEOUT` for this operation. |
 | `TRANSPORT_ERROR` | The host reports `E_TRANSPORT` for a connection failure or interrupted transfer. |
 | `HTTP_ERROR` | A final HTTP status is outside 200–299. |
-| `INVALID_RESPONSE` | A successful response has no decoded body or a mapped body is not an object. |
+| `INVALID_RESPONSE` | A successful response lacks a decoded body, a mapped body is not an object, or a declared field is missing, null or mistyped. |
 
 Propagate unselected errors. Invalid requests, missing bindings, malformed
 provider envelopes, global budget failures and unknown State commit outcomes
-cannot use Service fallback. A mapped null is a successful read. Make the
+cannot use Service fallback. An untyped mapped null is a successful read. Make the
 decision for unavailable data explicit. A timeout may leave a remote effect
 unconfirmed. Recovery neither retries the operation nor proves it had no effect.
 

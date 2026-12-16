@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/response-controls.yaml
+
 pipeline:
   id: data_protection
   name: "Control sensitive fields in a support response"
-  steps:
+
+  step:
     - id: check
       name: "Evaluate response controls"
       ruleset: response_controls
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -18,6 +21,7 @@ pipeline:
           - code: RESPONSE_BLOCKED
             visibility: INTERNAL
         actions: [BLOCK_RESPONSE]
+
     - when: facts.unmasked_personal_data
       results:
         outcome: HOLD
@@ -26,6 +30,7 @@ pipeline:
           - code: MASKING_REQUIRED
             visibility: INTERNAL
         actions: [MASK_AND_RESCAN]
+
     - default: true
       results:
         outcome: APPROVE

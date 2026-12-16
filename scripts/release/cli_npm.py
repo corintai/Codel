@@ -32,6 +32,23 @@ def pack(archive, dest, version, platform):
         binary.write_bytes(tar.extractfile(member).read())
         binary.chmod(0o755)
         sources = [ENTRY / f for f in meta["files"]]
+        # Backfills must use the verified release's documents, never the
+        # current checkout. Older CLI archives contained only a binary.
+        for entry in tar:
+            path = Path(entry.name)
+            if path.parts[:2] not in ((name, "spec"), (name, "skills")):
+                continue
+            if entry.isdir():
+                continue
+            require(entry.isfile() and ".." not in path.parts, f"Invalid asset {path}")
+            file = work / path.relative_to(name)
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with file.open("xb") as output:
+                output.write(tar.extractfile(entry).read())
+        for directory in ("spec", "skills"):
+            if (work / directory).is_dir():
+                sources.append(work / directory)
+                meta["files"].append(directory)
         pack_node_packages(work, dest, meta, sources, platform, binary)
 
 

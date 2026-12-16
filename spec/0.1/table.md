@@ -8,7 +8,7 @@ Declare one object per document. Use `import.tables` across files.
 table:
   id: limits
   columns: [facts.score, facts.income]
-  rows:
+  row:
     - conditions: [">= 750", ">= 20000"]
       signal: APPROVE
       set: {vars.limit: 500000}
@@ -23,7 +23,7 @@ table:
 ## Structure
 
 The [schema](schema/language.json#/definitions/table) requires `id`,
-`columns` and `rows`. A nonblank `name` and a `description` are optional.
+`columns` and `row`. A nonblank `name` and a `description` are optional.
 
 - List unique, dot-separated identifier paths in [Rule scope](context.md#expression-scope).
   Use at least one column. Every column must have a test in some row.
@@ -54,5 +54,26 @@ selects the decision. At score 750 and income 20000 both conditional rows
 match, so the limit is 500000. At income 19999 the second row wins. Scores
 below 700 reach the default.
 
-See the [complete example](../../tests/policies/parallel-table/registry.yaml)
-and its [imported table](../../tests/policies/parallel-table/limits.yaml).
+## Calling the Table
+
+Place this Registry and Pipeline alongside the Table above. Assume
+required integer facts `score` and `income`. The decision returns the
+selected limit only on approval.
+
+```yaml
+codel: "0.1"
+registry:
+  - when: "true"
+    pipeline: pricing
+pipeline:
+  id: pricing
+  step:
+    - {id: price, table: limits, next: end}
+  decision:
+    - when: results.price.signal == "APPROVE"
+      results:
+        outcome: APPROVE
+        set: {limit: "${vars.limit}"}
+    - default: true
+      results: {outcome: REVIEW}
+```

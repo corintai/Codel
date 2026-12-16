@@ -1,0 +1,4 @@
+name: payment_velocity
+
+fields:
+  user_id: {type: STRING, required: true}

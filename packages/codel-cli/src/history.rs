@@ -35,6 +35,9 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
     } else {
         paths.push(path.to_owned());
     }
+    let mut labels = std::collections::BTreeSet::new();
+    let (mut labelled, mut improved, mut regressed, mut agreed_before, mut agreed_after) =
+        (0usize, 0usize, 0usize, 0usize, 0usize);
     let mut total = 0usize;
     let mut comparable = 0;
     let mut changed = 0;
@@ -57,6 +60,23 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
         for row in rows {
             let index = total;
             total += 1;
+            // Labels are supplied by the journal owner. They never enter execution.
+            let label = if let Some(feedback) = row.get("feedback") {
+                let id = feedback["decision_id"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("missing feedback decision_id")?;
+                if !labels.insert(id.to_owned()) {
+                    return Err("duplicate feedback decision_id".into());
+                }
+                let outcome = feedback["expected_outcome"]
+                    .as_str()
+                    .filter(|s| matches!(*s, "APPROVE" | "DECLINE" | "REVIEW" | "HOLD" | "PASS"))
+                    .ok_or("invalid expected_outcome")?;
+                Some(outcome.to_owned())
+            } else {
+                None
+            };
             let rec: Record = serde_json::from_value(row)?;
             let actual = match base.compare_record(candidate, &rec) {
                 Err(e) if e.code == "E_INCOMPARABLE" => {
@@ -82,6 +102,13 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
                 old["outcome"].as_str().ok_or("missing baseline outcome")?,
                 new["outcome"].as_str().ok_or("missing candidate outcome")?,
             );
+            if let Some(expected) = label {
+                labelled += 1;
+                agreed_before += usize::from(from == expected);
+                agreed_after += usize::from(to == expected);
+                improved += usize::from(from != expected && to == expected);
+                regressed += usize::from(from == expected && to != expected);
+            }
             count(&mut before, from);
             count(&mut after, to);
             count(&mut transitions, &format!("{from} -> {to}"));
@@ -130,6 +157,9 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
     }
     Ok(
         json!({"baseline":base.revision(),"candidate":candidate.revision(),"cases":total,
+        "compatibility":base.compatibility(candidate),
+        "feedback":{"received":labels.len(),"comparable":labelled,"agreed_before":agreed_before,
+        "agreed_after":agreed_after,"improved":improved,"regressed":regressed},
         "comparable":comparable,"incomparable":total-comparable,"changed":changed,"unchanged":comparable-changed,
         "before":before,"after":after,"transitions":transitions,"fields":fields,"errors":errors,
         "reasons":{"before":reasons[0],"after":reasons[1]},

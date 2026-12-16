@@ -1,0 +1,13 @@
+service:
+  - id: document
+    provider: document_scanner
+
+    operation:
+      - id: inspect
+        method: POST
+        path: /inspect
+        request_body: '{"text": ${text}, "detector": "restricted_material"}'
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN

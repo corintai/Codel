@@ -3,17 +3,22 @@ import:
     - rules/new-device.yaml
     - rules/repeated-failures.yaml
     - rules/fraud-link.yaml
+
 ruleset:
   id: login_risk
   mode: ALL
+
   rules:
     - new_device
     - repeated_failures
     - fraud_link
+
   conclusion:
     - when: total_score >= 100
       signal: DECLINE
+
     - when: total_score >= 40
       signal: REVIEW
+
     - default: true
       signal: APPROVE

@@ -1,22 +1,21 @@
 # Codel State
 
-State stores a typed value across requests. Use [`vars`](context.md#request-variables)
-within a request and a [temporal Feature](feature.md#temporal) for elapsed time.
-The host can bind an embedded store or a remote provider.
+State stores a typed value by key across requests. A policy can read that
+value and stage changes for later requests.
 
 ## Declaration
 
-Use one `state` object. Required fields include a [resource ID](overall.md#document-and-resource-constraints)
+Use a nonempty `state` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
 unique within this kind and a nonblank `provider` binding name.
-`description` is an optional string. For cross-file references use
+Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.states`](import.md#2-import-groups) in each referring file.
 
 ```yaml
 state:
-  id: strikes
-  provider: moderation_store
-  key: facts.author_id
-  value_type: INTEGER
+  - id: strikes
+    provider: moderation_store
+    key: facts.author_id
+    value_type: INTEGER
 ```
 
 A [State definition](schema/external.json#/definitions/state) also requires
@@ -40,9 +39,9 @@ on every incoming path.
 
 ## Writes
 
-Use an explicit [Pipeline step](pipeline.md#2-supported-steps). The
-following fragment increments the counter when step `inspect` calls
-Rule `flagged_submission` and the Rule matches.
+Use an explicit [Pipeline step](pipeline.md#2-supported-steps). After the
+[guarded Rule call](rule.md#guarded-rule-call), increment the counter
+only when `inspect` completes with a match.
 
 ```yaml
 - id: record_flag
@@ -67,12 +66,11 @@ Reject known incompatible types at compile time and check dynamic values before 
 Stage writes in order. Later reads across parent and child Pipelines see
 the latest staged value and `found: true`. Only State steps can write State.
 
-### Updating an existing policy
+### Guarded writes
 
 A State step requires `id`, `state` (resource ID), `operation`, `value` and
 `next`. Both `name` and `when` are optional.
-This [next step](../../examples/agent-governance/knowledge-ingestion/pipelines/ingest.yaml)
-resets the counter for a completed miss.
+The next step resets the counter for a completed miss.
 
 ```yaml
 - id: clear_flags
@@ -93,25 +91,45 @@ resets the counter for a completed miss.
 
 Reject `INCREMENT` with `value: 0.5`, `results.record_flag.status` and
 a Rule target of `state.strikes.value`. Changing the State ID, provider
-or typed key changes which stored record is addressed. Plan any required
-data migration separately.
+or typed key changes which stored record is addressed.
 
 ## Commit and retries
 
-- **Engine** — Stage writes until the entry decision and its response
-  expressions succeed. Commit before returning any outcome, including
-  `DECLINE`. Discard staged writes on evaluation failure.
-- **State provider** — Atomically apply the staged values only if each
-  written key still matches its observed revision or absence. On conflict,
-  apply none and return `E_STATE_CONFLICT`.
-- **Host** — Configure storage and tenant isolation. Manage request IDs,
-  duplicate delivery and retries. Resolve uncertain commits before retrying.
+All five [outcomes](overall.md#signals-and-outcomes) represent completed
+decisions. Use this decision after `clear_flags` to read the staged count.
 
-A request may read multiple providers. If executed writes target more than
-one provider, fail before submitting any writes. Skip commit when no writes
-ran. On commit failure or uncertainty, the engine withholds the decision
-and intents without retrying. Earlier Service calls cannot be rolled back.
+```yaml
+decision:
+  - when: results.inspect.status == "SKIPPED"
+    results: {outcome: REVIEW}
+  - when: state.strikes.found && state.strikes.value >= 3
+    results: {outcome: DECLINE}
+  - when: results.inspect.status == "COMPLETED" && !results.inspect.matched
+    results: {outcome: APPROVE}
+  - default: true
+    results: {outcome: REVIEW}
+```
 
-The [example](../../examples/agent-governance/knowledge-ingestion/pipelines/ingest.yaml)
-increments on a flag, resets on a clean submission and preserves the
-counter when inspection is incomplete.
+On a third consecutive match the count rises from two to three. The
+engine commits the new count before returning `DECLINE`. An incomplete
+inspection skips both writes and returns `REVIEW` without reading the count.
+
+The engine waits until the entry decision and its response expressions
+succeed. It skips commit if no writes ran. A request can read from
+multiple providers, but all staged writes must target one provider.
+That provider applies the writes atomically only if every written key
+still matches its observed revision or absence.
+
+| Case | Effect on State | What the caller receives |
+|---|---|---|
+| `APPROVE`, `DECLINE`, `REVIEW`, `HOLD` or `PASS` with a successful commit | All staged writes take effect. | The decision and any action intents. |
+| Evaluation fails before commit | The engine discards staged writes. | The evaluation error. |
+| Writes target multiple providers | The engine submits no writes. | `E_STATE_COMMIT`. |
+| A written key no longer matches its observed revision or absence | The provider applies none of the writes. | `E_STATE_CONFLICT`. |
+| The provider confirms that the commit failed for another reason | No writes take effect. | `E_STATE_COMMIT`. |
+| The commit outcome is unknown, for example after a timeout | The writes may have taken effect. | `E_STATE_COMMIT` with an unknown outcome. |
+
+On failure the engine withholds the decision and action intents. It never
+retries the commit or rolls back earlier Service calls. An
+[unknown commit outcome](errors.md#execution) gives no guarantee that
+the stored values are unchanged.

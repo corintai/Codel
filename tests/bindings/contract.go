@@ -17,7 +17,98 @@ func check(e error) {
 		panic(e)
 	}
 }
+func checkReload(root string) {
+	source := root + "/registry.cdl"
+	original, err := os.ReadFile(source)
+	check(err)
+	engine, err := codel.Open(root, nil)
+	check(err)
+	pinned, err := engine.Snapshot()
+	check(err)
+	defer pinned.Close()
+	revision, err := engine.Reload()
+	check(err)
+	if revision != pinned.Revision {
+		panic("unchanged revision")
+	}
+	check(os.WriteFile(source, []byte("invalid: ["), 0600))
+	if _, err := engine.Reload(); err == nil {
+		panic("invalid reload succeeded")
+	}
+	revision, err = engine.Revision()
+	check(err)
+	before, err := engine.Execute(map[string]int{}, 0)
+	check(err)
+	if revision != pinned.Revision || !strings.Contains(string(before), "PASS") {
+		panic("lost snapshot")
+	}
+	check(os.WriteFile(source, []byte(strings.ReplaceAll(string(original), "PASS", "DECLINE")), 0600))
+	loaded, err := engine.Reload()
+	check(err)
+	revision, err = engine.Revision()
+	check(err)
+	after, err := engine.Execute(map[string]int{}, 0)
+	check(err)
+	if loaded != revision || revision == pinned.Revision || !strings.Contains(string(after), "DECLINE") {
+		panic("reload")
+	}
+	check(engine.Close())
+	old, err := pinned.Execute(map[string]int{}, 0)
+	check(err)
+	if !reflect.DeepEqual(old, before) {
+		panic("pin")
+	}
+	check(os.WriteFile(source, original, 0600))
+	for _, mode := range []string{"watch", "poll"} {
+		live, err := codel.Open(root, nil, codel.ReloadConfig{Mode: mode, DebounceMs: 30, PollIntervalMs: 50})
+		check(err)
+		check(os.WriteFile(source, []byte(strings.ReplaceAll(string(original), "PASS", "DECLINE")), 0600))
+		deadline := time.Now().Add(6 * time.Second)
+		for {
+			status, err := live.ReloadStatus()
+			check(err)
+			if status.Mode != mode || time.Now().After(deadline) {
+				panic("automatic reload timed out")
+			}
+			if status.LastReloadSuccess != nil && *status.LastReloadSuccess {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		updated, err := live.Execute(map[string]int{}, 0)
+		check(err)
+		if !strings.Contains(string(updated), "DECLINE") {
+			panic("automatic reload")
+		}
+		check(live.Close())
+		check(os.WriteFile(source, original, 0600))
+	}
+}
+
 func main() {
+	spec, err := codel.Spec()
+	check(err)
+	for _, path := range []string{"versions.json", "0.1/overall.md", "0.1/schema/language.json"} {
+		want, err := os.ReadFile("spec/" + path)
+		check(err)
+		if spec[path] != string(want) {
+			panic("incorrect bundled spec: " + path)
+		}
+	}
+	if root := os.Getenv("CODEL_RELOAD"); root != "" {
+		checkReload(root)
+	}
+	if path := os.Getenv("CODEL_SLOW_BINDINGS"); path != "" {
+		slow, e := codel.CompileWithBindings("tests/policies/parallel-table", path)
+		check(e)
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		_, e = slow.ExecuteContext(ctx, map[string]int{"amount": 10}, 120)
+		cancel()
+		check(slow.Close())
+		if e != context.DeadlineExceeded {
+			panic(fmt.Sprintf("cancel failed: %v", e))
+		}
+	}
 	var expected struct {
 		Numeric, Parallel         json.RawMessage
 		BatchError, UnknownCommit string
@@ -32,6 +123,25 @@ func main() {
 		if !reflect.DeepEqual(a, b) {
 			panic(fmt.Sprintf("got %s, expected %s", actual, want))
 		}
+	}
+	if path := os.Getenv("CODEL_TEST_BINDINGS"); path != "" {
+		bound, err := codel.OpenWithBindings("tests/bindings/runtime", path)
+		check(err)
+		defer bound.Close()
+		loaded, err := bound.Reload()
+		check(err)
+		current, err := bound.Revision()
+		check(err)
+		if loaded != current {
+			panic("bound reload")
+		}
+		input := map[string]string{"user_id": "alice"}
+		decision, err := bound.Execute(input, 120)
+		check(err)
+		assertDecision(decision, json.RawMessage(`{"outcome":"DECLINE","set":{"count":12}}`))
+		async := <-bound.ExecuteAsync(input, 120)
+		check(async.Err)
+		assertDecision(decision, async.Decision)
 	}
 	history, err := codel.Compile("tests/bindings/history", func(json.RawMessage) (any, error) {
 		return nil, codel.ErrAsOfUnavailable

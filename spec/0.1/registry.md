@@ -5,7 +5,7 @@
 Place `codel: "0.1"` alongside `registry` in the entry file. Use a quoted
 string. All entries, colocated resources and imported dependencies share
 this language version. Individual routes cannot select a version. With a
-[separate import header](import.md#moving-a-rule-to-a-new-file), keep
+[separate import header](import.md#separate-import-header), keep
 `codel` in the document containing `registry`.
 
 ## Registry selection
@@ -19,14 +19,11 @@ target the same Pipeline.
 | `pipeline` | Required ID of a directly visible Pipeline, independent of its filename |
 | `description` | Optional string explaining the route. It cannot affect selection. |
 
-The following source assumes a required string `facts.type` and two
-[imported](import.md#4-resolution) Pipelines. The last entry catches all
-remaining requests.
+This fragment assumes a required string `facts.type` and two Pipelines
+in the same file. The last entry catches all remaining requests.
 
 ```yaml
 codel: "0.1"
-import:
-  pipelines: [pipelines/credit.yaml, pipelines/other.yaml]
 registry:
   - when: facts.type == "credit_application"
     pipeline: credit_offer

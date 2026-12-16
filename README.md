@@ -95,7 +95,7 @@ Add `~/.local/bin` to your shell profile to keep `codel` on your PATH.
 ### One-line installers
 
 Homebrew installs the latest release from the [Corint tap](https://github.com/corintai/homebrew-tap).
-The npm command is pending its first rollout. You can also run
+You can also run
 `bash scripts/install.sh` from a checkout containing the [installer](scripts/install.sh).
 
 | Method | Command |
@@ -110,21 +110,23 @@ optional dependencies enabled to install the correct executable.
 ### Upgrade the CLI
 
 ```sh
-codel upgrade --check        # Show the installed and latest builds
-codel upgrade                # Review the changes and confirm
-codel upgrade --check --json # Check from a script
+codel upgrade --check             # Check for a newer version
+codel upgrade                     # Confirm and install the update
+codel upgrade --check --changelog # Read the release notes without installing
+codel upgrade --check --json      # Check from a script
 ```
 
 Background update checks are off by default. Set `CODEL_UPDATE_CHECK=1`
 to enable reminders. Only an explicit upgrade command can install a release.
 
-The original 0.1.0 binary predates this command. Once a release includes
-`upgrade`, use your [original installation method](packages/codel-cli/README.md#installation)
-once to get it.
+If you use the original 0.1.0 binary, update once through your
+[original installation method](packages/codel-cli/README.md#installation)
+to get the `upgrade` command.
 
 Standalone installations verify the download and keep one backup for
 `codel upgrade --rollback`. Homebrew and global npm installations use their
-package manager. See the [CLI guide](packages/codel-cli/README.md#upgrade)
+package manager. This checkout also supports rebuilding Cargo installations
+from the selected release tag. See the [CLI guide](packages/codel-cli/README.md#upgrade)
 for version selection, unattended upgrades and update reminders.
 
 ## Run your first decision
@@ -136,14 +138,19 @@ From a directory where `demo` does not yet exist, create a working policy and
 test it against the generated request and expected result.
 
 ```sh
-codel init --root demo
-codel test --root demo
-codel explain --root demo --facts request.json
+codel init --policy demo
+codel test --policy demo
+codel explain --policy demo --facts request.json
 ```
+
+Use `--policy` (`-p`) to select one directory containing a Registry. The default
+is the current directory. Relative `--facts` (`-f`) paths start in that directory.
+For example, `codel execute -p demo -f request.json` and
+`(cd demo && codel execute)` run the same request.
 
 Open `demo/registry.yaml`. The first branch sends amounts of 100 or more to
 review. The default branch approves smaller amounts. Change the amount in
-`demo/request.json` to 99 and run `codel execute --root demo --facts request.json`
+`demo/request.json` to 99 and run `codel execute --policy demo --facts request.json`
 to see the decision change. The test now fails because `demo/expected.json` still expects review.
 
 The Registry declares `codel: "0.1"` once for all imported files in this
@@ -154,6 +161,12 @@ use the earlier `codel: "0.2"` declaration. To run examples from this
 checkout, [build the CLI from source](packages/codel-cli/README.md#build-from-source).
 
 ## Use the SDKs
+
+Use `Policy` for a fixed version. For a long-running application, open an
+[`Engine`](docs/architecture.md#snapshots-and-hot-reload) once. Choose
+`watch` for local filesystem notifications, `poll` for periodic digest checks
+or `manual` (the default) for explicit publication. All five SDKs reuse
+unchanged compiled policies and keep the previous snapshot on failure.
 
 Run these examples from the directory **containing** `demo/`. Each loads
 the policy once and evaluates two requests. The second argument is the
@@ -238,28 +251,34 @@ output values and requested actions. The host application carries out those acti
 ### External capabilities and data sources
 
 Codel defines when to request data and how to evaluate each response.
-The host registers [SDK providers](packages/codel-sdk-rust/README.md#providing-data)
-and manages connections, credentials and persistence.
+The [standard runtime](packages/codel-runtime/README.md) reads trusted bindings
+and supplies connectors for all six
+[resource kinds](docs/guides/policy-authoring.md#choosing-a-resource).
+Each external declaration must select a named
+[provider](packages/codel-runtime/README.md#named-providers)
+in `bindings.yaml`.
+For a trusted checkout,
+`codel execute --policy ./policy` discovers an optional `bindings.yaml` at the
+selected policy directory. Embedded Rust hosts can authorize the complete binding
+document through `Repository::load_with`. Applications can also register
+[custom providers](packages/codel-sdk-rust/README.md#providing-data).
 
 | Resource | Example use |
 |---|---|
 | [Feature](spec/0.1/feature.md) | Count payments over a time window or look up a customer's risk tier. |
 | [List](spec/0.1/list.md) | Check whether a device appears on a watchlist. |
-| [Service](spec/0.1/service.md) | Request identity verification and map the response into the decision. |
+| [Service](spec/0.1/service.md) | Verify identity or inspect text and validate typed response fields. |
 | [Model](spec/0.1/model.md) | Request a fraud probability and apply policy thresholds. |
 | [State](spec/0.1/state.md) | Track repeated violations across requests and detect conflicting updates. |
 | [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
-| [Content](spec/0.1/content.md) | Inspect a document before admitting it to an agent's knowledge base. |
 
-[Feature lookups](spec/0.1/feature.md) support `SELECT` through providers for
-**RisingWave, PostgreSQL and SQLite**, and `GET` or `HGET` for **Redis**.
-For **ClickHouse** or another analytics database, implement a provider that
-reads the relevant data or supply precomputed values as facts. Database
-drivers live in the host. The [integration tests](tests/README.md) use SQLite
-and simulate external services.
+Use the [RisingWave walkthrough](packages/codel-runtime/README.md#query-a-risingwave-materialized-view)
+to query a versioned materialized view from the CLI or SDK, verify the source
+watermark, and replay a decision offline. SQL bindings also support PostgreSQL,
+SQLite, MySQL and ClickHouse. Redis supports current GET and HGET lookups.
 
 See the [knowledge ingestion policy](examples/agent-governance/knowledge-ingestion/)
-for a decision that combines Content, Graph, Model and State. You can embed
+for a decision that combines a scanning Service, Graph, Model and State. You can embed
 the SDK, build your own decision service or use
 [Corint Decision](https://corint.ai/platform/corint-decision).
 

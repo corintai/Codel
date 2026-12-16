@@ -7,6 +7,17 @@ Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
 
+The request `{"op":"spec"}` needs no handle or provider. Its `ok` object
+maps paths relative to `spec/` to the UTF-8 content bundled with the library.
+
+A `compile` request with `bindings` loads the [standard runtime](../codel-runtime/README.md)
+before allocating a handle. Pass a null callback. On such handles `start` completes
+through the runtime and returns `result` directly. For cancellable calls,
+`reserve_run` allocates a token for the handle. Pass it as `run` to `start`,
+optionally with a shorter `timeout_ms`. Always release it with `interrupt_run`
+using the same handle and token. Interrupting prevents further dispatch.
+I/O already in progress can still finish.
+
 The [header](include/codel.h) defines a synchronous UTF-8 JSON interface.
 An invocation returns one object with either `ok` or `error`. Release it with
 `codel_free`. A callback must reply synchronously with `codel_reply` using
@@ -19,7 +30,12 @@ This stops execution even when the Feature defines a fallback.
 | Operation | Input | Successful value |
 |---|---|---|
 | validate | source | Number of documents validated locally |
-| compile | root, optional entry and input filenames | handle and revision |
+| compile | root, optional entry and input filenames, optional trusted bindings path | handle and revision |
+| open | Same inputs as compile, optional reload configuration | Reloadable engine handle and revision |
+| snapshot | handle | Independent fixed policy handle and revision |
+| revision | handle | Current policy revision string |
+| reload | Engine handle | Published revision string |
+| reload_status | Engine handle | Active revision, worker mode and most recent reload result |
 | execute | handle, facts, as_of | Decision |
 | record | handle, facts, as_of | Record with result, trace and observations |
 | replay | handle, record | Reproduced decision without live callbacks |
@@ -53,6 +69,25 @@ when clients need individual recovery or idempotency.
 operation accepts either a Record object or this string. Keep the original
 JSON numeric tokens intact. The binding contract tests write a numeric
 record in each language and replay every record through all four SDKs.
+
+To enable automatic reload, include the optional `reload` object in `open`.
+Omitting the object selects manual mode. Select `watch` or `poll` to start
+a worker. Closing the engine stops it. Query status with
+`{"op":"reload_status","handle":1}` using the returned handle.
+
+```json
+{"op":"open","root":"demo","reload":{"mode":"watch","debounce_ms":500,"poll_interval_ms":5000}}
+```
+
+The `open`, `compile` and `snapshot` replies include `managed`, which is true
+when the handle uses the native runtime. For `open`, pass `host_provider: true`
+to use host callbacks instead of repository bindings. Native mode validates
+required bindings on each reload. Callback mode rejects a bindings file.
+Both handle types support execution, recording and replay. Close each handle
+independently. A failed `reload` preserves the active snapshot. A concurrent
+reload returns `E_RELOAD_BUSY`. A reserved run pins the policy and runtime
+until `interrupt_run`. A suspended callback keeps its original program across
+reloads. See [snapshot lifetime](../../docs/architecture.md#snapshots-and-hot-reload).
 
 For resumable execution call `start` with `handle`, `facts` and `as_of`.
 The success payload is either `{"result": decision}` or

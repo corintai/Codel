@@ -44,7 +44,7 @@ fn walk(dir: &Path) -> usize {
             Ok(match (c.kind.as_str(),c.id.as_str()){
  ("state","strikes")=>{assert_eq!(c.args,"author_42");json!({"found":true,"value":state.lock().unwrap()["strikes"],"revision":"initial"})},
  ("commit",_)=>{let mut data=state.lock().unwrap();assert_eq!(data["strikes"],2);assert_eq!(c.args[0]["baseline"]["revision"],"initial");data["strikes"]=c.args[0]["value"].clone();json!({"committed":true})},
- ("model",_)=>json!({"flagged":true}),("content",_)=>json!({"complete":true,"matched":false}),
+ ("model",_)=>json!({"flagged":true}),("service","document")=>json!({"status":200,"body":{"complete":true,"matched":false}}),
  ("graph",_)=>json!({"complete":true,"count":1}),
  ("feature","account_age_days")=>json!([{"customer_id":"customer/001","created_at":"2024-11-27T00:00:00Z"}]),
  ("feature",_)=>json!([60000,80000,100000].map(|value|json!({"customer_id":"customer/001","amount_cents":value,"currency":"USD","status":"settled","occurred_at":"2025-12-31T23:50:00Z"}))),

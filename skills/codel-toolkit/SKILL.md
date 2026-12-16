@@ -27,8 +27,11 @@ Respect a request to defer checks and identify unverified work.
 ## Locate the contract
 
 Find [spec/versions.json](../../spec/versions.json) relative to the real path
-of this skill. For a standalone installation, locate the Codel checkout in
-the workspace or use the one supplied by the user. Keep the specification
+of this skill. Resolve symlinks first. If the skill was copied separately,
+use `codel spec --path` from the matching CLI or a checkout supplied by the
+user. Links to `docs/`, `examples/`, `tests/` and `packages/` require a checkout.
+For an offline installation, use the bundled spec and skill references,
+`codel <command> --help` and the installed SDK. Keep the specification
 directory, application project and policy import root distinct.
 
 For language-dependent work, follow the [version manifest](../../spec/README.md).
@@ -61,7 +64,7 @@ illustrations. Select topics by the requested change.
 | File boundaries and direct imports | `import.md` |
 | Language diagnostics | `errors.md` |
 | Trace and replay | [Codel Engine design](../../packages/codel-engine/README.md#trace-and-replay) |
-| External resources | Matching `feature.md`, `list.md`, `service.md`, `model.md`, `state.md`, `graph.md` or `content.md` |
+| External resources | Matching `feature.md`, `list.md`, `service.md`, `model.md`, `state.md` or `graph.md` |
 
 ## Verify the result
 
@@ -70,7 +73,43 @@ A released language version does not establish tool availability. Consult
 target project. Use documented, version-compatible interfaces. Label design
 examples and pseudocode clearly if implementation is pending.
 
-For policy changes, validate the final files, resolve imports and compile
+Give each resource a stable `id`. Use it for references, dependencies and
+Service selectors. `name` and `description` are optional display metadata.
+Use `id` for standalone Features, group IDs and member IDs. Reject
+`feature_key`. Keep the request schema's own required `name`.
+
+For a [Feature lookup](references/policy-authoring.md#map-lookup-inputs-and-results),
+choose Redis `key` or SQL `from` and `by` explicitly. Only HGET and SELECT
+default `field` to `id`. GET forbids `field`.
+
+Use singular declaration keys. Write `feature`, `feature_group`, `list`,
+`model`, `service`, `graph` and `state` as nonempty lists, including singletons.
+Use `feature` for group members. Keep file import keys plural, including
+`import.features` for groups and `import.services` for Services.
+Use `pipeline.step`, `step.route` and `table.row` for lists of steps,
+branches and table rows. Keep `ruleset.rules`, `columns` and `conditions`
+plural. In `bindings.yaml`, declare a `provider` list with a unique `id`
+and `type` per item. In a resource, `provider` is a scalar reference to that
+ID. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
+
+Give each Service a nonempty `operation` list. Each item requires an `id`
+unique within the Service. `name` and `description` are optional. Call it
+with `service: <service_id>.<operation_id>`. Write `ruleset.rules` as a block
+list in evaluation order. Keep each Model, Graph and operation compact
+with one blank line between declarations.
+
+Read resources through singular paths such as `model.risk.score`. Use an HTTP
+`service` operation with [typed response fields](../../spec/0.1/service.md#typed-response-fields)
+for text inspection. See [authoring guidance](references/policy-authoring.md).
+
+**After generating or editing policy files, always run
+`codel fmt --policy "$POLICY_DIR"` as the final write for each affected
+policy.** Repeat after any further edits, including diagnostic fixes.
+`fmt --check` only checks formatting and cannot replace the write step.
+Keep review-only tasks read-only. See [CLI usage](references/cli.md#format-policy-files)
+for entry selection and the local build command.
+
+Validate the formatted files, resolve imports and compile
 against the supplied input contract when supported. If a stage is unavailable,
 perform the remaining checks and identify what is still unverified. Distinguish
 schema validation, manual tracing, compilation and actual execution.

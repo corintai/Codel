@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/purchase-limits.yaml
+
 pipeline:
   id: purchase_budget
   name: "Guard a delegated purchase"
-  steps:
+
+  step:
     - id: check
       name: "Evaluate purchase limits"
       ruleset: purchase_limits
       next: end
+
   decision:
     - when: results.check.signal == "PASS" && facts.amount_cents > 100000 && facts.confirmed == false
       results:
@@ -18,6 +21,7 @@ pipeline:
           - code: PURCHASE_CONFIRMATION_REQUIRED
             visibility: INTERNAL
         actions: [REQUEST_USER_CONFIRMATION]
+
     - when: results.check.signal == "PASS"
       results:
         outcome: APPROVE
@@ -26,6 +30,7 @@ pipeline:
           - code: RESERVATION_ALLOWED
             visibility: INTERNAL
         actions: [RESERVE_BUDGET]
+
     - default: true
       results:
         outcome: DECLINE

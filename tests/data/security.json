@@ -20,7 +20,7 @@
   ],
   "resource-access": [
     {"name":"permitted_admin","changes":{"security_admin":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"DOCUMENT_READ_ALLOWED","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"cross_tenant","changes":{"resource_tenant":"tenant_b","security_admin":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"INTERNAL"}],"actions":["BLOCK_READ"]}},
+    {"name":"cross_project","changes":{"resource_project":"project_b","security_admin":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"INTERNAL"}],"actions":["BLOCK_READ"]}},
     {"name":"unknown_class","changes":{"classification":"unknown","security_admin":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"DOCUMENT_READ_DENIED","visibility":"INTERNAL"}],"actions":["BLOCK_READ"]}},
     {"name":"internal_document","changes":{"classification":"internal"},"expected":{"outcome":"APPROVE","reasons":[{"code":"DOCUMENT_READ_ALLOWED","visibility":"INTERNAL"}],"actions":[]}}
   ]

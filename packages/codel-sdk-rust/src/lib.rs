@@ -1,11 +1,30 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
+mod catalog;
+mod engine;
+/// Offline language specification bundled with this SDK release.
+pub mod spec {
+    /// UTF-8 documents keyed by slash-separated paths relative to `spec/`.
+    pub const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
+
+    /// Look up a bundled document, for example `versions.json` or `0.1/overall.md`.
+    pub fn get(path: &str) -> Option<&'static str> {
+        FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, text)| *text)
+    }
+}
 pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
 pub use codel_engine::{
-    Call, Continuation, ExecutionLimits, Observation, OrderedProvider, Progress, Provider, Record,
-    StaticList, Unbound,
+    BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
+    Progress, Provider, Record, StaticList, Unbound,
 };
-pub use codel_lang::{err, Error, Result, V as Value};
+pub use codel_lang::{err, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
+pub use engine::{
+    CompilationCache, Engine, EngineBuilder, ReloadConfig, ReloadError, ReloadMode, ReloadStatus,
+    Snapshot,
+};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 // Poll every outstanding host future, preserving input order even if replies race.
 async fn join_calls<F: std::future::Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output> {
@@ -32,6 +51,17 @@ async fn join_calls<F: std::future::Future>(futures: impl Iterator<Item = F>) ->
 /// Product release metadata. Build zero denotes an unreleased checkout.
 pub const VERSION_JSON: &str = include_str!("../version.json");
 
+#[cfg(feature = "runtime")]
+pub use codel_runtime::{
+    config_env_key, resolve_config_value, Capability, ManagedList, Proofs, QueryTrace, Runtime,
+    RuntimeConfig, RuntimeContext, RuntimeRecord,
+};
+
+#[cfg(feature = "runtime")]
+mod repository;
+#[cfg(feature = "runtime")]
+pub use repository::Repository;
+
 #[derive(Clone, Debug)]
 pub struct Policy(Arc<codel_lang::Program>);
 pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
@@ -39,6 +69,32 @@ pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
     Ok(json!({"files":g.files,"registry":g.program.registry,"resources":g.program.resources}))
 }
 impl Policy {
+    /// Load trusted bindings separately from the policy and validate required resources.
+    #[cfg(feature = "runtime")]
+    pub fn runtime(&self, path: &Path) -> Result<Runtime> {
+        let runtime = Runtime::load(path)?;
+        self.check_runtime(&runtime)?;
+        Ok(runtime)
+    }
+    #[cfg(feature = "runtime")]
+    pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
+        runtime.check(&self.0, &self.requirements())
+    }
+    /// Locate the unique entry in a policy repository.
+    pub fn repository_entry(root: &Path) -> Result<&'static str> {
+        let mut found = None;
+        for name in ["registry.yaml", "registry.yml", "registry.cdl"] {
+            match root.join(name).symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Ok(m) if m.is_file() && found.is_none() => found = Some(name),
+                _ => return Err(err("E_INVALID_IMPORT", "one regular Registry required")),
+            }
+        }
+        found.ok_or_else(|| err("E_INVALID_IMPORT", "missing Registry"))
+    }
+    pub fn load_repository(root: &Path) -> Result<Self> {
+        Self::load(root, Self::repository_entry(root)?, "input-schema.yaml")
+    }
     pub fn load(root: &Path, entry: &str, input: &str) -> Result<Self> {
         let contract = codel_compiler::read(root, input)?;
         Self::compile(&[entry], &contract, |x| codel_compiler::read(root, x))
@@ -62,6 +118,11 @@ impl Policy {
                 .ok_or_else(|| err("E_INVALID_IMPORT", name).stage("resolve"))
         })
     }
+    /// Logical query before deployment-specific SQL lowering.
+    pub fn feature_query(&self, id: &str) -> Option<&FeatureQuery> {
+        self.0.queries.get(id).map(AsRef::as_ref)
+    }
+
     /// Immutable, resolved declarations for deployment checks and editor tooling.
     pub fn resources(&self, kind: &str) -> impl Iterator<Item = (&String, &Value)> {
         self.0.all(kind)
@@ -77,10 +138,7 @@ impl Policy {
             match expr {
                 FieldAccess(path) if path.len() >= 2 => {
                     let kind = path[0].as_str();
-                    if matches!(
-                        kind,
-                        "feature" | "list" | "state" | "model" | "graph" | "content"
-                    ) {
+                    if matches!(kind, "feature" | "list" | "state" | "model" | "graph") {
                         let id = if kind == "list" {
                             path[1..].join(".")
                         } else {
@@ -98,13 +156,28 @@ impl Policy {
                 _ => {}
             }
         }
+        let targets: Vec<_> = refs
+            .keys()
+            .filter(|(kind, _)| kind == "model")
+            .map(|(_, id)| id.clone())
+            .collect();
+        for target in targets {
+            for model in &self.0.model_plans[&target] {
+                refs.insert(("model".into(), model.clone()), false);
+                for (_, v) in codel_lang::pairs(&self.0.resources["model"][model]["params"]) {
+                    if let Some(name) = codel_lang::text(v).strip_prefix("feature.") {
+                        refs.insert(("feature".into(), name.into()), false);
+                    }
+                }
+            }
+        }
         for deps in self.0.dependencies.values() {
             for id in deps {
                 refs.insert(("feature".into(), id.clone()), false);
             }
         }
         for (_, p) in self.resources("pipeline") {
-            for step in items(&p["steps"])
+            for step in items(&p["step"])
                 .iter()
                 .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
             {
@@ -327,7 +400,7 @@ impl Policy {
     {
         // Refuse write-capable policies before issuing even the first read.
         for (_, pipeline) in self.resources("pipeline") {
-            for step in items(&pipeline["steps"]) {
+            for step in items(&pipeline["step"]) {
                 let writes = if step.get("service").is_some() {
                     let (name, operation) = service_target(step)?;
                     self.0.get("service", name)?["operations"][operation]["method"] != "GET"
@@ -380,6 +453,16 @@ impl Policy {
         }
         Ok(completed.into_iter().map(Option::unwrap).collect())
     }
+    /// Timings are deliberately outside the deterministic replay record.
+    pub fn profile(
+        &self,
+        facts: Value,
+        as_of: i64,
+        provider: &dyn Provider,
+        metrics: &Metrics,
+    ) -> (Record, Vec<Value>) {
+        codel_engine::profile(&self.0, provider, facts, as_of, metrics)
+    }
     /// Offline evaluation. Only exact recorded calls, in order, may supply data.
     /// A candidate may skip calls. An unrecorded call invalidates the comparison
     /// even if a policy fallback would otherwise hide it.
@@ -422,16 +505,64 @@ impl Policy {
             false,
         )
     }
+    /// Pass the business object described by the input schema directly.
+    /// Its fields are available as `facts.*` without an envelope or a required routing key.
     pub fn execute(&self, facts: Value, as_of: i64, provider: &dyn Provider) -> Result<Value> {
         codel_engine::execute(&self.0, provider, facts, as_of, false).result
     }
-    /// Execute in order with independent request state. Earlier commits survive a later error.
+    fn execute_model_batches(
+        &self,
+        requests: Vec<Value>,
+        as_of: i64,
+        reader: &BatchReader<'_>,
+    ) -> Result<Vec<Value>> {
+        use std::{
+            future::{ready, Future},
+            task::{Context, Poll, Waker},
+        };
+        let mut requests = requests.into_iter();
+        let mut results = Vec::with_capacity(requests.len());
+        while requests.len() != 0 {
+            let rows = requests.by_ref().take(128).collect();
+            // All calls in this synchronous adapter resolve immediately, including
+            // when the embedding caller already owns a Tokio runtime.
+            let round = self.execute_read_batch(rows, as_of, |calls| ready(reader(&calls)));
+            let Poll::Ready(batch) =
+                std::pin::pin!(round).poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                return Err(err("E_SDK", "unexpected asynchronous provider"));
+            };
+            for item in batch? {
+                results.push(item.map_err(|mut error| {
+                    error.message = format!("batch[{}] {}", results.len(), error.message);
+                    error
+                })?);
+            }
+        }
+        Ok(results)
+    }
+    /// Return results in order. Read-only model calls may share one HTTP batch.
+    /// Stateful and Service policies execute sequentially, preserving earlier commits.
     pub fn execute_batch(
         &self,
         requests: Vec<Value>,
         as_of: i64,
         provider: &dyn Provider,
     ) -> Result<Vec<Value>> {
+        if requests.len() > 1 {
+            if let Some(reader) = provider.model_batch_reader() {
+                let required = self.requirements();
+                if required.keys().any(|(kind, _)| kind == "model")
+                    && required
+                        .keys()
+                        .all(|(kind, _)| !matches!(kind.as_str(), "state" | "service"))
+                {
+                    return self.execute_model_batches(requests, as_of, &reader);
+                }
+            }
+        }
+        let batch = provider.begin_request();
+        let provider = batch.as_deref().unwrap_or(provider);
         requests
             .into_iter()
             .enumerate()
@@ -460,6 +591,30 @@ impl Policy {
     }
     pub fn record(&self, facts: Value, as_of: i64, provider: &dyn Provider) -> Record {
         codel_engine::execute(&self.0, provider, facts, as_of, true)
+    }
+    /// Record a decision plus the verified source metadata for each protected feature.
+    #[cfg(feature = "runtime")]
+    pub fn record_runtime(&self, facts: Value, as_of: i64, runtime: &Runtime) -> RuntimeRecord {
+        let proofs = Proofs::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let record = self.record(
+            facts,
+            as_of,
+            &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
+        );
+        runtime.attach_evidence(record, proofs.into_inner().expect("exclusive evidence"))
+    }
+    /// Verify the decision offline before contacting only the recorded HTTP models.
+    #[cfg(feature = "runtime")]
+    pub fn reverify_models(
+        &self,
+        runtime: &Runtime,
+        saved: &RuntimeRecord,
+        atol: f64,
+        rtol: f64,
+    ) -> Result<usize> {
+        self.replay(&saved.record)?;
+        runtime.reverify_models(saved, atol, rtol)
     }
     /// Capture provider observations for deterministic replay, optionally with step events.
     pub fn record_with(

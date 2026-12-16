@@ -7,6 +7,7 @@ export function validate(source: string): number
 export class CodelRecord {
   constructor(raw: string)
   readonly raw: string
+  readonly feature_freshness?: Record<string, Data>
   readonly trace_enabled?: boolean
   readonly trace: Json[]
   readonly revision: string
@@ -19,6 +20,7 @@ export class CodelRecord {
 }
 export class Policy {
   constructor(root: string, provider?: Provider, entry?: string, input?: string)
+  static withBindings(root: string, bindings: string, entry?: string, input?: string): Policy
   readonly revision: string
   provider?: Provider
   execute(facts: Data, asOf: number): Data
@@ -27,4 +29,32 @@ export class Policy {
   record(facts: Data, asOf: number): CodelRecord
   replay(record: CodelRecord | string | Data): Data
   close(): void
+}
+export type ReloadMode = 'manual' | 'watch' | 'poll'
+export interface ReloadOptions {
+  reload?: ReloadMode
+  debounceMs?: number
+  pollIntervalMs?: number
+}
+export interface EngineOptions extends ReloadOptions {
+  provider?: Provider
+  bindings?: string
+  entry?: string
+  input?: string
+}
+export interface ReloadStatus {
+  mode: ReloadMode
+  status: 'manual' | 'watching' | 'polling'
+  revision: string
+  attempts: number
+  last_reload_at: string | null
+  last_reload_success: boolean | null
+  last_error: string | null
+}
+export class Engine extends Policy {
+  constructor(root: string, options?: EngineOptions | Provider, entry?: string, input?: string)
+  static withBindings(root: string, bindings: string, entry?: string, input?: string, options?: ReloadOptions): Engine
+  reloadStatus(): ReloadStatus
+  reload(): string
+  snapshot(): Policy
 }

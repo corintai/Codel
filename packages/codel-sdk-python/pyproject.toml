@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "corint-codel"
-version = "0.1.1"
+version = "0.1.2"
 requires-python = ">=3.9"
 
 [tool.setuptools]
 packages = ["corint_codel"]
 
 [tool.setuptools.package-data]
-corint_codel = ["*.so", "*.dylib", "version.json"]
+corint_codel = ["*.so", "*.dylib", "version.json", "spec/**/*"]

@@ -2,9 +2,11 @@ import:
   rules:
     - rules/invalid-financials.yaml
     - rules/excessive-debt.yaml
+
 ruleset:
   id: affordability
   mode: VETO
+
   rules:
     - invalid_financials
     - excessive_debt

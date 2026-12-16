@@ -48,7 +48,11 @@ alongside provider availability, score, payment count and any non-null
 average. A missing flag means the Rule missed. A failed List lookup
 aborts evaluation.
 
-Both history queries bind the string array `facts.settled_statuses`.
+The [settled_payments group](online/features.yaml) defines the provider,
+customer key, event timestamp and row filters once. Its two members count
+payments and sum their amounts over the same hour. The average uses both
+members by their Feature IDs. Both history queries bind the
+string array `facts.settled_statuses`.
 The sample includes only settled transactions. An empty array selects
 no rows. The average formula shares the same count as the selected
 response. The two null branches omit the average on both `HOLD` and `PASS`.

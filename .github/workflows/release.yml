@@ -77,10 +77,10 @@ jobs:
           cp dist/*.tar.gz dist/*.whl dist/upload/
           cp dist/corint-codel-*-*-"$EXPECTED_VERSION.tgz" dist/upload/
       - if: matrix.os == 'ubuntu-22.04'
-        name: Package shared npm entry point and all four crates once
+        name: Package shared npm entry point and all Rust crates once
         run: |
           cp dist/corint-codel-{,cli-}"$EXPECTED_VERSION.tgz" dist/upload/
-          cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel
+          cargo package --locked -p codel-lang -p codel-compiler -p codel-engine -p codel-connectors -p codel-inference -p codel-runtime -p codel
           cp target/package/*.crate dist/upload/
           CODEL_DIST=dist/upload ./scripts/release/check-rust.sh
       - uses: actions/upload-artifact@v4

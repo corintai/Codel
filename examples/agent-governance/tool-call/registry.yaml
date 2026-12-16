@@ -3,9 +3,12 @@
 # Expected: hold for confirmation. A scope violation declines even when confirmed.
 # Only report.read and report.publish are eligible. Publishing is to the internal workspace.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/tool-call.yaml
+
 registry:
   - pipeline: tool_call
-    when: facts.operation == "tool.invoke"
+    # This policy handles every schema-valid tool request, including unknown tools.
+    when: "true"

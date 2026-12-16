@@ -1,9 +1,14 @@
 codel: "0.1"
-registry: [{pipeline: quote, when: "true"}]
+
+registry:
+  - pipeline: quote
+    when: "true"
+
 ---
 pipeline:
   id: quote
   name: "Replay numeric and Unicode values"
+
   decision:
     - default: true
       results:

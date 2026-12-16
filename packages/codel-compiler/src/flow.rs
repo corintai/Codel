@@ -9,7 +9,7 @@ use Operator as Op;
 struct Proof {
     known: BTreeSet<String>,
     // Keys guaranteed by every possible mapped writer of a Service output.
-    mappings: BTreeMap<String, BTreeSet<String>>,
+    mappings: BTreeMap<String, BTreeMap<String, String>>,
     excluded: Vec<std::sync::Arc<E>>,
     guarded: Vec<(std::sync::Arc<E>, BTreeSet<String>)>,
 }
@@ -34,6 +34,11 @@ fn immutable(e: &E) -> bool {
     }
 }
 impl Proof {
+    fn present(&mut self, path: &[String]) {
+        for i in 2..=path.len() {
+            self.insert(path[..i].join("."));
+        }
+    }
     fn new() -> Self {
         Self::default()
     }
@@ -115,7 +120,17 @@ fn intersect(a: &mut Proof, b: &Proof) {
     for (key, fields) in &b.mappings {
         a.mappings
             .entry(key.clone())
-            .and_modify(|common| common.retain(|field| fields.contains(field)))
+            .and_modify(|common| {
+                common.retain(|field, ty| {
+                    let Some(other) = fields.get(field) else {
+                        return false;
+                    };
+                    if ty != other {
+                        *ty = "?".into();
+                    }
+                    true
+                })
+            })
             .or_insert_with(|| fields.clone());
     }
     // A predicate excluded on one edge selects the opposite edge at this join.
@@ -204,9 +219,7 @@ impl Check<'_> {
             }
             E::Call(n, x) if yes && n == "exists" => {
                 if let E::FieldAccess(a) = &x[0] {
-                    for i in 2..=a.len() {
-                        b.insert(a[..i].join("."));
-                    }
+                    b.present(a);
                 }
             }
             E::FieldAccess(a) if yes => {
@@ -218,6 +231,12 @@ impl Check<'_> {
                 }
             }
             E::Binary(l, op, r) if matches!(op, Op::Eq | Op::Ne) => {
+                if let Some(path) = e.variable_null_path() {
+                    if yes == (*op == Op::Ne) {
+                        b.present(path);
+                    }
+                    return;
+                }
                 for (x, y) in [(l, r), (r, l)] {
                     if let E::FieldAccess(a) = &**x {
                         let eq = yes == (*op == Op::Eq);
@@ -311,7 +330,13 @@ impl Check<'_> {
                 return Err(issue());
             }
             if let Some(map) = b.mappings.get(&root) {
-                if !map.contains(&a[2]) && !b.contains(&a[..3].join(".")) {
+                if let Some(ty) = map.get(&a[2]) {
+                    if ty != "?" && a.len() > 3 {
+                        return Err(issue());
+                    }
+                    return Ok(ty.clone());
+                }
+                if !b.contains(&a[..3].join(".")) {
                     return Err(issue());
                 }
             }
@@ -345,7 +370,7 @@ impl Check<'_> {
             }
             .into());
         }
-        if a.len() != 3 || !matches!(kind, "model" | "graph" | "content" | "state") {
+        if a.len() != 3 || !matches!(kind, "model" | "graph" | "state") {
             return Err(issue());
         }
         let v = p.get(kind, id)?;
@@ -354,20 +379,27 @@ impl Check<'_> {
                 self.fact(s, b, false)?;
             }
         }
-        for (_, val) in pairs(&v["params"]) {
-            self.fact(text(val), b, false)?;
+        if kind == "model" {
+            let mut seen = Proof::new();
+            for upstream in &p.model_plans[id] {
+                for (_, val) in pairs(&p.get("model", upstream)?["params"]) {
+                    let path = text(val);
+                    if let Some(name) = path.strip_prefix("feature.") {
+                        self.feature_facts(name, b, &mut seen)?;
+                    } else if path.starts_with("facts.") {
+                        scalar(&self.fact(path, b, false)?)?;
+                    }
+                }
+            }
         }
         match (kind, a[2].as_str()) {
             ("model", s) => Ok(v["fields"][s].as_str().ok_or_else(issue)?.into()),
-            ("state", "found") | ("graph" | "content", "complete") => Ok("BOOLEAN".into()),
+            ("state", "found") | ("graph", "complete") => Ok("BOOLEAN".into()),
             ("state", "value") if self.anonymous || b.contains(&format!("{root}.found")) => {
                 Ok(text(&v["value_type"]).into())
             }
             ("graph", "count") if self.anonymous || b.contains(&format!("{root}.complete")) => {
                 Ok("INTEGER".into())
-            }
-            ("content", "matched") if self.anonymous || b.contains(&format!("{root}.complete")) => {
-                Ok("BOOLEAN".into())
             }
             _ => Err(issue()),
         }
@@ -418,8 +450,11 @@ impl Check<'_> {
         for w in filters(v) {
             if let E::Binary(_, op, r) = &p.expressions[text(w)] {
                 let t = self.expression(r, b)?;
-                if matches!(op, Op::Regex | Op::Contains | Op::StartsWith | Op::EndsWith) {
+                if matches!(op, Op::Regex | Op::StartsWith | Op::EndsWith) {
                     require(&t, "STRING")?;
+                }
+                if matches!(op, Op::Contains | Op::NotContains) {
+                    scalar(&t)?;
                 }
                 if matches!(op, Op::Gt | Op::Ge | Op::Lt | Op::Le) {
                     require(&t, "NUMBER")?;
@@ -469,6 +504,10 @@ impl Check<'_> {
                 t
             }
             E::Binary(l, op, r) => {
+                if let Some(path) = e.variable_null_path() {
+                    scalar(&self.path(path, b, true)?)?;
+                    return Ok("BOOLEAN".into());
+                }
                 let left = self.expression(l, b)?;
                 let mut right_env = b.clone();
                 if matches!(op, Op::And | Op::Or) {
@@ -505,7 +544,16 @@ impl Check<'_> {
                             require(&left, "BOOLEAN")?;
                             require(&right, "BOOLEAN")?
                         }
-                        Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex => {
+                        Op::Contains | Op::NotContains => {
+                            scalar(&right)?;
+                            if let Some(item) = left.strip_prefix("ARRAY:") {
+                                compatible(item, &right)?;
+                            } else if left != "?" {
+                                require(&left, "STRING")?;
+                                require(&right, "STRING")?;
+                            }
+                        }
+                        Op::StartsWith | Op::EndsWith | Op::Regex => {
                             require(&left, "STRING")?;
                             require(&right, "STRING")?
                         }
@@ -558,7 +606,7 @@ impl Check<'_> {
                                     "signal" if k == "pipeline" => items(&res["decision"])
                                         .iter()
                                         .any(|x| x["results"]["outcome"] == *s),
-                                    "signal" if k == "table" => items(&res["rows"])
+                                    "signal" if k == "table" => items(&res["row"])
                                         .iter()
                                         .any(|x| x.get("signal").map_or(s == "PASS", |v| v == s)),
                                     "signal" if res["mode"] == "VETO" => {
@@ -619,7 +667,7 @@ impl Check<'_> {
     // Collect request-wide writer types before following any route. Presence
     // remains caller-specific. Revisit a dependent expression only when one
     // of its inputs acquires a type or widens from INTEGER to NUMBER.
-    fn declarations(&mut self) -> Result<()> {
+    fn declarations(&mut self, expansion: &feature::Expansion) -> Result<()> {
         let p = self.p.unwrap();
         self.anonymous = true;
         self.scope = "rule";
@@ -655,7 +703,7 @@ impl Check<'_> {
             }
         }
         for (_, pipe) in p.all("pipeline") {
-            for step in items(&pipe["steps"]) {
+            for step in items(&pipe["step"]) {
                 let key = text(&step["output"]);
                 if key.starts_with("vars.") {
                     let (id, op) = service_target(step)?;
@@ -675,7 +723,7 @@ impl Check<'_> {
             let (id, row, key, val) = writes[i];
             let locate = |e: Error| {
                 let (kind, path) = match row {
-                    Some(i) => ("table", format!("/table/rows/{i}/set/{key}")),
+                    Some(i) => ("table", format!("/table/row/{i}/set/{key}")),
                     None => ("rule", format!("/rule/set/{key}")),
                 };
                 e.at(&p.origins[&(kind.into(), id.clone())], &path)
@@ -699,7 +747,7 @@ impl Check<'_> {
                     self.value(value, &empty).map_err(|e| {
                         e.at(
                             &p.origins[&("service".into(), id.clone())],
-                            &format!("/service/operations/{op}/params/{key}"),
+                            &format!("{}/params/{key}", expansion.operation_path(id, op)),
                         )
                     })?;
                 }
@@ -828,7 +876,7 @@ impl Check<'_> {
         self.cond(&v["when"], b)?;
         self.refine(b, &v["when"], true);
         let plan = &p.steps[id];
-        let rows = items(&v["steps"]);
+        let rows = items(&v["step"]);
         let mut incoming = BTreeMap::from([(plan.entry(rows), b.clone())]);
 
         for &i in &plan.order {
@@ -847,7 +895,7 @@ impl Check<'_> {
             let mut conditional = guard.as_str() != Some("true") && !guard.is_null();
             match k {
                 "router" => {
-                    let (fallback, routes) = items(&s["routes"])
+                    let (fallback, routes) = items(&s["route"])
                         .split_last()
                         .ok_or_else(|| bad("missing default route"))?;
                     for route in routes {
@@ -888,9 +936,14 @@ impl Check<'_> {
                         self.writer(&key, if mapped { "OBJECT" } else { "?" }.into())?;
                         env.retain(|x| !x.starts_with(&format!("{key}.")));
                         if mapped {
-                            let fields: BTreeSet<_> = pairs(m).map(|(k, _)| k.clone()).collect();
+                            let fields: BTreeMap<_, _> = pairs(m)
+                                .map(|(k, _)| {
+                                    let ty = op["response"]["fields"][k].as_str().unwrap_or("?");
+                                    (k.clone(), ty.to_owned())
+                                })
+                                .collect();
                             // Keep per-field proofs for reads under the same immutable guard.
-                            env.extend(fields.iter().map(|field| format!("{key}.{field}")));
+                            env.extend(fields.keys().map(|field| format!("{key}.{field}")));
                             env.mappings.insert(key.clone(), fields);
                         } else {
                             env.mappings.remove(&key);
@@ -1006,7 +1059,7 @@ fn dependency_depth<'a>(
     depths.insert(id, depth);
     Ok(depth)
 }
-pub fn verify(p: &Program) -> Result<()> {
+pub fn verify(p: &Program, expansion: &feature::Expansion) -> Result<()> {
     let mut c = Check {
         p: Some(p),
         scope: "registry",
@@ -1016,32 +1069,34 @@ pub fn verify(p: &Program) -> Result<()> {
     let mut seen = Proof::new();
     c.anonymous = true;
     for id in p.dependencies.keys() {
-        let locate = |e: Error| e.at(&p.origins[&("feature".into(), id.clone())], "/features");
+        let locate = |e: Error| {
+            e.at(
+                &p.origins[&("feature".into(), id.clone())],
+                expansion.path("feature", id, "/feature"),
+            )
+        };
         dependency_depth(p, id, &mut BTreeSet::new(), &mut depths).map_err(locate)?;
         c.feature_facts(id, &Proof::new(), &mut seen)
             .map_err(locate)?
     }
     c.anonymous = false;
-    for (k, key) in [
-        ("model", "params"),
-        ("graph", "start"),
-        ("state", "key"),
-        ("content", "source"),
-    ] {
+    for (k, key) in [("model", "params"), ("graph", "start"), ("state", "key")] {
         for (_, v) in p.all(k) {
             if k == "model" {
                 for (_, x) in pairs(&v[key]) {
-                    scalar(&c.fact(text(x), &Proof::new(), true)?)?
+                    if text(x).starts_with("facts.") {
+                        scalar(&c.fact(text(x), &Proof::new(), true)?)?
+                    }
                 }
             } else {
                 let t = c.fact(text(&v[key]), &Proof::new(), true)?;
-                if t != "STRING" && (t != "INTEGER" || k == "content") {
+                if t != "STRING" && t != "INTEGER" {
                     return Err(ty("invalid external fact type"));
                 }
             }
         }
     }
-    c.declarations()?;
+    c.declarations(expansion)?;
     let declared = c.vars.clone();
     let mut prior = Proof::new();
     for row in items(&p.registry) {

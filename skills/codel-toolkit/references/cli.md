@@ -15,11 +15,44 @@ remaining stages unverified. Never invent flags from operation names.
 
 ## Run from a Codel checkout
 
-Use `cargo run --locked -p codel-cli -- compile --root <policy-root>` with a
+Use `cargo run --locked -p codel-cli -- compile --policy <policy-root>` with a
 Registry and input schema. Use `--entry` and `--input` for nondefault paths.
-Run `test` against separate request and expectation files. The local CLI uses
-`Unbound` for live evaluations. Use a controlled SDK provider to test policies
-that read external data or write State. A replay uses only its recorded observations.
+Select a single directory containing the Registry with `--policy` or `-p`.
+The current directory is the default. Relative `--facts` or `-f` paths resolve
+inside the selected directory. Run `test` with separate request and expectation
+files. `execute` and `explain` can use the selected policy's `bindings.yaml`.
+Use only trusted bindings for live evaluations. A replay uses only its recorded observations.
+
+## Format policy files
+
+After generating or modifying policy files, run `codel fmt --policy "$POLICY_DIR"`
+in write mode for each affected Registry. From a Codel checkout, use the
+local implementation with the same arguments.
+
+```sh
+cargo run --locked -p codel-cli -- fmt --policy "$POLICY_DIR"
+```
+
+Use the same root, `--entry` and `--input` as compilation. The formatter
+follows imports and includes the input schema and the policy root's
+`bindings.yaml` when present. Keep one blank line between providers and between
+resource list items. Keep `id` and any optional `name` and `description` together.
+Before running `fmt`, migrate `operations`, `steps`, `routes` and `rows`
+to `operation`, `step`, `route` and `row`. In `bindings.yaml`, move each
+`providers` map key to an `id` under the `provider` sequence. Leave
+`access.operations` intact. Formatting preserves the parsed document.
+Keep fields together in each Model, Graph and Service operation. Separate
+adjacent declarations with a blank line. Expand Service `response.fields`
+and `response.mapping` into blocks. Format `ruleset.rules` vertically with
+one ID per line in evaluation order and no blank lines between IDs.
+Preserve plural path lists under `import`.
+For a declared array, `fmt` can rewrite literal membership in a one-line
+condition to `facts.roles contains "admin"` or `facts.roles not contains "guest"`.
+Review changed conditions and keep the input schema aligned with the policy.
+Formatting requires no credentials or live connections. Check the exit status
+and review the changed paths. Fix failures and rerun after the last edit.
+If formatting remains blocked, identify the affected files and the cause.
+Use `fmt --check` for read-only review or to verify the write.
 
 ## Choose the operation
 
@@ -56,21 +89,21 @@ state which references or input types could not be checked.
 
 ## Starting a new local policy
 
-With CLI 0.1.0+, use `codel init --root <new-directory>` to create a self-contained
+Use `codel init --policy <new-or-empty-directory>` to create a self-contained
 example. For an existing policy keep the current root and edit in place. Run
-`codel test --root <directory>` against the updated request and expected files.
+`codel test --policy <directory>` against the updated request and expected files.
 
 ## Compare an edit
 
-For this checkout run `lint` and `fmt --check` with the intended root.
+Run `lint` and `fmt --check` on the formatted policy with the intended root.
 Use `test --coverage` with aligned request and expectation files. Inspect
 missed branches and add cases for any changed decision path. Use
-`diff --root <before> --against <after> --facts requests.json` for local
+`diff --policy <before> --against <after> --facts requests.json` for local
 policies with shared inputs. Review changes to set fields, actions and reasons
 even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
 for sampling limits and benchmark scope.
 
-For historical analysis use `codel diff --root <baseline> --against <candidate>
+For historical analysis use `codel diff --policy <baseline> --against <candidate>
 --records <history> --report <new-file>`. Verify the baseline revision before
 comparing. Report missing observations, errors and incomparable counts next
 to the comparable denominator. Do not substitute live data for a missing

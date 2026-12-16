@@ -3,9 +3,11 @@
 # Expected: approve at 40% debt service. One cent above goes to review.
 # More than 50% or an active default declines. Identity screening is a separate fraud check.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/credit-admission.yaml
+
 registry:
   - pipeline: credit_admission
     when: facts.operation == "loan.apply"

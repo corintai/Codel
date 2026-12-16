@@ -17,17 +17,20 @@ else
   dest=$(cd "${CODEL_DIST:-dist}" && pwd)
   tar -xzf "$dest"/codel-cli-"$version"-*.tar.gz -C "$work"
   cli=("$work"/codel-cli-*/codel)
-  "${cli[0]}" init --root "$work/demo"
-  "${cli[0]}" test --root "$work/demo"
+  python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
+  "${cli[0]}" init --policy "$work/demo"
+  "${cli[0]}" test --policy "$work/demo"
   for example in risk/risk-pricing fraud/identity-fraud agent-governance/tool-call security/data-export; do
-    "${cli[0]}" test --root "examples/$example" --as-of 1767225600
+    "${cli[0]}" test --policy "examples/$example" --as-of 1767225600
   done
-  "${cli[0]}" test --root examples/fraud/payment --facts prepared-input.json --as-of 1767225600
+  "${cli[0]}" test -p examples/fraud/payment -f prepared-input.json --as-of 1767225600
   "${cli[0]}" version --json | python3 -c 'import json,sys; assert json.load(sys.stdin)==json.load(open("version.json"))'
   "$py" -m pip install --no-index "$dest"/corint_codel-"$version"-*.whl
   (cd "$work/app" && npm install --no-audit --no-fund "$dest/corint-codel-$version.tgz" \
     "$dest/corint-codel-$(node -p 'process.platform + "-" + process.arch')-$version.tgz")
 fi
+python3 scripts/release/check_bundle.py "$work/app/node_modules/@corint/codel" \
+  "$("$py" -I -c 'from importlib.resources import files; print(files("corint_codel"))')"
 "$py" -I tests/bindings/contract.py > "$work/python"
 CODEL_TEST_INSTALLED=1 node "$work/app/contract.js" > "$work/node"
 cmp "$work/python" "$work/node"

@@ -12,18 +12,19 @@ fn duration_field(stack: &[(V, Option<String>)]) -> bool {
     let path: Vec<_> = stack.iter().map(|(_, key)| key.as_deref()).collect();
     matches!(
         path.as_slice(),
-        [Some("lists"), None, Some("cache_ttl" | "reload_interval")]
-            | [Some("service"), Some("timeout_ms")]
+        [Some("list"), None, Some("cache_ttl" | "reload_interval")]
+            | [Some("service"), None, Some("timeout_ms")]
             | [
                 Some("service"),
-                Some("operations"),
-                Some(_),
+                None,
+                Some("operation"),
+                None,
                 Some("timeout_ms")
             ]
-            | [Some("pipeline"), Some("steps"), None, Some("timeout_ms")]
+            | [Some("pipeline"), Some("step"), None, Some("timeout_ms")]
             | [
                 Some("pipeline"),
-                Some("steps"),
+                Some("step"),
                 None,
                 Some("parallel"),
                 None,
@@ -256,7 +257,7 @@ fn check(k: &str, v: &V) -> Result<()> {
 }
 // Draft 7 accepts integral JSON numbers written as 1.0. Canonicalize only
 // schema-defined integer fields. User payloads and expressions retain their types.
-fn normalize_integers(doc: &mut V) -> Result<()> {
+fn normalize_resources(doc: &mut V) -> Result<()> {
     fn integer_at(object: &mut V, key: &str) -> Result<()> {
         if let Some(v) = object.get_mut(key).filter(|x| x.is_f64()) {
             let n = v.as_f64().unwrap();
@@ -276,15 +277,15 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
             V::Array(xs) => xs.as_mut_slice(),
             x => std::slice::from_mut(x),
         };
-        for item in group {
+        for (index, item) in group.iter_mut().enumerate() {
             match kind.as_str() {
                 "rule" => integer_at(item, "score")?,
                 "graph" => integer_at(item, "hops")?,
-                "lists" => {
+                "list" => {
                     integer_at(item, "cache_ttl")?;
                     integer_at(item, "reload_interval")?;
                 }
-                "features" => {
+                "feature" => {
                     integer_at(item, "percentile")?;
                     if item["type"] == "TEMPORAL" {
                         integer_at(item, "fallback")?;
@@ -292,14 +293,39 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
                 }
                 "service" => {
                     integer_at(item, "timeout_ms")?;
-                    if let Some(ops) = item.get_mut("operations").and_then(V::as_object_mut) {
-                        for op in ops.values_mut() {
+                    let service_id = text(&item["id"]).to_owned();
+                    if let Some(ops) = item.get_mut("operation").and_then(V::as_array_mut) {
+                        let mut ids = std::collections::BTreeSet::new();
+                        for (op_index, op) in ops.iter_mut().enumerate() {
+                            let id = text(&op["id"]);
+                            if !ids.insert(id.to_owned()) {
+                                return Err(err(
+                                    "E_DUPLICATE_ID",
+                                    format!("duplicate operation {service_id}.{id}"),
+                                )
+                                .stage("validate")
+                                .at("", &format!("/service/{index}/operation/{op_index}/id")));
+                            }
                             integer_at(op, "timeout_ms")?;
+                            if let Some(response) = op.get_mut("response") {
+                                if response.get("mapping").is_none() {
+                                    if let Some(fields) =
+                                        response.get("fields").and_then(V::as_object)
+                                    {
+                                        response["mapping"] = V::Object(
+                                            fields
+                                                .keys()
+                                                .map(|k| (k.clone(), V::String(k.clone())))
+                                                .collect(),
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 "pipeline" => {
-                    if let Some(steps) = item.get_mut("steps").and_then(V::as_array_mut) {
+                    if let Some(steps) = item.get_mut("step").and_then(V::as_array_mut) {
                         for step in steps {
                             integer_at(step, "timeout_ms")?;
                             if let Some(members) =
@@ -319,7 +345,7 @@ fn normalize_integers(doc: &mut V) -> Result<()> {
     Ok(())
 }
 pub fn validate(src: &str) -> Result<Vec<V>> {
-    validate_documents(decode(src)?)
+    validate_documents(decode(src)?, &mut Default::default())
 }
 
 pub(super) fn check_versions(docs: &[V]) -> Result<()> {
@@ -337,7 +363,10 @@ pub(super) fn check_versions(docs: &[V]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_documents(mut docs: Vec<V>) -> Result<Vec<V>> {
+pub(super) fn validate_documents(
+    mut docs: Vec<V>,
+    expansion: &mut super::feature::Expansion,
+) -> Result<Vec<V>> {
     check_versions(&docs)?;
     let single = docs.len() == 1;
     for (i, d) in docs.iter_mut().enumerate() {
@@ -349,7 +378,8 @@ pub(super) fn validate_documents(mut docs: Vec<V>) -> Result<Vec<V>> {
             return Err(bad("empty import header file"));
         }
         check(if header { "import-header" } else { "authoring" }, d)?;
-        normalize_integers(d)?;
+        super::feature::expand(d, expansion)?;
+        normalize_resources(d)?;
     }
     Ok(docs)
 }

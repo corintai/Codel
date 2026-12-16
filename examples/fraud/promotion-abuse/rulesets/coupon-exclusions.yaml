@@ -2,9 +2,11 @@ import:
   rules:
     - rules/repeat-claim.yaml
     - rules/blocked-device.yaml
+
 ruleset:
   id: coupon_exclusions
   mode: VETO
+
   rules:
     - repeat_claim
     - blocked_device

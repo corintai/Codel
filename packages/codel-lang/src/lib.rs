@@ -81,12 +81,12 @@ pub fn matches_type(x: &V, t: &str) -> bool {
 /// The step schema requires exactly one selector. Routes have no resource ID.
 pub fn step_kind(step: &V) -> Result<&'static str> {
     let mut selectors = [
-        "rule", "ruleset", "table", "parallel", "pipeline", "service", "state", "routes",
+        "rule", "ruleset", "table", "parallel", "pipeline", "service", "state", "route",
     ]
     .into_iter()
     .filter(|key| step.get(*key).is_some());
     match (selectors.next(), selectors.next()) {
-        (Some("routes"), None) => Ok("router"),
+        (Some("route"), None) => Ok("router"),
         (Some(key), None) => Ok(key),
         _ => Err(err("E_INVALID_STRUCTURE", "expected one step selector")),
     }
@@ -119,8 +119,29 @@ impl StepPlan {
         self.order.first().map_or("end", |&i| text(&rows[i]["id"]))
     }
 }
+/// Logical row query. Physical tables, SQL dialects and request values are
+/// resolved separately, so a compiled policy can run with different bindings.
+#[derive(Debug, Clone)]
+pub struct FeatureQuery {
+    pub entity: String,
+    pub dimension: String,
+    pub timestamp: String,
+    pub window_seconds: Option<i64>,
+    pub method: String,
+    pub field: Option<String>,
+    pub predicates: Vec<RowPredicate>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowPredicate {
+    pub path: Vec<String>,
+    pub op: Operator,
+    pub operand: Expression,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    pub queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     pub resources: Resources,
     pub origins: BTreeMap<(String, String), String>,
     pub registry: V,
@@ -131,6 +152,8 @@ pub struct Program {
     pub patterns: BTreeMap<String, regex::Regex>,
     pub table_rows: BTreeMap<String, Vec<V>>,
     pub steps: BTreeMap<String, StepPlan>,
+    /// Stable postorder, including the target itself.
+    pub model_plans: BTreeMap<String, Vec<String>>,
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {

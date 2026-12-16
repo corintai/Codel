@@ -74,11 +74,9 @@ including assignments on a second hit.
 
 ### Order and availability
 
-Put writers before readers. In [pricing](../../examples/risk/risk-pricing/rulesets/price-offer.yaml)
-a new base-rate Rule must run before `term_premium` for the premium to
-apply. A conditional writer may miss. Check `exists(vars.rate_bps)`
-before reading its value unless all paths assign it. Inserting a writer
-after the premium is legal syntax but changes the quote.
+Each Rule sees assignments from earlier matches in this invocation.
+A conditional writer can miss. An ordinary read requires proof of
+[availability](context.md#availability-at-a-read) on every incoming path.
 
 ## Conclusions
 

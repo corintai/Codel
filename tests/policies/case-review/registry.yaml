@@ -1,53 +1,62 @@
 codel: "0.1"
+
 registry:
   - when: facts.operation == "case.review"
     pipeline: review_case
+
 ---
 state:
-  id: attempts
-  provider: case_store
-  key: facts.case_id
-  value_type: INTEGER
----
-state:
-  id: last_severity
-  provider: case_store
-  key: facts.case_id
-  value_type: STRING
+  - id: attempts
+    provider: case_store
+    key: facts.case_id
+    value_type: INTEGER
+
+  - id: last_severity
+    provider: case_store
+    key: facts.case_id
+    value_type: STRING
+
 ---
 pipeline:
   id: review_case
   name: "Route case reviews and record accepted submissions"
-  steps:
+
+  step:
     - id: authorize
       name: "Reject unassigned or invalid cases before any writes"
-      routes:
+      route:
         - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
           next: end
+
         - default: true
           next: count
+
     - id: count
       name: "Count this review"
       state: attempts
       operation: INCREMENT
       value: 1
       next: classify
+
     - id: classify
       name: "Save the latest severity"
       state: last_severity
       operation: SET
       value: ${facts.severity}
       next: end
+
   decision:
     - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
       results:
         outcome: DECLINE
         reasons: [{code: CASE_INELIGIBLE, visibility: INTERNAL}]
+
     - when: facts.severity == "urgent" || facts.age_hours >= 24 || (state.attempts.found && state.attempts.value >= 3)
       results:
         outcome: REVIEW
         reasons: [{code: ESCALATE_CASE, visibility: INTERNAL}]
         actions: [NOTIFY_SUPERVISOR]
+
     - default: true
       results:
         outcome: APPROVE

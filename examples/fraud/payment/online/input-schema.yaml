@@ -1,4 +1,5 @@
 name: "payment-preparation"
+
 fields:
   type: {type: STRING, required: true}
   amount_cents: {type: INTEGER, required: true}

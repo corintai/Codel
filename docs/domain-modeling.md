@@ -15,7 +15,7 @@ keywords, resource types or automatic checks.
 
 | Concept | Question | How the example answers it |
 |---|---|---|
-| Authorization | May this user read this document? | [Document access](../examples/security/resource-access/rulesets/document-access.yaml) checks the read grant, tenant boundary and restrictions on confidential documents. |
+| Authorization | May this user read this document? | [Document access](../examples/security/resource-access/rulesets/document-access.yaml) checks the read grant, project boundary and restrictions on confidential documents. |
 | Delegation | May an agent grant part of its authority to another agent? | [Delegation bounds](../examples/agent-governance/delegation/rulesets/delegation-bounds.yaml) checks the verified chain, permission to delegate, scope, lifetime and depth. |
 | Obligation | What must happen before the operation can proceed? | [Data export](../examples/security/data-export/pipelines/data-export.yaml) returns `REVIEW` and requests the next missing approval. The host obtains it and submits updated facts. |
 | Constraint | What limit applies even after approval? | [Purchase limits](../examples/agent-governance/purchase-budget/rules/budget-exceeded.yaml) subtracts both spent and reserved funds from the budget. Confirmation cannot override the limit. |
@@ -29,6 +29,14 @@ The host handles the returned intents. The thresholds and workflows below
 belong to the examples.
 
 ## Steps
+
+### Define the checks required for approval
+
+For every path to `APPROVE`, check that each mandatory assessment
+completed with an acceptable result. For a required `VETO` Ruleset,
+check for `PASS`. A skipped call gives no clearance. Use the
+[local signals](../spec/0.1/pipeline.md#31-combining-signals) when
+selecting the final decision.
 
 ### A delegated purchase
 
@@ -47,7 +55,7 @@ The policy uses integer cents.
    the [Pipeline](../examples/agent-governance/purchase-budget/pipelines/purchase-budget.yaml)
    returns `HOLD` and `REQUEST_USER_CONFIRMATION`. The host pauses the purchase.
 4. **Verify the response.** The host checks that the confirmation covers the
-   principal, delegation, tenant, payee, amount and other operation arguments,
+   principal, delegation, payee, amount and other operation arguments,
    and that it has not expired. A change to the payee or amount invalidates
    the previous confirmation. The host rechecks authority and submits fresh facts.
 5. **Reserve once.** With valid confirmation and enough remaining budget, the
@@ -60,6 +68,12 @@ is **evidence**. The available balance is a **constraint**. The policy can
 enforce all three through ordinary conditions and ordered decision rows.
 
 ## Inputs and Outputs
+
+Agree with providers on units, conversions and rounding before evaluation.
+Use integer minor units for amounts and basis points for rates. For example,
+CNY 1,500 is 150000 cents and 7% is 700 basis points. Codel checks
+[numeric types](../spec/0.1/context.md#numeric-values) but cannot detect a
+rate supplied in the wrong unit.
 
 The purchase policy reads the verified scope, amounts in cents and confirmation
 state. A budget violation produces `DECLINE`. A missing required confirmation
@@ -83,5 +97,6 @@ intent. The host records the actual reservation.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Explain mandatory checks on approval paths and units for amounts and rates. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Connect the modeling guide to the policy examples and language reference. |

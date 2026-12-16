@@ -1,5 +1,6 @@
 //! Closed-world compilation from an explicit source root or supplied documents.
 mod check;
+mod feature;
 mod flow;
 mod source;
 use codel_lang::*;
@@ -48,6 +49,7 @@ pub fn read(root: &Path, path: &str) -> Result<String> {
 pub struct Graph {
     pub program: Program,
     bytes: usize,
+    expansion: feature::Expansion,
     heights: BTreeMap<String, usize>,
     pub imports: BTreeMap<String, V>,
     pub files: BTreeMap<String, String>,
@@ -89,7 +91,7 @@ impl Graph {
         if *bytes > 16 << 20 || self.files.len() >= 512 {
             return Err(err("E_IMPORT_LIMIT", "source set exceeds limits").stage("resolve"));
         }
-        let docs = source::validate_documents(docs).map_err(|mut e| {
+        let docs = source::validate_documents(docs, &mut self.expansion).map_err(|mut e| {
             e.source = label_.into();
             e
         })?;
@@ -111,22 +113,16 @@ impl Graph {
                         .insert(("registry".into(), "".into()), label_.into());
                     continue;
                 }
-                let kind = match key.as_str() {
-                    "lists" => "list",
-                    "features" => "feature",
-                    other => other,
-                };
+                let kind = key.as_str();
                 let coll = raw
                     .as_array()
                     .map(Vec::as_slice)
                     .unwrap_or_else(|| std::slice::from_ref(raw));
-                for obj in coll {
-                    let id = match kind {
-                        "feature" => obj.get("feature_key").unwrap_or(&obj["name"]),
-                        "service" => &obj["name"],
-                        _ => &obj["id"],
-                    };
-                    let id = text(id);
+                for (index, obj) in coll.iter().enumerate() {
+                    let id = text(&obj["id"]);
+                    if matches!(kind, "model" | "graph" | "state" | "service" | "list") {
+                        self.expansion.record_item(kind, id, index);
+                    }
                     let conflict = matches!(kind, "pipeline" | "rule" | "ruleset" | "table")
                         && ["pipeline", "rule", "ruleset", "table"]
                             .iter()
@@ -138,12 +134,32 @@ impl Graph {
                     {
                         return Err(err("E_DUPLICATE_ID", format!("duplicate {kind} {id}"))
                             .stage("resolve")
-                            .at(label_, key));
+                            .at(label_, self.expansion.path(kind, id, key)));
+                    }
+                    let mut resource = obj.clone();
+                    if kind == "service" {
+                        // Keep the execution contract indexed by operation ID. Validation
+                        // already checked the sequence and uniqueness within this Service.
+                        let Some(V::Array(declarations)) =
+                            resource.as_object_mut().unwrap().remove("operation")
+                        else {
+                            unreachable!("validated operation list")
+                        };
+                        let mut operations = serde_json::Map::new();
+                        for (op_index, mut op) in declarations.into_iter().enumerate() {
+                            let Some(V::String(op_id)) = op.as_object_mut().unwrap().remove("id")
+                            else {
+                                unreachable!("validated operation ID")
+                            };
+                            self.expansion.record_operation(id, &op_id, index, op_index);
+                            operations.insert(op_id, op);
+                        }
+                        resource["operations"] = V::Object(operations);
                     }
                     p.resources
                         .entry(kind.into())
                         .or_default()
-                        .insert(id.into(), obj.clone());
+                        .insert(id.into(), resource);
                 }
                 if matches!(kind, "rule" | "ruleset") {
                     for obj in coll {
@@ -154,8 +170,7 @@ impl Graph {
                 }
             }
         }
-        self.files
-            .insert(label_.into(), format!("{:x}", Sha256::digest(src)));
+        self.files.insert(label_.into(), source_digest(&src));
         self.imports
             .insert(label_.into(), docs[0]["import"].clone());
         let mut height = 1;
@@ -247,6 +262,20 @@ pub fn compile(
     contract: &str,
     load: impl Fn(&str) -> Result<String>,
 ) -> Result<Program> {
+    compile_with_dependencies(entries, contract, load).map(|(program, _)| program)
+}
+
+/// Digest used by the resolver for the exact bytes of each source.
+pub fn source_digest(source: &str) -> String {
+    format!("{:x}", Sha256::digest(source))
+}
+
+/// Preserve the resolved dependency fingerprints for incremental loading.
+pub fn compile_with_dependencies(
+    entries: &[&str],
+    contract: &str,
+    load: impl Fn(&str) -> Result<String>,
+) -> Result<(Program, BTreeMap<String, String>)> {
     let mut g = resolve(entries, load)?;
     let bytes = g.bytes;
     if bytes + contract.len() > 16 << 20 {
@@ -261,5 +290,5 @@ pub fn compile(
         Sha256::digest(serde_json::to_vec(&(entries, &g.files, contract)).unwrap())
     );
     check::compile(&mut g)?;
-    Ok(g.program)
+    Ok((g.program, g.files))
 }

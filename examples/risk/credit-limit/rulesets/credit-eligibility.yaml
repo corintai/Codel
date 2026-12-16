@@ -3,9 +3,11 @@ import:
     - rules/invalid-request.yaml
     - rules/overdue-debt.yaml
     - rules/below-minimum.yaml
+
 ruleset:
   id: credit_eligibility
   mode: VETO
+
   rules:
     - invalid_request
     - overdue_debt

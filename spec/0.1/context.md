@@ -2,9 +2,16 @@
 
 ## Facts and results
 
-Bind the validated request directly to immutable `facts`. The payload has
-no `facts` wrapper. All calls see the same input. Reading it performs no
-lookup. A Pipeline never redeclares inputs.
+The request is a JSON object whose top-level fields are declared by the
+policy input schema. Bind it directly to immutable `facts`. The engine never
+unwraps `event`, `input` or `facts`. These names have ordinary field semantics
+if explicitly declared. No global field such as `event_type` or `operation`
+is required. All calls see the same input. Reading it performs no lookup.
+A Pipeline never redeclares inputs.
+
+For example, a request `{"action":"document.read"}` exposes `facts.action`
+when the schema declares that field. A Registry may also route every valid
+request to one Pipeline with `when: "true"`.
 
 Supply a [request schema](schema/input.json) separately from the policy.
 Each field key is its identifier. Objects are closed. Reject
@@ -24,9 +31,9 @@ within the [exact range](#numeric-values), including `100000`, `100000.0`
 and `1e5`. Store it as an integer. Reject fractions and out-of-range values.
 For `NUMBER`, use finite binary64. Normalize negative zero to zero.
 Integer tokens must fit the exact range before conversion. Quoted numbers
-remain strings. Record and replay the typed facts. These rules apply at the
-request boundary only. They do not permit narrowing a computed number or
-changing the type of a policy literal.
+remain strings. These rules apply at the request boundary only. They do
+not permit narrowing a computed number or changing the type of a policy
+literal.
 
 ```yaml
 name: "credit-request"
@@ -68,7 +75,8 @@ arrays and values outside the declared type or numeric range. Preserve
 order and duplicates. A present empty array satisfies `exists`.
 An optional array needs the same presence proof as any optional fact.
 
-Use arrays in [membership](expression.md#membership), [row filters](feature.md#row-filters-and-templates)
+Use arrays in [membership tests](expression.md#membership) such as
+`facts.roles contains "admin"` and `facts.roles not contains "guest"`, [row filters](feature.md#row-filters-and-templates)
 or [Service parameters](service.md#operation-defaults) that accept JSON arrays.
 Read individual items with zero-based [indices](expression.md#array-indices). Iteration and array equality are unsupported. Rule assignments,
 decision fields and State values remain scalar.
@@ -80,11 +88,9 @@ Scalars are `BOOLEAN`, `STRING`, finite binary64 `NUMBER` and exact `INTEGER` in
 overflow. Division produces a number. Narrowing a number to integer requires
 an explicit conversion outside Codel 0.1. No implicit parsing or rounding.
 
-Use integer minor units for amounts and basis points for rates. The
-host and providers agree on business units, conversions and rounding
-before evaluation. The compiler checks numeric types. It cannot infer
-currencies from names or detect mixed units. A temporal Feature's
-`unit` selects the elapsed-time calculation only.
+The compiler checks numeric types. It cannot infer currencies from names
+or detect mixed units. A temporal Feature's `unit` selects the elapsed-time
+calculation only.
 
 ## Request variables
 
@@ -100,14 +106,15 @@ to `vars`, before checking any caller. A dynamic writer cannot erase a known
 type constraint. Declaration alone gives no guarantee of presence.
 Reject unknown variables, incompatible known writer types and traversal
 of a known scalar. For an object mapping, check the first field against
-its declared keys. For raw responses or unknown field types, check the
+its declared keys and use any [declared Service field types](service.md#typed-response-fields). For raw responses or unknown field types, check the
 actual type at consumption. Traversing a non-object raises `E_TYPE`.
 An absent result field raises `E_RESULT_UNAVAILABLE` on an ordinary read.
 
 `exists(vars.stock)` proves only the root is present. For a dynamic
-child use `exists(vars.stock.available)` before reading it. A missing
-segment returns false, a present null returns true. When a successful
-mapping guarantees that key, test for null separately. Test freshness
+scalar child use `vars.stock.available != null` before reading it.
+This [null comparison](expression.md#null-comparisons) requires a declared
+variable and accepts an absent path. Use `exists(vars.stock.available)`
+to distinguish a present null from a missing field. Test freshness
 using the writer's guard or call result where applicable.
 
 ## Availability at a read
@@ -125,13 +132,14 @@ again. A skipped operation supplies no new output values.
 | Shared callee | Check every caller. A guarantee from one call site alone cannot justify a read at another. |
 | Selected table row | Earlier rows missed. This row's condition holds for its response expressions. |
 
-For example, `exists(vars.limit) && vars.limit > 0` tests any available
-limit. To require a new limit from a particular Rule, also prove that
+For example, `vars.limit != null && vars.limit > 0` checks for a positive
+limit even if the writer skipped. To require a new limit from a particular Rule, also prove that
 the Rule completed, matched and assigned it. Recheck assumptions about
 mutable values after intervening writes. A Router bypass cannot be
 detected with `exists(results.check)`.
 
-At minimum, recognize direct presence and completion tests, negation,
+At minimum, recognize direct presence and completion tests, non-null
+branches of direct variable comparisons, negation,
 short-circuit implications and repeated identical immutable guards across
 branches, including identical `all`, `any` and `not` groups. Drop a proof when a write can change its subject. A variable
 written on only one incoming path needs a fresh presence test unless
@@ -154,12 +162,11 @@ and invalidates previous field guarantees.
 | `vars` | Shared across the request, including child calls. |
 | `results` | Direct calls of this Pipeline invocation only. |
 | `service` | Outputs of this Pipeline invocation only, visible to its steps and the Rules and Tables they invoke. |
-| `feature`, `model`, `graph`, `content` | One observation per resource per request, shared across callers. |
+| `feature`, `model`, `graph` | One observation per resource per request, shared across callers. |
 | `state` | Shared request view of persistent records, including staged writes. |
 | `list` | Membership operand. Each evaluated lookup follows the List binding and its cache policy. |
 
-These are the complete expression namespaces. Keep credentials and
-connector configuration outside the policy. A Pipeline starts with empty
+These are the complete expression namespaces. A Pipeline starts with empty
 `results` and `service`, including while evaluating its entry guard.
 A Rule invoked directly or through a Ruleset reads the invoking Pipeline's
 Service outputs. A child Pipeline cannot inherit or overwrite those outputs.
@@ -169,8 +176,8 @@ Use `output: vars.stock` to share a response explicitly.
 
 Decision data uses plural namespaces (`facts`, `vars`, `results`).
 External references use the singular resource kind, as in
-`feature.login_count` and `list.blocked_emails`. Collection keys and
-[import groups](import.md#2-import-groups) remain plural.
+`feature.login_count` and `list.blocked_emails`. [Declaration keys](overall.md#document-and-resource-constraints)
+are also singular. [Import groups](import.md#2-import-groups) are plural.
 
 ## Expression scope
 
@@ -194,8 +201,8 @@ A decision row's `results` defines the response. Its `set` cannot update
 
 ## External reads
 
-[Model](model.md), [State](state.md), [Graph](graph.md) and [Content](content.md)
-each use a single object under the corresponding lowercase resource key.
+Declare [Models](model.md), [States](state.md) and [Graphs](graph.md)
+in nonempty `model`, `state` and `graph` sequences. Each element defines one resource.
 Use an [ID](overall.md#document-and-resource-constraints) unique within
 that kind and a nonblank `provider` naming a host binding. An optional
 `description` has no effect. Use direct [imports](import.md#2-import-groups)
@@ -203,21 +210,21 @@ for cross-file references.
 
 Read `<kind>.<id>.<field>` in Rules and Pipeline expressions, including
 State step values. These paths are unavailable in the Registry, Ruleset
-conclusions, Feature expressions and Service parameter bindings. A
-resource's request paths must name declared scalar `facts`. Prove optional
-paths present before each access. No request path can refer to a variable,
-a call result or another provider.
+conclusions, Feature expressions and Service parameter bindings.
+A State key or Graph start must name a string or integer fact.
+[Model inputs](model.md#input-dependencies) can also reference Features
+and upstream Model fields. Prove optional facts present before use.
+None of these paths can refer to variables or Pipeline step results.
 
 | Read | Type and availability |
 |---|---|
 | `model.<id>.<field>` | Declared scalar type after successful inference. |
 | `state.<id>.found`, `state.<id>.value` | Boolean presence, then the declared scalar if present. |
 | `graph.<id>.complete`, `graph.<id>.count` | Boolean coverage, then an integer if complete. |
-| `content.<id>.complete`, `content.<id>.matched` | Boolean coverage, then a Boolean finding if complete. |
 
 Check IDs and field types even in unreachable operands. Prove availability
 on every incoming path, including across guarded calls. For example,
-`content.document.complete && content.document.matched` is safe. `exists`
+`graph.authors.complete && graph.authors.count > 0` is safe. `exists`
 remains limited to facts and variables.
 
 Evaluate on first use, once per request and resource ID within its kind.

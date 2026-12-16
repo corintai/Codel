@@ -33,6 +33,7 @@ def build(work, dest):
     )
     for source in (lib, Path("version.json")):
         shutil.copy(source, py / "corint_codel")
+    shutil.copytree("spec", py / "corint_codel/spec", ignore=shutil.ignore_patterns(".*"))
     shutil.copy("LICENSE", py)
     wheels = work / "wheels" if os_name == "linux" else dest
     cmd = [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", wheels, py]
@@ -66,8 +67,8 @@ def pack_npm(work, dest, version, target, lib):
     meta = json.loads((ts / "package.json").read_text())
     if meta["version"] != version:
         raise SystemExit("npm and product versions differ")
-    meta["files"].append("version.json")
-    sources = [ts / "index.js", ts / "index.d.ts", ts / "README.md", Path("version.json")]
+    meta["files"].extend(["version.json", "spec"])
+    sources = [ts / "index.js", ts / "index.d.ts", ts / "README.md", Path("version.json"), Path("spec")]
     pack_node_packages(work, dest, meta, sources, target, lib)
 
 
@@ -93,7 +94,10 @@ def pack_node_packages(work, dest, meta, entry_files, target, binary):
         folder = work / manifest["name"].split("/")[1]
         folder.mkdir()
         for source in [*sources, Path("LICENSE")]:
-            shutil.copy(source, folder)
+            if source.is_dir():
+                shutil.copytree(source, folder / source.name, ignore=shutil.ignore_patterns(".*"))
+            else:
+                shutil.copy(source, folder)
         manifest.update(license="Apache-2.0", repository="git+https://github.com/corintai/Codel.git")
         (folder / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         run("npm", "pack", "--ignore-scripts", "--pack-destination", dest, folder)

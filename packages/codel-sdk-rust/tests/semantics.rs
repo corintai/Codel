@@ -106,7 +106,7 @@ registry: [{pipeline: quote, when: "true"}]
 pipeline:
   id: quote
   name: Quote
-  steps:
+  step:
     - {id: check, ruleset: pricing, next: end}
   decision:
     - when: results.check.signal == "PASS"
@@ -246,11 +246,11 @@ fn a_missing_field_is_not_an_explicit_null() {
 fn router_bypass_requires_the_correct_immutable_guard() {
     let doc = DOC
         .replace(
-            "  steps:",
-            r#"  steps:
+            "  step:",
+            r#"  step:
     - id: select_path
       name: Select
-      routes: [{when: facts.blocked, next: end}, {default: true, next: check}]"#,
+      route: [{when: facts.blocked, next: end}, {default: true, next: check}]"#,
         )
         .replace(
             "when: results.check",
@@ -299,16 +299,20 @@ fn budget_errors_replay_without_a_trace() {
 fn service_defaults_and_integer_timeouts() {
     let doc = DOC.to_owned()
         + r#"service:
-  name: catalog
-  timeout_ms: 1500.0
-  operations:
-    lookup:
-      method: GET
-      path: /items/{id}
-      params: {id: "${facts.type}"}
+  - id: catalog
+    provider: catalog
+    timeout_ms: 1500.0
+    operation:
+      - id: lookup
+        method: GET
+        path: /items/{id}
+        params: {id: "${facts.type}"}
 "#;
     let validated = codel::validate(&doc).unwrap();
-    assert_eq!(validated[0]["service"]["timeout_ms"].as_u64(), Some(1500));
+    assert_eq!(
+        validated[0]["service"][0]["timeout_ms"].as_u64(),
+        Some(1500)
+    );
     compile(&doc, CONTRACT).unwrap();
     assert!(compile(&doc.replace("facts.type", "facts.unknown"), CONTRACT).is_err());
     assert!(compile(&doc.replace("/items/{id}", "/items/{}"), CONTRACT).is_err());
@@ -346,12 +350,9 @@ fn graph_entry_is_unique_and_independent_of_source_order() {
         );
     }
     assert_eq!(
-        compile(
-            &DOC.replace("  steps:", "  entry: check\n  steps:"),
-            CONTRACT
-        )
-        .unwrap_err()
-        .code,
+        compile(&DOC.replace("  step:", "  entry: check\n  step:"), CONTRACT)
+            .unwrap_err()
+            .code,
         "E_UNKNOWN_FIELD"
     );
     assert_eq!(
@@ -366,11 +367,11 @@ fn graph_entry_is_unique_and_independent_of_source_order() {
 fn router_uses_one_final_default_even_when_guard_skips_routes() {
     let doc = DOC
         .replace(
-            "  steps:",
-            r#"  steps:
+            "  step:",
+            r#"  step:
     - id: branch
       when: facts.credit_score > 500
-      routes:
+      route:
         - when: "true"
           next: check
         - default: true
@@ -484,20 +485,21 @@ fn conditional_service_replacement_only_guarantees_shared_fields() {
     let doc = r#"codel: "0.1"
 registry: [{pipeline: verify, when: "true"}]
 service:
-  name: lookup
-  operations:
-    initial:
-      method: GET
-      path: /initial
-      response: {mapping: {original: value, common: value}}
-    refresh:
-      method: GET
-      path: /refresh
-      response: {mapping: {updated: value, common: value}}
+  - id: lookup
+    provider: lookup
+    operation:
+      - id: initial
+        method: GET
+        path: /initial
+        response: {mapping: {original: value, common: value}}
+      - id: refresh
+        method: GET
+        path: /refresh
+        response: {mapping: {updated: value, common: value}}
 pipeline:
   id: verify
   name: Verify
-  steps:
+  step:
     - {id: first, service: lookup.initial, output: service.data, next: second}
     - id: second
       service: lookup.refresh
@@ -530,10 +532,10 @@ pipeline:
         )
         .replace("      when: facts.credit_score > 500\n", "")
         .replace(
-            "  steps:",
-            r#"  steps:
+            "  step:",
+            r#"  step:
     - id: choose
-      routes:
+      route:
         - {when: facts.credit_score > 500, next: second}
         - {default: true, next: first}"#,
         );

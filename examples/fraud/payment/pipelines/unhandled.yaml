@@ -1,6 +1,7 @@
 pipeline:
   id: unhandled_event
   name: "Non-payment event"
+
   decision:
     - default: true
       results:

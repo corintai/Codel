@@ -3,9 +3,11 @@ import:
     - rules/task-scope.yaml
     - rules/unsupported-task-action.yaml
     - rules/invalid-step-count.yaml
+
 ruleset:
   id: report_scope
   mode: VETO
+
   rules:
     - task_scope
     - unsupported_task_action

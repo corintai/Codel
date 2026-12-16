@@ -103,6 +103,17 @@ fn interpolation_renders_scalars_without_evaluating_inserted_text() {
 }
 
 #[test]
+fn only_the_input_schema_gives_a_field_named_event_its_meaning() {
+    let fields = json!({"event":{"type":"STRING","required":true}});
+    check_fields(&fields, &json!({"event":"signed_in"})).unwrap();
+    let wrapped = json!({"event":{"event":"signed_in"}});
+    assert_eq!(
+        check_fields(&fields, &wrapped).unwrap_err().code,
+        "E_INPUT_SCHEMA"
+    );
+}
+
+#[test]
 fn input_contract_is_closed_at_every_object_level() {
     let fields = json!({"account":{"type":"OBJECT","required":true,"fields":{
         "ids":{"type":"ARRAY","required":true,"items":"INTEGER"},
@@ -201,5 +212,26 @@ fn numeric_operands_are_validated_before_conversion() {
                 "E_INPUT_SCHEMA"
             );
         }
+    }
+}
+
+#[test]
+fn containment_never_negates_type_errors_or_accepts_partial_matches() {
+    for op in [Contains, NotContains] {
+        for (left, right) in [
+            (json!([1, null]), json!(1)),
+            (json!(["yes", 1]), json!("yes")),
+            (json!([[1]]), json!(1)),
+            (json!([{}]), json!(false)),
+            (json!([]), json!(null)),
+            (json!("1"), json!(1)),
+            (json!(1), json!(1)),
+        ] {
+            assert_eq!(apply(&left, op, &right, false).unwrap_err().code, "E_TYPE");
+        }
+        assert_eq!(
+            apply(&json!(["administrator"]), op, &json!("admin"), false).unwrap(),
+            op == NotContains
+        );
     }
 }

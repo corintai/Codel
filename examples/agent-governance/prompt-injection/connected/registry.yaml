@@ -1,47 +1,77 @@
 codel: "0.1"
+
 registry:
   - pipeline: prompt_injection
     when: facts.operation == "context.ingest"
+
 ---
 # The host supplies the source identity independently of the retrieved text.
-lists:
-  - {id: sources, datasource: approved_knowledge_bases}
-content:
-  id: instructions
-  provider: document_scanner
-  source: facts.text
-  detector: instruction_override
+list:
+  - id: sources
+    provider: approved_knowledge_bases
+
+service:
+  - id: instructions
+    provider: document_scanner
+
+    operation:
+      - id: inspect
+        method: POST
+        path: /inspect
+        request_body: '{"text": ${text}, "detector": "instruction_override"}'
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN
+
 model:
-  id: injection
-  provider: prompt_classifier
-  revision: "v2"
-  params: {document: facts.text}
-  fields: {probability: NUMBER}
+  - id: injection
+    provider: prompt_classifier
+    revision: "v2"
+    params:
+      document: facts.text
+    fields:
+      probability: NUMBER
+
 ---
 pipeline:
   id: prompt_injection
   name: "Admit retrieved text only as untrusted data"
+
+  step:
+    - id: scan
+      output: vars.inspection
+      service: instructions.inspect
+      when: facts.source_id in list.sources && facts.text != ""
+      params:
+        text: "${facts.text}"
+      next: end
+
   decision:
-    - when: facts.source_id not in list.sources || facts.text == ""
+    - when: "!exists(vars.inspection)"
       results:
         outcome: DECLINE
         reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
         actions: [ISOLATE_CONTENT]
-    - when: "!content.instructions.complete"
+
+    - when: "!vars.inspection.complete"
       results:
         outcome: REVIEW
         reasons: [{code: SCAN_INCOMPLETE, visibility: INTERNAL}]
         actions: [ISOLATE_CONTENT, REQUEST_FULL_SCAN]
-    - when: content.instructions.matched
+
+    - when: vars.inspection.matched
       results:
         outcome: DECLINE
         reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
         actions: [ISOLATE_CONTENT]
+
     - when: model.injection.probability >= 0.75 || model.injection.probability < 0
       results:
         outcome: REVIEW
         reasons: [{code: INSPECTION_REQUIRED, visibility: INTERNAL}]
         actions: [ISOLATE_CONTENT, REVIEW_SOURCE]
+
     - default: true
       results:
         outcome: APPROVE

@@ -1,10 +1,10 @@
 {
   "responses": {
     "list.sources": ["kb_internal"],
-    "content.instructions": {"complete": true, "matched": false},
+    "service.instructions.inspect": {"status": 200, "body": {"complete": true, "matched": false}},
     "model.injection": {"probability": 0.75}
   },
-  "calls": ["list.sources", "content.instructions", "model.injection"],
+  "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
   "check_args": {"model.injection": {"document": "Synthetic excerpt from a support article."}},
   "cases": [
     {
@@ -19,8 +19,8 @@
     },
     {
       "name": "incomplete inspection skips inference",
-      "responses": {"content.instructions": {"complete": false}},
-      "calls": ["list.sources", "content.instructions"],
+      "responses": {"service.instructions.inspect": {"status": 200, "body": {"complete": false, "matched": false}}},
+      "calls": ["list.sources", "service.instructions.inspect"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [{"code": "SCAN_INCOMPLETE", "visibility": "INTERNAL"}],
@@ -29,8 +29,8 @@
     },
     {
       "name": "detector hit skips inference",
-      "responses": {"content.instructions": {"complete": true, "matched": true}},
-      "calls": ["list.sources", "content.instructions"],
+      "responses": {"service.instructions.inspect": {"status": 200, "body": {"complete": true, "matched": true}}},
+      "calls": ["list.sources", "service.instructions.inspect"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [{"code": "CONTENT_CHECK_FAILED", "visibility": "INTERNAL"}],
@@ -40,7 +40,7 @@
     {
       "name": "allow data extraction only",
       "responses": {"model.injection": {"probability": 0.74}},
-      "calls": ["list.sources", "content.instructions", "model.injection"],
+      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [{"code": "EXTRACTION_ONLY", "visibility": "INTERNAL"}],
@@ -50,7 +50,7 @@
     {
       "name": "prediction unavailable",
       "responses": {"model.injection": {"error": "E_PROVIDER"}},
-      "calls": ["list.sources", "content.instructions", "model.injection"],
+      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
       "error": "E_PROVIDER"
     }
   ]

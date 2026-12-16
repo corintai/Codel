@@ -1,11 +1,13 @@
 # Subject identity and document metadata come from trusted stores.
 # See request.json, input-schema.yaml and expected.json for the sample case.
-# Expected: decline. A security administrator with read permission in tenant_a may read it.
-# Changing the resource tenant to tenant_b always denies access, even for administrators.
+# Expected: decline. A security administrator with read permission in project_a may read it.
+# Changing the resource project to project_b always denies access, even for administrators.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/resource-access.yaml
+
 registry:
   - pipeline: resource_access
-    when: facts.operation == "document.read"
+    when: facts.action == "document.read"

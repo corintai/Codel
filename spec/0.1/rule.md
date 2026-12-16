@@ -7,7 +7,8 @@ contribute a score, do both or do neither.
 
 | Field | Contract |
 |---|---|
-| `id`, `name` | Required [resource ID and nonblank name](overall.md#document-and-resource-constraints). |
+| `id` | Required [resource ID](overall.md#document-and-resource-constraints). |
+| `name` | Optional nonblank display name. |
 | `when` | Required Boolean expression string or condition group. |
 | `set` | Optional nonempty map of `vars.<name>` to scalar values. |
 | `score` | Optional signed 32-bit integer. An explicit zero counts as a score. |
@@ -24,10 +25,45 @@ an unscored Rule. Omitting `set` leaves variables untouched.
 ## Conditions and input scope
 
 Use [Rule scope](context.md#expression-scope) for `when` and `set`.
-[External reads](context.md#external-reads) may use guarantees from a
-caller's guard, as in the [submission Rule](../../examples/agent-governance/knowledge-ingestion/rules/flagged.yaml). A miss
-evaluates no assignments and contributes no points. A completed miss and
+A miss evaluates no assignments and contributes no points. A completed miss and
 a skipped call have different [results](pipeline.md#32-direct-call-results).
+
+### Guarded Rule call
+
+[External reads](context.md#external-reads) may use guarantees from a
+caller's guard. Assume required strings `facts.author_id` and `facts.text`
+and a required integer `facts.link_count`. The following Rule uses the
+[authors Graph](graph.md#declaration) and [submission Model](model.md#declaration).
+
+```yaml
+rule:
+  id: flagged_submission
+  when:
+    any:
+      - service.scan.matched
+      - graph.authors.count >= 2
+      - model.submission.flagged
+```
+
+In the [text inspection example](service.md#text-inspection), change
+`scan` to continue with `next: inspect`. The following step calls the
+Rule only when both checks are complete.
+
+```yaml
+- id: inspect
+  rule: flagged_submission
+  when: service.scan.complete && graph.authors.complete
+  next: record_flag
+```
+
+The guard makes `graph.authors.count` available inside the Rule. The
+`any` group stops at the first match. Inference runs only if both
+preceding conditions are false.
+
+Append the [State steps](state.md#writes) `record_flag` and `clear_flags`
+after `inspect`. Replace the original Pipeline decision with the
+[counter decision](state.md#commit-and-retries). Both a completed call
+and a skipped call continue to `record_flag`.
 
 ## Score and invocation results
 

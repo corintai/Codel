@@ -18,7 +18,7 @@ pub fn link(g: &Graph) -> Result<()> {
     for ((kind, id), f) in &p.origins {
         let get = |k: &str, x: &str| {
             g.reference(f, k, x)
-                .map_err(|e| e.at(f, &format!("/{kind}/{id}")))
+                .map_err(|e| e.at(f, g.expansion.path(kind, id, &format!("/{kind}/{id}"))))
         };
         match kind.as_str() {
             "registry" => {
@@ -32,7 +32,7 @@ pub fn link(g: &Graph) -> Result<()> {
                 }
             }
             "pipeline" => {
-                for s in items(&p.get(kind, id)?["steps"]) {
+                for s in items(&p.get(kind, id)?["step"]) {
                     let k = step_kind(s)?;
                     if matches!(k, "parallel" | "service") {
                         let calls = if k == "parallel" {
@@ -48,15 +48,35 @@ pub fn link(g: &Graph) -> Result<()> {
                                     "E_UNRESOLVED_REFERENCE",
                                     format!("unknown Service operation {service}.{operation}"),
                                 )
-                                .at(f, "/pipeline/steps")
+                                .at(f, "/pipeline/step")
                             })?;
                             if k == "parallel" && op["method"] != "GET" {
                                 return Err(bad("parallel requires GET operations")
-                                    .at(f, "/pipeline/steps/parallel"));
+                                    .at(f, "/pipeline/step/parallel"));
                             }
                         }
                     } else if k != "router" {
                         get(k, text(&s[k]))?;
+                    }
+                }
+            }
+            "model" => {
+                for (_, path) in pairs(&p.get(kind, id)?["params"]) {
+                    let parts: Vec<_> = text(path).split('.').collect();
+                    match parts.as_slice() {
+                        ["feature", name] => {
+                            get("feature", name)?;
+                        }
+                        ["model", name, field] => {
+                            if get("model", name)?["fields"].get(*field).is_none() {
+                                return Err(invalid(text(path)).at(
+                                    f,
+                                    &format!("{}/params", g.expansion.path(kind, id, "/model")),
+                                ));
+                            }
+                        }
+                        ["facts", ..] => (),
+                        _ => return Err(invalid(text(path))),
                     }
                 }
             }
@@ -71,7 +91,7 @@ pub fn link(g: &Graph) -> Result<()> {
     Ok(())
 }
 fn steps(v: &V) -> Result<StepPlan> {
-    let rows = items(&v["steps"]);
+    let rows = items(&v["step"]);
     let mut offsets = BTreeMap::new();
     for (i, s) in rows.iter().enumerate() {
         if offsets.insert(text(&s["id"]).to_owned(), i).is_some() {
@@ -97,8 +117,8 @@ fn steps(v: &V) -> Result<StepPlan> {
     let mut edges = BTreeMap::new();
     for s in rows {
         let id = text(&s["id"]);
-        let targets = if s.get("routes").is_some() {
-            items(&s["routes"])
+        let targets = if s.get("route").is_some() {
+            items(&s["route"])
                 .iter()
                 .map(|r| text(&r["next"]))
                 .collect()
@@ -142,15 +162,15 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
         return Err(graph("recursive or deep Pipeline calls"));
     }
     let q = p.get("pipeline", id)?;
-    *nodes += 1 + items(&q["steps"]).len();
-    for s in items(&q["steps"]) {
+    *nodes += 1 + items(&q["step"]).len();
+    for s in items(&q["step"]) {
         match step_kind(s)? {
             "pipeline" => expansion(p, text(&s["pipeline"]), depth + 1, nodes)?,
             "ruleset" => {
                 *nodes += 1 + items(&p.get("ruleset", text(&s["ruleset"]))?["rules"]).len()
             }
             "rule" => *nodes += 1,
-            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["rows"]).len(),
+            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["row"]).len(),
             "parallel" => *nodes += items(&s["parallel"]).len(),
             _ => (),
         }
@@ -162,6 +182,7 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
 }
 #[derive(Default)]
 struct Code {
+    queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     tables: BTreeMap<String, Vec<V>>,
     steps: BTreeMap<String, StepPlan>,
     expr: BTreeMap<String, E>,
@@ -206,10 +227,7 @@ impl Code {
                     let name = a.last().unwrap();
                     g.reference(f, "feature", name)?;
                     ds.push(name.clone());
-                } else if matches!(
-                    k,
-                    "feature" | "model" | "content" | "state" | "graph" | "list"
-                ) {
+                } else if matches!(k, "feature" | "model" | "state" | "graph" | "list") {
                     let name = if k == "list" {
                         a[1..].join(".")
                     } else {
@@ -306,7 +324,7 @@ impl Code {
         if let Some(v) = x.get("value") {
             self.value(g, f, v)?
         }
-        for key in ["decision", "conclusion", "routes"] {
+        for key in ["decision", "conclusion", "route"] {
             let rows = items(&x[key]);
             for (i, row) in rows.iter().enumerate() {
                 if (row["default"] == true) != (i + 1 == rows.len()) {
@@ -324,7 +342,7 @@ impl Code {
                 }
             }
         }
-        for step in items(&x["steps"]).iter().chain(items(&x["parallel"])) {
+        for step in items(&x["step"]).iter().chain(items(&x["parallel"])) {
             self.object(g, f, step)?
         }
         Ok(())
@@ -332,7 +350,7 @@ impl Code {
     // Lower positional cells once. Retain the original resource for SDK inspection.
     fn table(&mut self, g: &Graph, f: &str, id: &str, v: &V) -> Result<()> {
         let columns = items(&v["columns"]);
-        let rows = items(&v["rows"]);
+        let rows = items(&v["row"]);
         let mut used = BTreeSet::new();
         let mut compiled = Vec::new();
         let mut bytes = 0usize;
@@ -411,11 +429,16 @@ impl Code {
                 }
             }
             "service" => {
-                for (_, op) in pairs(&v["operations"]) {
-                    self.object(g, f, op)?;
+                for (operation, op) in pairs(&v["operations"]) {
+                    let base = g.expansion.operation_path(id, operation);
+                    for (key, value) in pairs(&op["params"]) {
+                        self.value(g, f, value)
+                            .map_err(|e| e.at(f, &format!("{base}/params/{key}")))?;
+                    }
                     let r = &op["response"];
-                    for (_, path) in pairs(&r["mapping"]) {
-                        mapping_value(&V::Null, text(path))?;
+                    for (key, path) in pairs(&r["mapping"]) {
+                        mapping_value(&V::Null, text(path))
+                            .map_err(|e| e.at(f, &format!("{base}/response/mapping/{key}")))?;
                     }
                     let fb = &r["fallback"];
                     let fb = if fb.get("on").is_some() {
@@ -428,9 +451,24 @@ impl Code {
                         && (pairs(&r["mapping"]).count() != pairs(fb).count()
                             || pairs(&r["mapping"]).any(|(k, _)| fb.get(k).is_none()))
                     {
-                        return Err(bad("fallback keys differ from mapping"));
+                        return Err(bad("fallback keys differ from mapping")
+                            .at(f, &format!("{base}/response/fallback")));
                     }
-                    check_path(text(&op["path"]))?;
+                    if let Some(fields) = r.get("fields") {
+                        if pairs(fields).count() != pairs(&r["mapping"]).count()
+                            || pairs(fields).any(|(k, _)| r["mapping"].get(k).is_none())
+                        {
+                            return Err(bad("Service response fields differ from mapping")
+                                .at(f, &format!("{base}/response/fields")));
+                        }
+                        if !fb.is_null()
+                            && pairs(fields).any(|(k, t)| !matches_type(&fb[k], text(t)))
+                        {
+                            return Err(bad("Service fallback field type mismatch")
+                                .at(f, &format!("{base}/response/fallback")));
+                        }
+                    }
+                    check_path(text(&op["path"])).map_err(|e| e.at(f, &format!("{base}/path")))?;
                 }
             }
             "feature" => {
@@ -446,9 +484,8 @@ impl Code {
                 let mut seen = BTreeSet::new();
                 deps.retain(|d| seen.insert(d.clone()));
                 self.deps.insert(id.into(), deps);
-                if let Some(s) = v["window"].as_str() {
-                    window_seconds(s)?;
-                }
+                let window = v["window"].as_str().map(window_seconds).transpose()?;
+                let mut predicates = Vec::new();
                 let q = &v["lookup"]["query_key"];
                 if v["lookup"]["method"] == "SELECT"
                     && v["lookup"]["field"].is_null()
@@ -467,22 +504,21 @@ impl Code {
                     let E::Binary(l, op, r) = &e else {
                         return Err(invalid("invalid row predicate"));
                     };
-                    if !matches!(**l, E::FieldAccess(_))
-                        || !matches!(
+                    let E::FieldAccess(path) = &**l else {
+                        return Err(invalid("invalid row field"));
+                    };
+                    if !matches!(
+                        op,
+                        Op::Eq | Op::Ne | Op::Gt | Op::Ge | Op::Lt | Op::Le | Op::In | Op::NotIn
+                    ) && !(v["type"] == "AGGREGATION"
+                        && matches!(
                             op,
-                            Op::Eq
-                                | Op::Ne
-                                | Op::Gt
-                                | Op::Ge
-                                | Op::Lt
-                                | Op::Le
-                                | Op::In
-                                | Op::NotIn
-                        ) && !(v["type"] == "AGGREGATION"
-                            && matches!(
-                                op,
-                                Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex
-                            ))
+                            Op::Contains
+                                | Op::NotContains
+                                | Op::StartsWith
+                                | Op::EndsWith
+                                | Op::Regex
+                        ))
                     {
                         return Err(invalid("invalid row filter"));
                     }
@@ -499,7 +535,30 @@ impl Code {
                             compile_regex(pattern)?;
                         }
                     }
+                    predicates.push(RowPredicate {
+                        path: path.clone(),
+                        op: *op,
+                        operand: (**r).clone(),
+                    });
                     self.expr.insert(s.into(), e);
+                }
+                if matches!(text(&v["type"]), "AGGREGATION" | "TEMPORAL") {
+                    self.queries.insert(
+                        id.into(),
+                        FeatureQuery {
+                            entity: text(&v["entity"]).into(),
+                            dimension: text(&v["dimension"]).into(),
+                            timestamp: v["timestamp_field"]
+                                .as_str()
+                                .unwrap_or("event_timestamp")
+                                .into(),
+                            window_seconds: window,
+                            method: text(&v["method"]).into(),
+                            field: v["field"].as_str().map(str::to_owned),
+                            predicates,
+                        }
+                        .into(),
+                    );
                 }
             }
             _ => (),
@@ -536,15 +595,50 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     for ((k, id), f) in &g.program.origins {
         if k != "registry" {
             c.resource(g, f, k, id, g.program.get(k, id)?)
-                .map_err(|e| e.at(f, &format!("/{k}/{id}")))?
+                .map_err(|e| e.at(f, g.expansion.path(k, id, &format!("/{k}/{id}"))))?
         }
     }
     let p = &mut g.program;
     p.table_rows = c.tables;
     p.steps = c.steps;
     p.expressions = c.expr;
+    p.queries = c.queries;
     p.templates = c.tpl;
     p.patterns = c.patterns;
     p.dependencies = c.deps;
-    super::flow::verify(p)
+    for id in p.all("model").map(|(k, _)| k.clone()).collect::<Vec<_>>() {
+        let mut plan = Vec::new();
+        model_order(p, &id, &mut BTreeSet::new(), &mut plan).map_err(|e| {
+            e.at(
+                &p.origins[&("model".into(), id.clone())],
+                &format!("{}/params", g.expansion.path("model", &id, "/model")),
+            )
+        })?;
+        p.model_plans.insert(id, plan);
+    }
+    super::flow::verify(p, &g.expansion)
+}
+fn model_order(
+    p: &Program,
+    id: &str,
+    active: &mut BTreeSet<String>,
+    plan: &mut Vec<String>,
+) -> Result<()> {
+    if plan.iter().any(|x| x == id) {
+        return Ok(());
+    }
+    if !active.insert(id.into()) {
+        return Err(graph("cyclic Model dependencies"));
+    }
+    if active.len() + plan.len() > 128 {
+        return Err(graph("Model plan exceeds 128 nodes"));
+    }
+    for (_, v) in pairs(&p.get("model", id)?["params"]) {
+        if let Some(tail) = text(v).strip_prefix("model.") {
+            model_order(p, tail.split('.').next().unwrap(), active, plan)?;
+        }
+    }
+    active.remove(id);
+    plan.push(id.into());
+    Ok(())
 }

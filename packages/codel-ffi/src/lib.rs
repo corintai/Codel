@@ -1,17 +1,44 @@
 //! Synchronous JSON ABI. Handles are process-local and never reused.
-use codel::{err, Call, Policy, Record, Result, Value};
+use codel::{err, Call, Engine, Record, Result, Snapshot, Value};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     ffi::{c_char, c_void, CStr, CString},
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
+#[derive(Clone)]
+enum Handle {
+    Fixed(Arc<Snapshot>),
+    Live(Arc<Engine>),
+}
+impl Handle {
+    fn snapshot(&self) -> Arc<Snapshot> {
+        match self {
+            Self::Fixed(snapshot) => snapshot.clone(),
+            Self::Live(engine) => engine.snapshot(),
+        }
+    }
+    fn register(self) -> Result<Value> {
+        let snapshot = self.snapshot();
+        let mut table = HANDLES.lock().map_err(|_| bad())?;
+        let id = table.next.checked_add(1).ok_or_else(bad)?;
+        table.next = id;
+        table.policies.insert(id, self);
+        Ok(json!({"handle":id,"revision":snapshot.revision(),"managed":snapshot.runtime.is_some()}))
+    }
+}
+struct Run {
+    owner: u32,
+    flag: Arc<std::sync::atomic::AtomicBool>,
+    snapshot: Arc<Snapshot>,
+}
 #[derive(Default)]
 struct Handles {
     next: u32,
-    policies: BTreeMap<u32, Policy>,
+    policies: BTreeMap<u32, Handle>,
     next_token: u64,
+    runs: BTreeMap<u64, Run>,
     pending: BTreeMap<u64, (u32, bool, codel::Continuation)>,
 }
 static HANDLES: LazyLock<Mutex<Handles>> = LazyLock::new(Default::default);
@@ -38,6 +65,10 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
     }
     match data["error"].as_str() {
         Some("E_STATE_CONFLICT") if commit => Err(err("E_STATE_CONFLICT", "state conflict")),
+        Some("E_FEATURE_FRESHNESS") => Err(err(
+            "E_FEATURE_FRESHNESS",
+            "cannot verify feature freshness",
+        )),
         Some("E_TIMEOUT") => Err(err("E_TIMEOUT", "provider timeout")),
         Some("E_TRANSPORT") => Err(err("E_TRANSPORT", "transport failure")),
         Some("E_BINDING") => Err(err("E_BINDING", "provider not registered")),
@@ -79,36 +110,134 @@ fn emit(id: u32, step: codel::Progress) -> Result<Value> {
 }
 fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Value> {
     let op = req["op"].as_str().ok_or_else(bad)?.to_owned();
+    if op == "spec" {
+        return Ok(codel::spec::FILES
+            .iter()
+            .map(|&(path, text)| (path.to_owned(), Value::from(text)))
+            .collect::<serde_json::Map<_, _>>()
+            .into());
+    }
     if op == "validate" {
         return Ok(json!(codel::validate(
             req["source"].as_str().ok_or_else(bad)?
         )?
         .len()));
     }
-    if op == "compile" {
+    if matches!(op.as_str(), "compile" | "open") {
         let root = req["root"].as_str().ok_or_else(bad)?;
-        let p = Policy::load(
-            root.as_ref(),
-            req["entry"].as_str().unwrap_or("registry.yaml"),
-            req["input"].as_str().unwrap_or("input-schema.yaml"),
-        )?;
-        let mut table = HANDLES.lock().map_err(|_| bad())?;
-        let id = table.next.checked_add(1).ok_or_else(bad)?;
-        table.next = id;
-        let reply = json!({"handle":id,"revision":p.revision()});
-        table.policies.insert(id, p);
-        return Ok(reply);
+        let entry = req["entry"].as_str().unwrap_or("registry.yaml");
+        let input = req["input"].as_str().unwrap_or("input-schema.yaml");
+        let bindings = req
+            .get("bindings")
+            .filter(|v| !v.is_null())
+            .map(|path| path.as_str().map(std::path::Path::new).ok_or_else(bad))
+            .transpose()?;
+        if op == "compile" {
+            let fixed = Snapshot::load_files(root.as_ref(), entry, input, bindings)?;
+            return Handle::Fixed(Arc::new(fixed)).register();
+        }
+        let reload: codel::ReloadConfig = match req.get("reload") {
+            None => Default::default(),
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|_| err("E_RELOAD_CONFIG", "invalid reload configuration"))?,
+        };
+        reload.validate()?;
+        let engine = if req["host_provider"] == true {
+            if bindings.is_some() {
+                return Err(err("E_BINDING", "choose bindings or a callback"));
+            }
+            Engine::open_for_provider(root.as_ref(), entry, input)?
+        } else {
+            Engine::open_files(root.as_ref(), entry, input, bindings)?
+        };
+        let source = std::path::Path::new(root)
+            .canonicalize()
+            .map_err(|_| bad())?;
+        return Handle::Live(Arc::new(engine.with_reload(reload, source)?)).register();
     }
     let id = u32::try_from(req["handle"].as_u64().ok_or_else(bad)?).map_err(|_| bad())?;
-    let policy = {
+    let handle = {
         let mut table = HANDLES.lock().map_err(|_| bad())?;
         if op == "close" {
-            table.policies.remove(&id);
+            let removed = table.policies.remove(&id);
+            table.runs.retain(|_, run| {
+                if run.owner == id {
+                    run.flag.store(true, std::sync::atomic::Ordering::Release);
+                }
+                run.owner != id
+            });
             table.pending.retain(|_, (owner, _, _)| *owner != id);
+            drop(table);
+            drop(removed);
             return Ok(Value::Null);
         }
         table.policies.get(&id).cloned().ok_or_else(bad)?
     };
+    if op == "reload_status" {
+        let Handle::Live(engine) = handle else {
+            return Err(bad());
+        };
+        return Ok(json!(engine.reload_status()));
+    }
+    if op == "reload" {
+        let Handle::Live(engine) = handle else {
+            return Err(bad());
+        };
+        let loaded = engine.reload().map_err(|e| match e {
+            codel::ReloadError::Busy => err("E_RELOAD_BUSY", "reload already in progress"),
+            codel::ReloadError::Invalid(e) => e,
+            codel::ReloadError::Stale => bad(),
+        })?;
+        return Ok(json!(loaded.revision()));
+    }
+    let (snapshot, run_flag) = match (op.as_str(), req.get("run")) {
+        ("start", Some(token)) => {
+            let table = HANDLES.lock().map_err(|_| bad())?;
+            let run = table
+                .runs
+                .get(&token.as_u64().ok_or_else(bad)?)
+                .filter(|run| run.owner == id)
+                .ok_or_else(bad)?;
+            (run.snapshot.clone(), Some(run.flag.clone()))
+        }
+        _ => (handle.snapshot(), None),
+    };
+    let policy = &snapshot.policy;
+    let runtime = &snapshot.runtime;
+    if op == "revision" {
+        return Ok(json!(snapshot.revision()));
+    }
+    if op == "snapshot" {
+        return Handle::Fixed(snapshot).register();
+    }
+    if matches!(op.as_str(), "reserve_run" | "interrupt_run") {
+        if op == "reserve_run" && runtime.is_none() {
+            return Err(bad());
+        }
+        let mut table = HANDLES.lock().map_err(|_| bad())?;
+        if !table.policies.contains_key(&id) {
+            return Err(bad());
+        }
+        if op == "reserve_run" {
+            let token = table.next_token.checked_add(1).ok_or_else(bad)?;
+            table.next_token = token;
+            table.runs.insert(
+                token,
+                Run {
+                    owner: id,
+                    flag: Arc::default(),
+                    snapshot,
+                },
+            );
+            return Ok(json!(token));
+        }
+        let token = req["run"].as_u64().ok_or_else(bad)?;
+        if table.runs.get(&token).is_some_and(|r| r.owner == id) {
+            let run = table.runs.remove(&token).ok_or_else(bad)?;
+            run.flag.store(true, std::sync::atomic::Ordering::Release);
+        }
+        return Ok(Value::Null);
+    }
     if matches!(op.as_str(), "resume" | "cancel") {
         let token = req["pending"].as_u64().ok_or_else(bad)?;
         let mut table = HANDLES.lock().map_err(|_| bad())?;
@@ -163,23 +292,53 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             call.kind == "commit",
         )
     };
-    let provider = codel::OrderedProvider(provider);
+    let callback = codel::OrderedProvider(provider);
+    let provider: &dyn codel::Provider = match runtime.as_ref() {
+        Some(_) if cb.is_some() => return Err(err("E_BINDING", "choose bindings or a callback")),
+        Some(runtime) => runtime,
+        None => &callback,
+    };
     let facts = req["facts"].take();
     match op.as_str() {
+        "start" if runtime.is_some() => {
+            let rt = runtime.as_ref().ok_or_else(bad)?;
+            let ms = req["timeout_ms"].as_u64().unwrap_or(30000).min(30000);
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+            let request = rt.evaluation(std::time::SystemTime::now(), until, None);
+            let guarded = |c: &Call| {
+                if run_flag
+                    .as_ref()
+                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+                {
+                    return Err(err("E_EXECUTION_LIMIT", "request cancelled"));
+                }
+                codel::Provider::call(&request, c)
+            };
+            Ok(json!({"result":policy.execute(facts,as_of,&guarded)?}))
+        }
         "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
         "execute_batch" => {
             let Value::Array(batch) = facts else {
                 return Err(bad());
             };
             policy
-                .execute_batch(batch, as_of, &provider)
+                .execute_batch(batch, as_of, provider)
                 .map(Value::Array)
         }
-        "execute" => policy.execute(facts, as_of, &provider),
-        "record" => Ok(json!(policy.record(facts, as_of, &provider))),
-        "record_json" => serde_json::to_string(&policy.record(facts, as_of, &provider))
-            .map(Value::String)
-            .map_err(|_| bad()),
+        "execute" => policy.execute(facts, as_of, provider),
+        "record" | "record_json" => {
+            let tape = match runtime.as_ref() {
+                Some(rt) => policy.record_runtime(facts, as_of, rt),
+                None => policy.record(facts, as_of, provider).into(),
+            };
+            if op == "record_json" {
+                serde_json::to_string(&tape)
+                    .map(Value::String)
+                    .map_err(|_| bad())
+            } else {
+                Ok(json!(tape))
+            }
+        }
         _ => Err(bad()),
     }
 }

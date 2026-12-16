@@ -1,5 +1,39 @@
-const { Policy } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
+const { Policy, Engine } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
+if (process.env.CODEL_RELOAD) {
+  const fs = require('node:fs')
+  const source = process.env.CODEL_RELOAD + '/registry.cdl'
+  const original = fs.readFileSync(source, 'utf8')
+  const engine = new Engine(process.env.CODEL_RELOAD)
+  const pinned = engine.snapshot()
+  assert.equal(engine.reload(), pinned.revision)
+  fs.writeFileSync(source, 'invalid: [')
+  assert.throws(() => engine.reload(), e => !!e.diagnostic)
+  assert.equal(engine.revision, pinned.revision)
+  assert.equal(engine.execute({}, 0).outcome, 'PASS')
+  fs.writeFileSync(source, original.replace('PASS', 'DECLINE'))
+  assert.equal(engine.reload(), engine.revision)
+  assert.notEqual(engine.revision, pinned.revision)
+  assert.equal(engine.executeBatch([{}], 0)[0].outcome, 'DECLINE')
+  engine.close()
+  assert.equal(pinned.execute({}, 0).outcome, 'PASS')
+  pinned.close()
+  fs.writeFileSync(source, original)
+  for (const reload of ['watch', 'poll']) {
+    const live = new Engine(process.env.CODEL_RELOAD, { reload, debounceMs: 30, pollIntervalMs: 50 })
+    try {
+      assert.equal(live.reloadStatus().mode, reload)
+      fs.writeFileSync(source, original.replace('PASS', 'DECLINE'))
+      const end = Date.now() + 6000
+      while (!live.reloadStatus().last_reload_success) {
+        assert(Date.now() < end, JSON.stringify(live.reloadStatus()))
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+      }
+      assert.equal(live.execute({}, 0).outcome, 'DECLINE')
+    } finally { live.close() }
+    fs.writeFileSync(source, original)
+  }
+}
 const calls = []
 const facts = require('./request.json')
 const contract = require('./expected.json')
@@ -54,6 +88,26 @@ try {
 } finally { lostAck.close() }
 
 async function checkAsync() {
+  if (process.env.CODEL_SLOW_BINDINGS) {
+    const slow = Policy.withBindings('tests/policies/parallel-table', process.env.CODEL_SLOW_BINDINGS)
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 50)
+      await assert.rejects(slow.executeAsync({amount: 10}, 120, controller.signal), {name: 'AbortError'})
+      clearTimeout(timer)
+    } finally { slow.close() }
+  }
+  if (process.env.CODEL_TEST_BINDINGS) {
+    const bound = Engine.withBindings('tests/bindings/runtime', process.env.CODEL_TEST_BINDINGS)
+    try {
+      assert.equal(bound.reload(), bound.revision)
+      const input = {user_id: 'alice'}
+      const expected = {outcome: 'DECLINE', set: {count: 12}}
+      assert.deepEqual(bound.execute(input, 120), expected)
+      assert.deepEqual(await bound.executeAsync(input, 120), expected)
+      assert.throws(() => bound.execute({user_id:'bob'}, 120), e => e.diagnostic.code === 'E_FEATURE_FRESHNESS')
+    } finally { bound.close() }
+  }
   const historyCalls = []
   const history = new Policy('tests/bindings/history', call => {
     historyCalls.push(call.id)

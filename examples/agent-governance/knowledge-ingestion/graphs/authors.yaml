@@ -1,7 +1,7 @@
 graph:
-  id: authors
-  provider: account_network
-  start: facts.author_id
-  relation: shares_device
-  target: blocked_account
-  hops: 2
+  - id: authors
+    provider: account_network
+    start: facts.author_id
+    relation: shares_device
+    target: blocked_account
+    hops: 2

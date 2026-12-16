@@ -3,9 +3,11 @@
 # Expected: hold. Confirmed, the purchase fits exactly. One cent more always declines.
 # An approval requires an atomic reservation against the latest budget before spending.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/purchase-budget.yaml
+
 registry:
   - pipeline: purchase_budget
     when: facts.operation == "purchase.submit"

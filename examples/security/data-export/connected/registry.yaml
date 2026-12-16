@@ -1,45 +1,72 @@
 codel: "0.1"
+
 registry:
   - pipeline: data_export
     when: facts.operation == "customer.export"
+
 ---
 # The host binds approvals to the exact export contents and destination.
-lists:
-  - {id: export_targets, datasource: approved_destinations}
-content:
-  id: export
-  provider: data_loss_prevention
-  source: facts.text
-  detector: personal_identifiers
+list:
+  - id: export_targets
+    provider: approved_destinations
+
+service:
+  - id: export
+    provider: data_loss_prevention
+
+    operation:
+      - id: inspect
+        method: POST
+        path: /inspect
+        request_body: '{"text": ${text}, "detector": "personal_identifiers"}'
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN
+
 ---
 pipeline:
   id: data_export
   name: "Inspect the complete payload before releasing an export"
+
+  step:
+    - id: scan
+      output: vars.inspection
+      service: export.inspect
+      when:
+        all:
+          - facts.export_permitted
+          - facts.managed_device
+          - facts.record_count >= 1 && facts.record_count <= 100000
+          - facts.target in list.export_targets
+      params:
+        text: "${facts.text}"
+      next: end
+
   decision:
-    - when:
-        any:
-          - facts.export_permitted == false
-          - facts.managed_device == false
-          - facts.record_count < 1 || facts.record_count > 100000
-          - facts.target not in list.export_targets
+    - when: "!exists(vars.inspection)"
       results:
         outcome: DECLINE
         reasons: [{code: EXPORT_RESTRICTED, visibility: INTERNAL}]
-    - when: "!content.export.complete"
+
+    - when: "!vars.inspection.complete"
       results:
         outcome: HOLD
         reasons: [{code: INSPECTION_INCOMPLETE, visibility: INTERNAL}]
         actions: [RESCAN_EXPORT]
-    - when: content.export.matched && facts.security_approved == false
+
+    - when: vars.inspection.matched && facts.security_approved == false
       results:
         outcome: REVIEW
         reasons: [{code: SECURITY_APPROVAL_REQUIRED, visibility: INTERNAL}]
         actions: [REQUEST_SECURITY_APPROVAL]
+
     - when: facts.record_count > 1000 && facts.manager_approved == false
       results:
         outcome: REVIEW
         reasons: [{code: MANAGER_APPROVAL_REQUIRED, visibility: INTERNAL}]
         actions: [REQUEST_MANAGER_APPROVAL]
+
     - default: true
       results:
         outcome: APPROVE
