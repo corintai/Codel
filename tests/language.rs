@@ -109,3 +109,86 @@ fn public_arithmetic_preserves_signed_remainders_and_binary64_division() {
         "E_DIVISION_BY_ZERO"
     );
 }
+
+#[test]
+fn contains_matches_membership_and_replays_for_typed_arrays_and_strings() {
+    let schema = r#"name: membership
+fields:
+  roles: {type: ARRAY, items: STRING, required: false}
+  amounts: {type: ARRAY, items: NUMBER, required: true}
+  flags: {type: ARRAY, items: BOOLEAN, required: true}
+  name: {type: STRING, required: true}
+  n: {type: INTEGER, required: true}
+"#;
+    let build = |when: &str| Policy::compile(&["registry.yaml"], schema, |_| Ok(source(when)));
+    let input =
+        json!({"roles":["admin","admin"],"amounts":[1.0,2.5],"flags":[true],"name":"管理员","n":1});
+    for (test, expected) in [
+        (
+            r#"exists(facts.roles) && facts.roles contains "admin""#,
+            true,
+        ),
+        (r#"exists(facts.roles) && "admin" in facts.roles"#, true),
+        (
+            r#"exists(facts.roles) && facts.roles not contains "adm""#,
+            true,
+        ),
+        (
+            r#"exists(facts.roles) && "admin" not in facts.roles"#,
+            false,
+        ),
+        (
+            r#"exists(facts.roles) && "admin" not_in facts.roles"#,
+            false,
+        ),
+        ("facts.amounts contains facts.n", true),
+        ("facts.amounts not contains 1", false),
+        ("facts.flags contains true", true),
+        ("facts.flags not contains false", true),
+        (r#"facts.name contains "管理""#, true),
+        (r#"facts.name not contains "员""#, false),
+        (r#"facts.name not contains """#, false),
+        ("[1, 2.5] contains facts.n", true),
+        ("[] not contains facts.n", true),
+    ] {
+        let p = build(test).unwrap_or_else(|e| panic!("{test}: {e}"));
+        let fast = p.execute(input.clone(), AS_OF, &Unbound).unwrap();
+        let traced = run(&p, input.clone(), &Unbound);
+        assert_eq!(fast, traced.result.unwrap(), "{test}");
+        assert_eq!(
+            fast["outcome"],
+            if expected { "APPROVE" } else { "DECLINE" },
+            "{test}"
+        );
+    }
+    let p = build(r#"exists(facts.roles) && facts.roles not contains "admin""#).unwrap();
+    let mut request = input.clone();
+    request["roles"] = json!([]);
+    assert_eq!(
+        p.execute(request.clone(), AS_OF, &Unbound).unwrap()["outcome"],
+        "APPROVE"
+    );
+    request.as_object_mut().unwrap().remove("roles");
+    assert_eq!(
+        p.execute(request.clone(), AS_OF, &Unbound).unwrap()["outcome"],
+        "DECLINE"
+    );
+    request["roles"] = json!([1]);
+    assert_eq!(
+        p.execute(request, AS_OF, &Unbound).unwrap_err().code,
+        "E_INPUT_SCHEMA"
+    );
+    for bad in [
+        r#"facts.roles contains "admin""#,
+        "facts.flags contains 1",
+        r#"facts.amounts not contains "2""#,
+        "facts.amounts contains null",
+        "facts.amounts contains facts.flags",
+        "facts.name not contains 1",
+        "facts.n contains 1",
+        "facts.flags contains [true]",
+        r#"[1, "1"] contains facts.n"#,
+    ] {
+        assert!(build(bad).is_err(), "{bad}");
+    }
+}

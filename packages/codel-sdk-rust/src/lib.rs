@@ -1,6 +1,19 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
 mod catalog;
 mod engine;
+/// Offline language specification bundled with this SDK release.
+pub mod spec {
+    /// UTF-8 documents keyed by slash-separated paths relative to `spec/`.
+    pub const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/files.rs"));
+
+    /// Look up a bundled document, for example `versions.json` or `0.1/overall.md`.
+    pub fn get(path: &str) -> Option<&'static str> {
+        FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, text)| *text)
+    }
+}
 pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
 pub use codel_engine::{
     BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
@@ -40,8 +53,8 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, ManagedList, Proofs, QueryTrace, Runtime, RuntimeConfig,
-    RuntimeContext, RuntimeRecord,
+    config_env_key, resolve_config_value, Capability, ManagedList, Proofs, QueryTrace, Runtime,
+    RuntimeConfig, RuntimeContext, RuntimeRecord,
 };
 
 #[cfg(feature = "runtime")]
@@ -125,10 +138,7 @@ impl Policy {
             match expr {
                 FieldAccess(path) if path.len() >= 2 => {
                     let kind = path[0].as_str();
-                    if matches!(
-                        kind,
-                        "feature" | "list" | "state" | "model" | "graph" | "content"
-                    ) {
+                    if matches!(kind, "feature" | "list" | "state" | "model" | "graph") {
                         let id = if kind == "list" {
                             path[1..].join(".")
                         } else {

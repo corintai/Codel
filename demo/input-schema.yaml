@@ -1,2 +1,3 @@
 name: purchase
+
 fields: {amount: {type: INTEGER, required: true}}

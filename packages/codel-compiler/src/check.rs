@@ -18,7 +18,7 @@ pub fn link(g: &Graph) -> Result<()> {
     for ((kind, id), f) in &p.origins {
         let get = |k: &str, x: &str| {
             g.reference(f, k, x)
-                .map_err(|e| e.at(f, &format!("/{kind}/{id}")))
+                .map_err(|e| e.at(f, g.expansion.path(kind, id, &format!("/{kind}/{id}"))))
         };
         match kind.as_str() {
             "registry" => {
@@ -69,7 +69,10 @@ pub fn link(g: &Graph) -> Result<()> {
                         }
                         ["model", name, field] => {
                             if get("model", name)?["fields"].get(*field).is_none() {
-                                return Err(invalid(text(path)).at(f, "/model/params"));
+                                return Err(invalid(text(path)).at(
+                                    f,
+                                    &format!("{}/params", g.expansion.path(kind, id, "/model")),
+                                ));
                             }
                         }
                         ["facts", ..] => (),
@@ -224,10 +227,7 @@ impl Code {
                     let name = a.last().unwrap();
                     g.reference(f, "feature", name)?;
                     ds.push(name.clone());
-                } else if matches!(
-                    k,
-                    "feature" | "model" | "content" | "state" | "graph" | "list"
-                ) {
+                } else if matches!(k, "feature" | "model" | "state" | "graph" | "list") {
                     let name = if k == "list" {
                         a[1..].join(".")
                     } else {
@@ -448,6 +448,18 @@ impl Code {
                     {
                         return Err(bad("fallback keys differ from mapping"));
                     }
+                    if let Some(fields) = r.get("fields") {
+                        if pairs(fields).count() != pairs(&r["mapping"]).count()
+                            || pairs(fields).any(|(k, _)| r["mapping"].get(k).is_none())
+                        {
+                            return Err(bad("Service response fields differ from mapping"));
+                        }
+                        if !fb.is_null()
+                            && pairs(fields).any(|(k, t)| !matches_type(&fb[k], text(t)))
+                        {
+                            return Err(bad("Service fallback field type mismatch"));
+                        }
+                    }
                     check_path(text(&op["path"]))?;
                 }
             }
@@ -491,7 +503,14 @@ impl Code {
                         op,
                         Op::Eq | Op::Ne | Op::Gt | Op::Ge | Op::Lt | Op::Le | Op::In | Op::NotIn
                     ) && !(v["type"] == "AGGREGATION"
-                        && matches!(op, Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex))
+                        && matches!(
+                            op,
+                            Op::Contains
+                                | Op::NotContains
+                                | Op::StartsWith
+                                | Op::EndsWith
+                                | Op::Regex
+                        ))
                     {
                         return Err(invalid("invalid row filter"));
                     }
@@ -568,7 +587,7 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     for ((k, id), f) in &g.program.origins {
         if k != "registry" {
             c.resource(g, f, k, id, g.program.get(k, id)?)
-                .map_err(|e| e.at(f, &format!("/{k}/{id}")))?
+                .map_err(|e| e.at(f, g.expansion.path(k, id, &format!("/{k}/{id}"))))?
         }
     }
     let p = &mut g.program;
@@ -581,11 +600,15 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     p.dependencies = c.deps;
     for id in p.all("model").map(|(k, _)| k.clone()).collect::<Vec<_>>() {
         let mut plan = Vec::new();
-        model_order(p, &id, &mut BTreeSet::new(), &mut plan)
-            .map_err(|e| e.at(&p.origins[&("model".into(), id.clone())], "/model/params"))?;
+        model_order(p, &id, &mut BTreeSet::new(), &mut plan).map_err(|e| {
+            e.at(
+                &p.origins[&("model".into(), id.clone())],
+                &format!("{}/params", g.expansion.path("model", &id, "/model")),
+            )
+        })?;
         p.model_plans.insert(id, plan);
     }
-    super::flow::verify(p)
+    super::flow::verify(p, &g.expansion)
 }
 fn model_order(
     p: &Program,

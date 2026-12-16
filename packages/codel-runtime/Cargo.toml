@@ -16,7 +16,7 @@ serde_json.workspace = true
 codel-engine.workspace = true
 codel-connectors.workspace = true
 codel-inference.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 sha2.workspace = true
 uuid = { version = "1", features = ["v4"] }
 regex.workspace = true

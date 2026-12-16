@@ -1,5 +1,6 @@
 import:
   lists: [online/lists.yaml]
+
 rule:
   id: email_on_blocklist
   name: "Mark blocked email membership"

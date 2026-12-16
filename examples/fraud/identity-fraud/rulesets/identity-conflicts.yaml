@@ -2,9 +2,11 @@ import:
   rules:
     - rules/revoked-document.yaml
     - rules/identity-mismatch.yaml
+
 ruleset:
   id: identity_conflicts
   mode: VETO
+
   rules:
     - revoked_document
     - identity_mismatch

@@ -122,11 +122,11 @@ fields:
     (root / "registry.yaml").write_text("""codel: "0.1"
 registry: [{when: "true", pipeline: score}]
 model:
-  id: fraud
-  provider: predictor
-  revision: r1
-  params: {enabled: facts.enabled, label: facts.label, x: facts.x}
-  fields: {risk: NUMBER, aux: NUMBER}
+  - id: fraud
+    provider: predictor
+    revision: r1
+    params: {enabled: facts.enabled, label: facts.label, x: facts.x}
+    fields: {risk: NUMBER, aux: NUMBER}
 pipeline:
   id: score
   name: Score risk
@@ -141,13 +141,13 @@ pipeline:
     path = root / "bindings.json"
 
     def load(**patch):
-        binding = dict(driver="http", endpoint=url, model=model, timeout_ms=2000)
+        binding = dict(type="http", protocol="codel-model", url=url, model=model, timeout_ms=2000)
         binding.update(patch)
-        path.write_text(json.dumps({"models": {"predictor": binding}}))
+        path.write_text(json.dumps({"providers": {"predictor": binding}}))
         return Policy(root, bindings=path)
 
     mode = "normal"
-    for patch in (dict(endpoint="http://example.invalid"), dict(headers={"X-Override": "bad"}),
+    for patch in (dict(url="http://example.invalid"), dict(headers={"X-Override": "bad"}),
                   dict(model=dict(model, profile=dict(profile, timeout_ms=300))),
                   dict(model=dict(model, identity=dict(identity, revision="r2")))):
         with fails("E_BINDING"):
@@ -158,6 +158,19 @@ pipeline:
         load()
     mode = "normal"
     row = dict(x=0.5, enabled=False, label="设备😀")
+    os.environ["CODEL_TEST_MODEL_ENDPOINT"] = url
+    typed = dict(type="http", protocol="codel-model", url="${CODEL_TEST_MODEL_ENDPOINT}",
+                 model=model, timeout_ms=2000, capabilities=["model.predict"])
+    events.clear()
+    path.write_text(json.dumps({"providers": {"predictor": dict(typed, access=dict(resources=["other"]))}}))
+    with fails("E_BINDING"):
+        Policy(root, bindings=path)
+    assert not events
+    path.write_text(json.dumps({"providers": {"predictor": typed}}))
+    with Policy(root, bindings=path) as sdk:
+        events.clear()
+        assert sdk.execute_batch([row, row], 1)[1]["set"]["p"] == 0.5
+        assert events == [("/v1/predict-batch", 2)]
     sample = dict(inputs=row, expected=dict(risk=0.50001, aux=0))
     with fails("E_BINDING"):
         load(activation_cases=[sample])
@@ -206,22 +219,22 @@ pipeline:
     original = registry.read_text()
     registry.write_text(original.replace("registry:", "import:\n  models: [first.yaml]\nregistry:")
                         .replace("x: facts.x", "x: model.first.risk"))
-    (root / "first.yaml").write_text("""features:
-  - name: frequency
-    type: AGGREGATION
-    method: COUNT
-    datasource: data
-    entity: events
-    dimension: label
-    dimension_value: ${facts.label}
-    available_at_field: received
-    window: 5m
+    (root / "first.yaml").write_text("""feature:
+  - id: frequency
+    provider: data
+    aggregate:
+      method: COUNT
+      from: events
+      by:
+        label: ${facts.label}
+      available_at: received
+      window: 5m
 model:
-  id: first
-  provider: predictor
-  revision: r1
-  params: {enabled: facts.enabled, label: facts.label, x: feature.frequency}
-  fields: {risk: NUMBER, aux: NUMBER}
+  - id: first
+    provider: predictor
+    revision: r1
+    params: {enabled: facts.enabled, label: facts.label, x: feature.frequency}
+    fields: {risk: NUMBER, aux: NUMBER}
 """)
     db_file = root / "source.sqlite"
     os.environ["CODEL_MODEL_CHAIN_TEST"] = "sqlite://" + str(db_file)
@@ -230,13 +243,13 @@ model:
         rows = [dict(label=row["label"], event_timestamp="1970-01-01T00:00:10Z",
                      received=at) for at in (115, 121)]
         db.execute("INSERT INTO events VALUES (?,?,118,115,'v1')", (row["label"], json.dumps(rows)))
-    mapping = dict(table="events", field="records", keys=["label"], json=True,
+    mapping = dict(field="records",
                    visible_at="at", watermark="wm", source_revision="rev")
-    source = dict(driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
-                  resources=dict(frequency=mapping))
+    source = dict(type="sql", driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
+                  entities=dict(events=mapping))
     path.write_text(json.dumps(dict(
-        datasources=dict(data=source), freshness=dict(frequency=dict(max_lag_seconds=5, source_revision="v1")),
-        models=dict(predictor=dict(driver="http", endpoint=url, model=model, timeout_ms=2000)))))
+        providers=dict(data=source, predictor=typed),
+        freshness=dict(frequency=dict(max_lag_seconds=5, source_revision="v1")))))
     with Policy(root, bindings=path) as sdk:
         events.clear()
         assert sdk.execute(row, 120)["set"]["p"] == 1

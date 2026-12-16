@@ -2,9 +2,11 @@ import:
   rules:
     - rules/invalid-destination.yaml
     - rules/unverified-source.yaml
+
 ruleset:
   id: transfer_restrictions
   mode: VETO
+
   rules:
     - invalid_destination
     - unverified_source

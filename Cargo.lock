@@ -335,10 +335,13 @@ dependencies = [
  "chrono",
  "clap",
  "codel",
+ "codel-lang",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "yaml-rust2",
 ]
 
 [[package]]

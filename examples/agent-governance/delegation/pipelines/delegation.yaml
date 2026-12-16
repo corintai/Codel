@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/delegation-bounds.yaml
+
 pipeline:
   id: delegation
   name: "Authorize a child agent delegation"
+
   steps:
     - id: check
       name: "Evaluate delegation bounds"
       ruleset: delegation_bounds
       next: end
+
   decision:
     - when: results.check.signal == "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # The child grant fits the verified parent authority and lifetime.
           - code: DELEGATION_ALLOWED
             visibility: INTERNAL
+
     - default: true
       results:
         outcome: DECLINE

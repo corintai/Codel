@@ -23,7 +23,7 @@ search for an ordinary condition on a known input.
   not establish equivalence.
 - Distinguish the entity being aggregated from the key used to retrieve an
   observation. Map that key to a declared fact path of the right type.
-  Preserve confirmed datasource names, field mappings and revisions.
+  Preserve confirmed provider names, field mappings and revisions.
 - For a precomputed value, check the lookup contract. Keep calculation
   filters and windows in the computation that produces it. Distinguish
   missing rows, stored null, zero, incomplete coverage and provider failure.
@@ -33,6 +33,26 @@ search for an ordinary condition on a known input.
   credentials. For other external resources apply the same contract checks
   using their own topic files.
 
+### Map lookup inputs and results
+
+Keep the logical Feature `id` stable when changing providers. Confirm the
+[lookup mapping](../../../spec/0.1/feature.md#lookup-keys-and-fields) against
+the storage contract. Never infer a Redis key or SQL predicate from `id`.
+
+- GET requires `key` and returns the whole value. Omit `field`.
+- HGET requires `key` for the Hash. Select the member with `field`.
+- SELECT requires `from` and a nonempty `by` mapping. Use source column names
+  on the left and literal values or whole fact bindings on the right.
+  Select the returned column with `field`.
+- For HGET and SELECT, an omitted `field` means the Feature `id`. Prefer an
+  explicit `field` for externally named data. On an ID rename, preserve the
+  previous effective `field` unless the stored member or column also changed.
+- Keep `key` and `by` mutually exclusive. Include a configured Redis
+  `key_prefix` only in the provider. Verify the result type before comparing
+  numbers. Redis returns strings by default. Use `json: true` for JSON-encoded
+  numbers in the Codel runtime. Check one concrete request against the
+  expected key and member or row and column. See [worked examples](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
+
 ## Choose a policy form
 
 For Codel 0.1, apply the [scope rules](../../../spec/0.1/context.md#evaluation-scope)
@@ -41,9 +61,13 @@ and [expression grammar](../../../spec/0.1/expression.md).
 - Declare host-supplied decision data under the separate input schema and
   reference it through `facts`. Keep ownership and deployment records outside
   the source. Use optional Registry `description` for routing rationale.
-- Use `exists(facts.roles) && "admin" in facts.roles` for an optional string
-  array. Bind a whole array in a Feature filter such as `status in facts.statuses`.
-  Preserve the element type and the empty-array case.
+- Prefer field-first membership in conditions. For an optional string array,
+  use `exists(facts.roles) && facts.roles contains "admin"` or
+  `exists(facts.roles) && facts.roles not contains "guest"`. Arrays compare
+  whole scalar elements. Strings use substring matching. Preserve element
+  types and handle empty arrays. Use `in` or `not in` for literal sets and
+  external Lists. Keep provider columns first in Feature filters such as
+  `status in facts.statuses`.
 - Use `feature.score != null && feature.score >= 70` for a nullable value.
   Prove the call ran before reading a Service output. A null test cannot
   handle an absent input, a bypass or an unhandled provider failure.
@@ -78,7 +102,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Arrays use `items: STRING` or another scalar type. Objects use nested
   `fields`. Agree business units with the host before comparing values.
 - Use a Boolean string or condition group for guards and conclusions.
-  The `when` on a Feature row filter has its own limited grammar.
+  Feature row filters use `where` with the limited row predicate grammar.
   A conditional Service skips parameters and output on a miss.
 - In Rule assignments, Service defaults and parameters, State values
   and decision fields, write `${facts.id}` or `${vars.limit + 1}`.
@@ -88,7 +112,32 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Use `"customer-${facts.id}"` for text and `"$${facts.id}"` to display
   the placeholder itself. Multiple substitutions also produce text.
   Guard nullable values first. Never reinterpret returned data as source.
-- Declare Service operations under `operations`. Use `service: catalog.stock`
+- Declare `feature`, `feature_group`, `list`, `model`, `service`, `graph` and
+  `state` as nonempty sequences, even for a single item. Require `id` on every
+  resource. Use `name` and `description` only for optional display text. Separate items with
+  one blank line. A `feature_group` contains a `feature` sequence.
+- When migrating a Feature, use its old `feature_key` as `id`, or the old
+  reference `name` if it had no `feature_key`. Preserve separate display text.
+  Keep opaque upstream identifiers in external metadata. For a Service or
+  Feature group, move the former identifying `name` to `id`. Check [ID
+  scopes](../../../spec/0.1/overall.md#document-and-resource-constraints)
+  across imports. Leave provider aliases and operation keys intact.
+- Keep [import groups](../../../spec/0.1/import.md#2-import-groups) plural.
+  Use `features` for both Features and groups, then `lists`, `models`,
+  `services`, `graphs` or `states` for the other external resources.
+  Pipeline selectors such as `service: catalog.stock` and `state: attempts`
+  stay scalar. Keep `operations` as a map per Service.
+- Use `response.fields` for required scalar results. List output names with
+  `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. Omit `mapping` for same-name
+  fields. Otherwise map exactly those output names. Match fallback keys and
+  types. Test missing, null and mistyped values as `INVALID_RESPONSE`.
+- For [text inspection](../../../spec/0.1/service.md#text-inspection), use
+  `import.services` and an explicit HTTP Service step. Remove legacy `content`
+  declarations, local detectors and `content.inspect` grants. Authorize
+  before sending text. Handle incomplete scans explicitly in the policy.
+  For a conditional step use `output: vars.inspection` and check
+  `exists(vars.inspection)` before reading fields.
+- Declare the Service `provider` and put its operations under `operations`. Use `service: catalog.stock`
   on a step or parallel member. Put `params` beside `service` to override
   operation defaults by name. Reserve the standalone `operation` field
   for State writes. Read the response via `service.<step_id>` or the member ID.
@@ -98,17 +147,27 @@ and [expression grammar](../../../spec/0.1/expression.md).
   failure, an uncovered failure and a missing mapped field separately.
   Use zero-based literal indices in mappings such as `items[0].score`.
   For scalar facts, guard reads with `exists(facts.scores[0])`.
-- Keep bare paths in Model parameters, Graph start, Content source and
-  State key. Feature dimensions and nested `lookup.query_key` use
-  `${facts.id}` for a typed key. Only fact paths may appear inside these
-  substitutions. SQL key components reject mixed text.
+- Keep bare paths in Model parameters, Graph start and
+  State key. Use `${facts.id}` to preserve a fact's type in `by`.
+  Redis `lookup.key` must resolve to a nonempty string and may use a text
+  template such as `"user:${facts.id}"`. SQL lookup values reject mixed text.
 - [Service parameters](../../../spec/0.1/service.md#operation-defaults)
   evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
   nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
   in `params` and use `{"payload":{"id":${id}}}` in the JSON body template.
 - Preserve expression-string escapes. In a regex string double
   backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
-- Declare Lists with `id` and `datasource`. Directly import every
+- Choose exactly one [Feature operator](../../../spec/0.1/feature.md#field-selection)
+  per new item. Put `provider` beside `aggregate`, `temporal` or `lookup`.
+  Omit it for `expression`. Use `from` and `by` for history queries and SQL
+  lookups. Give a timed aggregate a `window` with `size` and `on` fields.
+  Write `by` and other Feature mappings as indented blocks. Separate Features,
+  groups and the group's `source` and `feature` sections with a blank line.
+- Share an event source through [Feature groups](../../../spec/0.1/feature.md#feature-groups).
+  Put `provider` on the group, `from`, `by` and `timestamp` in `source`, and
+  durations like `window: 10m` on member aggregates. Reference members as
+  `feature.<id>` via `import.features`. Keep expressions outside the group.
+- Declare Lists with `id` and `provider`. Directly import every
   cross-file reference, including defaults declared by a Service.
   Host configuration supplies connections, storage and credentials.
 - Write a whole variable or local Service output, never a subfield.
@@ -129,7 +188,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   boundary values and the fallback. Only the first match writes variables.
 - Use [parallel](../../../spec/0.1/pipeline.md#25-parallel-reads) for 2–8
   independent read-only GETs. Give each member a unique ID and a
-  `service: <name>.<operation>` selector. Put `when` and `next` on the group. Read `service.<member_id>`
+  `service: <service_id>.<operation>` selector. Put `when` and `next` on the group. Read `service.<member_id>`
   after the group. Test skipped branches, timeouts and reversed reply order.
 - End each `routes`, `decision` and `conclusion` list with one `default: true` row.
   Each route needs `next`, including the default. A Router has no step-level
@@ -163,10 +222,19 @@ the selected version permits them. Create only needed files and directories.
   sites to the selected response. Adding a declaration alone may leave the
   decision unchanged. Check every caller of shared resources and every
   incoming path to optional reads, including skips and Router bypasses.
+- Separate sections in every policy file with one blank line. Keep each
+  Registry route, resource declaration, Pipeline step, decision row, table row
+  and Service operation in its own block. Keep a condition with its result.
+  Separate Rules with one blank line. Keep all fields of each Rule together,
+  including `when`, `score` and `set`.
 - Review the final diff for unintended changes to defaults, assignments,
   provider calls, State writes and intents. Keep review-only requests read-only.
 
 ## Check the source
+
+For every generated or modified policy, [run `codel fmt`](cli.md#format-policy-files)
+after the last edit and before final checks. If you fix a diagnostic, format
+again and verify the resulting files. Formatting can change the revision.
 
 Check [scalar decoding](../../../spec/0.1/overall.md#yaml-source), key
 uniqueness and forbidden tags, aliases and anchors before applying schemas.

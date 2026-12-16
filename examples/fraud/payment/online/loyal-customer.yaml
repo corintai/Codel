@@ -1,6 +1,7 @@
 import:
   lists: [online/lists.yaml]
   features: [online/features.yaml]
+
 rule:
   id: loyal_customer_marker
   name: "Mark a trusted long-standing customer"

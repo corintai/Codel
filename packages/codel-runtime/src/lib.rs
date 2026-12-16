@@ -5,12 +5,15 @@ mod freshness;
 mod local;
 mod managed_list;
 pub use managed_list::ManagedList;
+mod registry;
 mod state;
 pub use codel_connectors::{config_env_key, resolve_config_value, QueryTrace};
 use codel_connectors::{invalid, stale, Endpoint, Request, Source};
 use codel_engine::{BatchReader, Call, Provider, StaticList};
 use codel_lang::{err, json, Error, Program, Result, V};
 pub use freshness::Proofs;
+pub use registry::Capability;
+use registry::{Registry, Route};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -44,30 +47,26 @@ impl From<codel_engine::Record> for RuntimeRecord {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum ModelBinding {
     Http(Box<codel_inference::HttpConfig>),
     Local(Box<codel_inference::Model>),
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(try_from = "registry::Bindings")]
 pub struct RuntimeConfig {
+    registry: Registry,
     services: Map<Endpoint>,
     providers: Map<Endpoint>,
     lists: Map<StaticList>,
     list_files: Map<local::FileList>,
     models: Map<ModelBinding>,
     graphs: Map<local::Graph>,
-    contents: Map<local::Detector>,
     states: Map<state::Store>,
     freshness: Map<freshness::Freshness>,
-    pub datasources: Map<codel_connectors::SourceConfig>,
+    sources: Map<codel_connectors::SourceConfig>,
     /// Provided by the embedding application only, never read from policy or binding files.
-    #[serde(skip)]
     pub headers: Map<String>,
-    #[serde(skip)]
     pub state_namespace: String,
 }
 
@@ -119,6 +118,11 @@ where
     }
 }
 impl RuntimeConfig {
+    /// Inspect the query adapter of a SQL or KV provider before opening it.
+    pub fn source(&self, name: &str) -> Option<&codel_connectors::SourceConfig> {
+        self.sources.get(name)
+    }
+
     fn read(path: &Path) -> Result<Self> {
         let bytes =
             std::fs::read(path).map_err(|_| err("E_BINDING", "cannot read bindings file"))?;
@@ -128,7 +132,7 @@ impl RuntimeConfig {
         ) {
             return Self::parse_json(&bytes);
         }
-        serde_json::from_value(Self::decode_yaml(&bytes)?).map_err(|_| invalid())
+        Self::from_value(&Self::decode_yaml(&bytes)?)
     }
     fn decode_yaml(bytes: &[u8]) -> Result<V> {
         // Use the policy decoder's restricted YAML syntax, without importing
@@ -141,17 +145,24 @@ impl RuntimeConfig {
         }
         Ok(docs.remove(0))
     }
+    fn from_value(value: &V) -> Result<Self> {
+        registry::Bindings::deserialize(value)
+            .map_err(|_| invalid())?
+            .try_into()
+    }
     fn parse_json(data: &[u8]) -> Result<Self> {
-        serde_json::from_slice(data).map_err(|e| {
-            err(
-                "E_BINDING",
-                format!(
-                    "invalid bindings at line {} column {}",
-                    e.line(),
-                    e.column()
-                ),
-            )
-        })
+        serde_json::from_slice::<registry::Bindings>(data)
+            .map_err(|e| {
+                err(
+                    "E_BINDING",
+                    format!(
+                        "invalid bindings at line {} column {}",
+                        e.line(),
+                        e.column()
+                    ),
+                )
+            })?
+            .try_into()
     }
 }
 /// Host metadata. This is never deserialized from a repository.
@@ -159,6 +170,14 @@ impl RuntimeConfig {
 pub struct RuntimeContext {
     pub headers: BTreeMap<String, String>,
     pub state_namespace: String,
+}
+
+#[derive(Clone, Copy)]
+struct Evaluation<'a> {
+    start: SystemTime,
+    until: Instant,
+    proofs: Option<&'a Proofs>,
+    trace: Option<&'a QueryTrace>,
 }
 
 impl Runtime {
@@ -185,13 +204,17 @@ impl Runtime {
             .map(|text| RuntimeConfig::decode_yaml(text.as_bytes()))
             .transpose()?;
         let mut config = match &decoded {
-            Some(value) => RuntimeConfig::deserialize(value).map_err(|_| invalid())?,
+            Some(value) => RuntimeConfig::from_value(value)?,
             None => RuntimeConfig::default(),
         };
         let context = validate(&config, decoded.as_ref())?;
         config.headers = context.headers;
         config.state_namespace = context.state_namespace;
-        Self::prepare(config, base)
+        let mut runtime = Self::prepare(config, base)?;
+        for source in runtime.sources.values_mut() {
+            source.require_prepared();
+        }
+        Ok(runtime)
     }
     pub fn from_json(data: &[u8], base: &Path) -> Result<Self> {
         Self::prepare(RuntimeConfig::parse_json(data)?, base)
@@ -207,9 +230,6 @@ impl Runtime {
         for rule in config.freshness.values() {
             rule.check()?;
         }
-        for detector in config.contents.values_mut() {
-            detector.prepare()?;
-        }
         for graph in config.graphs.values_mut() {
             graph.prepare()?;
         }
@@ -222,43 +242,23 @@ impl Runtime {
             state.prepare(base)?;
         }
         let mut sources = Map::new();
-        if !config.datasources.is_empty() {
+        if !config.sources.is_empty() {
             let _entered = executor()?.enter();
-            for (name, cfg) in std::mem::take(&mut config.datasources) {
-                if config.providers.contains_key(&name) {
-                    return Err(invalid());
-                }
+            for (name, cfg) in std::mem::take(&mut config.sources) {
                 sources.insert(name, Source::open(cfg)?);
             }
-        }
-        for name in config
-            .states
-            .keys()
-            .chain(config.lists.keys())
-            .chain(config.list_files.keys())
-            .chain(config.models.keys())
-            .chain(config.graphs.keys())
-            .chain(config.contents.keys())
-        {
-            if config.providers.contains_key(name) || sources.contains_key(name) {
-                return Err(invalid());
-            }
-        }
-        if config
-            .lists
-            .keys()
-            .any(|k| config.list_files.contains_key(k))
-        {
-            return Err(invalid());
         }
         let mut remote = Map::new();
         let mut models = Map::new();
         for (name, binding) in std::mem::take(&mut config.models) {
             match binding {
-                ModelBinding::Http(cfg) => {
+                ModelBinding::Http(mut cfg) => {
+                    cfg.endpoint = resolve_config_value(&cfg.endpoint)?;
                     remote.insert(name, cfg.open(base, &config.headers)?);
                 }
                 ModelBinding::Local(mut model) => {
+                    model.artifact =
+                        resolve_config_value(model.artifact.to_str().ok_or_else(invalid)?)?.into();
                     model.prepare(base)?;
                     wait(Instant::now() + Duration::from_secs(30), model.warm())?;
                     models.insert(name, *model);
@@ -275,22 +275,19 @@ impl Runtime {
     }
     /// Add an application provider alongside the standard bindings without shadowing one.
     pub fn register(&mut self, name: &str, provider: std::sync::Arc<dyn Provider>) -> Result<()> {
-        let cfg = &self.config;
-        if name.trim().is_empty()
-            || self.custom.contains_key(name)
-            || self.sources.contains_key(name)
-            || cfg.services.contains_key(name)
-            || cfg.providers.contains_key(name)
-            || self.models.contains_key(name)
-            || self.remote.contains_key(name)
-            || cfg.contents.contains_key(name)
-            || cfg.graphs.contains_key(name)
-            || cfg.states.contains_key(name)
-            || cfg.lists.contains_key(name)
-            || cfg.list_files.contains_key(name)
-        {
-            return Err(invalid());
-        }
+        self.config.registry.register(name, None)?;
+        self.custom.insert(name.to_owned(), provider);
+        Ok(())
+    }
+
+    /// Restrict a host implementation to the operations it implements.
+    pub fn register_with_capabilities(
+        &mut self,
+        name: &str,
+        provider: std::sync::Arc<dyn Provider>,
+        allowed: &[Capability],
+    ) -> Result<()> {
+        self.config.registry.register(name, Some(allowed))?;
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
@@ -298,7 +295,7 @@ impl Runtime {
         let cfg = &self.config;
         for id in cfg.freshness.keys() {
             if !p.get("feature", id).is_ok_and(|d| {
-                d["enabled"] != false && d["type"] != "EXPRESSION" && d["datasource"].is_string()
+                d["enabled"] != false && d["type"] != "EXPRESSION" && d["provider"].is_string()
             }) {
                 return Err(err(
                     "E_BINDING",
@@ -307,42 +304,40 @@ impl Runtime {
             }
         }
         let mut activate = std::collections::BTreeSet::new();
+        let mut services = std::collections::BTreeSet::new();
         for ((kind, id), write) in required {
             let d = p.get(kind, id)?;
-            let (op, name) = match kind.as_str() {
+            let op = match kind.as_str() {
                 "feature" if d["enabled"] == false || d["type"] == "EXPRESSION" => continue,
-                "feature" if d["type"] == "LOOKUP" => ("lookup", d["datasource"].as_str()),
-                "feature" | "list" => (kind.as_str(), d["datasource"].as_str()),
-                "service" => ("service", Some(id.as_str())),
-                _ => (kind.as_str(), d["provider"].as_str()),
+                "feature" if d["type"] == "LOOKUP" => "lookup",
+                _ => kind.as_str(),
             };
-            let name = name.ok_or_else(invalid)?;
-            if self.custom.contains_key(name) {
-                continue;
+            let name = d["provider"].as_str().ok_or_else(invalid)?;
+            let route = cfg.registry.resolve(name, op, id, d, *write)?;
+            if op == "service" {
+                services.insert(id.as_str());
             }
-            match op {
-                "lookup" | "feature" | "list" if self.sources.contains_key(name) => {
-                    self.sources[name].prepare(
-                        op,
-                        id,
-                        d,
-                        op != "list" && cfg.freshness.contains_key(id),
-                        p.queries.get(id),
-                    )?
-                }
-                "list" if cfg.lists.contains_key(name) => {
+            match route {
+                Route::Custom => continue,
+                Route::Sql | Route::Redis => self.sources.get(name).ok_or_else(invalid)?.prepare(
+                    op,
+                    id,
+                    d,
+                    op != "list" && cfg.freshness.contains_key(id),
+                    p.queries.get(id),
+                )?,
+                Route::StaticList => {
                     if d["reload_interval"].as_u64().unwrap_or(0) > 0 {
                         return Err(err("E_BINDING", "static list cannot refresh"));
                     }
                     cfg.lists[name].validate_mode(local::mode(d))?;
                 }
-                "list" if cfg.list_files.contains_key(name) => {
+                Route::File => {
                     cfg.list_files[name].lookup(id, d, None)?;
                 }
-                "graph" if cfg.graphs.contains_key(name) => cfg.graphs[name].check(d)?,
-                "content" if cfg.contents.contains_key(name) => cfg.contents[name].check(d)?,
-                "model" if self.models.contains_key(name) => self.models[name].check(d)?,
-                "model" if self.remote.contains_key(name) => {
+                Route::Graph => cfg.graphs[name].check(d)?,
+                Route::LocalModel => self.models[name].check(d)?,
+                Route::RemoteModel => {
                     let model = &self.remote[name];
                     model.check(d)?;
                     let mut types = Map::new();
@@ -369,9 +364,9 @@ impl Runtime {
                     model.check_inputs(&types)?;
                     activate.insert(name);
                 }
-                "state" if cfg.states.contains_key(name) => {}
-                _ => {
-                    let endpoints = if op == "service" {
+                Route::State => {}
+                Route::Service | Route::Http => {
+                    let endpoints = if route == Route::Service {
                         &cfg.services
                     } else {
                         &cfg.providers
@@ -379,8 +374,27 @@ impl Runtime {
                     let endpoint = endpoints.get(name).ok_or_else(|| {
                         err("E_BINDING", format!("missing {kind} binding {name}"))
                     })?;
-                    endpoint.check(op, d, *write, name)?;
+                    endpoint.check(op, d, name)?;
                 }
+            }
+        }
+        // Check only referenced operations, including every parallel member.
+        for (_, pipeline) in p.all("pipeline") {
+            for step in codel_lang::items(&pipeline["steps"])
+                .iter()
+                .flat_map(|s| std::iter::once(s).chain(codel_lang::items(&s["parallel"])))
+            {
+                if step.get("service").is_none() {
+                    continue;
+                }
+                let (id, operation) = codel_lang::service_target(step)?;
+                if !services.contains(id) {
+                    continue;
+                }
+                let service = p.get("service", id)?;
+                let name = service["provider"].as_str().ok_or_else(invalid)?;
+                cfg.registry
+                    .service(name, operation, &service["operations"][operation])?;
             }
         }
         // Only contact model services once all static checks pass.
@@ -432,15 +446,13 @@ impl Runtime {
         status: bool,
         proofs: Option<&Proofs>,
     ) -> Result<V> {
-        self.dispatch(
-            c,
-            transaction,
+        let evaluation = Evaluation {
+            start: SystemTime::now(),
             until,
-            status,
             proofs,
-            SystemTime::now(),
-            None,
-        )
+            trace: None,
+        };
+        self.dispatch(c, transaction, status, evaluation)
     }
     /// Hosts may capture the live request clock before admission or journaling.
     pub fn evaluation<'a>(
@@ -458,21 +470,38 @@ impl Runtime {
         proofs: Option<&'a Proofs>,
         trace: Option<&'a QueryTrace>,
     ) -> impl Provider + 'a {
-        move |c: &Call| self.dispatch(c, None, until, false, proofs, start, trace)
+        let evaluation = Evaluation {
+            start,
+            until,
+            proofs,
+            trace,
+        };
+        move |c: &Call| self.dispatch(c, None, false, evaluation)
     }
     /// Only group calls that have already been reached by the engine. Rows can
     /// take different branches and their positions must survive every round.
     fn read_round(&self, calls: &[Call], start: SystemTime, until: Instant) -> Vec<Result<V>> {
+        let evaluation = Evaluation {
+            start,
+            until,
+            proofs: None,
+            trace: None,
+        };
         let mut results = vec![Err(invalid()); calls.len()];
         let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (i, c) in calls.iter().enumerate() {
             if c.kind == "model" && self.remote.contains_key(&c.binding) {
-                match self.remote[&c.binding].check(&c.declaration) {
+                match self
+                    .config
+                    .registry
+                    .authorize(c)
+                    .and_then(|_| self.remote[&c.binding].check(&c.declaration))
+                {
                     Ok(()) => groups.entry(&c.binding).or_default().push(i),
                     Err(e) => results[i] = Err(e),
                 }
             } else if c.kind != "commit" && (c.kind != "service" || c.args["method"] == "GET") {
-                results[i] = self.dispatch(c, None, until, false, None, start, None);
+                results[i] = self.dispatch(c, None, false, evaluation);
             }
         }
         for (name, indices) in groups {
@@ -481,7 +510,9 @@ impl Runtime {
                 let replies = if Instant::now() >= until {
                     Err(err("E_EXECUTION_LIMIT", "decision deadline"))
                 } else {
-                    wait(until, self.remote[name].predict_batch(&rows, until))
+                    self.config.registry.admit(name).and_then(|_permit| {
+                        wait(until, self.remote[name].predict_batch(&rows, until))
+                    })
                 };
                 let replies = replies.unwrap_or_else(|e| vec![Err(e); rows.len()]);
                 for (&i, result) in chunk.iter().zip(replies) {
@@ -495,12 +526,15 @@ impl Runtime {
         &self,
         c: &Call,
         transaction: Option<&str>,
-        until: Instant,
         status: bool,
-        proofs: Option<&Proofs>,
-        start: SystemTime,
-        trace: Option<&QueryTrace>,
+        evaluation: Evaluation<'_>,
     ) -> Result<V> {
+        let Evaluation {
+            start,
+            until,
+            proofs,
+            trace,
+        } = evaluation;
         if Instant::now() >= until {
             return Err(err("E_EXECUTION_LIMIT", "decision deadline"));
         }
@@ -509,8 +543,10 @@ impl Runtime {
         }
         let name = &c.binding;
         let cfg = &self.config;
-        match c.kind.as_str() {
-            "list" if cfg.lists.contains_key(name) => {
+        let route = cfg.registry.authorize(c)?;
+        let _permit = cfg.registry.admit(name)?;
+        match route {
+            Route::StaticList => {
                 if c.declaration["reload_interval"].as_u64().unwrap_or(0) > 0 {
                     return Err(invalid());
                 }
@@ -518,21 +554,20 @@ impl Runtime {
                     .matches(local::mode(&c.declaration), &c.args)
                     .map(V::Bool);
             }
-            "list" if cfg.list_files.contains_key(name) => {
+            Route::File => {
                 return cfg.list_files[name]
                     .lookup(&c.id, &c.declaration, Some(&c.args))
                     .map(V::Bool)
             }
-            "content" if cfg.contents.contains_key(name) => return cfg.contents[name].inspect(c),
-            "graph" if cfg.graphs.contains_key(name) => return cfg.graphs[name].traverse(c),
-            "state" | "commit" if cfg.states.contains_key(name) => {
+            Route::Graph => return cfg.graphs[name].traverse(c),
+            Route::State => {
                 let scope = json!([self.config.state_namespace, name]).to_string();
                 return cfg.states[name].run(&scope, c, transaction, status, until);
             }
-            "model" if self.models.contains_key(name) => {
+            Route::LocalModel => {
                 return wait(until, self.models[name].predict(&c.declaration, &c.args))
             }
-            "model" if self.remote.contains_key(name) => {
+            Route::RemoteModel => {
                 let model = &self.remote[name];
                 model.check(&c.declaration)?;
                 return wait(until, model.predict(&c.args, until));
@@ -544,7 +579,8 @@ impl Runtime {
             .get(&c.id)
             .filter(|_| matches!(c.kind.as_str(), "feature" | "lookup"));
         let strict = rule.is_some();
-        if let Some(provider) = self.custom.get(name) {
+        if route == Route::Custom {
+            let provider = &self.custom[name];
             if status || transaction.is_some() {
                 return Err(invalid());
             }
@@ -564,14 +600,11 @@ impl Runtime {
                 }
             };
         }
-        let response = if let Some(source) = self
-            .sources
-            .get(name)
-            .filter(|_| matches!(c.kind.as_str(), "lookup" | "feature" | "list"))
-        {
+        let response = if matches!(route, Route::Sql | Route::Redis) {
+            let source = self.sources.get(name).ok_or_else(invalid)?;
             wait(until, source.read(c, strict, start, trace)).map(|v| v.to_string().into_bytes())
         } else {
-            let endpoints = if c.kind == "service" {
+            let endpoints = if route == Route::Service {
                 &cfg.services
             } else {
                 &cfg.providers
@@ -583,7 +616,7 @@ impl Runtime {
                     invalid()
                 }
             })?;
-            ep.check(&c.kind, &c.declaration, false, name)?;
+            ep.check(&c.kind, &c.declaration, name)?;
             let tx = (c.kind == "commit" && transaction.is_none())
                 .then(|| uuid::Uuid::new_v4().to_string());
             wait(

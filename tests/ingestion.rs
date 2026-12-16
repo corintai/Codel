@@ -27,13 +27,16 @@ impl Checks {
     }
     fn call(&self, db: &Db, c: &Call) -> codel::Result<Value> {
         match c.kind.as_str() {
-            "content" => {
+            "service" => {
                 assert_eq!(c.binding, "document_scanner");
-                assert_eq!(c.args, request()["text"]);
-                Ok(match self.content {
-                    Some(v) => json!({"complete":true,"matched":v}),
-                    None => json!({"complete":false}),
-                })
+                assert_eq!(c.args["operation"], "inspect");
+                assert_eq!(
+                    c.args["body"],
+                    json!({"text":request()["text"],"detector":"restricted_material"})
+                );
+                Ok(
+                    json!({"status":200,"body":{"complete":self.content.is_some(),"matched":self.content.unwrap_or(false)}}),
+                )
             }
             "graph" => {
                 assert_eq!(c.binding, "account_network");
@@ -88,9 +91,9 @@ fn repeated_flags_escalate_then_a_clean_document_resets_the_counter() {
         };
         expect("ingestion", &rec, &expected);
         let calls_expected: &[&str] = if i < 2 {
-            &["content", "graph", "state", "commit"]
+            &["service", "graph", "state", "commit"]
         } else {
-            &["content", "graph", "model", "state", "commit"]
+            &["service", "graph", "model", "state", "commit"]
         };
         assert_eq!(calls(&rec), calls_expected);
         assert_eq!(
@@ -118,13 +121,13 @@ fn incomplete_coverage_does_not_read_or_clear_state() {
         .unwrap();
     let before = strikes(&db);
     for (checks, expected) in [
-        (Checks::default(), vec!["content"]),
+        (Checks::default(), vec!["service"]),
         (
             Checks {
                 content: Some(false),
                 ..Checks::default()
             },
-            vec!["content", "graph"],
+            vec!["service", "graph"],
         ),
     ] {
         let rec = run(&p, request(), &|c: &Call| checks.call(&db, c));
@@ -143,7 +146,11 @@ fn malformed_observations_and_lost_acknowledgements_are_errors() {
     let p = policy(DIR);
     let db = Db::new();
     for (kind, response, code) in [
-        ("content", json!({"complete":true}), "E_PROVIDER"),
+        (
+            "service",
+            json!({"status":200,"body":{"complete":true}}),
+            "E_PROVIDER",
+        ),
         ("graph", json!({"complete":true,"count":-1}), "E_PROVIDER"),
         ("model", json!({"flagged":"false"}), "E_PROVIDER"),
         ("state", json!({"found":true,"value":2}), "E_PROVIDER"),
@@ -206,7 +213,7 @@ fn provider_call_budget_expires_before_commit() {
     );
     assert_eq!(rec.result.as_ref().unwrap_err().code, "E_EXECUTION_LIMIT");
     assert!(rec.trace.is_empty());
-    assert_eq!(calls(&rec), ["content", "graph", "model", "state"]);
+    assert_eq!(calls(&rec), ["service", "graph", "model", "state"]);
     assert_eq!(p.replay(&rec).unwrap(), rec);
     assert_eq!(strikes(&db), json!({"found":false}));
 }

@@ -32,8 +32,6 @@ fn get(db: &Connection, scope: &str, id: &str, key: &V) -> Result<V> {
         Some(v) => serde_json::from_str(&v).map_err(|_| invalid()),
     }
 }
-#[derive(Deserialize)]
-#[serde(untagged)]
 pub(super) enum Store {
     Local(Sqlite),
     Remote(Box<codel_connectors::RemoteStore>),

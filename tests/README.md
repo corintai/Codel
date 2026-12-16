@@ -67,7 +67,7 @@ The default evaluation time is 2026-01-01 00:00 UTC.
 |---|---|
 | [Payments](payments.rs) | Both Registry entries, the host mapping, all nine aggregates, late arrivals, missing averages, List membership, loyalty thresholds, Service mapping and failure handling |
 | [Case review](cases.rs) | [Review policy](policies/case-review/registry.yaml), 24-hour escalation, the third submission, isolated case IDs, stale revisions, competing writers and transaction rollback |
-| [Knowledge ingestion](ingestion.rs) | Content and Graph coverage, Model short-circuiting, consecutive flags, counter reset, numeric overflow, call budgets and unknown commit outcomes |
+| [Knowledge ingestion](ingestion.rs) | Service scan and Graph coverage, Model short-circuiting, consecutive flags, counter reset, numeric overflow, call budgets and unknown commit outcomes |
 | [Policy contracts](contracts.rs) | Invalid source edits, import boundaries, changed policies and altered replay records |
 
 SQLite supplies visible history, profile values, lists and versioned State.
@@ -76,7 +76,7 @@ provider compares State baselines and commits the whole batch in a transaction.
 The concurrency test coordinates two SDK requests before serializing their
 transactions on a shared connection. It tests conflict handling within one process.
 
-Service, Model, Graph and Content use in-process responses. Fault cases
+Service, Model and Graph use in-process responses. Fault cases
 inject errors at the SDK provider boundary. They do not contact external
 services or test network transports. The [shared runner](support/mod.rs)
 serializes the record and replays it without a live provider. State tests

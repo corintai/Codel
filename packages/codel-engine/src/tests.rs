@@ -214,3 +214,24 @@ fn numeric_operands_are_validated_before_conversion() {
         }
     }
 }
+
+#[test]
+fn containment_never_negates_type_errors_or_accepts_partial_matches() {
+    for op in [Contains, NotContains] {
+        for (left, right) in [
+            (json!([1, null]), json!(1)),
+            (json!(["yes", 1]), json!("yes")),
+            (json!([[1]]), json!(1)),
+            (json!([{}]), json!(false)),
+            (json!([]), json!(null)),
+            (json!("1"), json!(1)),
+            (json!(1), json!(1)),
+        ] {
+            assert_eq!(apply(&left, op, &right, false).unwrap_err().code, "E_TYPE");
+        }
+        assert_eq!(
+            apply(&json!(["administrator"]), op, &json!("admin"), false).unwrap(),
+            op == NotContains
+        );
+    }
+}

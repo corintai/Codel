@@ -4,16 +4,17 @@ use serde_json::json;
 const DOC: &str = r#"codel: "0.1"
 registry: [{pipeline: evaluate, when: "true"}]
 service:
-  name: scoring
-  operations:
-    lookup:
-      method: GET
-      path: /risk
-      response:
-        mapping: {score: "items[0].scores[1]"}
-        fallback:
-          on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]
-          value: {score: null}
+  - id: scoring
+    provider: scoring
+    operations:
+      lookup:
+        method: GET
+        path: /risk
+        response:
+          mapping: {score: "items[0].scores[1]"}
+          fallback:
+            on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]
+            value: {score: null}
 pipeline:
   id: evaluate
   name: "Check customer"
@@ -39,6 +40,73 @@ fn input() -> Value {
 }
 fn valid() -> Value {
     json!({"status":200,"body":{"items":[{"scores":[3,7]}]}})
+}
+
+#[test]
+fn typed_service_checks_output_mapping_and_fallback() {
+    let doc = DOC
+        .replace(
+            "          mapping:",
+            "          fields: {score: INTEGER}\n          mapping:",
+        )
+        .replace("value: {score: null}", "value: {score: 0}");
+    let policy = compile(&doc).unwrap();
+    let good = policy.record(input(), 0, &|_: &Call| Ok(valid()));
+    assert_eq!(good.result.unwrap()["outcome"], "APPROVE");
+    for body in [
+        json!({}),
+        json!({"items":[{"scores":[1,null]}]}),
+        json!({"items":[{"scores":[1,"7"]}]}),
+    ] {
+        let rec = policy.record(input(), 0, &|_: &Call| {
+            Ok(json!({"status":200, "body":body}))
+        });
+        assert_eq!(rec.result.as_ref().unwrap()["outcome"], "DECLINE");
+        assert!(rec
+            .trace
+            .iter()
+            .any(|v| v["event"] == "fallback" && v["data"]["reason"] == "INVALID_RESPONSE"));
+        assert_eq!(policy.replay(&rec).unwrap(), rec);
+    }
+    for bad in [
+        doc.replace("score: INTEGER", "rank: INTEGER"),
+        doc.replace("score: INTEGER", "score: OBJECT"),
+        doc.replace("score: INTEGER", "score: INTEGER, rank: STRING"),
+        doc.replace("score: 0", "score: null"),
+        doc.replace("score: 0", "score: false"),
+        doc.replace(
+            "service.lookup.score == null",
+            "service.lookup.score.child == null",
+        ),
+        doc.replace("service.lookup.score == null", "service.lookup.score"),
+    ] {
+        assert!(compile(&bad).is_err(), "accepted {bad}");
+    }
+}
+
+#[test]
+fn typed_service_identity_fields_follow_the_output_path() {
+    let doc = DOC
+        .replace(
+            "mapping: {score: \"items[0].scores[1]\"}",
+            "fields: {score: INTEGER}",
+        )
+        .replace("value: {score: null}", "value: {score: 0}");
+    for (selector, path) in [
+        ("{id: lookup, service: scoring.lookup, next: end}", "service.lookup"),
+        ("{id: lookup, service: scoring.lookup, output: vars.risk, next: end}", "vars.risk"),
+        ("{id: lookup, service: scoring.lookup, output: service.risk, next: end}", "service.risk"),
+        ("{id: collect, parallel: [{id: lookup, service: scoring.lookup}, {id: second, service: scoring.lookup}], next: end}", "service.second"),
+    ] {
+        let src = doc.replace("{id: lookup, service: scoring.lookup, next: end}", selector)
+            .replace("service.lookup.", &format!("{path}."));
+        let policy = compile(&src).unwrap();
+        let result = policy.execute(input(),0,&|_: &Call|Ok(json!({"status":200, "body":{"score":7,"other":false}}))).unwrap();
+        assert_eq!(result["outcome"],"APPROVE");
+        for field in ["score", "other"] {
+            assert!(compile(&src.replace(&format!("{path}.score == null"), &format!("{path}.{field}"))).is_err());
+        }
+    }
 }
 
 #[test]
@@ -197,7 +265,7 @@ fn read_batch_requires_ordered_replies_and_never_writes() {
 #[test]
 fn service_and_request_deadlines_are_distinct() {
     use tokio::time::{Duration, Instant};
-    let p = compile(&DOC.replace("method: GET", "method: GET\n      timeout_ms: 2")).unwrap();
+    let p = compile(&DOC.replace("method: GET", "method: GET\n        timeout_ms: 2")).unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -257,8 +325,8 @@ fn service_selector_and_parameter_overrides() {
         .replace(
             "path: /risk",
             r#"path: "/risk/{id}"
-      params: {months: 12, currency: "USD"}
-      query_params: [months, currency]"#,
+        params: {months: 12, currency: "USD"}
+        query_params: [months, currency]"#,
         )
         .replace(
             "service: scoring.lookup",
@@ -331,9 +399,10 @@ fn null_comparisons_distinguish_presence_without_masking_service_errors() {
     let doc = r#"codel: "0.1"
 registry: [{pipeline: evaluate, when: "true"}]
 service:
-  name: scoring
-  operations:
-    lookup: {method: GET, path: /risk}
+  - id: scoring
+    provider: scoring
+    operations:
+      lookup: {method: GET, path: /risk}
 pipeline:
   id: evaluate
   name: Check

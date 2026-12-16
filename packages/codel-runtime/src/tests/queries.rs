@@ -14,18 +14,17 @@ pipeline:
       results: {{outcome: REVIEW}}
     - default: true
       results: {{outcome: PASS, set: {{value: "${{feature.metric}}"}}}}
-features:
-  - name: metric
-    datasource: source
-    type: AGGREGATION
-    entity: attempts
-    dimension: uid
-    dimension_value: ${{facts.uid}}
-    timestamp_field: occurred
-    window: 1m
-    method: {method}
-    field: {field}
-    when: {condition}
+feature:
+  - id: metric
+    provider: source
+    aggregate:
+      method: {method}
+      field: {field}
+      from: attempts
+      by:
+        uid: ${{facts.uid}}
+      window: {{size: 1m, on: occurred}}
+      where: {condition}
 "#
     );
     let input = "name: demo\nfields: {uid: {type: STRING, required: true}, status: {type: STRING, required: true}}";
@@ -42,11 +41,10 @@ fn check(rt: &Runtime, p: &Program) -> Result<()> {
 fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
     configured(
         Path::new("."),
-        json!({"datasources":{"source":{
+        json!({"providers":{"source":{"type":"sql",
             "driver":driver,"default_schema":schema,"url":format!("${{{env}}}"),
             "trace_parameters":show, "scope":{"region":"a"},
-            "resources":{"metric":{"table":"attempts","keys":["uid"],"current":true,
-            "events":{"timestamp":"occurred","columns":{"status":"text","amount":"integer"}}}}
+            "entities":{"attempts":{"columns":{"status":"text","amount":"integer"}}}
         }}}),
     )
 }
@@ -193,15 +191,15 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     );
     let rt = configured(
         dir.path(),
-        json!({"datasources":{"source":{"driver":"sqlite","default_schema":"main","url":"${CODEL_ADVANCED_QUERY}",
-        "resources":{
-            "metric":{"table":"attempts","keys":["uid"],"events":{"append_only":true,"timestamp":"occurred","available_at":"received","columns":{"amount":"integer","status":"text"}}},
+        json!({"providers":{"source":{"type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_ADVANCED_QUERY}",
+        "entities":{
+            "attempts":{"append_only":true,"available_at":"received","columns":{"amount":"integer","status":"text"}},
             "block":{"table":"members","field":"entry","visible_at":"start","expires_at":"expires","cache_ttl_seconds":60}
         }}}}),
     );
     for (method, expected) in [("STDDEV", 2.0), ("MEDIAN", 4.0), ("PERCENTILE", 3.0)] {
         let field = if method == "PERCENTILE" {
-            "amount\n    percentile: 25"
+            "amount\n      percentile: 25"
         } else {
             "amount"
         };
@@ -243,4 +241,71 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     }
     c.args = json!("y");
     assert_eq!(rt.call(&c).unwrap(), true);
+}
+
+#[test]
+fn aggregation_requires_no_feature_bindings_and_reports_physical_columns() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("transfers.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(DDL).unwrap();
+    std::env::set_var(
+        "CODEL_TEST_AUTO_AGGREGATION",
+        format!("sqlite://{}", path.display()),
+    );
+    let text = r#"
+providers:
+  source:
+    type: sql
+    driver: sqlite
+    url: "${CODEL_TEST_AUTO_AGGREGATION}"
+    default_schema: main
+    scope: {region: a}
+"#;
+    let distinct = program("DISTINCT", "status", "amount > 0");
+    let rt = Runtime::from_repository(dir.path(), Some(text), |config, _| {
+        let (table, columns) = config.source("source").unwrap().sql_access(
+            "feature",
+            "metric",
+            distinct.get("feature", "metric")?,
+            Some(&distinct.queries["metric"]),
+        )?;
+        assert_eq!(table, "attempts");
+        assert_eq!(
+            columns.into_iter().collect::<Vec<_>>(),
+            ["amount", "occurred", "status", "uid"]
+        );
+        Ok(RuntimeContext::default())
+    })
+    .unwrap();
+    let sum = program("SUM", "amount", r#"status == "failed""#);
+    check(&rt, &distinct).unwrap();
+    check(&rt, &sum).unwrap();
+    let trace = QueryTrace::default();
+    let evaluation = rt.evaluation_with_trace(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(5),
+        None,
+        Some(&trace),
+    );
+    for (p, want) in [(&distinct, 3), (&sum, 11), (&distinct, 3)] {
+        let rec = codel_engine::execute(
+            p,
+            &evaluation,
+            json!({"uid":"x","status":"failed"}),
+            120,
+            true,
+        );
+        assert_eq!(rec.result.unwrap()["set"]["value"], want);
+    }
+    let sql = trace.entries();
+    assert!(sql[0]["sql"].as_str().unwrap().contains("COUNT(DISTINCT"));
+    assert!(sql[1]["sql"].as_str().unwrap().contains("SUM("));
+    let unexpected = call(
+        "lookup",
+        "other",
+        json!({"key":{"uid":"x"}}),
+        json!({"lookup":{"method":"SELECT","table":"attempts","field":"amount","query_key":{"uid":"x"}}}),
+    );
+    assert_eq!(rt.call(&unexpected).unwrap_err().code, "E_BINDING");
 }

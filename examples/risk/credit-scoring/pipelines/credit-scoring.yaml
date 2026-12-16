@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/repayment-risk.yaml
+
 pipeline:
   id: credit_scoring
   name: "Score repayment risk"
+
   steps:
     - id: check
       name: "Evaluate repayment risk"
       ruleset: repayment_risk
       next: end
+
   decision:
     - when: results.check.signal == "APPROVE"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Low repayment risk on this scorecard.
           - code: REPAYMENT_RISK_LOW
             visibility: INTERNAL
+
     - when: results.check.signal == "REVIEW"
       results:
         outcome: REVIEW
@@ -25,6 +29,7 @@ pipeline:
           - code: REPAYMENT_RISK_INTERMEDIATE
             visibility: INTERNAL
         actions: [REVIEW_REPAYMENT_HISTORY]
+
     - default: true
       results:
         outcome: DECLINE

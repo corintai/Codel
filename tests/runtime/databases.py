@@ -54,9 +54,9 @@ def run(driver):
             ('bob',13,118,114,'v1',1),('empty',0,118,115,'v1',0),
             ('a\\b\tc\nd',15,118,115,'v1',1);""")
         config = json.loads(Path("tests/bindings/velocity.json").read_text())
-        source = config["datasources"]["velocity"]
+        source = config["providers"]["velocity"]
         source.update(driver=driver, default_schema=schema)
-        source["resources"]["transaction_count_5m"]["found"] = "present"
+        source["entities"]["user_counts"]["found"] = "present"
         with TemporaryDirectory() as folder:
             path = Path(folder) / "bindings.json"
             path.write_text(json.dumps(config))

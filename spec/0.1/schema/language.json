@@ -11,13 +11,12 @@
     {"required": ["table"]},
     {"required": ["ruleset"]},
     {"required": ["rule"]},
-    {"required": ["features"]},
-    {"required": ["lists"]},
+    {"required": ["feature"]},
+    {"required": ["list"]},
     {"required": ["service"]},
     {"required": ["model"]},
     {"required": ["state"]},
-    {"required": ["graph"]},
-    {"required": ["content"]}
+    {"required": ["graph"]}
   ],
   "properties": {
     "codel": {
@@ -33,26 +32,41 @@
       "items": {"$ref": "#/definitions/registryEntry"}
     },
     "pipeline": {"$ref": "#/definitions/pipeline"},
-    "features": {
+    "feature": {
       "type": "array",
       "minItems": 1,
       "items": {"$ref": "external.json#/definitions/feature"}
     },
-    "lists": {
+    "list": {
       "type": "array",
       "minItems": 1,
       "items": {"$ref": "external.json#/definitions/list"}
     },
-    "service": {"$ref": "external.json#/definitions/service"},
-    "model": {"$ref": "external.json#/definitions/model"},
-    "state": {"$ref": "external.json#/definitions/state"},
-    "graph": {"$ref": "external.json#/definitions/graph"},
-    "content": {"$ref": "external.json#/definitions/content"}
+    "service": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "external.json#/definitions/service"}
+    },
+    "model": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "external.json#/definitions/model"}
+    },
+    "state": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "external.json#/definitions/state"}
+    },
+    "graph": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "external.json#/definitions/graph"}
+    }
   },
   "definitions": {
     "rule": {
       "type": "object",
-      "required": ["id", "name", "when"],
+      "required": ["id", "when"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
@@ -190,7 +204,7 @@
     },
     "serviceTarget": {
       "type": "string",
-      "description": "Service name and operation key, separated by one dot.",
+      "description": "Service ID and operation key, separated by one dot.",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"
     },
     "step": {
@@ -331,7 +345,7 @@
     },
     "pipeline": {
       "type": "object",
-      "required": ["id", "name", "decision"],
+      "required": ["id", "decision"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},

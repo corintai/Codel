@@ -1,17 +1,26 @@
 import:
-  contents: [contents/document.yaml]
+  services: [services/document.yaml]
   graphs: [graphs/authors.yaml]
   rules: [rules/flagged.yaml]
   states: [states/strikes.yaml]
+
 pipeline:
   id: ingest_document
   name: "Check a document before indexing"
+
   steps:
+    - id: scan
+      service: document.inspect
+      params:
+        text: "${facts.text}"
+      next: inspect
+
     - id: inspect
       name: "Check only after both providers establish coverage"
       rule: flagged_submission
-      when: content.document.complete && graph.authors.complete
+      when: service.scan.complete && graph.authors.complete
       next: record_flag
+
     - id: record_flag
       name: "Count a flagged submission"
       state: strikes
@@ -19,6 +28,7 @@ pipeline:
       value: 1
       when: results.inspect.status == "COMPLETED" && results.inspect.matched
       next: clear_flags
+
     - id: clear_flags
       name: "Reset the counter after a clean submission"
       state: strikes
@@ -26,18 +36,22 @@ pipeline:
       value: 0
       when: results.inspect.status == "COMPLETED" && !results.inspect.matched
       next: end
+
   decision:
     - when: results.inspect.status == "SKIPPED"
       results:
         outcome: REVIEW
         reasons: [{code: INCOMPLETE_COVERAGE, visibility: INTERNAL}]
+
     - when: state.strikes.found && state.strikes.value >= 3
       results:
         outcome: DECLINE
         reasons: [{code: REPEATED_FLAGS, visibility: INTERNAL}]
+
     - when: results.inspect.status == "COMPLETED" && !results.inspect.matched
       results:
         outcome: APPROVE
+
     - default: true
       results:
         outcome: REVIEW

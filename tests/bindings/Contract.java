@@ -6,6 +6,12 @@ import java.util.*;
 
 public class Contract {
     public static void main(String[] args) throws Exception {
+        try (var manifest = Contract.class.getResourceAsStream("/spec/versions.json")) {
+            if (manifest == null || !Arrays.equals(manifest.readAllBytes(),
+                    Files.readAllBytes(Path.of("spec/versions.json")))) {
+                throw new AssertionError("missing or incorrect bundled spec");
+            }
+        }
         if (System.getenv("CODEL_RELOAD") != null) {
             Path root = Path.of(System.getenv("CODEL_RELOAD"));
             Path source = root.resolve("registry.cdl");

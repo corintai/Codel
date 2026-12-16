@@ -1,4 +1,5 @@
 name: resource_access
+
 fields:
   action: {type: STRING, required: true}
   subject_project: {type: STRING, required: true}

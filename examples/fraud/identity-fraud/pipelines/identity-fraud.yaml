@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/identity-conflicts.yaml
+
 pipeline:
   id: identity_fraud
   name: "Route identity checks during onboarding"
+
   steps:
     - id: check
       name: "Evaluate identity conflicts"
       ruleset: identity_conflicts
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Revoked document or conflicting identity evidence.
           - code: IDENTITY_CONFLICT
             visibility: INTERNAL
+
     - when: facts.document_status == "match" && facts.face_status == "match"
       results:
         outcome: APPROVE
@@ -24,6 +28,7 @@ pipeline:
           # Both required identity checks succeeded.
           - code: IDENTITY_VERIFIED
             visibility: INTERNAL
+
     - when:
         all:
           - facts.document_status in ["match", "unavailable"]
@@ -35,6 +40,7 @@ pipeline:
           - code: CHECK_UNAVAILABLE
             visibility: INTERNAL
         actions: [REQUEST_IDENTITY_REVIEW]
+
     - default: true
       results:
         outcome: DECLINE

@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/document-access.yaml
+
 pipeline:
   id: resource_access
   name: "Authorize reading one document"
+
   steps:
     - id: check
       name: "Evaluate document access"
       ruleset: document_access
       next: end
+
   decision:
     - when:
         all:
@@ -20,6 +23,7 @@ pipeline:
           # The grant, project and document classification permit reading.
           - code: DOCUMENT_READ_ALLOWED
             visibility: INTERNAL
+
     - default: true
       results:
         outcome: DECLINE

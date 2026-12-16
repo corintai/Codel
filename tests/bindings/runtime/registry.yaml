@@ -1,21 +1,30 @@
 codel: "0.1"
-registry: [{when: "true", pipeline: check_velocity}]
-features:
-  - name: transaction_count_5m
-    type: LOOKUP
-    datasource: velocity
+
+registry:
+  - when: "true"
+    pipeline: check_velocity
+
+feature:
+  - id: transaction_count_5m
+    provider: velocity
     lookup:
       method: SELECT
-      table: user_counts
-      query_key: {user_id: "${facts.user_id}"}
+      from: user_counts
+      by:
+        user_id: "${facts.user_id}"
     fallback: 0
+
 pipeline:
   id: check_velocity
   name: Check recent transaction count
+
   decision:
     - when: feature.transaction_count_5m > 10
       results:
         outcome: DECLINE
-        set: {count: "${feature.transaction_count_5m}"}
+        set:
+          count: "${feature.transaction_count_5m}"
+
     - default: true
-      results: {outcome: PASS}
+      results:
+        outcome: PASS

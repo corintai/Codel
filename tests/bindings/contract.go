@@ -86,6 +86,15 @@ func checkReload(root string) {
 }
 
 func main() {
+	spec, err := codel.Spec()
+	check(err)
+	for _, path := range []string{"versions.json", "0.1/overall.md", "0.1/schema/language.json"} {
+		want, err := os.ReadFile("spec/" + path)
+		check(err)
+		if spec[path] != string(want) {
+			panic("incorrect bundled spec: " + path)
+		}
+	}
 	if root := os.Getenv("CODEL_RELOAD"); root != "" {
 		checkReload(root)
 	}

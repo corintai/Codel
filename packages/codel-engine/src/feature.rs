@@ -210,7 +210,7 @@ impl Run<'_> {
             }
             return Ok(x);
         }
-        let binding = text(&d["datasource"]);
+        let binding = text(&d["provider"]);
         let fb = &d["fallback"];
         let fallback = |e: Error| {
             if !fb.is_null()

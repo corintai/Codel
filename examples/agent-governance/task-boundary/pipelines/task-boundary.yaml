@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/report-scope.yaml
+
 pipeline:
   id: task_boundary
   name: "Enforce a report-only task boundary"
+
   steps:
     - id: check
       name: "Evaluate report scope"
       ruleset: report_scope
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Task, dataset, action or counter failed scope checks.
           - code: TASK_SCOPE_FAILED
             visibility: INTERNAL
+
     - when: facts.completed_steps >= 10
       results:
         outcome: HOLD
@@ -25,6 +29,7 @@ pipeline:
           - code: STEP_BUDGET_EXHAUSTED
             visibility: INTERNAL
         actions: [REQUEST_TASK_EXTENSION]
+
     - default: true
       results:
         outcome: APPROVE

@@ -3,9 +3,11 @@
 # Expected: hold for masking and rescan. Approve only when the final scan is clean.
 # Access failure, incomplete inspection or a detected secret prevents delivery.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/data-protection.yaml
+
 registry:
   - pipeline: data_protection
     when: facts.operation == "support.respond"

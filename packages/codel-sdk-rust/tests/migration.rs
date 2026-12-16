@@ -23,24 +23,23 @@ rule:
       - model.final_score.risk > 3
       - model.first.risk > 0
 model:
-  id: final_score
-  provider: service2
-  revision: v2
-  params: {risk: model.first.risk, amount: facts.amount}
-  fields: {risk: NUMBER}
+  - id: final_score
+    provider: service2
+    revision: v2
+    params: {risk: model.first.risk, amount: facts.amount}
+    fields: {risk: NUMBER}
 "#;
-const FIRST: &str = r#"features:
-  - name: count
+const FIRST: &str = r#"feature:
+  - id: count
     tags: [risk]
-    datasource: db
-    type: LOOKUP
-    lookup: {method: GET, query_key: sample}
+    provider: db
+    lookup: {method: GET, key: sample}
 model:
-  id: first
-  provider: service1
-  revision: v1
-  params: {count: feature.count}
-  fields: {risk: NUMBER}
+  - id: first
+    provider: service1
+    revision: v1
+    params: {count: feature.count}
+    fields: {risk: NUMBER}
 "#;
 fn policy(first: &str) -> Result<Policy> {
     Policy::compile(

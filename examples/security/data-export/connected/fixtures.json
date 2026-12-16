@@ -1,9 +1,9 @@
 {
   "responses": {
     "list.export_targets": ["vault_a", "vault_b"],
-    "content.export": {"complete": true, "matched": false}
+    "service.export.inspect": {"status": 200, "body": {"complete": true, "matched": false}}
   },
-  "calls": ["list.export_targets", "content.export"],
+  "calls": ["list.export_targets", "service.export.inspect"],
   "cases": [
     {
       "name": "outside trusted destinations",
@@ -26,8 +26,8 @@
     {
       "name": "truncated scan blocks even with approvals",
       "facts": {"manager_approved": true},
-      "responses": {"content.export": {"complete": false}},
-      "calls": ["list.export_targets", "content.export"],
+      "responses": {"service.export.inspect": {"status": 200, "body": {"complete": false, "matched": false}}},
+      "calls": ["list.export_targets", "service.export.inspect"],
       "expected": {
         "outcome": "HOLD",
         "reasons": [{"code": "INSPECTION_INCOMPLETE", "visibility": "INTERNAL"}],
@@ -37,8 +37,8 @@
     {
       "name": "security review takes precedence",
       "facts": {"security_approved": false, "text": "Synthetic personal identifier ID-42"},
-      "responses": {"content.export": {"complete": true, "matched": true}},
-      "calls": ["list.export_targets", "content.export"],
+      "responses": {"service.export.inspect": {"status": 200, "body": {"complete": true, "matched": true}}},
+      "calls": ["list.export_targets", "service.export.inspect"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [{"code": "SECURITY_APPROVAL_REQUIRED", "visibility": "INTERNAL"}],
@@ -48,7 +48,7 @@
     {
       "name": "approved export",
       "facts": {"manager_approved": true},
-      "calls": ["list.export_targets", "content.export"],
+      "calls": ["list.export_targets", "service.export.inspect"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [{"code": "EXPORT_APPROVED", "visibility": "INTERNAL"}]

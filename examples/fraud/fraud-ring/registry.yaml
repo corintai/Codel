@@ -4,9 +4,11 @@
 # At 90 or more points, decline even with incomplete graph coverage.
 # Below 90, incomplete coverage requires review even at zero points. See cases.json.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/fraud-ring.yaml
+
 registry:
   - pipeline: fraud_ring
     when: facts.operation == "payout.screen"

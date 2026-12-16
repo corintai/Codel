@@ -21,7 +21,9 @@ trap 'rm -rf "$work"' EXIT
 dest=${CODEL_DIST:-dist}
 mkdir -p "$work/$name" "$dest"
 cp "$cli" version.json LICENSE packages/codel-cli/README.md "$work/$name/"
-tar -C "$work" -czf "$dest/$name.tar.gz" "$name"
+"$cli" spec --export "$work/$name/spec" >/dev/null
+"$cli" skill --export "$work/$name/skills/codel-toolkit" >/dev/null
+COPYFILE_DISABLE=1 tar -C "$work" -czf "$dest/$name.tar.gz" "$name"
 (cd "$dest" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" && shasum -a 256 -c "$name.tar.gz.sha256")
 if [[ ${1:-} = --npm ]]; then
   python3 scripts/release/cli_npm.py --platform "$os-$arch"

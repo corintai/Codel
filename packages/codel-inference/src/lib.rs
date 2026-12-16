@@ -21,7 +21,8 @@ use tokio::{
 pub struct Model {
     driver: String,
     revision: String,
-    artifact: PathBuf,
+    #[serde(rename = "path")]
+    pub artifact: PathBuf,
     sha256: String,
     inputs: Vec<String>,
     output: String,

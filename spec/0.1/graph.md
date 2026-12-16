@@ -5,19 +5,20 @@ within a bounded number of hops.
 
 ## Declaration
 
-Use one `graph` object. Required fields include a [resource ID](overall.md#document-and-resource-constraints)
+Use a nonempty `graph` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
 unique within this kind and a nonblank `provider` binding name.
-`description` is an optional string. For cross-file references use
+Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.graphs`](import.md#2-import-groups) in each referring file.
 
 ```yaml
 graph:
-  id: authors
-  provider: account_network
-  start: facts.author_id
-  relation: shares_device
-  target: blocked_account
-  hops: 2
+  - id: authors
+    provider: account_network
+
+    start: facts.author_id
+    relation: shares_device
+    target: blocked_account
+    hops: 2
 ```
 
 The [Graph definition](schema/external.json#/definitions/graph)
@@ -46,9 +47,9 @@ with no count. A provider failure raises an error. See
 
 ### Using a count
 
-This decision fragment assumes required `facts.author_id`. Its Pipeline
-imports `graphs/authors.yaml` under `import.graphs`. A complete graph with
-fewer than two matches passes. Incomplete coverage goes to review.
+This decision fragment uses the Graph above and assumes a required
+`facts.author_id`. A complete graph with fewer than two matches passes.
+Incomplete coverage goes to review.
 
 ```yaml
 decision:

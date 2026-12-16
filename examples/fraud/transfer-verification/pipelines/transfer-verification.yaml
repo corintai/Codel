@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/transfer-risk.yaml
+
 pipeline:
   id: transfer_verification
   name: "Request identity verification for elevated transfer risk"
+
   steps:
     - id: check
       name: "Evaluate transfer risk"
       ruleset: transfer_risk
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Invalid evidence, identity mismatch or extreme risk.
           - code: TRANSFER_RISK_HIGH
             visibility: INTERNAL
+
     - when: facts.verification == "unavailable"
       results:
         outcome: REVIEW
@@ -25,6 +29,7 @@ pipeline:
           - code: VERIFICATION_UNAVAILABLE
             visibility: INTERNAL
         actions: [OPEN_MANUAL_REVIEW]
+
     - when: facts.fraud_probability >= 0.80 && facts.verification == "not_requested"
       results:
         outcome: HOLD
@@ -33,6 +38,7 @@ pipeline:
           - code: SENDER_VERIFICATION_REQUIRED
             visibility: INTERNAL
         actions: [REQUEST_VERIFICATION]
+
     - when: facts.fraud_probability < 0.80 || facts.verification == "verified"
       results:
         outcome: APPROVE
@@ -40,6 +46,7 @@ pipeline:
           # Transfer risk and verification meet the release conditions.
           - code: TRANSFER_VERIFIED
             visibility: INTERNAL
+
     - default: true
       results:
         outcome: DECLINE

@@ -1,4 +1,5 @@
 name: "tool-call"
+
 fields:
   tool: {type: STRING, required: true}
   user_permitted: {type: BOOLEAN, required: true}

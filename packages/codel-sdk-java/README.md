@@ -8,6 +8,9 @@ from [pom.xml](pom.xml) in your application. Use
 JsonElement. The [contract test](../../tests/bindings/Contract.java) demonstrates
 execution, diagnostics and replay.
 
+The Maven build packages the complete language specification under `spec/`.
+Read the manifest with `Policy.class.getResourceAsStream("/spec/versions.json")`.
+
 Use `executeBatch(JsonArray requests, long asOf)` for ordered execution.
 `executeAsync(facts, asOf, executor)` returns a CompletableFuture and uses
 the supplied executor. Keep the policy open until completion.

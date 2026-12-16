@@ -36,9 +36,9 @@ pipeline:
   decision:
     - default: true
       results: {{outcome: PASS, set: {{value: "${{feature.x}}"}}}}
-features:
-  - name: x
-    datasource: db
+feature:
+  - id: x
+    provider: db
 {decl}
 "#
     ))
@@ -51,10 +51,10 @@ fn measure(policy: &Policy, response: Result<Value>) -> Result<Value> {
     Ok(rec.result?["set"]["value"].clone())
 }
 
-const TEMPORAL: &str = "    type: TEMPORAL\n    method: TIME_SINCE\n    entity: orders\n    dimension: id\n    dimension_value: 1\n    unit: MINUTES";
-const LOOKUP: &str = "    type: LOOKUP\n    lookup: {method: GET, query_key: sample}";
-const AGG: &str =
-    "    type: AGGREGATION\n    entity: orders\n    dimension: id\n    dimension_value: 1";
+const TEMPORAL: &str =
+    "    temporal: {method: TIME_SINCE, from: orders, by: {id: 1}, unit: MINUTES}";
+const LOOKUP: &str = "    lookup: {method: GET, key: sample}";
+const AGG: &str = "    aggregate:\n      from: orders\n      by: {id: 1}";
 
 #[test]
 fn fallback_distinguishes_query_failure_from_missing_history() {
@@ -147,7 +147,10 @@ fn aggregates_are_permutation_invariant() {
         ("AVG", 1.0 / 3.0),
         ("STDDEV", (2e32_f64 / 3.).sqrt()),
     ] {
-        let p = metric(&format!("{AGG}\n    method: {method}\n    field: amount")).unwrap();
+        let p = metric(&format!(
+            "{AGG}\n      method: {method}\n      field: amount"
+        ))
+        .unwrap();
         let xs = [1e16, 1.0, -1e16];
         for order in [
             [0, 1, 2],
@@ -161,7 +164,7 @@ fn aggregates_are_permutation_invariant() {
             assert_eq!(measure(&p, Ok(json!(rows))).unwrap(), json!(expected));
         }
     }
-    let p = metric(&format!("{AGG}\n    method: SUM\n    field: n")).unwrap();
+    let p = metric(&format!("{AGG}\n      method: SUM\n      field: n")).unwrap();
     let m = 9007199254740991i64;
     let rows = |ns: &[i64]| Value::Array(ns.iter().map(|n| json!({"id":1,"n":n})).collect());
     assert_eq!(measure(&p, Ok(rows(&[m, 2, -m]))).unwrap(), 2);
@@ -174,17 +177,27 @@ fn aggregates_are_permutation_invariant() {
 #[test]
 fn predicates_distinguish_missing_null_and_present_fields() {
     let rows = json!([{"id":1},{"id":1,"status":null},{"id":1,"status":"paid","delta":-9}]);
-    let make = |expr: &str| metric(&format!("{AGG}\n    method: COUNT\n    when: {expr}"));
+    let make = |expr: &str| metric(&format!("{AGG}\n      method: COUNT\n      where: {expr}"));
     for expr in [
         "status == null",
         "status != null",
         "status != 'other'",
         "status not in ['other']",
+        "status contains 'aid'",
+        "status not contains 'refund'",
         "status matches '^p'",
         "delta > -10",
     ] {
         assert_eq!(
             measure(&make(expr).unwrap(), Ok(rows.clone())).unwrap(),
+            1,
+            "{expr}"
+        );
+    }
+    let tags = json!([{"id":1,"tags":[1, 2]}, {"id":1,"tags":[]}, {"id":1,"tags":null}, {"id":1}]);
+    for expr in ["tags contains facts.n", "tags not contains 1"] {
+        assert_eq!(
+            measure(&make(expr).unwrap(), Ok(tags.clone())).unwrap(),
             1,
             "{expr}"
         );
@@ -245,7 +258,7 @@ fn defaults_are_checked_even_when_overridden() {
         "  steps:\n    - {id: fetch, service: db.get, params: {id: 3}, next: check}\n",
     );
     for entry in [BASE, src.as_str()] {
-        let doc=format!("{entry}service:\n  name: db\n  operations:\n    get:\n      method: GET\n      path: /data\n      params: {{id: \"${{EXPR}}\"}}\n");
+        let doc=format!("{entry}service:\n  - id: db\n    provider: db\n    operations:\n      get:\n        method: GET\n        path: /data\n        params: {{id: \"${{EXPR}}\"}}\n");
         for expr in [
             "unknown_ns.foo",
             "results.check.matched",
@@ -261,7 +274,7 @@ fn defaults_are_checked_even_when_overridden() {
 
 #[test]
 fn explicit_mapped_fallback_shape_is_checked_before_compilation() {
-    let doc="service:\n  name: db\n  operations:\n    get:\n      method: GET\n      path: /data\n      response:\n        mapping: {risk: data.risk}\n        fallback: ";
+    let doc="service:\n  - id: db\n    provider: db\n    operations:\n      get:\n        method: GET\n        path: /data\n        response:\n          mapping: {risk: data.risk}\n          fallback: ";
     for value in [
         "0",
         "{}",
@@ -331,17 +344,14 @@ fn feature_depth_uses_longest_path_in_both_naming_orders() {
         for reverse in [false, true] {
             let name = |i: usize| format!("x{:03}", if reverse { depth - i } else { i });
             let mut doc =
-                BASE.replace("facts.n > 0", &format!("feature.{} > 0", name(0))) + "features:\n";
+                BASE.replace("facts.n > 0", &format!("feature.{} > 0", name(0))) + "feature:\n";
             for i in 0..depth {
                 let value = if i + 1 == depth {
                     "1".into()
                 } else {
                     format!("feature.{}", name(i + 1))
                 };
-                doc.push_str(&format!(
-                    "  - {{name: {}, type: EXPRESSION, expression: '{value}'}}\n",
-                    name(i)
-                ));
+                doc.push_str(&format!("  - {{id: {}, expression: '{value}'}}\n", name(i)));
             }
             if depth == 128 {
                 let policy = compile(&doc).unwrap();
@@ -387,7 +397,7 @@ pipeline:
     - {{id: {read}, rule: test, next: end}}
     - {{id: {write}, service: stock.get, output: vars.stock, next: end}}
   decision: [{{default: true, results: {{outcome: PASS}}}}]
-service: {{name: stock, operations: {{get: {{method: GET, path: /stock}}}}}}
+service: [{{id: stock, provider: stock, operations: {{get: {{method: GET, path: /stock}}}}}}]
 rule: {{id: test, name: Read, when: exists(vars.stock)}}
 "#
         );
@@ -398,18 +408,18 @@ rule: {{id: test, name: Read, when: exists(vars.stock)}}
 #[test]
 fn integer_configuration_does_not_relax_payload_limits() {
     for spelling in ["2", "2.0", "2e0", "18446744073709551615"] {
-        let list = format!("lists: [{{id: names, datasource: names, cache_ttl: {spelling}, reload_interval: {spelling}}}]");
-        let service = format!("service: {{name: api, timeout_ms: {spelling}, operations: {{get: {{method: GET, path: /, timeout_ms: {spelling}}}}}}}");
+        let list = format!("list: [{{id: names, provider: names, cache_ttl: {spelling}, reload_interval: {spelling}}}]");
+        let service = format!("service: [{{id: api, provider: api, timeout_ms: {spelling}, operations: {{get: {{method: GET, path: /, timeout_ms: {spelling}}}}}}}]");
         validate(&list).unwrap();
         validate(&service).unwrap();
     }
     for spelling in ["2.1", "18446744073709551616"] {
         assert!(validate(&format!(
-            "lists: [{{id: names, datasource: names, cache_ttl: {spelling}}}]"
+            "list: [{{id: names, provider: names, cache_ttl: {spelling}}}]"
         ))
         .is_err());
     }
-    assert!(validate("service: {name: api, operations: {get: {method: GET, path: /, params: {timeout_ms: 18446744073709551615}}}}").is_err());
+    assert!(validate("service: [{id: api, provider: api, operations: {get: {method: GET, path: /, params: {timeout_ms: 18446744073709551615}}}}]").is_err());
 }
 
 #[test]
@@ -454,7 +464,7 @@ fn variable_null_guards_refine_only_the_non_null_branch() {
 #[test]
 fn pushed_count_matches_rows_and_replays_without_source_data() {
     let count = metric(&format!(
-        "{AGG}\n    method: COUNT\n    window: 1h\n    when: status == \"failed\""
+        "{AGG}\n      method: COUNT\n      window: 1h\n      where: status == \"failed\""
     ))
     .unwrap();
     let rows = json!([
@@ -477,6 +487,6 @@ fn pushed_count_matches_rows_and_replays_without_source_data() {
     ] {
         assert!(measure(&count, Ok(json!({"aggregate":"COUNT","value":bad}))).is_err());
     }
-    let sum = metric(&format!("{AGG}\n    method: SUM\n    field: amount")).unwrap();
+    let sum = metric(&format!("{AGG}\n      method: SUM\n      field: amount")).unwrap();
     assert!(measure(&sum, Ok(pushed)).is_err());
 }

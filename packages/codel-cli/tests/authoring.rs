@@ -315,6 +315,7 @@ fn init_uses_the_released_language_from_the_manifest_and_schema() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("demo");
     cli(&root, &["init"], true);
+    cli(&root, &["fmt", "--check"], true);
     let registry = fs::read_to_string(root.join("registry.yaml")).unwrap();
     assert_eq!(
         registry.lines().next().unwrap(),
@@ -440,4 +441,237 @@ fn commands_agree_on_the_registry_in_the_selected_directory() {
         cli(dir, &[op], false);
         cli(dir, &[op, "--entry", "registry.cdl"], true);
     }
+}
+
+#[test]
+fn format_imported_features_and_groups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    cli(root, &["init"], true);
+    let registry = root.join("registry.yaml");
+    let entry = fs::read_to_string(&registry).unwrap();
+    fs::write(
+        &registry,
+        format!("import: {{features: [history.yaml]}}\n{entry}"),
+    )
+    .unwrap();
+    let history = root.join("history.yaml");
+    let source = r#"feature_group:
+  - id: repayment_history
+    provider: scenario_db
+    source:
+      from: repayments
+      by: {subject: "${facts.amount}", region: '${facts.amount}'} # 查询条件
+      timestamp: occurred_at
+    feature:
+      - id: max_days_late
+        aggregate: {method: MAX, field: days_late, window: 90d}
+      # Count late payments only.
+      - id: late_count
+        aggregate: {method: COUNT, where: "days_late > 0", window: 90d}
+feature:
+  - id: monthly_total
+    description: "东区, 西区"
+    expression: facts.amount
+  - id: debt_percent
+    dependencies: [monthly_total]
+    expression: feature.monthly_total / 100
+"#;
+    fs::write(&history, source).unwrap();
+    cli(root, &["compile"], true);
+    cli(root, &["format", "--check"], false);
+    assert_eq!(fs::read_to_string(&history).unwrap(), source);
+    let result = cli(root, &["format"], true);
+    assert_eq!(
+        result["changed"],
+        serde_json::json!(["history.yaml", "registry.yaml"])
+    );
+    assert_eq!(
+        fs::read_to_string(&registry).unwrap(),
+        format!("import: {{features: [history.yaml]}}\n\n{entry}")
+    );
+    let expected = r#"feature_group:
+  - id: repayment_history
+    provider: scenario_db
+
+    source:
+      from: repayments
+      by:  # 查询条件
+        subject: "${facts.amount}"
+        region: '${facts.amount}'
+      timestamp: occurred_at
+
+    feature:
+      - id: max_days_late
+        aggregate:
+          method: MAX
+          field: days_late
+          window: 90d
+
+      # Count late payments only.
+      - id: late_count
+        aggregate:
+          method: COUNT
+          where: "days_late > 0"
+          window: 90d
+
+feature:
+  - id: monthly_total
+    description: "东区, 西区"
+    expression: facts.amount
+
+  - id: debt_percent
+    dependencies: [monthly_total]
+    expression: feature.monthly_total / 100
+"#;
+    assert_eq!(fs::read_to_string(&history).unwrap(), expected);
+    cli(root, &["fmt", "--check"], true);
+    cli(root, &["compile"], true);
+}
+
+#[test]
+fn format_optional_bindings_without_resolving_providers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    cli(root, &["init"], true);
+    let path = root.join("bindings.yaml");
+    cli(root, &["fmt"], true);
+    assert!(!path.exists());
+
+    let original = r#"providers:
+  history:
+    type: sql
+    driver: postgres
+    url: "${CODEL_TEST_UNSET_HISTORY_URL}"
+    entities:
+      one: {table: a}
+      two: {table: b}
+  # Local fallback
+  local: {type: memory, entries: [a, b]}
+
+
+  remote:
+    type: http
+    url: '${CODEL_TEST_UNSET_SERVICE_URL}'
+"#;
+    fs::write(&path, original).unwrap();
+    let check = cli(root, &["fmt", "--check"], false);
+    assert!(check.to_string().contains("bindings.yaml"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    let changed = cli(root, &["format"], true);
+    assert_eq!(changed["changed"], serde_json::json!(["bindings.yaml"]));
+    let expected = r#"providers:
+  history:
+    type: sql
+    driver: postgres
+    url: "${CODEL_TEST_UNSET_HISTORY_URL}"
+    entities:
+      one: {table: a}
+      two: {table: b}
+
+  # Local fallback
+  local:
+    type: memory
+    entries: [a, b]
+
+  remote:
+    type: http
+    url: '${CODEL_TEST_UNSET_SERVICE_URL}'
+"#;
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    cli(root, &["fmt", "--check"], true);
+    assert_eq!(cli(root, &["fmt"], true)["changed"], serde_json::json!([]));
+}
+
+#[test]
+fn malformed_bindings_stop_formatting_without_exposing_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    cli(root, &["init"], true);
+    let path = root.join("bindings.yaml");
+    let original = "providers:\n  private_marker: {}\n  private_marker: {}\n";
+    fs::write(&path, original).unwrap();
+    let registry = root.join("registry.yaml");
+    let unformatted = format!("{}\n", fs::read_to_string(&registry).unwrap());
+    fs::write(&registry, &unformatted).unwrap();
+    let error = cli(root, &["fmt"], false).to_string();
+    assert!(error.contains("bindings.yaml"));
+    assert!(!error.contains("private_marker"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(fs::read_to_string(&registry).unwrap(), unformatted);
+}
+
+#[test]
+fn fmt_prefers_array_first_membership_only_for_declared_array_guards() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        r#"name: membership
+fields:
+  flags: {type: ARRAY, items: STRING, required: true}
+  code: {type: STRING, required: true}
+  ids: {type: ARRAY, items: INTEGER, required: true}
+  user:
+    type: OBJECT
+    required: true
+    fields:
+      roles: {type: ARRAY, items: STRING, required: false}
+"#,
+    )
+    .unwrap();
+    let path = root.join("registry.yaml");
+    fs::write(
+        &path,
+        r#"codel: "0.1"
+registry:
+  - pipeline: screen
+    when: 'true'
+pipeline:
+  id: screen
+  name: '"admin" in facts.flags'
+  decision:
+    - when:
+        any:
+          - '"stolen_id" in facts.flags' # keep this
+          - all:
+              - '"sim_swap" not in facts.flags'
+              - 'facts.flags contains "verified"'
+              - 'exists(facts.user.roles) && "admin" in facts.user.roles'
+              - '-2 not_in facts.ids'
+              - '"value: #risk" in facts.flags'
+              - facts.code in facts.flags
+              - facts.code in ["one", "two"]
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+"#,
+    )
+    .unwrap();
+    let facts = root.join("request.json");
+    fs::write(
+        &facts,
+        r#"{"flags":["stolen_id"],"code":"x","ids":[],"user":{}}"#,
+    )
+    .unwrap();
+    let before = cli(root, &["execute"], true);
+    cli(root, &["fmt", "--check"], false);
+    cli(root, &["fmt"], true);
+    let out = fs::read_to_string(path).unwrap();
+    for part in [
+        r#"name: '"admin" in facts.flags'"#,
+        r#"- facts.flags contains "stolen_id" # keep this"#,
+        r#"- facts.flags not contains "sim_swap""#,
+        r#"- facts.flags contains "verified""#,
+        r#"- exists(facts.user.roles) && facts.user.roles contains "admin""#,
+        "- facts.ids not contains -2",
+        r#"- 'facts.flags contains "value: #risk"'"#,
+        "- facts.code in facts.flags",
+        r#"- facts.code in ["one", "two"]"#,
+    ] {
+        assert!(out.contains(part), "{part}\n{out}");
+    }
+    cli(root, &["format", "--check"], true);
+    assert_eq!(cli(root, &["execute"], true), before);
 }

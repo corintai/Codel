@@ -15,6 +15,14 @@ else
 fi
 cli="$work/bin/codel"
 [[ $("$cli" --version) = "codel-cli $version" ]]
+export HOME="$work/home"
+spec=$("$cli" spec --path)
+skill=$("$cli" skill --path)
+[[ "$spec" = "$HOME/.corint/codel/spec" && "$spec" -ef "$skill/../../spec" ]]
+[[ "$skill" = "$HOME/.corint/codel/skills/codel-toolkit" ]]
+"$cli" skill --link "$work/agent/skills" >/dev/null
+[[ "$(readlink "$work/agent/skills/codel-toolkit")" = "$skill" ]]
+python3 scripts/release/check_bundle.py --cli "$work/lib/node_modules/@corint/codel-cli" "${skill%/skills/codel-toolkit}"
 "$cli" init --policy "$work/policy demo"
 "$cli" test -p "$work/policy demo" -f request.json
 (cd "$work/policy demo" && "$cli" execute)

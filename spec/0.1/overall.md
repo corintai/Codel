@@ -7,14 +7,14 @@ in [imports](import.md).
 
 [Writing strings](#writing-strings) · [Minimal policy](#minimal-policy) · [Resource roles](#resource-roles) · [Decision data model](#decision-data-model) · [External capabilities](#external-capabilities) · [Schemas](#schemas) · [Static checks](#static-checks) · [Worked example](#worked-example) · [Acceptance cases](#acceptance-cases)
 
-For changes to an existing policy, see the [authoring guide](../../docs/guides/policy-authoring.md)
-and [expression scope](context.md#expression-scope).
+[Expression scope](context.md#expression-scope) determines which references
+are valid at each point in a policy.
 
-## Versions and release criteria
+## Language version
 
 Declare `codel: "0.1"` once at the top level of the [Registry](registry.md)
 document. This string selects the language syntax and semantics for the
-entire policy. Policy revisions and SDK releases have independent versions.
+entire policy. The language version is independent of the policy revision.
 The [manifest](../versions.json) lists available language versions.
 
 All other documents in the entry file and all directly or transitively
@@ -23,16 +23,10 @@ even when the value would be identical. The top-level key `version` is
 invalid. A complete policy requires a Registry with an explicit language
 version. Never infer it from a filename, dependency or tool default.
 
-For an isolated resource without a Registry, validation may use a language
-version supplied to the SDK or CLI, defaulting to `latest_supported`. If
-no such version is available, require an explicit selection. This checks
-the resource in isolation and cannot supply a missing Registry declaration.
-
-[Version status](../README.md) applies to the language specification.
-A conforming compiler must accept every valid policy and reject invalid
-policies. Codel Engine must implement all semantics, including external
-operations, and pass [release conformance](#release-conformance) before
-claiming support for this version.
+For an isolated resource without a Registry, validation uses the
+explicitly selected language version or `latest_supported` from the
+[manifest](../README.md). If neither is available, require an explicit
+selection. An isolated check cannot supply a missing Registry declaration.
 
 ## YAML source
 
@@ -57,9 +51,8 @@ contracts. Decode before applying JSON Schema. Preserve source locations.
 
 ### Writing strings
 
-Use double quotes for single-line text and YAML block scalars for
-multiline text. This is an authoring convention. Validation and type
-checking operate on decoded values, independent of quote style.
+Validation and type checking operate on decoded values. For example,
+`"100"` decodes to a string and `100` to an integer.
 
 | Field role | Example |
 |---|---|
@@ -71,14 +64,14 @@ checking operate on decoded values, independent of quote style.
 | Condition | `when: facts.country == "US"` |
 | Typed expression or interpolated text | `vars.amount: ${facts.amount}`, `vars.label: "Order ${facts.id}"` |
 
-Enum values are case-sensitive and use `UPPER_SNAKE_CASE`. Write them bare
-in YAML. Quotes do not change the value. Reject lowercase and mixed-case
+Enum values are case-sensitive and use `UPPER_SNAKE_CASE`. Quoting an
+enum in YAML preserves its value. Reject lowercase and mixed-case
 spellings. In expressions, compare an enum with a quoted string, as in
 `results.risk.signal == "APPROVE"`. Keep keys, operators, the `end` target,
 identifiers and business data in their declared spelling. For example,
 `mode: ALL` selects a Ruleset mode and `all:` groups conditions.
 
-Service names, operation keys and Feature names used as reference keys are identifiers.
+Resource IDs and Service operation keys are case-sensitive.
 For multiline text, `|` preserves line breaks and keeps a final newline
 when present. Use `|-` to strip trailing line breaks. Use `>` or `>-`
 only to fold ordinary line breaks into spaces. YAML has no triple-quoted
@@ -147,12 +140,24 @@ shows the separate **normalized** documents after resolution.
 ### Document and resource constraints
 
 A resolved policy contains exactly one Registry and all referenced resources.
-Rule, Ruleset, Table and Pipeline IDs share one namespace. Step IDs are local to
-their Pipeline. These IDs must be unique in their scope, match `^[A-Za-z_][A-Za-z0-9_]*$`
-and differ from the terminal target `end`. The same ID syntax applies
-to Model, State, Graph and Content, each in its own namespace. Feature
-keys, List IDs and Service names follow their resource definitions.
-Supplied display names must be nonblank.
+Neither the [Registry](registry.md#registry-selection) nor its entries
+accept an `id`. Each entry's `pipeline` names the target Pipeline by ID.
+Every other resource requires an `id`. References, dependency checks and
+provider calls use this ID. Optional `name` is nonblank display text and optional
+`description` is a string. Display names may repeat. Neither field affects
+identity or supplies a missing ID.
+
+Rule, Ruleset, Table and Pipeline IDs share one namespace. Step IDs are local
+to their Pipeline. Feature, Feature Group, List, Service, Model, State and
+Graph each have their own namespace across all resolved files. Standalone
+Features and group members share the Feature namespace. Reject duplicate
+IDs in the same namespace with `E_DUPLICATE_ID`.
+
+Use a [resource ID](schema/common.json#/definitions/id) matching
+`^[A-Za-z_][A-Za-z0-9_]*$` and reserve `end` for the terminal target.
+[List IDs](list.md#identity-and-binding) also support dot-separated identifiers.
+The Registry is the entry point. The [input contract](context.md) has its
+own schema and requires a name.
 
 | Source key | Value in one source document | Reference from another file |
 |---|---|---|
@@ -160,9 +165,15 @@ Supplied display names must be nonblank.
 | `pipeline` | One object | `import.pipelines` by file, `pipeline` by ID |
 | `table` | One object | `import.tables` by file, `table` by ID |
 | `rule`, `ruleset` | One object or a nonempty sequence of objects | `import.rules`, `import.rulesets` by file, calls by ID |
-| `features`, `lists` | Nonempty sequence of objects | Matching plural import group, then `feature.<key>` or `list.<id>` |
-| `service` | One object | `import.services`, then call by name and operation |
-| `model`, `state`, `graph`, `content` | One object per key | [Plural import group](import.md#2-import-groups), then kind and ID |
+| [`feature_group`](feature.md#feature-groups) | Nonempty sequence of shared sources and their members | `import.features`, then `feature.<id>` |
+| `feature`, `list` | Nonempty sequence of objects | Matching plural import group, then `feature.<id>` or `list.<id>` |
+| `service` | Nonempty sequence of named Services | `import.services`, then call by ID and operation |
+| `model`, `state`, `graph` | Nonempty sequence per key | [Plural import group](import.md#2-import-groups), then singular kind and ID |
+
+Use singular resource keys and plural import groups. Each external resource
+declaration is a nonempty sequence, even for a single item. A `feature_group`
+contains its own `feature` sequence and shares `import.features` with standalone
+Features. Keep `operations` as a map within each Service.
 
 Use [file headers](import.md#1-source-structure) and the resource keys above.
 The request schema and the request itself are separate inputs. Pass the [business object](context.md#facts-and-results) directly without an envelope. `facts`, `vars` and `results` name
@@ -172,9 +183,6 @@ The [schemas](#schemas) define decoded shapes. The references define
 source syntax, cross-resource constraints and evaluation. Both apply.
 Reject duplicate keys, unknown fields, invalid types and missing required
 values. Maps with user-defined keys follow their declared value constraints.
-Examples illustrate the rules. A new construct needs a versioned definition
-of its shape, scope, evaluation order, errors and acceptance cases. Update
-the corresponding schema when its decoded shape changes.
 Implementations must reject unsupported constructs without changing versions
 or silently ignoring fields.
 
@@ -201,7 +209,7 @@ integers. Reject fractions. This exception excludes State values, Service
 payloads and other policy data. [Request numbers](context.md#facts-and-results)
 are decoded separately.
 
-Tools may combine operations. Execution performs no source discovery.
+Execution performs no source discovery.
 An unhandled evaluation error stops the decision without returning action intents.
 Use [diagnostics](errors.md) to report failures.
 Enabling tracing must preserve evaluation order, short-circuit behavior,
@@ -241,24 +249,27 @@ skips a step or overrides the caller's decision.
 
 ## External capabilities
 
-Codel 0.1 defines seven external resource kinds. Their evaluation
-rules apply regardless of which provider or storage backend the
-[host](../../README.md#running-codel-policies) binds.
+Codel 0.1 defines six external resource kinds. The evaluation rules below
+apply regardless of which provider or storage backend the host binds.
 
 | Resource | What the policy requests | Evaluation |
 |---|---|---|
 | [Feature](feature.md) | A named value such as a login count for the past hour | Evaluate dependencies and apply the declared aggregation, elapsed-time, expression or lookup rules. |
 | [List](list.md) | Whether a value belongs to a named collection | Query only when the condition is evaluated. A failed lookup cannot establish a negative match. |
-| [Service](service.md) | The result of an operation with explicit parameters | Invoke the operation at its Pipeline step, apply the mapping and store the response at `service.<step_id>` or the specified output path. |
-| [Model](model.md) | A prediction from a specific revision | Run inference on mapped facts and validate the declared result fields. |
+| [Service](service.md) | The result of an operation with explicit parameters | Invoke the operation at its Pipeline step, apply the mapping, validate declared fields and store the response at `service.<step_id>` or the specified output path. |
+| [Model](model.md) | A prediction from a specific revision | Run inference on mapped facts, Features or upstream predictions and validate the declared result fields. |
 | [State](state.md) | A keyed value shared across requests | Read on demand. Stage `SET` and `INCREMENT` steps. Commit through one provider before returning the decision. |
 | [Graph](graph.md) | A count of connected entities | Traverse a named relation within the hop limit. Only complete coverage exposes the distinct count. |
-| [Content](content.md) | A detector finding for supplied text | Inspect the exact text once. Only a complete inspection exposes a match. |
 
 Every referenced resource requires a visible declaration, including Lists.
-The host binds logical names to data, credentials and connectors. It must
-supply consistent business units and aggregation semantics across deployments.
-No binding can change a policy's matching mode or introduce a new declaration.
+Each external resource must name its host binding in `provider`. Members
+of a [Feature group](feature.md#feature-groups) inherit the group’s provider.
+An EXPRESSION Feature computes its value locally and rejects this field.
+Record the resolved declaration after [Feature normalization](feature.md#normalization)
+and use the provider name as the call binding.
+A binding must preserve the declared aggregation and matching semantics.
+It cannot introduce a new declaration. Pipelines reference visible
+resources directly without redeclaring them.
 
 ### Evaluation order
 
@@ -273,11 +284,6 @@ on first use. A skipped
 branch makes no call. A missing binding, missing value or failed operation
 follows the relevant resource's error and fallback rules. Reading a request
 field or an existing Service result never starts a new call.
-
-The [payment example](../../examples/fraud/payment/guide.md) uses Feature,
-List and Service to prepare a request. The [knowledge ingestion example](../../examples/agent-governance/knowledge-ingestion/registry.yaml)
-reads Model, Graph and Content results and updates State across requests.
-Pipelines reference these resources directly without redeclaring them.
 
 ## Schemas
 
@@ -294,8 +300,7 @@ checks the single Registry requirement across files.
 | Individual normalized resource | [language.json](schema/language.json) |
 | Request field declarations | [input.json](schema/input.json) |
 
-Keep all six files in the [schema directory](schema/) together. The entry
-points use [shared types](schema/common.json) and
+The entry points in the [schema directory](schema/) use [shared types](schema/common.json) and
 [external resource definitions](schema/external.json).
 
 ## Static checks
@@ -323,21 +328,6 @@ field, calling path and expected values where applicable.
   Verify fact paths, model field names, coverage guards and State value
   types. Reject `INCREMENT` on non-integer State, even in skipped steps.
 - Require one final default in each `routes`, `decision`, `table.rows` and `conclusion` list.
-
-### Advisory checks
-
-Keep these reports separate from compilation errors. `codel lint`
-reports provably shadowed rows as `unreachable_row`. For a scored ALL
-Ruleset, bound the final score by the sum of negative scores and the sum
-of positive scores, clipped to the signed 32-bit range. For a simple
-comparison between `total_score` and a numeric literal, report
-`impossible_score_range` when no integer in the interval can satisfy it.
-A single 10-point Rule cannot reach `total_score >= 30`. Compound
-conditions can remain undecided.
-
-`codel test --coverage` reports unobserved targets under `missed`.
-It marks their reachability as `uncertain` in `missed_reachability`.
-A missing test alone cannot establish that a row is unreachable.
 
 ## Worked example
 
@@ -448,9 +438,7 @@ Only an `ALL` [Ruleset](ruleset.md) with a scored Rule has a local
 total. In the following example, the threshold belongs to the conclusion.
 A Pipeline can use the resulting signal without knowing the threshold.
 
-This standalone example uses an inclusive threshold. The separate
-[payment scenario](../../examples/fraud/payment/guide.md#6-scenario-variations-and-expected-results)
-uses a strict threshold and additional checks. Assume `facts.amount_cents`
+This example uses an inclusive threshold. Assume `facts.amount_cents`
 is a required integer. The first Rule writes a Boolean for every payment.
 The second scores only large payments.
 
@@ -559,6 +547,7 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | Source contains `on`, `"012"` or plain `012` | The first two are strings. Reject the last before schema validation. |
 | A Rule ID, assignment target, import path, Feature window or HTTP method ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
 | A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
+| A Service declares `response.fields` | Check field names and types at compilation and validate each mapped value before exposing the result. A missing or mistyped field triggers `INVALID_RESPONSE`. |
 | A Service maps `risk` only and supplies a fallback | Accept null or a fallback value with the single key `risk`, including the explicit `on` form. Reject scalars at schema validation and mismatched object keys at compilation. |
 | A Pipeline omits `steps` | Run its guard and decision. Reject explicit `entry` and empty step lists. |
 | A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
@@ -566,30 +555,31 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A zero divisor occurs in an evaluated expression | Return null in Feature arithmetic. Raise `E_DIVISION_BY_ZERO` in a Rule. |
 | A selected row returns `HOLD` with an action intent | Return the outcome and the declared intent without executing the action. |
 
-### Release conformance
+### Evaluation conformance
 
-Test the compiler and engine against the same version, independently of
-any decision service. With controlled providers, verify both the result and
-the external calls that actually occurred.
+Conformance covers the decision or error, action intents, State changes
+and the external calls made during evaluation.
 
 | Case | Expected behavior |
 |---|---|
 | Two assignments target `vars.z` (Model read) and `vars.a` (division by zero) | Evaluate `a` first regardless of source order. No Model call or partial write. |
 | A match both overflows the local score and has a failing assignment | Return `E_SCORE_OVERFLOW` before evaluating assignments. |
+| Two grouped Features share a source filter and only the first has a member filter | Apply both filters to the first and only the shared filter to the second. Query each member on demand. |
+| A standalone Feature and a group member have the same ID | Reject the policy with `E_DUPLICATE_ID`. |
 | A Feature declares dependencies `[b, a]` and its formula also reads `a` then `c` | Visit `b`, `a`, `c` in that order, reusing each prior observation. |
 | A Rule writes `vars.stock: false` and a Service targets `vars.stock.available` | Reject the nested output. A whole response can replace a compatible root. |
 | A guarded Service skips after a prior write | No parameter evaluation or call. Preserve the previous value without treating it as fresh. |
 | The same Service default is used at two call sites | Check availability at each use. An override prevents evaluation of that default. |
 | A List is bound by the host but has no declaration | Reject with `E_UNRESOLVED_REFERENCE` before configuration. A reachable declaration missing a direct import gives `E_IMPORT_REQUIRED`. |
 | A first State operation sets an unread key, then a concurrent writer changes it | Compare against the first observed revision or absence. Return `E_STATE_CONFLICT` without publishing the decision. |
-| A required string array contains `["admin"]`, `[]` or `[1]` | `"admin" in facts.roles` is true, false or rejected with `E_INPUT_SCHEMA` respectively. |
+| A required string array contains `["admin"]`, `[]` or `[1]` | `facts.roles contains "admin"` and `"admin" in facts.roles` are true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
 | A null Feature is read in `feature.score != null && feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
 | A declared variable is unassigned, explicitly null or zero | `vars.limit == null` is true for the first two. `exists(vars.limit)` is true for the last two. |
 | A conditional Rule writes a positive limit | Allow `vars.limit != null && vars.limit > 0` even when the Rule can miss. Reject a comparison with an undeclared variable. |
 | A mapped `service.lookup.score` is null, the call is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
-| An INTEGER request contains `100000`, `100000.0` or `1e5` | Every SDK evaluates the same integer. A fractional value fails before routing. |
+| An INTEGER request contains `100000`, `100000.0` or `1e5` | All three inputs evaluate to the same integer. A fractional value fails before routing. |
 | A Lookup or Temporal query has a fallback | Recover from query, transport and timeout failures. Propagate historical snapshot, binding and budget failures without returning a decision. |
 | A Feature filter uses `status != null` | Match a string, skip a missing field and skip a null. |
 | A Temporal observation precedes the cutoff by 59.1 seconds | Return zero whole minutes. |
@@ -599,23 +589,22 @@ the external calls that actually occurred.
 | A zero-point veto hit precedes another Rule | Signal `DECLINE` and skip the following Rule. |
 | A List stores `"abc"` and receives `"abcd"` | Exact matching misses. Prefix and regex search hit. |
 | A dependency redeclares `codel` or a Registry requests an unlisted version | Reject before evaluating any step or calling a connector. |
-| A policy imports a Rule and a child Pipeline and calls both directly | All toolchain stages agree on the resolved graph. The compiled policy produces the specified result and actions. |
-| A branch with any external operation is skipped | Codel Engine performs no lookup or invocation for the skipped operation. |
-| A reached branch evaluates a Feature, a List and a Service | Codel Engine applies the declared dependencies, membership rules, parameters and result mappings using the supplied bindings. |
+| A policy imports a Rule and a child Pipeline and calls both directly | Both direct references resolve. The calls produce the specified result and action intents. |
+| A branch with any external operation is skipped | Evaluation performs no lookup or invocation for the skipped operation. |
+| A reached branch evaluates a Feature, a List and a Service | Evaluation applies the declared dependencies, membership rules, parameters and result mappings using the supplied bindings. |
 | A dynamic Service field used as a Boolean contains the string `"false"` | Raise `E_TYPE` when evaluating that condition. Never parse the string or select the default row. |
 | A null Feature result is compared with a number in a Rule | Raise `E_TYPE` on evaluation. A short-circuited comparison performs no read. |
 | A Lookup with a fallback finds no row, then a row containing SQL NULL | Return the fallback for the miss and null for the found value. |
-| Two Lookups select the same field and value using different datasources or different key columns | Keep their cache entries separate. |
+| Two Lookups select the same field and value using different providers or different key columns | Keep their cache entries separate. |
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
 | An HTTP Service times out | Only an explicit `TIMEOUT` fallback can recover. A plain fallback propagates the failure. |
 | Two calls read different fields of the same Model | Invoke the pinned revision once. Reject any missing or mistyped declared field. |
 | Two paths reach the same target node, and a cycle returns to the start | Count the target once and exclude the start. |
-| Graph coverage or Content inspection is incomplete | Expose `complete: false`. Reject unguarded reads of `count` or `matched`. |
+| Graph coverage is incomplete | Expose `complete: false`. Reject unguarded reads of `count`. |
 | A State counter is absent, then incremented by one | The decision sees one. A successful commit makes it visible to the next request. |
 | A child stages a State write and the parent's selected response fails | Commit no State changes and release no intents. |
 | Two requests increment the same State revision | Commit one. Return `E_STATE_CONFLICT` for the other without retrying. |
 | Parent and child stage writes to different State providers | Reject the execution before either provider receives a commit. |
 | A State commit times out with unknown status | Withhold the decision and intents. Leave reconciliation and retries to the host. |
 | A parent and child use the same declared input | Both observe the same value regardless of writes to `vars`. |
-| The compiler accepts a valid policy that Codel Engine cannot execute with valid bindings | Fail conformance and block the implementation release. |

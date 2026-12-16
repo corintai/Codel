@@ -1,5 +1,4 @@
 use super::*;
-use codel_lang::compile_regex;
 use std::{
     collections::{BTreeSet, VecDeque},
     path::PathBuf,
@@ -67,37 +66,10 @@ impl Graph {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Detector {
-    detector: String,
-    pattern: String,
-    #[serde(skip)]
-    compiled: Option<regex::Regex>,
-}
-impl Detector {
-    pub fn prepare(&mut self) -> Result<()> {
-        self.compiled = Some(compile_regex(&self.pattern)?);
-        Ok(())
-    }
-    pub fn check(&self, d: &V) -> Result<()> {
-        if d["detector"] != self.detector {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-    pub fn inspect(&self, c: &Call) -> Result<V> {
-        self.check(&c.declaration)?;
-        let matched = self
-            .compiled
-            .as_ref()
-            .ok_or_else(invalid)?
-            .is_match(c.args.as_str().ok_or_else(invalid)?);
-        Ok(json!({"complete":true,"matched":matched}))
-    }
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct FileList {
     pub path: PathBuf,
+    #[serde(skip)]
+    pub directory: bool,
     #[serde(skip)]
     active: Mutex<BTreeMap<String, (Instant, StaticList)>>,
 }
@@ -113,7 +85,23 @@ impl FileList {
             .get(id)
             .is_none_or(|(time, _)| !ttl.is_zero() && time.elapsed() >= ttl);
         if refresh {
-            let data = std::fs::read(&self.path).map_err(|_| error())?;
+            let path = if self.directory {
+                if id.is_empty()
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.".contains(&b))
+                {
+                    return Err(invalid());
+                }
+                let file = self.path.join(format!("{id}.json"));
+                if file.is_symlink() {
+                    return Err(invalid());
+                }
+                file
+            } else {
+                self.path.clone()
+            };
+            let data = std::fs::read(path).map_err(|_| error())?;
             let replacement: StaticList = serde_json::from_slice(&data).map_err(|_| error())?;
             replacement.validate_mode(mode(d))?;
             active.insert(id.to_string(), (Instant::now(), replacement));

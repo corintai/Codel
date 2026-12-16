@@ -6,7 +6,7 @@ license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
 description = "Embedded SDK for compiling and executing Codel policies"
-exclude = ["tests/"]
+exclude = ["tests/", "spec/**/.*"]
 
 [features]
 runtime = ["dep:codel-runtime"]

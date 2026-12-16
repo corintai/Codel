@@ -33,6 +33,50 @@ Use these manual upgrade commands if your CLI predates `codel upgrade`
 Run `command -v codel` to check which installation your shell uses.
 The Bash installer leaves your shell profiles unchanged.
 
+## Offline specification and agent skill
+
+The executable embeds the full language specification and the Codel Toolkit
+skill. The CLI archive and the main npm package also contain `spec/` and
+`skills/codel-toolkit/`. Installing or upgrading the CLI does not search
+for agents or change their configuration.
+
+```sh
+codel spec                         # print the language index
+codel spec --path                  # locate versions.json and all versions
+codel spec --export ./spec         # copy to a new or empty directory
+codel skill                        # print SKILL.md
+codel skill --path                 # locate the toolkit
+codel skill --export ./skills/codel-toolkit
+```
+
+Keep exported directories in the layout above so the skill's relative links
+to the spec work. The language version in a policy selects the corresponding
+subdirectory of `spec/`. The CLI product version identifies the bundle.
+
+On macOS and Linux, `codel spec --path` prints the absolute path to
+`~/.corint/codel/spec` and `codel skill --path` prints the absolute path to
+`~/.corint/codel/skills/codel-toolkit`. Either command refreshes both paths
+to the same CLI bundle. Run either command after upgrading. The CLI
+preserves existing user directories and unrelated links.
+
+Both the spec and toolkit are stored in
+`~/.corint/codel/.bundles/<version>-<hash>/` on first use of `--path` or
+`--link`. Use `--export` for editable copies. Reading the index or exporting
+files does not require a home directory.
+
+To enable the toolkit, choose the skills directory your agent reads.
+For example, if it uses `~/.agents/skills`, run
+
+```sh
+codel skill --link "$HOME/.agents/skills"
+```
+
+The command links `codel-toolkit` to the stable toolkit path. The link
+follows future bundle switches. Repeating the command is safe. The CLI
+preserves existing files, directories and links to other targets, including
+older links pinned directly to a version. To migrate a pinned link, inspect
+it with `readlink`, remove only that symlink and rerun the command.
+
 ## Upgrade
 
 ```sh
@@ -161,11 +205,28 @@ codel diff --policy "$policy" --against ./candidate --facts requests.json
 codel bench --policy "$policy" --iterations 10000
 ```
 
-- `fmt --check` exits nonzero when formatting would change a file. Omit
-  `--check` to update the linked sources and input contract. The formatter
-  preserves comments and scalar styles. It attempts two-space indentation,
-  normalizes whitespace and verifies parsed document equality before each
-  file replacement. Review changes before releasing a new revision.
+- `codel format --policy "$policy"` (also `codel fmt`) updates the linked
+  sources, input contract and the policy root's `bindings.yaml` when present.
+  It leaves one blank line between providers without resolving environment
+  variables or opening connections. Add `--check` to list files that would
+  change and exit nonzero without writing. The formatter uses two-space indentation
+  and separates sections throughout the policy with one blank line. Registry
+  routes, Rules, Pipeline steps, decision and table rows, Service operations,
+  Features, Feature groups, Lists, Services, Models, Graphs and States each get
+  their own block. Adjacent `id`, `name` and `description` fields stay together.
+  The formatter preserves field order and omits no supplied metadata.
+  Inside a Rule, the header,
+  `when` and `score` or `set` stay together without blank lines.
+  Inline declarations and mappings such as `by`, `window`, `response.fields`, `response.mapping`, `results`
+  and `set` expand while short scalar lists stay inline. Layout changes
+  preserve parsed YAML values. For single-line conditions, the formatter
+  also rewrites `"admin" in facts.roles` as `facts.roles contains "admin"`
+  when the contract declares an array. It maps `not in` and `not_in` to
+  `not contains` and keeps YAML quotes when required. It verifies the
+  rewritten expression tree, leaving field-to-field comparisons, literal
+  sets, named Lists and Feature filters in their original order. Changes to policy
+  sources affect the revision. Formatting only `bindings.yaml` leaves the
+  compiled policy revision unchanged.
 - `lint` compiles first and reports unreferenced Rules and simple unreachable
   rows such as a repeated condition or a row after a literal true guard.
   Warnings are advisory. More complex Boolean implications can go undetected.

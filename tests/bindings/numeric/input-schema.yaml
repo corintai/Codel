@@ -1,4 +1,5 @@
 name: numbers
+
 fields:
   amount: {type: INTEGER, required: true}
   label: {type: STRING, required: true}

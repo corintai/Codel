@@ -1,5 +1,8 @@
 # Codel TypeScript SDK
 
+The main npm package includes the offline language specification. In Node.js,
+use `require.resolve("@corint/codel/spec/versions.json")` to locate its manifest.
+
 Run `npm install @corint/codel` in a Node.js project. Keep optional
 dependencies enabled so npm installs the matching Linux (glibc) or macOS
 runtime. For a local build, install the main and host runtime tarballs

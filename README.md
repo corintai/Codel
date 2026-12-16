@@ -252,7 +252,12 @@ output values and requested actions. The host application carries out those acti
 
 Codel defines when to request data and how to evaluate each response.
 The [standard runtime](packages/codel-runtime/README.md) reads trusted bindings
-and supplies connectors for all seven resources. For a trusted checkout,
+and supplies connectors for all six
+[resource kinds](docs/guides/policy-authoring.md#choosing-a-resource).
+Each external declaration must select a named
+[provider](packages/codel-runtime/README.md#named-providers)
+in `bindings.yaml`.
+For a trusted checkout,
 `codel execute --policy ./policy` discovers an optional `bindings.yaml` at the
 selected policy directory. Embedded Rust hosts can authorize the complete binding
 document through `Repository::load_with`. Applications can also register
@@ -262,11 +267,10 @@ document through `Repository::load_with`. Applications can also register
 |---|---|
 | [Feature](spec/0.1/feature.md) | Count payments over a time window or look up a customer's risk tier. |
 | [List](spec/0.1/list.md) | Check whether a device appears on a watchlist. |
-| [Service](spec/0.1/service.md) | Request identity verification and map the response into the decision. |
+| [Service](spec/0.1/service.md) | Verify identity or inspect text and validate typed response fields. |
 | [Model](spec/0.1/model.md) | Request a fraud probability and apply policy thresholds. |
 | [State](spec/0.1/state.md) | Track repeated violations across requests and detect conflicting updates. |
 | [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
-| [Content](spec/0.1/content.md) | Inspect a document before admitting it to an agent's knowledge base. |
 
 Use the [RisingWave walkthrough](packages/codel-runtime/README.md#query-a-risingwave-materialized-view)
 to query a versioned materialized view from the CLI or SDK, verify the source
@@ -274,7 +278,7 @@ watermark, and replay a decision offline. SQL bindings also support PostgreSQL,
 SQLite, MySQL and ClickHouse. Redis supports current GET and HGET lookups.
 
 See the [knowledge ingestion policy](examples/agent-governance/knowledge-ingestion/)
-for a decision that combines Content, Graph, Model and State. You can embed
+for a decision that combines a scanning Service, Graph, Model and State. You can embed
 the SDK, build your own decision service or use
 [Corint Decision](https://corint.ai/platform/corint-decision).
 

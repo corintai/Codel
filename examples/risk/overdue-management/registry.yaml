@@ -3,9 +3,11 @@
 # Expected: manual review at 30 days. At 29 days a reminder is eligible.
 # A dispute or contact restriction suspends automated outreach regardless of age.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/overdue-management.yaml
+
 registry:
   - pipeline: overdue_management
     when: facts.operation == "arrears.route"

@@ -3,17 +3,22 @@ import:
     - rules/repeated-lateness.yaml
     - rules/high-utilization.yaml
     - rules/short-history.yaml
+
 ruleset:
   id: repayment_risk
   mode: ALL
+
   rules:
     - repeated_lateness
     - high_utilization
     - short_history
+
   conclusion:
     - when: total_score >= 80
       signal: DECLINE
+
     - when: total_score >= 35
       signal: REVIEW
+
     - default: true
       signal: APPROVE

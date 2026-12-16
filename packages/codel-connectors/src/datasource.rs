@@ -1,3 +1,5 @@
+mod access;
+pub use access::SqlAccess;
 mod dialect;
 mod sql;
 use super::*;
@@ -34,6 +36,8 @@ fn default_timeout() -> u64 {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip)]
+    pub access: Option<SqlAccess>,
     pub driver: String,
     pub url: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -48,58 +52,219 @@ pub struct Config {
     pub scope: BTreeMap<String, V>,
     #[serde(default)]
     pub trace_parameters: bool,
-    resources: BTreeMap<String, Mapping>,
+    #[serde(default)]
+    entities: BTreeMap<String, Entity>,
+    /// Decode JSON strings returned by Redis.
+    #[serde(default)]
+    json: bool,
 }
-#[derive(Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
+
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Entity {
+    table: Option<String>,
+    columns: BTreeMap<String, sql::Type>,
+    // A JSON snapshot or list can be stored in one physical column.
+    field: Option<String>,
+    json: bool,
+    visible_at: Option<String>,
+    expires_at: Option<String>,
+    watermark: Option<String>,
+    source_revision: Option<String>,
+    found: Option<String>,
+    cache_ttl_seconds: u64,
+    append_only: bool,
+    available_at: Option<String>,
+}
+
+#[derive(Default)]
 struct Mapping {
     table: Option<String>,
     events: Option<Events>,
     field: Option<String>,
-    #[serde(default)]
     keys: Vec<String>,
-    #[serde(default)]
     key_types: BTreeMap<String, sql::Type>,
     expires_at: Option<String>,
     visible_at: Option<String>,
     watermark: Option<String>,
     source_revision: Option<String>,
     found: Option<String>,
-    #[serde(default)]
     current: bool,
-    #[serde(default)]
     cache_ttl_seconds: u64,
-    #[serde(default)]
     json: bool,
 }
 impl Config {
-    /// Report all SQL columns accessible through each mapping before opening
-    /// the connection. The host separately sees fixed predicates via scope.
-    pub fn sql_access(&self) -> impl Iterator<Item = (&str, std::collections::BTreeSet<&str>)> {
-        self.resources.iter().filter_map(|(id, mapping)| {
-            let table = mapping.table.as_deref()?;
-            let mut columns: std::collections::BTreeSet<_> =
-                mapping.keys.iter().map(String::as_str).collect();
-            if let Some(events) = &mapping.events {
-                columns.insert(events.timestamp.as_str());
-                columns.extend(events.available_at.as_deref());
-                columns.extend(events.columns.keys().map(String::as_str));
-            } else {
-                columns.insert(mapping.field.as_deref().unwrap_or(id));
-                columns.extend(
-                    [
-                        &mapping.expires_at,
-                        &mapping.visible_at,
-                        &mapping.watermark,
-                        &mapping.source_revision,
-                        &mapping.found,
-                    ]
-                    .into_iter()
-                    .filter_map(|column| column.as_deref()),
-                );
+    // The host and the executor lower the same immutable policy declarations.
+    // No connection, environment access or schema probe is needed for authorization.
+    fn mapping(&self, kind: &str, id: &str, d: &V, plan: Option<&FeatureQuery>) -> Result<Mapping> {
+        let lookup = &d["lookup"];
+        if self.driver == "redis" {
+            if kind != "lookup" || !matches!(lookup["method"].as_str(), Some("GET" | "HGET")) {
+                return Err(invalid());
             }
-            Some((table, columns))
-        })
+            return Ok(Mapping {
+                current: true,
+                json: self.json,
+                ..Mapping::default()
+            });
+        }
+        let logical = match kind {
+            "lookup" if lookup["method"] == "SELECT" => {
+                lookup["table"].as_str().ok_or_else(invalid)?
+            }
+            "feature" => d["entity"].as_str().ok_or_else(invalid)?,
+            "list" => id,
+            _ => return Err(invalid()),
+        };
+        let defaults = Entity::default();
+        let entity = self.entities.get(logical).unwrap_or(&defaults);
+        let mut m = Mapping {
+            table: Some(entity.table.as_deref().unwrap_or(logical).to_owned()),
+            current: entity.visible_at.is_none() && !entity.append_only,
+            visible_at: entity.visible_at.clone(),
+            watermark: entity.watermark.clone(),
+            source_revision: entity.source_revision.clone(),
+            expires_at: entity.expires_at.clone(),
+            found: entity.found.clone(),
+            cache_ttl_seconds: entity.cache_ttl_seconds,
+            json: entity.json,
+            ..Mapping::default()
+        };
+        match kind {
+            "lookup" => {
+                if entity.field.is_some() {
+                    return Err(invalid());
+                }
+                let field = lookup["field"].as_str().unwrap_or(id);
+                m.field = Some(field.into());
+                m.keys = lookup["query_key"]
+                    .as_object()
+                    .ok_or_else(invalid)?
+                    .keys()
+                    .cloned()
+                    .collect();
+                m.keys.sort();
+            }
+            "list" => {
+                m.field = Some(entity.field.as_deref().unwrap_or("members").into());
+            }
+            "feature" => {
+                let dimension = d["dimension"].as_str().ok_or_else(invalid)?;
+                m.keys.push(dimension.into());
+                if d["type"] == "AGGREGATION" && entity.field.is_none() {
+                    let q = plan
+                        .ok_or_else(|| err("E_BINDING", "aggregation requires a compiled query"))?;
+                    if q.entity != logical || q.dimension != dimension {
+                        return Err(invalid());
+                    }
+                    m.events = Some(Events::from_query(q, d, entity)?);
+                } else {
+                    // TEMPORAL and pre-grouped event histories use a row-array snapshot.
+                    m.field = Some(entity.field.as_deref().unwrap_or("records").into());
+                    m.json = true;
+                }
+            }
+            _ => return Err(invalid()),
+        }
+        if m.events.is_none() {
+            if entity.append_only || entity.available_at.is_some() {
+                return Err(invalid());
+            }
+            for key in &m.keys {
+                if let Some(ty) = entity.columns.get(key) {
+                    m.key_types.insert(key.clone(), *ty);
+                }
+            }
+        }
+        if (m.expires_at.is_some() && kind != "list") || (m.found.is_some() && kind != "lookup") {
+            return Err(invalid());
+        }
+        self.validate_mapping(id, &m)?;
+        if let Some(access) = &self.access {
+            access.check(self, &m)?;
+        }
+        Ok(m)
+    }
+
+    fn validate_mapping(&self, id: &str, m: &Mapping) -> Result<()> {
+        if id.trim().is_empty()
+            || (m.current || m.events.as_ref().is_some_and(|e| e.append_only))
+                == m.visible_at.is_some()
+            || m.watermark.is_some() != m.source_revision.is_some()
+            || m.current && m.watermark.is_some()
+        {
+            return Err(invalid());
+        }
+        if let Some(expiry) = &m.expires_at {
+            identifier(expiry)?;
+            if !m.keys.is_empty()
+                || m.found.is_some()
+                || m.watermark.is_some()
+                || m.events.is_some()
+                || m.json
+            {
+                return Err(invalid());
+            }
+        }
+        if let Some(events) = &m.events {
+            if m.current == events.append_only
+                || events.append_only && (events.available_at.is_none() || m.watermark.is_some())
+                || m.json
+                || m.field.is_some()
+                || m.found.is_some()
+                || m.keys.len() != 1
+                || m.cache_ttl_seconds != 0
+            {
+                return Err(invalid());
+            }
+            identifier(&events.timestamp)?;
+            if let Some(col) = &events.available_at {
+                identifier(col)?;
+            }
+            for field in events.columns.keys() {
+                identifier(field)?;
+            }
+        }
+        let table = m.table.as_deref().ok_or_else(invalid)?;
+        let names: Vec<_> = table.split('.').collect();
+        if names.len() > 2
+            || names.len() == 1 && self.default_schema.is_none() && self.driver != "mysql"
+        {
+            return Err(invalid());
+        }
+        for name in names {
+            identifier(name)?;
+        }
+        for name in m
+            .keys
+            .iter()
+            .chain(m.field.iter())
+            .chain(m.visible_at.iter())
+            .chain(m.watermark.iter())
+            .chain(m.source_revision.iter())
+            .chain(m.found.iter())
+        {
+            identifier(name)?;
+        }
+        if m.keys.windows(2).any(|w| w[0] >= w[1])
+            || m.keys.iter().any(|k| self.scope.contains_key(k))
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    /// Physical identifiers used by a compiled declaration, excluding fixed scope.
+    pub fn sql_access(
+        &self,
+        kind: &str,
+        id: &str,
+        d: &V,
+        plan: Option<&FeatureQuery>,
+    ) -> Result<(String, std::collections::BTreeSet<String>)> {
+        let m = self.mapping(kind, id, d, plan)?;
+        let columns = m.columns();
+        Ok((m.table.ok_or_else(invalid)?, columns))
     }
 }
 
@@ -119,9 +284,12 @@ impl QueryTrace {
 // Multiple revisions can share a runtime during reload. Entries live as long
 // as their compiled policy and are selected by the complete declaration.
 struct Prepared {
-    plan: Weak<FeatureQuery>,
+    plan: Option<Weak<FeatureQuery>>,
+    kind: String,
+    mapping: Mapping,
+    strict: bool,
     declaration: V,
-    template: Arc<Template>,
+    template: Option<Template>,
 }
 
 enum Database {
@@ -136,8 +304,8 @@ pub struct Source {
     config: Config,
     lists: Mutex<BTreeMap<String, ListSnapshot>>,
     db: Database,
-    snapshots: BTreeMap<String, [Option<Arc<Template>>; 2]>,
-    queries: RwLock<BTreeMap<String, Vec<Prepared>>>,
+    prepared_only: bool,
+    queries: RwLock<BTreeMap<String, Vec<Arc<Prepared>>>>,
     // Per binding and per Runtime. Only authoritative positive Lookup observations are reusable.
     hits: std::sync::atomic::AtomicU64,
     misses: std::sync::atomic::AtomicU64,
@@ -164,8 +332,13 @@ impl Source {
         Ok(())
     }
     /// Excludes the database URL and connection credentials.
-    pub fn binding_manifest(&self, id: &str) -> V {
+    pub fn binding_manifest(&self, call: &Call) -> V {
         let cfg = &self.config;
+        let logical = if call.kind == "lookup" {
+            &call.declaration["lookup"]["table"]
+        } else {
+            &call.declaration["entity"]
+        };
         json!([
             cfg.driver,
             config_env_key(&cfg.url)
@@ -179,7 +352,8 @@ impl Source {
             cfg.default_schema,
             cfg.key_prefix,
             cfg.scope,
-            cfg.resources.get(id)
+            logical.as_str().and_then(|name| cfg.entities.get(name)),
+            cfg.json
         ])
     }
     fn connect(config: &Config) -> Result<Database> {
@@ -190,7 +364,7 @@ impl Source {
         let url = match resolve_optional(&config.url)? {
             Some(url) => url,
             None if config.optional => return Ok(Database::Unconfigured),
-            None => return Err(err("E_BINDING", "required datasource URL is unset")),
+            None => return Err(err("E_BINDING", "required provider URL is unset")),
         };
         let size = config.pool_size;
         Ok(match config.driver.as_str() {
@@ -205,10 +379,6 @@ impl Source {
                     .parse::<sqlx::mysql::MySqlConnectOptions>()
                     .map_err(|_| invalid())?;
                 if config.default_schema.is_none()
-                    && config
-                        .resources
-                        .values()
-                        .any(|m| m.table.as_deref().is_some_and(|t| !t.contains('.')))
                     && options.get_database().is_none_or(str::is_empty)
                 {
                     return Err(invalid());
@@ -247,7 +417,9 @@ impl Source {
         let size = config.pool_size;
         if !(1..=256).contains(&size)
             || !(1..=120000).contains(&config.timeout_ms)
-            || config.resources.is_empty()
+            || (config.driver == "redis"
+                && (!config.entities.is_empty() || !config.scope.is_empty()))
+            || (config.driver != "redis" && config.json)
         {
             return Err(invalid());
         }
@@ -279,105 +451,9 @@ impl Source {
                 return Err(invalid());
             }
         }
-        let mut snapshots = BTreeMap::new();
-        for (id, m) in &config.resources {
-            if id.trim().is_empty()
-                || (m.current || m.events.as_ref().is_some_and(|e| e.append_only))
-                    == m.visible_at.is_some()
-                || m.watermark.is_some() != m.source_revision.is_some()
-                || m.current && m.watermark.is_some()
-            {
-                return Err(invalid());
-            }
-            if !m.key_types.is_empty()
-                && (m.events.is_some() || m.key_types.keys().any(|key| !m.keys.contains(key)))
-            {
-                return Err(invalid());
-            }
-            if let Some(expiry) = &m.expires_at {
-                identifier(expiry)?;
-                if !m.keys.is_empty()
-                    || m.found.is_some()
-                    || m.watermark.is_some()
-                    || m.events.is_some()
-                    || m.json
-                    || matches!(db, Database::Redis(_))
-                {
-                    return Err(invalid());
-                }
-            }
-            if let Some(events) = &m.events {
-                if matches!(db, Database::Redis(_))
-                    || m.current == events.append_only
-                    || events.append_only
-                        && (events.available_at.is_none() || m.watermark.is_some())
-                    || m.json
-                    || m.field.is_some()
-                    || m.found.is_some()
-                    || m.keys.len() != 1
-                    || m.cache_ttl_seconds != 0
-                {
-                    return Err(invalid());
-                }
-                identifier(&events.timestamp)?;
-                if let Some(col) = &events.available_at {
-                    identifier(col)?;
-                }
-                for field in events.columns.keys() {
-                    identifier(field)?;
-                }
-            }
-            if matches!(db, Database::Redis(_)) {
-                if !m.current
-                    || !config.scope.is_empty()
-                    || m.table.is_some()
-                    || !m.keys.is_empty()
-                    || m.found.is_some()
-                {
-                    return Err(invalid());
-                }
-                continue;
-            }
-            let table = m.table.as_deref().ok_or_else(invalid)?;
-            let names: Vec<_> = table.split('.').collect();
-            if names.len() > 2
-                || names.len() == 1 && config.default_schema.is_none() && config.driver != "mysql"
-            {
-                return Err(invalid());
-            }
-            for name in names {
-                identifier(name)?;
-            }
-            for name in m
-                .keys
-                .iter()
-                .chain(m.field.iter())
-                .chain(m.visible_at.iter())
-                .chain(m.watermark.iter())
-                .chain(m.source_revision.iter())
-                .chain(m.found.iter())
-            {
-                identifier(name)?;
-            }
-            if m.keys.windows(2).any(|w| w[0] >= w[1])
-                || m.keys.iter().any(|k| config.scope.contains_key(k))
-            {
-                return Err(invalid());
-            }
-            if m.events.is_none() {
-                identifier(m.field.as_deref().unwrap_or(id))?;
-                let normal = Template::snapshot(&config, id, m, false)?;
-                let strict = m
-                    .watermark
-                    .as_ref()
-                    .map(|_| Template::snapshot(&config, id, m, true).map(Arc::new))
-                    .transpose()?;
-                snapshots.insert(id.clone(), [Some(Arc::new(normal)), strict]);
-            }
-        }
         Ok(Self {
-            snapshots,
             queries: RwLock::default(),
+            prepared_only: false,
             db,
             config,
             hits: Default::default(),
@@ -386,52 +462,45 @@ impl Source {
             lists: Mutex::default(),
         })
     }
-    pub fn check(&self, kind: &str, id: &str, d: &V, strict: bool) -> Result<()> {
-        let m = self.config.resources.get(id).ok_or_else(invalid)?;
-        let lookup = &d["lookup"];
+    /// A repository can only execute declarations prepared by its checked policy.
+    pub fn require_prepared(&mut self) {
+        self.prepared_only = true;
+    }
+
+    fn compile(
+        &self,
+        kind: &str,
+        id: &str,
+        d: &V,
+        strict: bool,
+        plan: Option<&Arc<FeatureQuery>>,
+    ) -> Result<Prepared> {
+        let m = self.config.mapping(kind, id, d, plan.map(AsRef::as_ref))?;
         if strict && (m.watermark.is_none() || m.cache_ttl_seconds > 0) {
             return Err(invalid());
         }
-        if matches!(self.db, Database::Redis(_)) {
-            if kind != "lookup"
-                || !matches!(lookup["method"].as_str(), Some("GET" | "HGET"))
-                || (lookup["method"] == "HGET"
-                    && m.field.as_deref().unwrap_or(id) != lookup["field"].as_str().unwrap_or(id))
-            {
-                return Err(invalid());
-            }
-            return Ok(());
-        }
-        if m.expires_at.is_some() && kind != "list" {
-            return Err(invalid());
-        }
-        if let (Some(events), Some(field)) = (&m.events, d["available_at_field"].as_str()) {
-            if events.available_at.as_deref() != Some(field) {
-                return Err(invalid());
-            }
-        }
-        if m.events.is_some() && (kind != "feature" || d["type"] != "AGGREGATION") {
-            return Err(invalid());
-        }
-        let valid = match kind {
-            "lookup" => {
-                lookup["method"] == "SELECT"
-                    && lookup["table"].as_str() == m.table.as_deref()
-                    && lookup["field"].as_str().unwrap_or(id) == m.field.as_deref().unwrap_or(id)
-                    && lookup["query_key"].as_object().is_some_and(|obj| {
-                        obj.len() == m.keys.len() && m.keys.iter().all(|k| obj.contains_key(k))
-                    })
-            }
-            "feature" => m.keys.len() == 1 && d["dimension"] == m.keys[0] && m.found.is_none(),
-            "list" => m.keys.is_empty() && m.found.is_none(),
-            _ => false,
-        };
-        if valid {
-            Ok(())
+        let template = if self.config.driver == "redis" {
+            None
+        } else if m.events.is_some() {
+            Some(Template::events(
+                &self.config,
+                &m,
+                plan.ok_or_else(invalid)?,
+                d,
+            )?)
         } else {
-            Err(invalid())
-        }
+            Some(Template::snapshot(&self.config, id, &m, strict)?)
+        };
+        Ok(Prepared {
+            plan: plan.map(Arc::downgrade),
+            declaration: d.clone(),
+            kind: kind.into(),
+            mapping: m,
+            strict,
+            template,
+        })
     }
+
     pub fn prepare(
         &self,
         kind: &str,
@@ -440,25 +509,47 @@ impl Source {
         strict: bool,
         plan: Option<&Arc<FeatureQuery>>,
     ) -> Result<()> {
-        self.check(kind, id, d, strict)?;
-        let m = &self.config.resources[id];
-        if m.events.is_some() {
-            let plan = plan.ok_or_else(invalid)?;
-            let template = Template::events(&self.config, m, plan, d)?;
-            let mut queries = self.queries.write().map_err(|_| invalid())?;
-            let plans = queries.entry(id.to_owned()).or_default();
-            plans.retain(|p| p.plan.strong_count() > 0);
-            let owner = Arc::downgrade(plan);
-            if !plans.iter().any(|p| p.plan.ptr_eq(&owner)) {
-                plans.push(Prepared {
-                    plan: owner,
-                    declaration: d.clone(),
-                    template: Arc::new(template),
-                });
+        let item = Arc::new(self.compile(kind, id, d, strict, plan)?);
+        let mut queries = self.queries.write().map_err(|_| invalid())?;
+        let entries = queries.entry(id.to_owned()).or_default();
+        entries.retain(|p| match &p.plan {
+            Some(owner) => {
+                owner.strong_count() > 0
+                    && !item
+                        .plan
+                        .as_ref()
+                        .is_some_and(|current| current.ptr_eq(owner))
             }
-        }
+            None => p.kind != kind,
+        });
+        entries.push(item);
         Ok(())
     }
+
+    fn prepared(&self, c: &Call, strict: bool) -> Result<Arc<Prepared>> {
+        let prepared = self
+            .queries
+            .read()
+            .map_err(|_| invalid())?
+            .get(&c.id)
+            .and_then(|entries| {
+                entries.iter().find(|p| {
+                    p.kind == c.kind && p.strict == strict && p.declaration == c.declaration
+                })
+            })
+            .cloned();
+        if let Some(p) = prepared {
+            return Ok(p);
+        }
+        if self.prepared_only {
+            return Err(err("E_BINDING", "query was not prepared for this policy"));
+        }
+        // Direct standalone Provider calls have no Program. Event SQL always
+        // requires a compiler-produced FeatureQuery and cannot use this path.
+        self.compile(&c.kind, &c.id, &c.declaration, strict, None)
+            .map(Arc::new)
+    }
+
     pub async fn read(
         &self,
         c: &Call,
@@ -466,8 +557,8 @@ impl Source {
         started: std::time::SystemTime,
         trace: Option<&QueryTrace>,
     ) -> Result<V> {
-        self.check(&c.kind, &c.id, &c.declaration, strict)?;
-        let m = &self.config.resources[&c.id];
+        let prepared = self.prepared(c, strict)?;
+        let m = &prepared.mapping;
         if m.current {
             let now = started
                 .duration_since(std::time::UNIX_EPOCH)
@@ -478,14 +569,14 @@ impl Source {
             }
         }
         if c.kind == "list" {
-            return self.list(c, m, trace).await;
+            return self.list(c, &prepared, trace).await;
         }
         // Snapshot keys include the cutoff. A later historical request may see
         // a different version, even if the cached response is still recent.
         let cache_key = (m.cache_ttl_seconds > 0 && c.kind == "lookup" && !strict).then(|| {
             json!([
                 c.id,
-                c.declaration["lookup"]["method"],
+                c.declaration["lookup"],
                 c.args,
                 (!m.current).then_some(c.as_of)
             ])
@@ -506,10 +597,10 @@ impl Source {
         }
         let result = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, m, strict, trace),
+            self.fetch(c, &prepared, trace),
         )
         .await
-        .map_err(|_| err("E_TIMEOUT", "datasource timeout"))??;
+        .map_err(|_| err("E_TIMEOUT", "provider timeout"))??;
         if let Some(key) = cache_key {
             if result["found"] == true && key.len() <= 4096 && result.to_string().len() <= 16384 {
                 let now = Instant::now();
@@ -526,7 +617,8 @@ impl Source {
         }
         Ok(result)
     }
-    async fn list(&self, c: &Call, m: &Mapping, trace: Option<&QueryTrace>) -> Result<V> {
+    async fn list(&self, c: &Call, prepared: &Prepared, trace: Option<&QueryTrace>) -> Result<V> {
+        let m = &prepared.mapping;
         let mode = c.declaration["match_type"].as_str().unwrap_or("EXACT");
         let cutoff = (!m.current || m.expires_at.is_some()).then_some(c.as_of);
         let ttl = c.declaration["cache_ttl"]
@@ -551,7 +643,7 @@ impl Source {
         }
         let rows = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, m, false, trace),
+            self.fetch(c, prepared, trace),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "list timeout"))??;
@@ -573,13 +665,9 @@ impl Source {
         }
         Ok(V::Bool(hit))
     }
-    async fn fetch(
-        &self,
-        c: &Call,
-        m: &Mapping,
-        strict: bool,
-        trace: Option<&QueryTrace>,
-    ) -> Result<V> {
+    async fn fetch(&self, c: &Call, prepared: &Prepared, trace: Option<&QueryTrace>) -> Result<V> {
+        let m = &prepared.mapping;
+        let strict = prepared.strict;
         if let Database::Redis(client) = &self.db {
             let key = c.args["key"]
                 .as_str()
@@ -610,18 +698,7 @@ impl Source {
                 Some(s) => Ok(json!({"found":true,"value":decode(V::String(s),m.json)?})),
             };
         }
-        let template = if m.events.is_some() {
-            let plans = self.queries.read().map_err(|_| invalid())?;
-            plans
-                .get(&c.id)
-                .and_then(|items| items.iter().find(|p| p.declaration == c.declaration))
-                .map(|p| p.template.clone())
-                .ok_or_else(|| err("E_BINDING", "event query not prepared for this policy"))?
-        } else {
-            self.snapshots[&c.id][usize::from(strict)]
-                .clone()
-                .ok_or_else(invalid)?
-        };
+        let template = prepared.template.as_ref().ok_or_else(invalid)?;
         let (sql, values) = template.bind(c)?;
         let parameters = trace.map(|_| {
             values
@@ -660,7 +737,7 @@ impl Source {
         if let (Some(trace), Some(parameters)) = (trace, parameters) {
             if let Ok(mut items) = trace.0.lock() {
                 if items.len() < 64 {
-                    let mut entry = json!({"resource":c.id,"datasource":c.binding,"driver":self.config.driver,
+                    let mut entry = json!({"resource":c.id,"provider":c.binding,"driver":self.config.driver,
                         "sql":sql,"parameters":parameters,"duration_us":elapsed,
                         "status":if decoded.is_ok() {"ok"}else{"error"}});
                     if template.aggregate.is_some() && self.config.trace_parameters {
@@ -903,8 +980,7 @@ mod tests {
     fn missing_url(driver: &str, optional: bool) -> Config {
         serde_json::from_value(json!({
             "driver":driver,"optional":optional,"url":"${CODEL_TEST_MISSING_SQL_URL_97B13}",
-            "default_schema":"demo",
-            "resources":{"score":{"table":"reports","keys":["id"],"current":true}}
+            "default_schema":"demo"
         }))
         .unwrap()
     }
@@ -930,7 +1006,11 @@ mod tests {
         for driver in ["mysql", "postgres", "risingwave"] {
             let mut config = missing_url(driver, true);
             config.default_schema = None;
-            assert_eq!(Source::open(config).is_ok(), driver == "mysql");
+            let d = json!({"lookup":{"method":"SELECT","table":"reports","query_key":{"id":1}}});
+            assert_eq!(
+                config.sql_access("lookup", "score", &d, None).is_ok(),
+                driver == "mysql"
+            );
         }
     }
 }

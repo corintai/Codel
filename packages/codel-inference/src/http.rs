@@ -23,8 +23,8 @@ struct Tls {
 #[serde(deny_unknown_fields)]
 pub struct HttpConfig {
     activation_cases: Option<Vec<ActivationCase>>,
-    driver: String,
-    endpoint: String,
+    #[serde(rename = "url")]
+    pub endpoint: String,
     model: Spec,
     tls: Option<Tls>,
     timeout_ms: Option<u64>,
@@ -86,8 +86,7 @@ impl HttpConfig {
         let url = Url::parse(&self.endpoint).map_err(|_| invalid())?;
         let cap = self.concurrency.unwrap_or(64);
         let ms = self.timeout_ms.unwrap_or(self.model.profile.timeout_ms);
-        if self.driver != "http"
-            || !url.username().is_empty()
+        if !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()

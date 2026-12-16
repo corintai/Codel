@@ -105,6 +105,17 @@ func invoke(args map[string]any, provider Provider) (json.RawMessage, error) {
 	return result.OK, nil
 }
 
+// Spec returns the native SDK's bundled documents by path relative to spec/.
+func Spec() (map[string]string, error) {
+	data, err := invoke(map[string]any{"op": "spec"}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var files map[string]string
+	err = json.Unmarshal(data, &files)
+	return files, err
+}
+
 func Validate(source string) (int, error) {
 	data, err := invoke(map[string]any{"op": "validate", "source": source}, nil)
 	if err != nil {

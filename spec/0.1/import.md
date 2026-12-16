@@ -31,14 +31,23 @@ ruleset:
     - expired
 ```
 
-Remove imports. Emit a [normalized document](schema/language.json)
-for each resource key, splitting grouped Rules and Rulesets into one
+Expand [Feature groups](feature.md#feature-groups) and normalize operator
+syntax into ordinary Features. Keep standalone Features first, then group
+members in group and member declaration order. Remove imports. Emit a
+[normalized document](schema/language.json) for each resource key,
+splitting grouped Rules and Rulesets into one
 document per item. Keep `codel` only on the normalized Registry. Carry the
 effective language version in the resolution context without inserting
-fields into other resources. Keep `registry`, `features` and `lists` as arrays.
+fields into other resources. Keep `registry`, `feature`, `list`, `service`,
+`model`, `state` and `graph` as arrays.
 Validate each document. Imports neither merge fields nor change execution order.
 
 ## 2. Import groups
+
+Declaration keys are singular. Each import group uses a plural name and
+contains file paths. For example, `import.services` can point to one file
+with several named Services. A step selects one using `service: catalog.stock`.
+Reject singular import groups and plural resource declarations.
 
 | Group | Required declaration in each target file |
 |---|---|
@@ -46,46 +55,23 @@ Validate each document. Imports neither merge fields nor change execution order.
 | `import.tables` | At least one [`table`](table.md) |
 | `import.rulesets` | At least one `ruleset` |
 | `import.pipelines` | At least one `pipeline` |
-| `import.features` | A `features` collection |
-| `import.lists` | A `lists` collection |
-| `import.services` | A `service` definition |
-| `import.models` | A [`model`](model.md) definition |
-| `import.states` | A [`state`](state.md) definition |
-| `import.graphs` | A [`graph`](graph.md) definition |
-| `import.contents` | A [`content`](content.md) definition |
+| `import.features` | A `feature` or `feature_group` collection |
+| `import.lists` | A `list` collection |
+| `import.services` | A [`service`](service.md) sequence |
+| `import.models` | A [`model`](model.md) sequence |
+| `import.states` | A [`state`](state.md) sequence |
+| `import.graphs` | A [`graph`](graph.md) sequence |
 
 An `import` must contain at least one group. Each group contains 1–256
 unique paths. Any resource may declare dependencies. A Registry is an entry
 point and cannot be imported. Supply the request schema separately.
 
-### Moving a Rule to a new file
+### Separate import header
 
-Split the [minimal policy](overall.md#minimal-policy) under a single root.
-Keep the resource bodies, IDs and references unchanged.
-
-```text
-batch/
-  input-schema.yaml
-  registry.yaml
-  pipelines/triage.yaml
-  rules/large-batch.yaml
-```
-
-Use `batch/` as the root and `registry.yaml` as the entry. Keep
-`codel: "0.1"` in `registry.yaml` only. The Pipeline and Rule inherit it.
-
-| File | Import mapping | Resource |
-|---|---|---|
-| `registry.yaml` | `import: {pipelines: [pipelines/triage.yaml]}` | `registry` targeting `triage` |
-| `pipelines/triage.yaml` | `import: {rules: [rules/large-batch.yaml]}` | `pipeline` calling `large_batch` |
-| `rules/large-batch.yaml` | Omit `import` | `rule` with ID `large_batch` |
-
-The Pipeline uses `rules/large-batch.yaml` even inside `pipelines/`.
-Reject `../rules/large-batch.yaml`. If only the Registry imports the Rule,
-the Pipeline fails with `E_IMPORT_REQUIRED`.
-
-A source file may instead put its imports in a separate first document.
-Here is the equivalent `registry.yaml`.
+This example extends the [minimal policy](overall.md#minimal-policy)
+with a Feature and splits it across three files. Keep its input schema.
+The entry file imports a Pipeline using a separate first document.
+The paths refer to the [two example files below](#4-resolution).
 
 ```yaml
 import:
@@ -124,25 +110,58 @@ and cycles. Each cross-file reference requires a direct import of its target
 file under the corresponding group, even if both files are entries or the
 target is already reachable. Same-file references need no import.
 
-For example, if a Pipeline calls a Rule and reads a Feature defined in
-the same external file, declare both groups. Load the file once. Importing
-only the Rule does not make the Feature visible to the Pipeline.
+In the [separate header example](#separate-import-header), the file
+`pipelines/triage.yaml` calls a Rule and returns a computed Feature.
+Both come from one file. Declare both groups and load the file once.
+Importing only the Rule leaves the Feature unavailable to the Pipeline.
 
 ```yaml
 import:
-  rules: [shared/payment.yaml]
-  features: [shared/payment.yaml]
+  rules: [shared/batch.yaml]
+  features: [shared/batch.yaml]
+pipeline:
+  id: triage
+  steps:
+    - {id: check, rule: large_batch, next: end}
+  decision:
+    - when: results.check.matched
+      results:
+        outcome: REVIEW
+        set: {excess: "${feature.excess}"}
+    - default: true
+      results: {outcome: PASS}
+```
+
+The file `shared/batch.yaml` defines both resources. A batch of 105
+returns `REVIEW` with `excess` equal to 5.
+
+```yaml
+rule:
+  id: large_batch
+  when: facts.batch_size >= 100
+feature:
+  - id: excess
+    expression: facts.batch_size - 100
 ```
 
 A read in a condition or value expression counts as a reference, as does
-a State step's `state` selector. In the [ingestion example](../../examples/agent-governance/knowledge-ingestion/),
-the Pipeline and Rule both import the Graph and Content definitions.
-Only the Rule imports the Model. Only the Pipeline imports State.
+a State step's `state` selector. For example, if each resource in the
+[guarded Rule call](rule.md#guarded-rule-call) and its [State steps](state.md#writes)
+occupies a separate file, the direct imports are as follows.
+
+| Referring file | Required import groups and target IDs |
+|---|---|
+| Pipeline | `services` for `document`, `graphs` for `authors`, `rules` for `flagged_submission` and `states` for `strikes` |
+| Rule | `graphs` for `authors` and `models` for `submission` |
+
+Both files read the Graph. Only the Pipeline calls the Service. The Rule
+reads the existing step output `service.scan.matched` without importing
+the Service.
 
 All external references require source declarations. This includes a List
 whose data comes entirely from the host. Resolve the declaration before
 binding. If a reachable declaration lacks a required direct import, report
-`E_IMPORT_REQUIRED`. A name absent from the resolved set is unresolved.
+`E_IMPORT_REQUIRED`. An ID absent from the resolved set is unresolved.
 
 | Limit | Maximum |
 |---|---|

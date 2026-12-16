@@ -1,5 +1,6 @@
 //! Closed-world compilation from an explicit source root or supplied documents.
 mod check;
+mod feature;
 mod flow;
 mod source;
 use codel_lang::*;
@@ -48,6 +49,7 @@ pub fn read(root: &Path, path: &str) -> Result<String> {
 pub struct Graph {
     pub program: Program,
     bytes: usize,
+    expansion: feature::Expansion,
     heights: BTreeMap<String, usize>,
     pub imports: BTreeMap<String, V>,
     pub files: BTreeMap<String, String>,
@@ -89,7 +91,7 @@ impl Graph {
         if *bytes > 16 << 20 || self.files.len() >= 512 {
             return Err(err("E_IMPORT_LIMIT", "source set exceeds limits").stage("resolve"));
         }
-        let docs = source::validate_documents(docs).map_err(|mut e| {
+        let docs = source::validate_documents(docs, &mut self.expansion).map_err(|mut e| {
             e.source = label_.into();
             e
         })?;
@@ -111,22 +113,16 @@ impl Graph {
                         .insert(("registry".into(), "".into()), label_.into());
                     continue;
                 }
-                let kind = match key.as_str() {
-                    "lists" => "list",
-                    "features" => "feature",
-                    other => other,
-                };
+                let kind = key.as_str();
                 let coll = raw
                     .as_array()
                     .map(Vec::as_slice)
                     .unwrap_or_else(|| std::slice::from_ref(raw));
-                for obj in coll {
-                    let id = match kind {
-                        "feature" => obj.get("feature_key").unwrap_or(&obj["name"]),
-                        "service" => &obj["name"],
-                        _ => &obj["id"],
-                    };
-                    let id = text(id);
+                for (index, obj) in coll.iter().enumerate() {
+                    let id = text(&obj["id"]);
+                    if matches!(kind, "model" | "graph" | "state" | "service" | "list") {
+                        self.expansion.record_item(kind, id, index);
+                    }
                     let conflict = matches!(kind, "pipeline" | "rule" | "ruleset" | "table")
                         && ["pipeline", "rule", "ruleset", "table"]
                             .iter()
@@ -138,7 +134,7 @@ impl Graph {
                     {
                         return Err(err("E_DUPLICATE_ID", format!("duplicate {kind} {id}"))
                             .stage("resolve")
-                            .at(label_, key));
+                            .at(label_, self.expansion.path(kind, id, key)));
                     }
                     p.resources
                         .entry(kind.into())

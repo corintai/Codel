@@ -265,56 +265,47 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     result
 }
 
-// Preserve comments, scalar styles and block contents. Only adopt a rewrite
-// when the compiler decodes the entire document stream identically.
-fn normalized(src: &str) -> Result<String, codel::Error> {
-    let docs = codel::decode_source(src)?;
-    let mut result = String::new();
-    let mut levels = vec![0];
-    let mut blank = false;
-    for line in src.lines() {
-        let trimmed = line.trim_ascii();
-        if trimmed.is_empty() {
-            blank = !result.is_empty();
-            continue;
-        }
-        if blank {
-            result.push('\n');
-            blank = false;
-        }
-        let indent = line.len() - line.trim_ascii_start().len();
-        while levels.last().is_some_and(|n| *n > indent) {
-            levels.pop();
-        }
-        if levels.last() != Some(&indent) {
-            levels.push(indent);
-        }
-        result.push_str(&"  ".repeat(levels.len() - 1));
-        result.push_str(trimmed);
-        result.push('\n');
-    }
-    let clean = src
-        .lines()
-        .map(str::trim_ascii_end)
-        .collect::<Vec<_>>()
-        .join("\n");
-    for candidate in [result, format!("{}\n", clean.trim_end_matches('\n'))] {
-        if codel::decode_source(&candidate).as_ref() == Ok(&docs) {
-            return Ok(candidate);
-        }
-    }
-    Ok(src.to_owned())
-}
-
 pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
     let a = &policy.source;
     let graph = codel::resolve(&a.root, a.entry_in(&a.root)?)?;
-    let mut names: BTreeSet<_> = graph["files"].as_object().unwrap().keys().collect();
+    let mut names: BTreeSet<&str> = graph["files"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     names.insert(&policy.input);
+    const BINDINGS: &str = "bindings.yaml";
+    // Local bindings are optional and outside the Registry's import graph.
+    // Read them as source only, without preparing any runtime connectors.
+    match a.root.join(BINDINGS).symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+        Ok(_) => {
+            names.insert(BINDINGS);
+        }
+    }
+    let input_source = codel::read_source(&a.root, &policy.input)?;
+    let schema = codel::validate_input(&input_source).ok();
     let mut changes = Vec::new();
     for name in names {
-        let src = codel::read_source(&a.root, name)?;
-        let out = normalized(&src)?;
+        let src = if name == policy.input {
+            input_source.clone()
+        } else {
+            codel::read_source(&a.root, name)?
+        };
+        let mut out = super::format::normalized(&src).map_err(|error| {
+            if name == BINDINGS {
+                codel::err("E_BINDING", "invalid YAML in bindings.yaml")
+            } else {
+                error
+            }
+        })?;
+        if name != BINDINGS && name != policy.input {
+            if let Some(schema) = &schema {
+                out = super::format::format_guards(out, schema);
+            }
+        }
         if src != out {
             changes.push((name, src, out));
         }

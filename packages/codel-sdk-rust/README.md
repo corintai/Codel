@@ -4,6 +4,10 @@ Use the `codel` package in this directory or install a published version with
 `cargo add codel`. The SDK embeds the product metadata in `codel::VERSION_JSON`. The [architecture](../../docs/architecture.md)
 describes the host boundary. Load once and share the immutable policy across requests.
 
+Read the offline language manifest with `codel::spec::get("versions.json")`.
+Iterate `codel::spec::FILES` for all paths and UTF-8 documents in the crate's
+`spec/` directory.
+
 ```rust
 use codel::{Policy, Unbound};
 use std::path::Path;
@@ -45,9 +49,9 @@ See [the scenario providers](tests/scenarios.rs) for complete examples.
 | `feature` | Array of source rows or a tagged aggregate, e.g. `{"aggregate":"COUNT","value":6}` |
 | `lookup` | Object with `found` and the selected `value` when found |
 | `list` | Collection of entries or an authoritative Boolean match |
-| `service` | HTTP `status` and a decoded JSON `body` when available |
+| `service` | HTTP `status` and a decoded JSON `body` when available. The engine checks [typed fields](../../spec/0.1/service.md#typed-response-fields) after mapping. |
 | `model` | Object with the declared output fields |
-| `graph`, `content` | `complete` and, on complete coverage, `count` or `matched` |
+| `graph` | `complete` and, on complete coverage, `count` |
 | `state` | `found`, plus `value` and an opaque `revision` for an existing record |
 | `commit` | Return `{"committed":true}` only after checking all observed baselines and applying the batch. Return an error on conflict or uncertainty. |
 
@@ -60,7 +64,7 @@ matching mode and the query key to `matches`. Record the resulting Boolean.
 Inspect the planned filters, dimension, projection and window with
 `policy.feature_query(id)`. Use `policy.runtime(path)` or call
 `policy.check_runtime(&runtime)` before executing a policy with SQL events.
-This compiles the physical templates for that policy and datasource.
+This compiles the physical templates for that policy and provider.
 
 A provider returning a tagged aggregate must apply every filter and use the
 declared dimension, time bounds and method. COUNT and DISTINCT return

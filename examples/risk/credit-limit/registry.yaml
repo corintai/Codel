@@ -3,9 +3,11 @@
 # Expected: approve at the upper tier limit. One cent more requires manual review.
 # At score 699 the cap is 500000. Overdue debt takes precedence over both tiers.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/credit-limit.yaml
+
 registry:
   - pipeline: credit_limit
     when: facts.operation == "credit_limit_request"

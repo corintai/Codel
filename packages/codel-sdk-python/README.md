@@ -5,6 +5,11 @@ or use a local wheel built with `scripts/package-bindings.sh`. It contains
 the native runtime and release metadata. Python 3.9 or later is required.
 Use a context manager to release the policy handle.
 
+The wheel includes the full language specification. Use
+`from importlib.resources import files` and
+`(files("corint_codel") / "spec" / "versions.json").read_text(encoding="utf-8")`
+to read its version manifest offline.
+
 ```python
 from corint_codel import Policy
 

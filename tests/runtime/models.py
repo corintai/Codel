@@ -18,11 +18,11 @@ with TemporaryDirectory() as temp:
     (root / "registry.yaml").write_text("""codel: "0.1"
 registry: [{when: "true", pipeline: score}]
 model:
-  id: risk
-  provider: predictor
-  revision: v1
-  params: {x: facts.x}
-  fields: {probability: NUMBER}
+  - id: risk
+    provider: predictor
+    revision: v1
+    params: {x: facts.x}
+    fields: {probability: NUMBER}
 pipeline:
   id: score
   name: Score risk
@@ -43,23 +43,24 @@ pipeline:
                               xgb.DMatrix(xs, label=ys, nthread=1), num_boost_round=4)
             expected = model.inplace_predict(xs)
         model.save_model(str(artifact))
-        config = dict(python=sys.executable, driver=driver, artifact=artifact.name,
+        config = dict(type="inference", python=sys.executable, driver=driver, path=artifact.name,
+                      capabilities=["model.predict"],
                       sha256=hashlib.sha256(artifact.read_bytes()).hexdigest(),
                       inputs=["x"], output="probability", revision="v1")
         bindings = root / "runtime.json"
-        bindings.write_text(json.dumps({"models": {"predictor": config}}))
+        bindings.write_text(json.dumps({"providers": {"predictor": config}}))
         with Policy(root, bindings=bindings) as policy:
             for i in (0, 39, 2):
                 actual = policy.execute({"x": i}, 0)["set"]["p"]
                 assert abs(actual - expected[i]) < 1e-6, (actual, expected[i])
         for patch in ({"inputs": ["x", "extra"]}, {"python": str(root / "missing")}):
-            bindings.write_text(json.dumps({"models": {"predictor": {**config, **patch}}}))
+            bindings.write_text(json.dumps({"providers": {"predictor": {**config, **patch}}}))
             try:
                 with Policy(root, bindings=bindings):
                     raise AssertionError("invalid worker accepted")
             except CodelError as failure:
                 assert failure.diagnostic["code"] == "E_BINDING"
-        bindings.write_text(json.dumps({"models": {"predictor": config}}))
+        bindings.write_text(json.dumps({"providers": {"predictor": config}}))
         artifact.write_bytes(b"changed")
         try:
             with Policy(root, bindings=bindings):

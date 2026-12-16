@@ -3,9 +3,11 @@
 # Expected: request security approval, then manager approval on re-evaluation.
 # Both approvals allow this export. Even with both, 100001 records are prohibited.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/data-export.yaml
+
 registry:
   - pipeline: data_export
     when: facts.operation == "customer.export"

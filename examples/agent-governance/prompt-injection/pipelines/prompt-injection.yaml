@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/content-admission.yaml
+
 pipeline:
   id: prompt_injection
   name: "Inspect retrieved content before use"
+
   steps:
     - id: check
       name: "Evaluate content admission"
       ruleset: content_admission
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -18,6 +21,7 @@ pipeline:
           - code: CONTENT_CHECK_FAILED
             visibility: INTERNAL
         actions: [ISOLATE_CONTENT]
+
     - when: facts.injection_probability >= 0.75
       results:
         outcome: REVIEW
@@ -26,6 +30,7 @@ pipeline:
           - code: INSPECTION_REQUIRED
             visibility: INTERNAL
         actions: [ISOLATE_CONTENT, REVIEW_SOURCE]
+
     - default: true
       results:
         outcome: APPROVE

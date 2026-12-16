@@ -137,9 +137,23 @@ fn deferred_batches_limits_fallback_and_first_error() {
     assert!(r.observations.is_empty());
 }
 
+// Mutate the parsed row so the test exercises a missing assignment in either YAML style.
+fn without_limit(source: &str, limit: i64) -> String {
+    let mut docs = codel::decode_source(source).unwrap();
+    let table = &mut docs[0];
+    let row = table["table"]["rows"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["set"]["vars.limit"] == limit)
+        .expect("limit must exist in the fixture");
+    row.as_object_mut().unwrap().remove("set");
+    table.to_string()
+}
+
 #[test]
 fn only_rows_with_the_observed_signal_need_to_write_the_limit() {
-    let table = LIMITS.replace("set: {vars.limit: 0}", "");
+    let table = without_limit(LIMITS, 0);
     let p = compile(ENTRY, &table).unwrap();
     assert_eq!(
         p.execute(input(), 0, &|c: &Call| Ok(wire(
@@ -148,7 +162,7 @@ fn only_rows_with_the_observed_signal_need_to_write_the_limit() {
         .unwrap(),
         expected()
     );
-    let missing = table.replace("set: {vars.limit: 500000}", "");
+    let missing = without_limit(&table, 500000);
     assert_eq!(compile(ENTRY, &missing).unwrap_err().code, "E_INVALID_REF");
     assert_eq!(
         compile(&ENTRY.replace("== \"APPROVE\"", "== \"REVIEW\""), &table)
@@ -246,11 +260,7 @@ fn reject_unsafe_groups_and_malformed_tables() {
             "E_INVALID_STRUCTURE",
             "/table/rows",
         ),
-        (
-            LIMITS.replace("set: {vars.limit: 100000}", ""),
-            "E_INVALID_REF",
-            "/pipeline",
-        ),
+        (without_limit(LIMITS, 100000), "E_INVALID_REF", "/pipeline"),
         (
             LIMITS.replace("vars.limit: 0", "vars.limit: true"),
             "E_TYPE",

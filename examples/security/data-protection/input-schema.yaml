@@ -1,4 +1,5 @@
 name: "data-protection"
+
 fields:
   operation: {type: STRING, required: true}
   case_access: {type: BOOLEAN, required: true}

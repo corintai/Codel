@@ -254,19 +254,18 @@ fn all_nine_aggregates_and_their_empty_sets() {
     ] {
         let source = r#"codel: "0.1"
 registry: [{when: "true", pipeline: measure}]
-features:
-  - name: payment_amount_1h
-    type: AGGREGATION
-    method: METHOD
-    datasource: payment_history
-    entity: payments
-    dimension: customer_id
-    dimension_value: ${facts.customer.id}
-    field: amount_cents
-    window: 1h
-    timestamp_field: occurred_at
-    when:
-      all: [status in facts.settled_statuses, currency == facts.currency]
+feature:
+  - id: payment_amount_1h
+    provider: payment_history
+    aggregate:
+      method: METHOD
+      field: amount_cents
+      from: payments
+      by:
+        customer_id: ${facts.customer.id}
+      window: {size: 1h, on: occurred_at}
+      where:
+        all: [status in facts.settled_statuses, currency == facts.currency]
 pipeline:
   id: measure
   name: "Measure recent payments"
@@ -282,7 +281,7 @@ pipeline:
         .replace(
             "METHOD",
             if method == "PERCENTILE" {
-                "PERCENTILE\n    percentile: 25"
+                "PERCENTILE\n      percentile: 25"
             } else {
                 method
             },

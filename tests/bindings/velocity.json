@@ -1,13 +1,12 @@
 {
-  "datasources": {
+  "providers": {
     "velocity": {
+      "type": "sql",
       "driver": "risingwave",
       "default_schema": "public",
       "url": "${VELOCITY_DB}",
-      "resources": {
-        "transaction_count_5m": {
-          "table": "user_counts",
-          "keys": ["user_id"],
+      "entities": {
+        "user_counts": {
           "visible_at": "published_at",
           "watermark": "complete_through",
           "source_revision": "source_rev"

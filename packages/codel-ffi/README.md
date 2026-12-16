@@ -7,6 +7,9 @@ Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
 
+The request `{"op":"spec"}` needs no handle or provider. Its `ok` object
+maps paths relative to `spec/` to the UTF-8 content bundled with the library.
+
 A `compile` request with `bindings` loads the [standard runtime](../codel-runtime/README.md)
 before allocating a handle. Pass a null callback. On such handles `start` completes
 through the runtime and returns `result` directly. For cancellable calls,

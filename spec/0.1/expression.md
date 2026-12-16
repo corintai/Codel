@@ -13,9 +13,10 @@ expressions or interpolated strings.
 | [Table](table.md) cell | Wildcard or comparison with a scalar literal | `">= 750"` |
 | Rule or Table `set`, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
 | Service operation and step `params` | JSON literal, expression or text | `customer_id: ${facts.customer.id}` |
-| Feature dimension or Lookup key component | Literal or fact substitution subject to [key rules](feature.md#row-filters-and-templates) | `dimension_value: ${facts.id}` |
-| Feature formula or row predicate | [Feature grammar](feature.md#expression) | `when: status in facts.statuses` |
-| Model parameters, State key, Graph start, Content source | Bare fact path | `key: facts.id` |
+| Feature dimension or Lookup key component | Literal or fact substitution subject to [key rules](feature.md#row-filters-and-templates) | `id: "${facts.id}"` under `by` |
+| Feature formula or row predicate | [Feature grammar](feature.md#expression) | `where: status in facts.statuses` |
+| State key, Graph start | Bare fact path | `key: facts.id` |
+| [Model parameters](model.md#input-dependencies) | Bare scalar path in facts, Features or upstream Models | `frequency: feature.count` |
 
 ### Value expressions and interpolation
 
@@ -50,9 +51,8 @@ set:
   Write `$${` to emit a literal `${`. Thus `vars.example` holds the text
   `${facts.amount}`. Never scan inserted values again.
 
-Follow the [string conventions](overall.md#writing-strings) for single-line
-and multiline text. YAML handles indentation, folding and trailing line
-breaks before substitution. `vars.summary` contains one line break between
+[YAML decoding](overall.md#writing-strings) applies indentation, folding
+and trailing line breaks before substitution. `vars.summary` contains one line break between
 its two lines and none at the end. Only a decoded value consisting entirely
 of one substitution preserves the expression's type.
 
@@ -125,10 +125,13 @@ expression = and { "||" and }
 and        = equality { "&&" equality }
 equality   = relation [ ("==" | "!=") (relation | "null") ]
            | "null" ("==" | "!=") relation
-relation   = sum [ compare sum | membership collection | "regex" string ]
-compare    = "<" | "<=" | ">" | ">=" | "contains" | "starts_with" | "ends_with"
+relation   = sum [ compare sum | containment sum | membership collection | "regex" string ]
+           | array containment sum
+compare    = "<" | "<=" | ">" | ">=" | "starts_with" | "ends_with"
+containment = "contains" | "not contains"
 membership = "in" | "not in" | "not_in"
-collection = "[" [item { "," item }] "]" | "facts." path | "list." path
+collection = array | "facts." path | "list." path
+array      = "[" [item { "," item }] "]"
 item       = ["-"] number | string | boolean
 sum        = product { ("+" | "-") product }
 product    = unary { ("*" | "/" | "%") unary }
@@ -191,7 +194,8 @@ values. An integer result outside the exact range fails before conversion.
 | `<`, `<=`, `>`, `>=` | Compatible numbers | Boolean |
 | Unary `-` and binary `+`, `-`, `*`, `%` | Numeric | Integer for integer operands, otherwise number |
 | `/` | Numeric | Number |
-| `contains`, `starts_with`, `ends_with`, `regex` | Strings, with a literal pattern for `regex` | Boolean |
+| `contains`, `not contains` | String and substring, or scalar array and compatible scalar | Boolean |
+| `starts_with`, `ends_with`, `regex` | Strings, with a literal pattern for `regex` | Boolean |
 | `in`, `not in`, `not_in` | Compatible literal array, declared fact array or named [List](list.md) on the right | Boolean |
 | `exists` | Declared fact or variable path | Boolean |
 
@@ -201,14 +205,31 @@ Compare a scalar with each element using scalar equality. Literal arrays
 must be homogeneous. For a [fact array](context.md#scalar-arrays) check
 the declared element type even when the array is empty. Allow compatible
 numeric types. Reject mixed types, nulls, nested arrays, objects and
-nonfinite elements. Duplicates have no effect. For an empty array `in`
-is false and `not in` is true. `not_in` aliases `not in`.
+nonfinite elements. Duplicates have no effect.
+
+For an array `a` and a compatible scalar `x`, `a contains x` tests for an
+equal element. It yields the same Boolean as `x in a` where both forms are
+valid. `a not contains x` negates a successful test. For an empty array,
+`contains` and `in` return false and both negative forms return true.
+`not_in` remains an alias for `not in`. Write `not contains` as two words
+forming one comparison operator at the same precedence as `in`.
+
+Evaluate operands in source order. Check dynamic values at evaluation,
+including all elements of a dynamically supplied array. Invalid operand
+types raise `E_TYPE` even for negation. A string array containing only
+`"administrator"` fails the test for the element `"admin"`.
 
 ```yaml
-when: exists(facts.roles) && "admin" in facts.roles
+when:
+  all:
+    - exists(facts.roles)
+    - facts.roles contains "admin"
+    - facts.roles not contains "suspended"
+    - facts.country in ["US", "CA"]
 ```
 
-A present array requires no lookup. A named [List](list.md) uses its own
+A present array requires no lookup. Use `in` or `not in` with a named
+[List](list.md) on the right. Each List uses its own
 matching rules. Negation applies only after a successful lookup.
 
 ### Null comparisons
@@ -272,14 +293,17 @@ and [Service parameters](service.md#operation-defaults) apply in those contexts.
 | `exists(feature.customer_score)` | Only `facts` and `vars` admit presence tests. Test a nullable value with `feature.customer_score != null`. |
 | `facts.amount == "100"` for a numeric field | Compare with `100`. Strings are never parsed as numbers. |
 | `facts.country in ["US", 1]` | Literal membership arrays must be homogeneous. |
+| `facts.roles contains 1` for a string array | The element type must be compatible with the scalar. |
 | `facts.name regex facts.pattern` | A regex requires a literal pattern. |
 | `not: facts.enabled` | Use `not: [facts.enabled]` as a condition group or `'!facts.enabled'` as an expression. |
 
 ## String operators
 
-`contains`, `starts_with` and `ends_with` take two strings, including field
-values. Match case-sensitive Unicode text without normalization. An empty
-needle matches every string.
+With a string on the left, `contains` searches for a substring and
+`not contains` negates that search. Both require a string on the right.
+`starts_with` and `ends_with` also require two strings. Match case-sensitive
+Unicode text without normalization. Every string contains the empty string.
+See [membership](#membership) for array operands.
 
 `regex` follows Rust regex search semantics with a literal Unicode pattern.
 Use `^` and `$` for a whole-string match and `(?i)` for case-insensitive matching. An empty
@@ -305,7 +329,6 @@ directly by the provider has no expression-string decoding layer.
 | More than 4096 tokens, 128 levels of nested grouping or AST depth (root at one, including flat binary chains) or 1024 literal array items | `E_EXPRESSION_LIMIT` |
 | Invalid regex, more than 4096 UTF-8 pattern bytes or more than 64 syntax nesting levels | `E_INVALID_REGEX` |
 
-Limits apply to source expressions before optimization. Parser stack
-layout, compiled representation and cache sizes are implementation
-choices. Report exhausted host execution budgets as
+Limits apply to source expressions before optimization.
+Report exhausted host execution budgets as
 [`E_EXECUTION_LIMIT`](errors.md#execution).

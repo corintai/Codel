@@ -18,6 +18,7 @@ pub enum Operator {
     In,
     NotIn,
     Contains,
+    NotContains,
     StartsWith,
     EndsWith,
     Regex,
@@ -109,7 +110,7 @@ impl ExpressionParser {
         Self::parse_tokens(lex(input)?)
     }
 
-    /// A predicate has a single datasource field on the left. Normalize only
+    /// A predicate has a single provider field on the left. Normalize only
     /// the operator token, leaving field names and quoted data untouched.
     pub fn predicate(input: &str) -> Result<Expression> {
         let mut tokens = lex(input)?;
@@ -362,11 +363,16 @@ impl Parser {
                 match word.as_str() {
                     "in" => Operator::In,
                     "not_in" => Operator::NotIn,
-                    "not"
-                        if self.tokens.get(self.position + 1)
-                            == Some(&Token::Word("in".into())) =>
-                    {
-                        return Some((Operator::NotIn, 4, 2))
+                    "not" => {
+                        let Token::Word(next) = self.tokens.get(self.position + 1)? else {
+                            return None;
+                        };
+                        let op = match next.as_str() {
+                            "in" => Operator::NotIn,
+                            "contains" => Operator::NotContains,
+                            _ => return None,
+                        };
+                        return Some((op, 4, 2));
                     }
                     "contains" => Operator::Contains,
                     "starts_with" => Operator::StartsWith,

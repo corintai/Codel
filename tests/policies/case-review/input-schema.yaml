@@ -1,4 +1,5 @@
 name: "case-review"
+
 fields:
   operation: {type: STRING, required: true}
   case_id: {type: STRING, required: true}

@@ -17,6 +17,7 @@ else
   dest=$(cd "${CODEL_DIST:-dist}" && pwd)
   tar -xzf "$dest"/codel-cli-"$version"-*.tar.gz -C "$work"
   cli=("$work"/codel-cli-*/codel)
+  python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
   "${cli[0]}" init --policy "$work/demo"
   "${cli[0]}" test --policy "$work/demo"
   for example in risk/risk-pricing fraud/identity-fraud agent-governance/tool-call security/data-export; do
@@ -28,6 +29,8 @@ else
   (cd "$work/app" && npm install --no-audit --no-fund "$dest/corint-codel-$version.tgz" \
     "$dest/corint-codel-$(node -p 'process.platform + "-" + process.arch')-$version.tgz")
 fi
+python3 scripts/release/check_bundle.py "$work/app/node_modules/@corint/codel" \
+  "$("$py" -I -c 'from importlib.resources import files; print(files("corint_codel"))')"
 "$py" -I tests/bindings/contract.py > "$work/python"
 CODEL_TEST_INSTALLED=1 node "$work/app/contract.js" > "$work/node"
 cmp "$work/python" "$work/node"

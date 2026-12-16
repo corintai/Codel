@@ -5,7 +5,7 @@ mod state;
 pub use state::RemoteStore;
 
 use codel_lang::{err, Error, Result, V};
-pub use datasource::{Config as SourceConfig, QueryTrace, Source};
+pub use datasource::{Config as SourceConfig, QueryTrace, Source, SqlAccess};
 pub use http::{Endpoint, Request};
 
 pub fn invalid() -> Error {

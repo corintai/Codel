@@ -78,6 +78,130 @@ In-flight I/O can still complete. Reconcile an already dispatched State
 commit before retrying. Rust hosts can use `Runtime::evaluation` to capture
 a request start time and deadline before journal admission.
 
+## Named providers
+
+Declare the operation in policy and choose a provider by name. A change from
+SQL SELECT to Redis GET still requires an explicit change to the Lookup.
+
+```yaml
+feature:
+  - id: risk_score
+    provider: history
+    lookup:
+      method: SELECT
+      from: profiles
+      field: score
+      by:
+        uid: "${facts.uid}"
+
+list:
+  - {id: blocked, provider: local}
+
+service:
+  - id: checks
+    provider: risk_api
+    operations:
+      assess: {method: GET, path: /score}
+```
+
+Configure connections and permissions once in a trusted `bindings.yaml`.
+
+```yaml
+providers:
+  history:
+    type: sql
+    driver: postgres
+    url: "${RISK_DB}"
+    default_schema: risk
+    pool_size: 8
+    timeout_ms: 1000
+    capabilities: [feature.lookup]
+    access:
+      mode: read_only
+      resources: [risk_score]
+      schemas: [risk]
+      tables:
+        profiles: {columns: [uid, score]}
+      scope: {tenant: checkout}
+
+  local:
+    type: memory
+    entries: [acct_7, acct_8]
+
+  risk_api:
+    type: http
+    url: "${RISK_API}"
+    auth: {type: bearer, token: "${RISK_TOKEN}"}
+    limits: {max_concurrency: 16}
+    access:
+      methods: [GET]
+      operations: [assess]
+      paths: [/score]
+```
+
+Each name selects one provider. Omit `capabilities` to use all operations
+implemented by its configured adapters. An explicit list is an allowlist.
+An empty list grants nothing. Unknown or unsupported grants fail with
+`E_BINDING`. The runtime checks each required capability before activation
+and enforces the restrictions during dispatch, including direct SDK calls,
+parallel reads, model batches and every member of a State commit.
+
+| Type | Driver or protocol | Capabilities and settings |
+|---|---|---|
+| `sql` | `driver: postgres`, `mysql`, `sqlite`, `risingwave` or `clickhouse` | `feature.aggregate`, `feature.temporal`, `feature.lookup` (SELECT), `list.contains`. See [SQL and Redis](#sql-and-redis) for driver and snapshot restrictions. |
+| `kv` | `driver: redis` | `feature.lookup` (GET or HGET). Require `url` and `key_prefix`. |
+| `sql` or `kv` | `protocol: state` | `state.read`, `state.write`. Use SQLite with `path`, or PostgreSQL / Redis with `url` and `namespace`. |
+| `http` | `protocol: rest` (default) | `service.invoke` with the configured base `url`. |
+| `http` | `protocol: codel-provider` | Generic Codel call envelope for any capability except `service.invoke`. Restrict this to the operations the server implements. |
+| `http` | `protocol: codel-model` | `model.predict` with `url`, `model` and the [model service contract](#http-model-service), including identity checks and batching. |
+| `file` | `driver: local` | `list.contains`. Use one JSON array at `path` or a directory `root` containing a separate `<list-id>.json` per List. |
+| `inference` | `driver: lightgbm` or `xgboost` | `model.predict`. Supply `path`, `revision`, `sha256`, `inputs`, `output` and optional `python` as in [local models](#local-models). |
+| `memory` | Built in | Supply `entries` for `list.contains`, `graph` for `graph.traverse`, or both. See [other resources](#other-resources). |
+
+For combined reads and State on PostgreSQL or Redis, add
+`state: {namespace: checkout}` to a query provider instead of setting
+`protocol: state`. The transactional adapter uses the same URL, its own
+connection management and the existing State namespace and receipt rules.
+SQL table permissions and Redis key prefixes govern queries. Grant State
+access separately through capabilities and resource IDs. Use a dedicated
+provider when State needs different credentials.
+
+### Access and lifecycle
+
+- `access.resources` restricts resource IDs, including Feature and Service IDs. A request writing State needs both read and
+  write capabilities. `access.mode: read_only` disables State writes and
+  permits only GET for REST Services. `read_write` adds no capabilities.
+- SQL checks physical identifiers after resolving entity mappings.
+  `access.schemas` restricts schemas. `access.tables` accepts a list of
+  table names or a map of tables to column allowlists. An unqualified
+  grant applies only in the configured default schema. Include keys,
+  predicates and snapshot metadata. Fixed `scope` predicates are supplied
+  by the host. Put `scope` or Redis `key_prefix` directly on the provider
+  or under `access`, once only.
+- REST `access.methods`, `operations` and `paths` are exact allowlists.
+  Paths are literal operation paths relative to the base URL. Use operation
+  and method restrictions for parameterized paths. REST and generic HTTP
+  accept `auth: {type: bearer, token: "${TOKEN}"}`.
+- `limits.max_concurrency` (1–4096) caps simultaneous calls per provider
+  in a runtime snapshot. A model batch consumes one slot. A full provider
+  returns `E_EXECUTION_LIMIT` immediately. Driver timeouts, connection
+  pools, HTTP transport limits and decision deadlines still apply.
+- Hosts can inspect `RuntimeConfig::capabilities(name)` and the original
+  document before opening resources. In `Runtime::load_with`, call
+  `config.restrict_capabilities(name, allowed)` to intersect the configured
+  grants with a host allowlist. Use `register_with_capabilities` for
+  custom SDK providers. The host decides which configurations
+  to trust. A reload prepares a new registry and keeps old snapshots valid.
+
+### Binding contract
+
+Declare `provider` explicitly on each external resource, including Service.
+EXPRESSION Features compute locally and reject this field. Each configured
+provider needs a `type`. The only top-level keys in a bindings document are
+`providers` and `freshness`. Key freshness rules by Feature ID.
+Update policies and their bindings together. Replay uses the original
+declarations and recorded responses without opening providers.
+
 ## Trusted bindings
 
 A repository can contain `bindings.yaml` beside `registry.yaml` and
@@ -95,17 +219,23 @@ Missing or blank values fail binding unless explicitly optional. For example, to
 isolated state file, supply the following binding and set both variables.
 
 ```yaml
-services:
-  checks: {url: '${DEMO_CHECKS_URL}'}
-states:
-  quota: {path: '${DEMO_QUOTA_FILE}'}
+providers:
+  checks:
+    type: http
+    url: '${DEMO_CHECKS_URL}'
+
+  quota:
+    type: sql
+    driver: sqlite
+    protocol: state
+    path: '${DEMO_QUOTA_FILE}'
 ```
 
 Only execute repositories that you trust or have authorized.
 Relative binding paths resolve from the containing directory.
 Rust applications can inspect the compiled policy, typed configuration and
 the decoded YAML mapping before Codel opens resources. An absent document
-yields `None`. Validation errors abort activation. Use `source.sql_access()`
+yields `None`. Validation errors abort activation. Use `config.source(name)` to inspect a query provider and `source.sql_access()`
 for the tables and effective columns of SQL mappings and `source.scope`
 for fixed predicates. The application defines its own access rules.
 
@@ -127,18 +257,6 @@ request headers. Neither field is accepted in a binding file. SQL `scope` adds
 constant predicates to queries. Redis `key_prefix` prefixes all lookup keys.
 Use 1–256 ASCII letters, digits, underscores or hyphens followed by a colon. The State prefix `codel:` is reserved.
 
-| Binding map | What is configured |
-|---|---|
-| `datasources` | SQL or Redis reads for a named set of resources |
-| `freshness` | Per-Feature expected source revision and maximum lag |
-| `lists`, `list_files` | Static arrays or JSON files with atomic refresh on a due lookup |
-| `models` | Published HTTP model or local XGBoost / LightGBM artifact |
-| `graphs` | Directed edge pairs and a set of target IDs for a named relation and predicate |
-| `contents` | A named regular-expression detector on the original text |
-| `states` | SQLite file or namespaced PostgreSQL or Redis storage |
-| `services` | Base URL, authentication and transport limits for declared Service operations |
-| `providers` | Custom HTTP backends for resource calls other than Service |
-
 ### SQL and Redis
 
 Start from the [bindings fixture](../../tests/bindings/velocity.json).
@@ -159,46 +277,60 @@ Optional `scope` maps column names to constant values
 added to every query. The SQL pool defaults to four connections. The source
 timeout defaults to 3000 ms.
 
-Each entry in `resources` is keyed by Feature name or List ID. For SELECT,
-`table`, sorted `keys` and `field` must match the policy. The field defaults
-to the resource name. Parameters are bound separately from identifiers.
-Row-based Features use one dimension key and a field containing a complete
-JSON array of rows. For aggregation and elapsed time, the key must match
-the declared dimension. Every row must repeat that dimension with the same
-typed value. A missing or mismatched dimension rejects the snapshot. Use an
-explicit empty array for a verified empty history. SQL Lists use no keys and
-a field containing an array. A positive `cache_ttl` reuses the validated List
-for its cutoff and matching mode, bounded by a positive `reload_interval`.
-Explicit zero disables caching. See [snapshot tests](../../tests/runtime/snapshots.py).
-Set `json: true` to decode a text field containing JSON.
+Declare a connection once. The compiled policy supplies the query plan.
+An embedding host should authorize the physical tables and columns reported
+by `sql_access` before preparing any connector. Standalone policies are
+trusted. Per-Feature `resources` mappings are no longer accepted.
 
-For a ClickHouse snapshot, declare any non-text key types in `key_types`,
-for example `{"account_id":"integer"}`. Keys default to text on ClickHouse.
-This lets the connector prepare typed placeholders before the first request.
+~~~yaml
+providers:
+  transactions:
+    type: sql
+    driver: postgres
+    url: "${TRANSACTIONS_URL}"
+    default_schema: public
+~~~
+
+**SELECT** derives the table from `lookup.from`, keys from `lookup.by`
+and the value column from `lookup.field` or the Feature ID. Bindings can
+optionally override physical table names under `entities`. Declare non-text
+ClickHouse keys in the entity's `columns` map.
+
+**Snapshots** use `field` to select a column holding a complete JSON row
+array, shared by aggregation and elapsed-time Features. TEMPORAL defaults to
+`records`. Each row must repeat the dimension with the same typed value.
+An empty array represents a verified empty history.
+
+**SQL Lists** use the List ID as the logical entity and `members` as the
+default field. Override `table` or `field` for alternate physical storage.
+Set `json: true` to decode a text field containing a JSON array. A positive
+`cache_ttl` reuses the validated List for its cutoff and matching mode,
+bounded by a positive `reload_interval`. Explicit zero disables caching.
+See [snapshot tests](../../tests/runtime/snapshots.py).
 
 #### Event aggregation
 
-Use `events` on a live resource for SQLite, PostgreSQL, MySQL, RisingWave
-or ClickHouse. Each row in the table or view represents one event.
-For example, supply this entry under `resources` for the Feature `failures`.
+Without a snapshot field, each event occupies one row. Codel derives the
+table, dimension, timestamp, projection, window and filters from the Feature.
+Use a non-null integer Unix timestamp in UTC seconds and a complete event
+source where an empty match proves zero events.
 
-```yaml
-failures:
-  table: attempts
-  keys: [subject]
-  current: true
-  events:
-    timestamp: occurred_at
-    dimension_type: text
-    columns: {status: text, amount: integer}
-```
+Multiple Features can aggregate `transfers` using just the connection above.
+For a physical alias or explicit types, add this optional map to the provider.
 
-The Feature declaration chooses the aggregation and filters. The binding
-authorizes the physical table, dimension, timestamp and columns available for
-filtering and aggregation. Use a non-null integer UTC Unix timestamp in seconds
-and a complete event source where an empty match proves zero events.
-The dimension defaults to `text`. The other supported column types are
-`integer`, `number` and `boolean`. Use exact Codel integers and finite numbers.
+~~~yaml
+entities:
+  transfers:
+    table: settled_transfers
+    columns: {amount: integer, payee: text, status: text}
+~~~
+
+The runtime infers types from the method and predicate literals without
+querying database catalogs. The dimension, distinct projection and dynamic
+equality operands default to text, numeric aggregates to integers and dynamic
+ordering operands to numbers. If supplied, `columns` must include all projected
+and filtered event fields. It can also override the dimension type. Supported
+types are `integer`, `number`, `text` and `boolean`.
 
 | Method | Supported input | Empty result |
 |---|---|---|
@@ -226,8 +358,7 @@ interpolated percentiles use database arithmetic. Use row snapshots when
 exact agreement with the in-engine floating-point reduction is required.
 
 Historical reads require versioned snapshots or a complete immutable event log.
-For the latter, omit current mode and set both *append_only* and *available_at*
-inside the events mapping. The named column must hold the actual publication
+For the latter, set *append_only* and *available_at* on the entity. The named column must hold the actual publication
 time as integer UTC seconds and must never be backdated. An event must occur
 before the cutoff and be published at or before it. An unknown publication
 time fails the query. If the Feature specifies an availability column it
@@ -235,22 +366,18 @@ must agree with the mapping. Deletions and in-place edits invalidate the
 append-only guarantee. Freshness-protected resources still require snapshots.
 
 ~~~yaml
-resources:
-  frequency:
-    table: events
-    keys: [uid]
-    events:
-      timestamp: occurred
-      available_at: received
-      append_only: true
-      columns: {amount: integer}
+entities:
+  events:
+    available_at: received
+    append_only: true
+    columns: {amount: integer}
 ~~~
 For replay, the engine records the tagged aggregate value.
 
 Pass a fresh `QueryTrace` to `Runtime::evaluation_with_trace` to inspect SQL
 templates, ordered parameters and database time in microseconds. The trace
 retains up to 64 queries. Values are masked by default. For synthetic data only,
-set `trace_parameters: true` on the datasource to show parameters and aggregate
+set `trace_parameters: true` on the provider to show parameters and aggregate
 values. Strings over 512 bytes are omitted. Diagnostic traces are separate
 from replay records.
 
@@ -264,10 +391,10 @@ Use an SQL resource with a scalar value column and *expires_at* for one
 entry per row. A null expiry has no upper bound. Historical rows must retain
 all versions, with non-overlapping membership intervals for each value.
 The reader uses inclusive publication and exclusive expiry and rejects
-results above 10,000 entries. Alternatively use *current* for live-only data.
+results above 10,000 entries. For live-only data omit `visible_at`.
 
 ~~~yaml
-resources:
+entities:
   watch:
     table: memberships
     field: account
@@ -298,13 +425,12 @@ stops the decision. For a remote Provider the runtime sends
 {"data":{"found":true,"value":12},"freshness":{"visible_at":118,"watermark":115,"source_revision":"v1"}}
 ```
 
-A live-only source must explicitly set `current: true` on the mapping and omit
-visibility and watermark columns. The requested cutoff must match the UTC
+An entity without visibility or append-only metadata defaults to live-only reads. The requested cutoff must match the UTC
 second at evaluation or batch start. Work crossing a second boundary keeps
 that initial cutoff. A current source cannot reproduce a historical snapshot.
 For Redis use this mode with GET or HGET, `driver: "redis"` and `key_prefix`. The default
 result is a string. Set `json: true` for JSON-encoded numbers and objects.
-For unprotected lookups `cache_ttl_seconds` enables bounded reuse of found
+For unprotected SQL lookups the entity setting `cache_ttl_seconds` enables bounded reuse of found
 values, including null. Historical cache entries include the evaluation cutoff.
 No cache is enabled by default. Protected reads always recheck the source.
 
@@ -313,25 +439,25 @@ No cache is enabled by default. Protected reads always recheck the source.
 The following are independent binding examples. A file List uses the policy's
 `reload_interval` in seconds. A failed refresh fails the read. Graph counts
 distinct target nodes through the specified hop bound, excluding the start
-even on cycles. For external graph stores or more complex content analysis
-configure an HTTP Provider.
+even on cycles. Use `protocol: codel-provider` for an external graph store. Use an HTTP REST
+provider for [text inspection](../../spec/0.1/service.md#text-inspection).
 
 ```json
 {
-  "lists": {"blocked": ["acct-7"]},
-  "list_files": {"watch": {"path": "watch.json"}},
-  "graphs": {"network": {"relation":"shared", "target":"blocked", "edges":[[1,2],[2,3]], "targets":[3]}},
-  "contents": {"scanner": {"detector":"restricted", "pattern":"(?i)restricted"}},
-  "states": {
-    "local": {"path":"state.sqlite"},
-    "shared": {"driver":"postgres","url":"${STATE_URL}","namespace":"payments"}
-  },
-  "services": {"signals": {"url":"https://signals.example.invalid","token":"${SIGNALS_TOKEN}"}},
-  "providers": {"remote": {"url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}}
+  "providers": {
+    "blocked": {"type":"memory","entries":["acct-7"]},
+    "watch": {"type":"file","driver":"local","path":"watch.json"},
+    "network": {"type":"memory","graph":{"relation":"shared","target":"blocked","edges":[[1,2],[2,3]],"targets":[3]}},
+    "document_scanner": {"type":"http","url":"https://scanner.example.invalid"},
+    "local": {"type":"sql","driver":"sqlite","protocol":"state","path":"state.sqlite"},
+    "shared": {"type":"sql","driver":"postgres","protocol":"state","url":"${STATE_URL}","namespace":"payments"},
+    "signals": {"type":"http","url":"https://signals.example.invalid","auth":{"type":"bearer","token":"${SIGNALS_TOKEN}"}},
+    "remote": {"type":"http","protocol":"codel-provider","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
+  }
 }
 ```
 
-Use `driver: "redis"` for Redis State. SQLite creates `codel_state` and
+Use `type: kv`, `driver: redis` and `protocol: state` for Redis State. SQLite creates `codel_state` and
 `codel_receipt`. PostgreSQL creates `codel_kv`. Redis uses a hash scoped
 to namespace, binding and host identity. Migrate any existing State explicitly
 before switching storage formats. The runtime checks all observed revisions
@@ -351,7 +477,7 @@ The Rust Policy API exposes feature_catalog, feature_plan, prepare_features,
 feature_values and model_plan. Prepare a standalone feature projection against
 the target runtime before calling feature_values. A request reuses each
 observation. Runtime.cache_stats reports cross-request lookup hits and misses
-per datasource. Runtime.clear_cache invalidates stored SQL lists and lookup
+per provider. Runtime.clear_cache invalidates stored SQL lists and lookup
 results. Protected reads bypass cross-request lookup caching.
 
 Use Policy.profile with a shared Metrics instance for operand traces, skip
@@ -368,10 +494,10 @@ and audit of their underlying physical connections.
 
 ### HTTP model service
 
-Use `models.<provider>` with `driver: "http"` for the independent Decision
+Use `type: http` and `protocol: codel-model` for the independent Decision
 `model-service`. The client needs only the published **model** object with
 `identity` and `profile`. Keep the artifact, publication credentials and
-Python dependencies on the service. The generic `providers` map speaks
+Python dependencies on the service. The `codel-provider` protocol uses
 the Codel Call protocol and cannot be pointed at `/v1/predict`.
 
 An optional *activation_cases* array on an HTTP binding contains one to
@@ -397,9 +523,9 @@ import json
 from pathlib import Path
 
 model = json.loads(Path("test-config.json").read_text())["model"]
-binding = dict(driver="http", endpoint="http://127.0.0.1:8380",
+binding = dict(type="http", protocol="codel-model", url="http://127.0.0.1:8380",
                model=model, timeout_ms=1000, concurrency=8)
-Path("bindings.json").write_text(json.dumps({"models": {"predictor": binding}}))
+Path("bindings.json").write_text(json.dumps({"providers": {"predictor": binding}}))
 ```
 
 For a policy that already uses other resources, merge this entry into its
@@ -407,11 +533,11 @@ bindings. For example, the corresponding policy can declare this model.
 
 ```yaml
 model:
-  id: risk
-  provider: predictor
-  revision: fixture-v1
-  params: {age: facts.age, amount: facts.amount, count: facts.count}
-  fields: {risk: NUMBER}
+  - id: risk
+    provider: predictor
+    revision: fixture-v1
+    params: {age: facts.age, amount: facts.amount, count: facts.count}
+    fields: {risk: NUMBER}
 ```
 
 The policy ID is a local name. The binding pins the published model ID.
@@ -441,7 +567,7 @@ exposes `model.risk.risk` in this example.
 
 ### Local models
 
-For `models`, configure `driver` (`xgboost` or `lightgbm`), `artifact`,
+For `type: inference`, configure `driver` (`xgboost` or `lightgbm`), `path`,
 `sha256`, `revision`, ordered `inputs` and one numeric `output`. The optional
 `python` path selects an interpreter with NumPy and the corresponding
 inference library. Each model starts one private Python worker at load time.

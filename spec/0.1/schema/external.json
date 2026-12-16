@@ -31,6 +31,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "dependencies": {
@@ -44,7 +45,7 @@
         },
         "version": {"type": "string"},
         "type": {"const": "AGGREGATION"},
-        "datasource": {"$ref": "common.json#/definitions/text"},
+        "provider": {"$ref": "common.json#/definitions/text"},
         "entity": {"$ref": "common.json#/definitions/text"},
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
@@ -54,41 +55,17 @@
         "method": {"enum": ["COUNT", "SUM", "AVG", "MIN", "MAX", "DISTINCT", "STDDEV", "MEDIAN", "PERCENTILE"]},
         "field": {"$ref": "common.json#/definitions/text"},
         "window": {"type": "string", "pattern": "^(last_)?[1-9][0-9]*(s|m|h|d|w|mo)(?![\\s\\S])"},
-        "percentile": {"type": "integer", "minimum": 0, "maximum": 100},
-        "feature_key": {"$ref": "common.json#/definitions/identifier"},
-        "id": {"$ref": "common.json#/definitions/text"}
+        "percentile": {"type": "integer", "minimum": 0, "maximum": 100}
       },
-      "required": ["type", "method", "datasource", "entity", "dimension", "dimension_value"],
-      "anyOf": [{"required": ["name"]}, {"required": ["feature_key"]}],
-      "allOf": [
-        {
-          "if": {"required": ["id"]},
-          "then": {"required": ["feature_key"]}
-        },
-        {
-          "if": {
-            "properties": {
-              "method": {"const": "COUNT"}
-            }
-          },
-          "else": {"required": ["field"]}
-        },
-        {
-          "if": {
-            "not": {"required": ["feature_key"]}
-          },
-          "then": {
-            "properties": {
-              "name": {"$ref": "common.json#/definitions/identifier"}
-            }
-          }
-        }
-      ]
+      "required": ["id", "provider", "type", "method", "entity", "dimension", "dimension_value"],
+      "if": {"properties": {"method": {"const": "COUNT"}}},
+      "else": {"required": ["field"]}
     },
     "temporalFeature": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "dependencies": {
@@ -102,7 +79,7 @@
         },
         "version": {"type": "string"},
         "type": {"const": "TEMPORAL"},
-        "datasource": {"$ref": "common.json#/definitions/text"},
+        "provider": {"$ref": "common.json#/definitions/text"},
         "entity": {"$ref": "common.json#/definitions/text"},
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
@@ -111,33 +88,15 @@
         "when": {"$ref": "#/definitions/rowFilter"},
         "method": {"const": "TIME_SINCE"},
         "unit": {"enum": ["MINUTES", "HOURS", "DAYS"]},
-        "fallback": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991},
-        "feature_key": {"$ref": "common.json#/definitions/identifier"},
-        "id": {"$ref": "common.json#/definitions/text"}
+        "fallback": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}
       },
-      "required": ["type", "method", "datasource", "entity", "dimension", "dimension_value", "unit"],
-      "anyOf": [{"required": ["name"]}, {"required": ["feature_key"]}],
-      "allOf": [
-        {
-          "if": {"required": ["id"]},
-          "then": {"required": ["feature_key"]}
-        },
-        {
-          "if": {
-            "not": {"required": ["feature_key"]}
-          },
-          "then": {
-            "properties": {
-              "name": {"$ref": "common.json#/definitions/identifier"}
-            }
-          }
-        }
-      ]
+      "required": ["id", "provider", "type", "method", "entity", "dimension", "dimension_value", "unit"]
     },
     "expressionFeature": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "dependencies": {
@@ -152,33 +111,15 @@
         "version": {"type": "string"},
         "type": {"const": "EXPRESSION"},
         "expression": {"$ref": "common.json#/definitions/text"},
-        "method": {"const": "EXPRESSION"},
-        "feature_key": {"$ref": "common.json#/definitions/identifier"},
-        "id": {"$ref": "common.json#/definitions/text"}
+        "method": {"const": "EXPRESSION"}
       },
-      "required": ["type", "expression"],
-      "anyOf": [{"required": ["name"]}, {"required": ["feature_key"]}],
-      "allOf": [
-        {
-          "if": {"required": ["id"]},
-          "then": {"required": ["feature_key"]}
-        },
-        {
-          "if": {
-            "not": {"required": ["feature_key"]}
-          },
-          "then": {
-            "properties": {
-              "name": {"$ref": "common.json#/definitions/identifier"}
-            }
-          }
-        }
-      ]
+      "required": ["id", "type", "expression"]
     },
     "lookupFeature": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "dependencies": {
@@ -192,30 +133,11 @@
         },
         "version": {"type": "string"},
         "type": {"const": "LOOKUP"},
-        "datasource": {"$ref": "common.json#/definitions/text"},
+        "provider": {"$ref": "common.json#/definitions/text"},
         "fallback": {},
-        "feature_key": {"$ref": "common.json#/definitions/identifier"},
-        "id": {"$ref": "common.json#/definitions/text"},
         "lookup": {"$ref": "#/definitions/lookupQuery"}
       },
-      "required": ["type", "datasource", "lookup"],
-      "anyOf": [{"required": ["name"]}, {"required": ["feature_key"]}],
-      "allOf": [
-        {
-          "if": {"required": ["id"]},
-          "then": {"required": ["feature_key"]}
-        },
-        {
-          "if": {
-            "not": {"required": ["feature_key"]}
-          },
-          "then": {
-            "properties": {
-              "name": {"$ref": "common.json#/definitions/identifier"}
-            }
-          }
-        }
-      ]
+      "required": ["id", "provider", "type", "lookup"]
     },
     "lookupQuery": {
       "oneOf": [
@@ -262,11 +184,12 @@
     "list": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "datasource"],
+      "required": ["provider", "id"],
       "properties": {
         "id": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*(?![\\s\\S])"},
+        "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
-        "datasource": {"$ref": "common.json#/definitions/text"},
+        "provider": {"$ref": "common.json#/definitions/text"},
         "match_type": {"enum": ["EXACT", "PREFIX", "REGEX"], "default": "EXACT"},
         "cache_ttl": {
           "description": "Seconds to reuse a successful lookup. Zero disables caching.",
@@ -301,6 +224,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "fields": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+              "additionalProperties": {"$ref": "common.json#/definitions/scalarType"}
+            },
             "mapping": {
               "type": "object",
               "additionalProperties": {"$ref": "common.json#/definitions/text"},
@@ -324,8 +253,10 @@
             }
           },
           "if": {
-            "required": ["mapping"],
-            "properties": {"mapping": {"minProperties": 1}}
+            "anyOf": [
+              {"required": ["fields"]},
+              {"required": ["mapping"], "properties": {"mapping": {"minProperties": 1}}}
+            ]
           },
           "then": {
             "properties": {
@@ -353,7 +284,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "name": {"$ref": "common.json#/definitions/identifier"},
+        "id": {"$ref": "common.json#/definitions/id"},
+        "name": {"$ref": "common.json#/definitions/text"},
+        "description": {"type": "string"},
+        "provider": {"$ref": "common.json#/definitions/text"},
         "timeout_ms": {"$ref": "common.json#/definitions/timeout"},
         "operations": {
           "type": "object",
@@ -362,7 +296,7 @@
           "additionalProperties": {"$ref": "#/definitions/operation"}
         }
       },
-      "required": ["name", "operations"]
+      "required": ["id", "provider", "operations"]
     },
     "model": {
       "type": "object",
@@ -370,6 +304,7 @@
       "required": ["id", "provider", "revision", "params", "fields"],
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
+        "name": {"$ref": "common.json#/definitions/text"},
         "provider": {"$ref": "common.json#/definitions/text"},
         "revision": {"$ref": "common.json#/definitions/text"},
         "params": {
@@ -396,6 +331,7 @@
       "required": ["id", "provider", "key", "value_type"],
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
+        "name": {"$ref": "common.json#/definitions/text"},
         "provider": {"$ref": "common.json#/definitions/text"},
         "key": {"$ref": "common.json#/definitions/factPath"},
         "value_type": {"$ref": "common.json#/definitions/scalarType"},
@@ -408,23 +344,12 @@
       "required": ["id", "provider", "start", "relation", "target", "hops"],
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
+        "name": {"$ref": "common.json#/definitions/text"},
         "provider": {"$ref": "common.json#/definitions/text"},
         "start": {"$ref": "common.json#/definitions/factPath"},
         "relation": {"$ref": "common.json#/definitions/text"},
         "target": {"$ref": "common.json#/definitions/text"},
         "hops": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-        "description": {"type": "string"}
-      }
-    },
-    "content": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "provider", "source", "detector"],
-      "properties": {
-        "id": {"$ref": "common.json#/definitions/id"},
-        "provider": {"$ref": "common.json#/definitions/text"},
-        "source": {"$ref": "common.json#/definitions/factPath"},
-        "detector": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"}
       }
     }

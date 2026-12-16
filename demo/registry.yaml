@@ -1,13 +1,19 @@
 codel: "0.1"
+
 registry:
   - pipeline: review
     when: "true"
+
 ---
 pipeline:
   id: review
   name: "Review large amounts"
+
   decision:
     - when: facts.amount >= 100
-      results: {outcome: REVIEW}
+      results:
+        outcome: REVIEW
+
     - default: true
-      results: {outcome: APPROVE}
+      results:
+        outcome: APPROVE

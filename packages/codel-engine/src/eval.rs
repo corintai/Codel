@@ -72,12 +72,27 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
             }
             Ok(json!(op == NotIn))
         }
-        Contains | StartsWith | EndsWith | Regex => {
+        Contains | NotContains => {
+            let found = match a {
+                V::String(s) => s.contains(b.as_str().ok_or_else(|| failure("text required"))?),
+                V::Array(items) => {
+                    scalar(b)?;
+                    // Dynamically supplied arrays may have invalid elements after a hit.
+                    let mut found = false;
+                    for item in items {
+                        found |= equal(item, b)?;
+                    }
+                    found
+                }
+                _ => return Err(failure("expected string or scalar array")),
+            };
+            Ok(json!(found == (op == Contains)))
+        }
+        StartsWith | EndsWith | Regex => {
             let (Some(x), Some(y)) = (a.as_str(), b.as_str()) else {
                 return Err(failure("text required"));
             };
             Ok(json!(match op {
-                Contains => x.contains(y),
                 StartsWith => x.starts_with(y),
                 EndsWith => x.ends_with(y),
                 _ => compile_regex(y)?.is_match(x),
@@ -183,7 +198,17 @@ impl Run<'_> {
             || rhs.is_null()
             || !matches!(
                 op,
-                Lt | Le | Gt | Ge | Eq | Ne | In | NotIn | Contains | StartsWith | EndsWith
+                Lt | Le
+                    | Gt
+                    | Ge
+                    | Eq
+                    | Ne
+                    | In
+                    | NotIn
+                    | Contains
+                    | NotContains
+                    | StartsWith
+                    | EndsWith
             )
         {
             return None;

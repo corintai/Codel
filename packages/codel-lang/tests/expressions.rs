@@ -190,3 +190,31 @@ fn regex_syntax_nesting_allows_exactly_sixty_four_levels() {
         "E_INVALID_REGEX"
     );
 }
+
+#[test]
+fn contains_and_not_contains_are_single_relations() {
+    use codel_lang::{Expression, Operator};
+    for (operator, expected) in [
+        ("contains", Operator::Contains),
+        ("not contains", Operator::NotContains),
+        ("not   contains", Operator::NotContains),
+    ] {
+        let text = format!("facts.ids {operator} facts.n + 1");
+        let Expression::Binary(_, op, _) = ExpressionParser::parse(&text).unwrap() else {
+            panic!("expected a comparison");
+        };
+        assert_eq!(op, expected);
+        same_tree(
+            &format!("{text} && facts.active"),
+            &format!("({text}) && facts.active"),
+        );
+    }
+    for expr in [
+        "a contain b",
+        "a not_contains b",
+        "a not contains b in c",
+        "a contains b not contains c",
+    ] {
+        invalid(expr, "E_INVALID_EXPRESSION");
+    }
+}

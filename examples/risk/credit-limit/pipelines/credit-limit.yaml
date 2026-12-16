@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/credit-eligibility.yaml
+
 pipeline:
   id: credit_limit
   name: "Check a requested credit limit"
+
   steps:
     - id: check
       name: "Evaluate credit eligibility"
       ruleset: credit_eligibility
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Failed credit eligibility checks.
           - code: CREDIT_INELIGIBLE
             visibility: INTERNAL
+
     - when: facts.credit_score >= 700 && facts.requested_cents <= 800000
       results:
         outcome: APPROVE
@@ -24,6 +28,7 @@ pipeline:
           # Within the upper tier limit.
           - code: UPPER_TIER_ELIGIBLE
             visibility: INTERNAL
+
     - when: facts.credit_score < 700 && facts.requested_cents <= 500000
       results:
         outcome: APPROVE
@@ -31,6 +36,7 @@ pipeline:
           # Within the standard tier limit.
           - code: STANDARD_TIER_ELIGIBLE
             visibility: INTERNAL
+
     - default: true
       results:
         outcome: REVIEW

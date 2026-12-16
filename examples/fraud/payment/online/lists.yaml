@@ -1,5 +1,6 @@
-lists:
+list:
   - id: blocked_emails
-    datasource: blocked_emails
+    provider: blocked_emails
+
   - id: trusted_customers
-    datasource: trusted_customers
+    provider: trusted_customers

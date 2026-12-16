@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/exposure-ceiling.yaml
+
 pipeline:
   id: exposure_control
   name: "Enforce a counterparty exposure limit"
+
   steps:
     - id: check
       name: "Evaluate exposure ceiling"
       ruleset: exposure_ceiling
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Invalid exposure data or insufficient headroom.
           - code: EXPOSURE_CHECK_FAILED
             visibility: INTERNAL
+
     - when: (facts.outstanding_cents + facts.pending_cents + facts.requested_cents) * 10 >= facts.limit_cents * 9
       results:
         outcome: REVIEW
@@ -25,6 +29,7 @@ pipeline:
           - code: CONCENTRATION_REVIEW_REQUIRED
             visibility: INTERNAL
         actions: [REVIEW_CONCENTRATION]
+
     - default: true
       results:
         outcome: APPROVE

@@ -1,3 +1,5 @@
+mod bundle;
+mod format;
 mod history;
 mod tools;
 mod upgrade;
@@ -8,6 +10,7 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 type Report = Result<Value, Box<dyn std::error::Error>>;
@@ -26,6 +29,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Read the bundled language index, locate the full spec or export a copy.
+    Spec(bundle::Spec),
+    /// Read, locate, export or explicitly link the bundled codel-toolkit skill.
+    Skill(bundle::Skill),
     /// Create a runnable example in a new or empty directory.
     Init {
         /// Policy directory to initialize.
@@ -98,7 +105,12 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         rtol: f64,
     },
-    /// Format policy files and the input schema.
+    /// Format policy files, the input schema and optional bindings.yaml.
+    ///
+    /// Separate policy sections and entries with blank lines, expand inline
+    /// declarations and verify that parsed values stay the same. Separate
+    /// providers without resolving environment variables or connecting to them.
+    #[command(visible_alias = "format")]
     Fmt {
         #[command(flatten)]
         policy: PolicyArgs,
@@ -196,17 +208,44 @@ struct Evaluation {
     as_of: Option<i64>,
 }
 
-impl Evaluation {
-    fn load(&self) -> Result<(Policy, Value, i64), Box<dyn std::error::Error>> {
-        let policy = self.policy.load()?;
-        let facts = serde_json::from_slice(&fs::read(self.policy.source.root.join(&self.facts))?)?;
-        let now = self.as_of.unwrap_or_else(|| {
-            std::time::UNIX_EPOCH
-                .elapsed()
+// Live providers compare the cutoff to the request start. Bindings can take
+// long enough to load that sampling the wall clock twice crosses a second.
+struct RequestTime {
+    started: SystemTime,
+    as_of: i64,
+}
+
+impl RequestTime {
+    fn at(started: SystemTime, cutoff: Option<i64>) -> Self {
+        let as_of = cutoff.unwrap_or_else(|| {
+            started
+                .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs() as i64
         });
-        Ok((policy, facts, now))
+        Self { started, as_of }
+    }
+}
+
+impl Evaluation {
+    fn load(&self) -> Result<(Policy, Value, RequestTime), Box<dyn std::error::Error>> {
+        let policy = self.policy.load()?;
+        let facts = serde_json::from_slice(&fs::read(self.policy.source.root.join(&self.facts))?)?;
+        Ok((
+            policy,
+            facts,
+            RequestTime::at(SystemTime::now(), self.as_of),
+        ))
+    }
+    fn runtime(
+        &self,
+        policy: &Policy,
+        bindings: Option<PathBuf>,
+    ) -> Result<Option<codel::Runtime>, Box<dyn std::error::Error>> {
+        Ok(match bindings {
+            Some(path) => Some(policy.runtime(&path)?),
+            None => policy.repository_runtime(&self.policy.source.root)?,
+        })
     }
 }
 
@@ -237,6 +276,18 @@ fn main() -> std::io::Result<()> {
             e.exit()
         })
         .command;
+    let bundled = match &command {
+        Command::Spec(options) => Some(bundle::spec(options)),
+        Command::Skill(options) => Some(bundle::skill(options)),
+        _ => None,
+    };
+    if let Some(result) = bundled {
+        if let Err(error) = result {
+            eprintln!("codel: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if let Command::Upgrade(options) = command {
         if let Err(e) = upgrade::run(&options) {
             if options.json {
@@ -274,6 +325,7 @@ fn main() -> std::io::Result<()> {
 
 fn run(command: Command) -> Report {
     match command {
+        Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
         Command::Init { root } => init(root),
@@ -291,27 +343,26 @@ fn run(command: Command) -> Report {
             fixture,
             bindings,
         } => {
-            let (policy, facts, now) = evaluation.load()?;
+            let (policy, facts, time) = evaluation.load()?;
             if let Some(path) = fixture {
-                return Ok(history::simulate(&policy, facts, now, &path)?.result?);
+                return Ok(history::simulate(&policy, facts, time.as_of, &path)?.result?);
             }
-            if let Some(path) = bindings {
-                return Ok(policy.execute(facts, now, &policy.runtime(&path)?)?);
+            if let Some(runtime) = evaluation.runtime(&policy, bindings)? {
+                let until = Instant::now() + Duration::from_secs(30);
+                let request = runtime.evaluation(time.started, until, None);
+                return Ok(policy.execute(facts, time.as_of, &request)?);
             }
-            if let Some(runtime) = policy.repository_runtime(&evaluation.policy.source.root)? {
-                return Ok(policy.execute(facts, now, &runtime)?);
-            }
-            Ok(policy.execute(facts, now, &Unbound)?)
+            Ok(policy.execute(facts, time.as_of, &Unbound)?)
         }
         Command::Test {
             evaluation,
             expected,
             coverage,
         } => {
-            let (policy, facts, now) = evaluation.load()?;
+            let (policy, facts, time) = evaluation.load()?;
             let path = evaluation.policy.source.root.join(expected);
             let expected = serde_json::from_slice(&fs::read(path)?)?;
-            tools::test(&policy, facts, now, expected, coverage)
+            tools::test(&policy, facts, time.as_of, expected, coverage)
         }
         Command::Explain {
             evaluation,
@@ -320,34 +371,33 @@ fn run(command: Command) -> Report {
             bindings,
             profile,
         } => {
-            let (policy, facts, now) = evaluation.load()?;
+            let (policy, facts, time) = evaluation.load()?;
             let mut diagnostics = None;
             let rec: codel::RuntimeRecord = if let Some(path) = fixture {
-                history::simulate(&policy, facts, now, &path)?.into()
+                history::simulate(&policy, facts, time.as_of, &path)?.into()
             } else {
-                let runtime = match bindings {
-                    Some(path) => Some(policy.runtime(&path)?),
-                    None => policy.repository_runtime(&evaluation.policy.source.root)?,
-                };
-                if profile {
-                    let metrics = codel::Metrics::default();
+                let runtime = evaluation.runtime(&policy, bindings)?;
+                if profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
                     let proofs = codel::Proofs::default();
-                    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                    let (record, events) = policy.profile(
-                        facts,
-                        now,
-                        &runtime.evaluation(std::time::SystemTime::now(), until, Some(&proofs)),
-                        &metrics,
-                    );
-                    diagnostics = Some(
-                        json!({"events":events,"metrics":metrics.snapshot(),"cache":runtime.cache_stats()}),
-                    );
+                    let until = Instant::now() + Duration::from_secs(30);
+                    let record = {
+                        let request = runtime.evaluation(time.started, until, Some(&proofs));
+                        if profile {
+                            let metrics = codel::Metrics::default();
+                            let (record, events) =
+                                policy.profile(facts, time.as_of, &request, &metrics);
+                            diagnostics = Some(
+                                json!({"events":events,"metrics":metrics.snapshot(),"cache":runtime.cache_stats()}),
+                            );
+                            record
+                        } else {
+                            policy.record(facts, time.as_of, &request)
+                        }
+                    };
                     runtime.attach_evidence(record, proofs.into_inner().expect("exclusive proofs"))
-                } else if let Some(runtime) = runtime {
-                    policy.record_runtime(facts, now, &runtime)
                 } else {
-                    policy.record(facts, now, &Unbound).into()
+                    policy.record(facts, time.as_of, &Unbound).into()
                 }
             };
             if let Some(path) = record {
@@ -400,8 +450,8 @@ fn run(command: Command) -> Report {
                 }
                 report
             } else {
-                let (policy, facts, now) = evaluation.load()?;
-                tools::diff(&policy, &candidate, facts, now)?
+                let (policy, facts, time) = evaluation.load()?;
+                tools::diff(&policy, &candidate, facts, time.as_of)?
             };
             let result = history::save(report.as_deref(), data)?;
             if gate && (result["incomparable"] != 0 || result["feedback"]["regressed"] != 0) {
@@ -413,8 +463,8 @@ fn run(command: Command) -> Report {
             evaluation,
             iterations,
         } => {
-            let (policy, facts, now) = evaluation.load()?;
-            tools::bench(&policy, facts, now, iterations)
+            let (policy, facts, time) = evaluation.load()?;
+            tools::bench(&policy, facts, time.as_of, iterations)
         }
     }
 }
@@ -422,18 +472,24 @@ fn run(command: Command) -> Report {
 fn init(root: PathBuf) -> Report {
     // Always use the canonical filenames in a new or empty directory.
     let policy = r#"codel: "0.1"
+
 registry:
   - pipeline: review
     when: "true"
+
 ---
 pipeline:
   id: review
   name: "Review large amounts"
+
   decision:
     - when: facts.amount >= 100
-      results: {outcome: REVIEW}
+      results:
+        outcome: REVIEW
+
     - default: true
-      results: {outcome: APPROVE}
+      results:
+        outcome: APPROVE
 "#;
     if root.is_dir() && !root.is_symlink() {
         if fs::read_dir(&root)?.next().transpose()?.is_some() {
@@ -446,7 +502,7 @@ pipeline:
         ("registry.yaml", policy),
         (
             "input-schema.yaml",
-            "name: purchase\nfields: {amount: {type: INTEGER, required: true}}\n",
+            "name: purchase\n\nfields: {amount: {type: INTEGER, required: true}}\n",
         ),
         ("request.json", "{\"amount\":100}\n"),
         ("expected.json", "{\"outcome\":\"REVIEW\"}\n"),
@@ -460,4 +516,19 @@ pipeline:
     }
     let p = Policy::load(&root, "registry.yaml", "input-schema.yaml")?;
     Ok(json!({"revision":p.revision(),"policy":root}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn live_cutoff_uses_request_start_and_explicit_history_stays_distinct() {
+        let start = UNIX_EPOCH + Duration::from_millis(120_999);
+        let live = RequestTime::at(start, None);
+        assert_eq!(live.as_of, 120);
+        assert_eq!(live.started, start);
+        let history = RequestTime::at(start, Some(42));
+        assert_eq!(history.as_of, 42);
+        assert_eq!(history.started, start);
+    }
 }

@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/coupon-exclusions.yaml
+
 pipeline:
   id: promotion_abuse
   name: "Protect a welcome coupon"
+
   steps:
     - id: check
       name: "Evaluate coupon exclusions"
       ruleset: coupon_exclusions
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Campaign exclusion matched.
           - code: CAMPAIGN_EXCLUSION
             visibility: INTERNAL
+
     - when: facts.accounts_24h >= 3
       results:
         outcome: REVIEW
@@ -25,6 +29,7 @@ pipeline:
           - code: SHARED_DEVICE
             visibility: INTERNAL
         actions: [CHECK_DEVICE_SHARING]
+
     - when: facts.accounts_24h >= 0 && facts.accounts_24h % 1 == 0
       results:
         outcome: APPROVE
@@ -32,6 +37,7 @@ pipeline:
           # Eligible for a single claim.
           - code: CLAIM_ELIGIBLE
             visibility: INTERNAL
+
     - default: true
       results:
         outcome: DECLINE

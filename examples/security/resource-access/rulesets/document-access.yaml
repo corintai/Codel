@@ -3,9 +3,11 @@ import:
     - rules/project-boundary.yaml
     - rules/missing-grant.yaml
     - rules/restricted-document.yaml
+
 ruleset:
   id: document_access
   mode: VETO
+
   rules:
     - project_boundary
     - missing_grant

@@ -1,49 +1,76 @@
 codel: "0.1"
+
 import:
   tables: [limits.yaml]
+
 registry:
-  - {when: "true", pipeline: pricing}
+  - when: "true"
+    pipeline: pricing
+
 ---
 service:
-  name: signals
-  operations:
-    credit:
-      method: GET
-      path: /credit
-      query_params: [amount]
-      response:
-        mapping: {score: score}
-        fallback: {on: [TIMEOUT], value: {score: 0}}
-    income:
-      method: GET
-      path: /income
-      params: {months: 12}
-      query_params: [months]
-      response:
-        mapping: {monthly: monthly}
+  - id: signals
+    provider: signals
+
+    operations:
+      credit:
+        method: GET
+        path: /credit
+        query_params: [amount]
+
+        response:
+          mapping:
+            score: score
+          fallback: {on: [TIMEOUT], value: {score: 0}}
+
+      income:
+        method: GET
+        path: /income
+        params: {months: 12}
+        query_params: [months]
+
+        response:
+          mapping:
+            monthly: monthly
+
 ---
 pipeline:
   id: pricing
   name: "Evaluate a credit limit"
+
   steps:
     - id: route
       routes:
-        - {when: facts.amount > 0, next: collect}
-        - {default: true, next: end}
+        - when: facts.amount > 0
+          next: collect
+
+        - default: true
+          next: end
+
     - id: collect
       parallel:
         - id: bureau
           service: signals.credit
-          params: {amount: "${facts.amount}"}
+          params:
+            amount: "${facts.amount}"
+
         - id: payroll
           service: signals.income
-          params: {months: 6}
+          params:
+            months: 6
       next: price
-    - {id: price, table: limits, next: end}
+
+    - id: price
+      table: limits
+      next: end
+
   decision:
     - when: facts.amount > 0 && results.price.signal == "APPROVE"
       results:
         outcome: APPROVE
-        set: {limit: "${vars.limit}"}
+        set:
+          limit: "${vars.limit}"
+
     - default: true
-      results: {outcome: REVIEW}
+      results:
+        outcome: REVIEW

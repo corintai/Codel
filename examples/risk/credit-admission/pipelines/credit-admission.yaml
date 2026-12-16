@@ -1,14 +1,17 @@
 import:
   rulesets:
     - rulesets/affordability.yaml
+
 pipeline:
   id: credit_admission
   name: "Check loan affordability"
+
   steps:
     - id: check
       name: "Evaluate affordability"
       ruleset: affordability
       next: end
+
   decision:
     - when: results.check.signal != "PASS"
       results:
@@ -17,6 +20,7 @@ pipeline:
           # Income, debt or default status failed admission.
           - code: ADMISSION_DENIED
             visibility: INTERNAL
+
     - when: facts.projected_debt_cents * 5 > facts.verified_income_cents * 2
       results:
         outcome: REVIEW
@@ -25,6 +29,7 @@ pipeline:
           - code: DEBT_RATIO_HIGH
             visibility: INTERNAL
         actions: [REVIEW_AFFORDABILITY]
+
     - default: true
       results:
         outcome: APPROVE

@@ -1,5 +1,0 @@
-content:
-  id: document
-  provider: document_scanner
-  source: facts.text
-  detector: restricted_material

@@ -1,48 +1,68 @@
 codel: "0.1"
+
 import:
   tables: [limits.yaml]
+
 registry:
   - pipeline: credit_limit
     when: facts.operation == "credit_limit_request"
+
 ---
 service:
-  name: records
-  timeout_ms: 800
-  operations:
-    credit:
-      method: GET
-      path: "/reports/{id}"
-      response:
-        mapping: {score: score, overdue: overdue}
-        fallback: {on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR], value: {score: null, overdue: null}}
-    income:
-      method: GET
-      path: "/income/{id}"
-      params: {months: 12}
-      query_params: [months]
-      response:
-        mapping: {monthly: verified.monthly_cents}
-        fallback: {on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR], value: {monthly: null}}
+  - id: records
+    provider: records
+    timeout_ms: 800
+
+    operations:
+      credit:
+        method: GET
+        path: "/reports/{id}"
+
+        response:
+          mapping:
+            score: score
+            overdue: overdue
+          fallback: {on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR], value: {score: null, overdue: null}}
+
+      income:
+        method: GET
+        path: "/income/{id}"
+        params: {months: 12}
+        query_params: [months]
+
+        response:
+          mapping:
+            monthly: verified.monthly_cents
+          fallback: {on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR], value: {monthly: null}}
+
 ---
 rule:
   id: limit_to_request
   name: "Never offer more than requested"
   when: vars.cap != null && facts.requested_cents < vars.cap
-  set: {vars.cap: "${facts.requested_cents}"}
+  set:
+    vars.cap: "${facts.requested_cents}"
+
 ---
 pipeline:
   id: credit_limit
   name: "Limit an offer using two independent reports"
+
   steps:
     - id: fetch
       parallel:
         - id: bureau
           service: records.credit
-          params: {id: "${facts.customer_id}"}
+          params:
+            id: "${facts.customer_id}"
+
         - id: payroll
           service: records.income
-          params: {id: "${facts.customer_id}", months: 6}
+          params:
+            id: "${facts.customer_id}"
+            months: 6
       next: price
+
     - id: price
       table: limits
       when:
@@ -51,22 +71,30 @@ pipeline:
           - service.bureau.score != null
           - service.payroll.monthly != null
       next: cap
-    - {id: cap, rule: limit_to_request, next: end}
+
+    - id: cap
+      rule: limit_to_request
+      next: end
+
   decision:
     - when: facts.requested_cents <= 0 || (service.bureau.overdue != null && service.bureau.overdue == true)
       results:
         outcome: DECLINE
         reasons: [{code: INELIGIBLE, visibility: INTERNAL}]
+
     - when: results.price.status == "COMPLETED" && results.price.signal == "APPROVE" && vars.cap != null
       results:
         outcome: APPROVE
         reasons: [{code: LIMIT_ASSIGNED, visibility: INTERNAL}]
-        set: {limit_cents: "${vars.cap}"}
+        set:
+          limit_cents: "${vars.cap}"
         actions: [CREATE_OFFER]
+
     - when: results.price.status == "COMPLETED"
       results:
         outcome: REVIEW
         reasons: [{code: OUTSIDE_OFFER_BANDS, visibility: INTERNAL}]
+
     - default: true
       results:
         outcome: REVIEW

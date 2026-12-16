@@ -13,9 +13,7 @@ impl Runtime {
                 let binding = match c.kind.as_str() {
                     "model" => self.remote.get(&c.binding).map(|m| m.identity()),
                     "feature" | "lookup" => Some(json!([
-                        self.sources
-                            .get(&c.binding)
-                            .map(|s| s.binding_manifest(&c.id)),
+                        self.sources.get(&c.binding).map(|s| s.binding_manifest(c)),
                         self.config.providers.get(&c.binding).map(|e| &e.url),
                         self.config.freshness.get(&c.id)
                     ])),

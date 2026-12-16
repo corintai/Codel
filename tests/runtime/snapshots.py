@@ -24,26 +24,21 @@ with TemporaryDirectory() as temp:
     (folder / "input-schema.yaml").write_text("name: purchase\nfields: {user_id: {type: STRING, required: true}}\n")
     (folder / "registry.yaml").write_text("""codel: "0.1"
 registry: [{when: "true", pipeline: risk}]
-features:
-  - name: payments
-    type: AGGREGATION
-    method: COUNT
-    datasource: data
-    entity: events
-    dimension: user_id
-    dimension_value: ${facts.user_id}
-    window: 5m
-  - name: age
-    type: TEMPORAL
-    method: TIME_SINCE
-    datasource: data
-    entity: events
-    dimension: user_id
-    dimension_value: ${facts.user_id}
-    unit: MINUTES
-    fallback: -1
-lists:
-  - {id: watch, datasource: data, match_type: PREFIX, cache_ttl: 60}
+feature_group:
+  - id: user_events
+    provider: data
+    source:
+      from: events
+      by:
+        user_id: ${facts.user_id}
+    feature:
+      - id: payments
+        aggregate: {method: COUNT, window: 5m}
+      - id: age
+        fallback: -1
+        temporal: {method: TIME_SINCE, unit: MINUTES}
+list:
+  - {id: watch, provider: data, match_type: PREFIX, cache_ttl: 60}
 pipeline:
   id: risk
   name: Assess recent payments
@@ -55,13 +50,13 @@ pipeline:
     - default: true
       results: {outcome: PASS, set: {minutes: "${feature.age}"}}
 """)
-    rows = dict(table="events", field="records", keys=["user_id"], json=True,
+    rows = dict(field="records",
                 visible_at="at", watermark="wm", source_revision="rev")
     rule = dict(max_lag_seconds=5, source_revision="v1")
-    cfg = dict(driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
-               resources=dict(payments=rows, age=rows, watch=dict(table="lists", field="members",
+    cfg = dict(type="sql", driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
+               entities=dict(events=rows, watch=dict(table="lists",
                                                                    json=True, visible_at="at")))
-    binding.write_text(json.dumps(dict(datasources={"data": cfg}, freshness=dict(age=rule, payments=rule))))
+    binding.write_text(json.dumps(dict(providers={"data": cfg}, freshness=dict(age=rule, payments=rule))))
     facts = {"user_id": "alice"}
     with sqlite3.connect(folder / "data.sqlite") as db, Policy(folder, bindings=binding) as policy:
         db.executescript("""CREATE TABLE events(user_id TEXT, records TEXT, at INT, wm INT, rev TEXT);

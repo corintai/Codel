@@ -30,6 +30,14 @@ belong to the examples.
 
 ## Steps
 
+### Define the checks required for approval
+
+For every path to `APPROVE`, check that each mandatory assessment
+completed with an acceptable result. For a required `VETO` Ruleset,
+check for `PASS`. A skipped call gives no clearance. Use the
+[local signals](../spec/0.1/pipeline.md#31-combining-signals) when
+selecting the final decision.
+
 ### A delegated purchase
 
 The [sample request](../examples/agent-governance/purchase-budget/registry.yaml) asks to
@@ -61,6 +69,12 @@ enforce all three through ordinary conditions and ordered decision rows.
 
 ## Inputs and Outputs
 
+Agree with providers on units, conversions and rounding before evaluation.
+Use integer minor units for amounts and basis points for rates. For example,
+CNY 1,500 is 150000 cents and 7% is 700 basis points. Codel checks
+[numeric types](../spec/0.1/context.md#numeric-values) but cannot detect a
+rate supplied in the wrong unit.
+
 The purchase policy reads the verified scope, amounts in cents and confirmation
 state. A budget violation produces `DECLINE`. A missing required confirmation
 produces `HOLD`. An eligible purchase produces `APPROVE` with a reservation
@@ -83,5 +97,6 @@ intent. The host records the actual reservation.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Explain mandatory checks on approval paths and units for amounts and rates. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Connect the modeling guide to the policy examples and language reference. |

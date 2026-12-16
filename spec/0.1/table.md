@@ -54,5 +54,26 @@ selects the decision. At score 750 and income 20000 both conditional rows
 match, so the limit is 500000. At income 19999 the second row wins. Scores
 below 700 reach the default.
 
-See the [complete example](../../tests/policies/parallel-table/registry.yaml)
-and its [imported table](../../tests/policies/parallel-table/limits.yaml).
+## Calling the Table
+
+Place this Registry and Pipeline alongside the Table above. Assume
+required integer facts `score` and `income`. The decision returns the
+selected limit only on approval.
+
+```yaml
+codel: "0.1"
+registry:
+  - when: "true"
+    pipeline: pricing
+pipeline:
+  id: pricing
+  steps:
+    - {id: price, table: limits, next: end}
+  decision:
+    - when: results.price.signal == "APPROVE"
+      results:
+        outcome: APPROVE
+        set: {limit: "${vars.limit}"}
+    - default: true
+      results: {outcome: REVIEW}
+```

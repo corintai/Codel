@@ -2,13 +2,16 @@
 # Expected: 50 local payment_risk points, review and OPEN_REVIEW. Resolve the decision policy imports separately from online/.
 # Import paths are relative to this example's root directory.
 codel: "0.1"
+
 import:
   pipelines:
     - pipelines/payment.yaml
     - pipelines/unhandled.yaml
+
 registry:
   - pipeline: payment
     description: "Screen payments using the prepared request."
     when: facts.type == "payment"
+
   - pipeline: unhandled_event
     when: "true"

@@ -56,6 +56,63 @@ pub(super) struct Events {
     pub columns: BTreeMap<String, Type>,
 }
 
+impl Events {
+    pub(super) fn from_query(q: &FeatureQuery, declaration: &V, entity: &Entity) -> Result<Self> {
+        let mut columns = BTreeMap::new();
+        let column_type = |name: &str, inferred: Type| -> Result<Type> {
+            let ty = if entity.columns.is_empty() {
+                inferred
+            } else {
+                *entity
+                    .columns
+                    .get(name)
+                    .ok_or_else(|| err("E_BINDING", format!("undeclared event column {name}")))?
+            };
+            Ok(ty)
+        };
+        for filter in &q.predicates {
+            let [field] = filter.path.as_slice() else {
+                return Err(invalid());
+            };
+            let ty = match &filter.operand {
+                Expression::Literal(v) if !v.is_null() => Type::of(v)?,
+                Expression::Unary(codel_lang::UnaryOperator::Negate, _) => Type::Number,
+                _ if !matches!(filter.op, Operator::Eq | Operator::Ne) => Type::Number,
+                _ => Type::Text,
+            };
+            columns.insert(field.clone(), column_type(field, ty)?);
+        }
+        if q.method != "COUNT" {
+            let field = q.field.as_deref().ok_or_else(invalid)?;
+            let inferred = if q.method == "DISTINCT" {
+                columns.get(field).copied().unwrap_or(Type::Text)
+            } else {
+                Type::Integer
+            };
+            columns.insert(field.to_owned(), column_type(field, inferred)?);
+        }
+        let declared = declaration["available_at_field"].as_str();
+        if let (Some(a), Some(b)) = (declared, entity.available_at.as_deref()) {
+            if a != b {
+                return Err(invalid());
+            }
+        }
+        Ok(Self {
+            timestamp: q.timestamp.clone(),
+            available_at: declared
+                .map(str::to_owned)
+                .or_else(|| entity.available_at.clone()),
+            append_only: entity.append_only,
+            dimension_type: entity
+                .columns
+                .get(&q.dimension)
+                .copied()
+                .unwrap_or_default(),
+            columns,
+        })
+    }
+}
+
 enum Slot {
     Key(String, Option<Type>),
     Dimension(Type),

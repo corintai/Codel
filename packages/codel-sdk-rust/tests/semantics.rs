@@ -299,16 +299,20 @@ fn budget_errors_replay_without_a_trace() {
 fn service_defaults_and_integer_timeouts() {
     let doc = DOC.to_owned()
         + r#"service:
-  name: catalog
-  timeout_ms: 1500.0
-  operations:
-    lookup:
-      method: GET
-      path: /items/{id}
-      params: {id: "${facts.type}"}
+  - id: catalog
+    provider: catalog
+    timeout_ms: 1500.0
+    operations:
+      lookup:
+        method: GET
+        path: /items/{id}
+        params: {id: "${facts.type}"}
 "#;
     let validated = codel::validate(&doc).unwrap();
-    assert_eq!(validated[0]["service"]["timeout_ms"].as_u64(), Some(1500));
+    assert_eq!(
+        validated[0]["service"][0]["timeout_ms"].as_u64(),
+        Some(1500)
+    );
     compile(&doc, CONTRACT).unwrap();
     assert!(compile(&doc.replace("facts.type", "facts.unknown"), CONTRACT).is_err());
     assert!(compile(&doc.replace("/items/{id}", "/items/{}"), CONTRACT).is_err());
@@ -484,16 +488,17 @@ fn conditional_service_replacement_only_guarantees_shared_fields() {
     let doc = r#"codel: "0.1"
 registry: [{pipeline: verify, when: "true"}]
 service:
-  name: lookup
-  operations:
-    initial:
-      method: GET
-      path: /initial
-      response: {mapping: {original: value, common: value}}
-    refresh:
-      method: GET
-      path: /refresh
-      response: {mapping: {updated: value, common: value}}
+  - id: lookup
+    provider: lookup
+    operations:
+      initial:
+        method: GET
+        path: /initial
+        response: {mapping: {original: value, common: value}}
+      refresh:
+        method: GET
+        path: /refresh
+        response: {mapping: {updated: value, common: value}}
 pipeline:
   id: verify
   name: Verify

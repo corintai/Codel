@@ -185,9 +185,13 @@ separate `E_REPLAY` diagnostic.
 The host supplies one [evaluation time](../spec/0.1/feature.md#evaluation-time)
 per request. The engine owns [trace recording and replay](../packages/codel-engine/README.md#trace-and-replay).
 The SDK exposes tracing controls and replay to applications and the CLI.
-Replay uses the recorded time and observations without repeating external effects.
+Replay uses the recorded time, typed facts and ordered observations,
+including Model predictions, without repeating external effects.
+Use the same normalized Feature declarations for provider calls, catalog
+inspection and replay. Preserve [query errors](../spec/0.1/feature.md#query-failures)
+across SDK and native boundaries, even when a tool combines stages.
 
-The [Codel CLI](../packages/codel-cli/) will expose validation, resolution,
+The [Codel CLI](../packages/codel-cli/) exposes validation, resolution,
 compilation, execution, testing and explanation through this API.
 
 ## Resumable evaluation
@@ -207,12 +211,21 @@ run against a closed set of observations, without accessing a live connector.
 
 ## Providers and production services
 
-The standard runtime can execute all seven resource types in an embedded
-application. The host chooses trusted configuration and can register custom
+The standard runtime supports all six
+[external resource kinds](../spec/0.1/overall.md#external-capabilities)
+in an embedded application. The host chooses trusted configuration and can register custom
 providers for additional sources. The CLI and native SDK bindings share the
 Rust runtime. The Rust SDK also supports a driver-free build. A policy using only request facts can run locally without a
 network service. A policy that uses external data needs bindings for the
 operations it invokes.
+
+The [provider registry](../packages/codel-runtime/README.md#named-providers)
+resolves a binding name and required capability to a connector. The runtime
+builds it for each deployment snapshot. It checks the required operations
+before activation and authorizes live calls, including batch members and
+State writes. An application can inspect the original references and the
+normalized configuration before any environment or connector access.
+The host remains responsible for approving the deployment and its credentials.
 
 Compile from declarations alone. A host binding cannot supply an
 undeclared List or change a declared matching mode. Keep endpoints,
@@ -240,9 +253,62 @@ and audit storage. Corint Decision manages these functions for its users.
 In every deployment, the host decides how to act on returned intents.
 The engine never performs those actions on its own.
 
+### Provider configuration
+
+The host binds logical provider names to data, connectors and credentials.
+Keep HTTP authentication headers, connection settings and file parsing
+in those bindings. When moving a List between backends, preserve its
+[matching and refresh rules](../spec/0.1/list.md#matching).
+
+For a policy [migrating a text scanner](guides/policy-authoring.md#inspecting-text-with-a-service-and-a-model),
+bind the scanner to an HTTP base URL with `service.invoke`. Remove the
+former memory detector and `content.inspect` capability from that binding.
+
+The host can bind [State](../spec/0.1/state.md) to an embedded store or
+remote provider. Configure the namespace and handle request IDs, duplicate
+delivery and retries in the host. Keep retry keys outside the business
+object. Reconcile an uncertain [commit](../spec/0.1/state.md#commit-and-retries)
+before retrying a request.
+
+### Feature queries and caching
+
+For [Feature lookups](../spec/0.1/feature.md#lookup), SQL providers such
+as PostgreSQL, SQLite and RisingWave support `SELECT`. Redis supports
+`GET` and `HGET`. Quote SQL table components separately, bind scalar
+parameters and apply the host's row scopes. When a database computes an
+aggregate, apply the same [evaluation cutoff](../spec/0.1/feature.md#evaluation-time)
+as the policy.
+
+The host sets cache lifetimes. Follow the [Lookup reuse rules](../spec/0.1/feature.md#lookup-results)
+and separate entries by host access scope, provider binding and method.
+For SQL, include the resolved table, selected field and all column names
+with their typed values in ASCII column order. For Redis, include the
+exact key and the resolved member for `HGET`. Keep this cache separate
+from the value a request has already observed.
+
+### Resource design principles
+
+Codel groups external resources by the operation a policy requests and
+the guarantees it needs. One data store can support a List membership
+test, a Feature lookup and a State update. Each operation has its own
+rules for missing data, errors and writes.
+
+The host manages connections and caches. The language defines what a
+policy can observe, including [List refresh limits](../spec/0.1/list.md#refresh-rules),
+[Service failures](../spec/0.1/service.md#selective-fallback) and
+[State commits and retries](../spec/0.1/state.md#commit-and-retries).
+
+Before proposing a new resource kind, identify the evaluation rule or
+consistency guarantee that the [existing kinds](guides/policy-authoring.md#choosing-a-resource)
+cannot express. A new data source or protocol usually calls for a provider
+binding. A new business task can often use existing kinds. For example,
+a policy can [inspect text](../spec/0.1/service.md#text-inspection) through
+a Service or request a prediction from a specific Model revision.
+
 ### Execution limits
 
-The frontend enforces source limits independently of parser stack layout.
+The frontend enforces [source limits](../spec/0.1/expression.md#limits)
+independently of parser stack layout and compiled representation.
 The engine owns VM budgets, cache capacities and memory management.
 Keep operational limits explicit in configuration and record them with
 replay inputs. A host budget failure stops the request with
@@ -251,8 +317,11 @@ because an optimization changed its compiled instruction count.
 
 ## Impact
 
-A change to the language starts in [`spec/`](../spec/README.md). Update the
-affected package implementations, examples and package tests together.
+For a new language construct, define its syntax, scope, evaluation order,
+errors and acceptance cases in the [versioned specification](../spec/README.md).
+Update the matching schema if the decoded shape changes. Keep the six
+[schema files](../spec/0.1/schema/) together so relative references resolve.
+Update the affected packages, examples and tests together.
 Keep tests close to the code they exercise. For example, compiler tests
 cover illegal score references, while engine tests cover score accumulation
 and overflow.
@@ -260,19 +329,26 @@ and overflow.
 ## Verification
 
 1. Build and test Codel independently. Run the [version-specific conformance
-   suite](../spec/0.1/overall.md#release-conformance) with controlled providers.
+   suite](../spec/0.1/overall.md#evaluation-conformance) with controlled providers.
 2. Run the same policy, input and provider responses through each available
    SDK language binding and the CLI. Compare decisions, errors, action
    intents and provider calls.
 3. Each service can repeat the cases through its own API and verify that
    its integration preserves the same language behavior.
 
-Codel release conformance is independent of service integration tests.
+Check the compiler and engine against the same language version before
+claiming support. The compiler must accept every valid policy and reject
+invalid ones. The engine must implement all specified operations, including
+external calls. Block the release if a valid policy compiles but cannot run
+with valid bindings. Service integration tests are independent of this check.
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Collect provider setup, query caching and implementation conformance checks. |
+| 2026-12-16 | Document how Codel classifies external resources and when to add a new kind. |
+| 2026-12-16 | Align the provider overview with the six external resource kinds. |
 | 2026-12-16 | Describe automatic reload, dependency tracking and monitoring across all SDKs. |
 | 2026-12-16 | Document the shared SDK compilation cache, snapshot lifetime and explicit reload. |
 | 2026-12-15 | Document HTTP model activation and batched inference. |

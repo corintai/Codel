@@ -2,9 +2,11 @@ import:
   rules:
     - rules/invalid-change-grant.yaml
     - rules/approval-conflict.yaml
+
 ruleset:
   id: change_authority
   mode: VETO
+
   rules:
     - invalid_change_grant
     - approval_conflict

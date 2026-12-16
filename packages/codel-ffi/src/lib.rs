@@ -110,6 +110,13 @@ fn emit(id: u32, step: codel::Progress) -> Result<Value> {
 }
 fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Value> {
     let op = req["op"].as_str().ok_or_else(bad)?.to_owned();
+    if op == "spec" {
+        return Ok(codel::spec::FILES
+            .iter()
+            .map(|&(path, text)| (path.to_owned(), Value::from(text)))
+            .collect::<serde_json::Map<_, _>>()
+            .into());
+    }
     if op == "validate" {
         return Ok(json!(codel::validate(
             req["source"].as_str().ok_or_else(bad)?

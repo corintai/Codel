@@ -2,9 +2,11 @@ import:
   rules:
     - rules/untrusted-export.yaml
     - rules/invalid-export-size.yaml
+
 ruleset:
   id: export_restrictions
   mode: VETO
+
   rules:
     - untrusted_export
     - invalid_export_size

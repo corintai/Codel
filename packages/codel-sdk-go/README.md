@@ -1,5 +1,9 @@
 # Codel Go SDK
 
+Use `files, err := codel.Spec()` to read the specification embedded in the
+linked native library. Start with `files["versions.json"]` after checking
+the error. No policy handle or checkout is required.
+
 Use the [shared native library](../codel-ffi/README.md) for your platform.
 Use Go 1.21+ with cgo enabled. Set `CGO_LDFLAGS` to
 `-L/path/to/native -Wl,-rpath,/path/to/native`. Import

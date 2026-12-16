@@ -35,13 +35,18 @@ pub(crate) async fn body(mut res: Response) -> Result<Vec<u8>> {
 }
 
 #[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Auth {
+    Bearer { token: String },
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
     #[serde(default)]
     pub url: String,
     status_url: Option<String>,
-    token: Option<String>,
-    capabilities: Option<Vec<String>>,
+    auth: Option<Auth>,
     model_revision: Option<String>,
     timeout_ms: Option<u64>,
     concurrency: Option<usize>,
@@ -90,18 +95,13 @@ impl Endpoint {
         }
         Ok(())
     }
-    pub fn check(&self, op: &str, d: &V, write: bool, name: &str) -> Result<()> {
-        if let Some(key) = &self.token {
+    pub fn check(&self, op: &str, d: &V, name: &str) -> Result<()> {
+        if let Some(Auth::Bearer { token: key }) = &self.auth {
             if !resolve_config_value(key).is_ok_and(|s| s.bytes().all(|b| b.is_ascii_graphic())) {
                 return Err(err(
                     "E_BINDING",
                     format!("missing or invalid provider token for {name}"),
                 ));
-            }
-        }
-        if let Some(cap) = &self.capabilities {
-            if !cap.iter().any(|v| v == op) || (write && !cap.iter().any(|v| v == "commit")) {
-                return Err(err("E_BINDING", format!("incompatible binding {name}")));
             }
         }
         if op == "model"
@@ -152,7 +152,7 @@ impl Endpoint {
         for (key, val) in r.headers {
             req = req.header(key, val);
         }
-        if let Some(name) = &self.token {
+        if let Some(Auth::Bearer { token: name }) = &self.auth {
             req = req.bearer_auth(resolve_config_value(name)?);
         }
         if r.strict {
@@ -199,7 +199,7 @@ impl Endpoint {
         let req = self.build(&r)?;
         let attempts = if matches!(
             c.kind.as_str(),
-            "lookup" | "feature" | "state" | "graph" | "list" | "content"
+            "lookup" | "feature" | "state" | "graph" | "list"
         ) {
             self.read_retries
         } else {

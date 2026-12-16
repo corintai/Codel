@@ -35,8 +35,8 @@ async def cancel(policy):
 path = Path(sys.argv[1])
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    endpoint = {"url": f"http://127.0.0.1:{server.server_port}", "timeout_ms": 20}
-    settings = {"services": {"signals": endpoint}}
+    endpoint = {"type": "http", "url": f"http://127.0.0.1:{server.server_port}", "timeout_ms": 20}
+    settings = {"providers": {"signals": endpoint}}
     config = path.with_suffix(".tmp")
     config.write_text(json.dumps(settings))
     with Policy("tests/policies/parallel-table", bindings=config) as policy:
