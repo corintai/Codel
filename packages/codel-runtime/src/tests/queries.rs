@@ -88,7 +88,7 @@ fn exercise(rt: &Runtime, show: bool) {
     }
     let queries = trace.entries();
     assert_eq!(queries.len(), 12);
-    for pair in queries.chunks_exact(2) {
+    for pair in queries.as_chunks::<2>().0 {
         assert_eq!(pair[0]["sql"], pair[1]["sql"]);
         assert!(!pair[1]["sql"].as_str().unwrap().contains("failed"));
         if show {
