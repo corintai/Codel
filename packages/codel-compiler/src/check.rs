@@ -60,6 +60,23 @@ pub fn link(g: &Graph) -> Result<()> {
                     }
                 }
             }
+            "model" => {
+                for (_, path) in pairs(&p.get(kind, id)?["params"]) {
+                    let parts: Vec<_> = text(path).split('.').collect();
+                    match parts.as_slice() {
+                        ["feature", name] => {
+                            get("feature", name)?;
+                        }
+                        ["model", name, field] => {
+                            if get("model", name)?["fields"].get(*field).is_none() {
+                                return Err(invalid(text(path)).at(f, "/model/params"));
+                            }
+                        }
+                        ["facts", ..] => (),
+                        _ => return Err(invalid(text(path))),
+                    }
+                }
+            }
             "feature" => {
                 for dep in items(&p.get(kind, id)?["dependencies"]) {
                     get("feature", text(dep))?;
@@ -162,6 +179,7 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
 }
 #[derive(Default)]
 struct Code {
+    queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     tables: BTreeMap<String, Vec<V>>,
     steps: BTreeMap<String, StepPlan>,
     expr: BTreeMap<String, E>,
@@ -446,9 +464,8 @@ impl Code {
                 let mut seen = BTreeSet::new();
                 deps.retain(|d| seen.insert(d.clone()));
                 self.deps.insert(id.into(), deps);
-                if let Some(s) = v["window"].as_str() {
-                    window_seconds(s)?;
-                }
+                let window = v["window"].as_str().map(window_seconds).transpose()?;
+                let mut predicates = Vec::new();
                 let q = &v["lookup"]["query_key"];
                 if v["lookup"]["method"] == "SELECT"
                     && v["lookup"]["field"].is_null()
@@ -467,22 +484,14 @@ impl Code {
                     let E::Binary(l, op, r) = &e else {
                         return Err(invalid("invalid row predicate"));
                     };
-                    if !matches!(**l, E::FieldAccess(_))
-                        || !matches!(
-                            op,
-                            Op::Eq
-                                | Op::Ne
-                                | Op::Gt
-                                | Op::Ge
-                                | Op::Lt
-                                | Op::Le
-                                | Op::In
-                                | Op::NotIn
-                        ) && !(v["type"] == "AGGREGATION"
-                            && matches!(
-                                op,
-                                Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex
-                            ))
+                    let E::FieldAccess(path) = &**l else {
+                        return Err(invalid("invalid row field"));
+                    };
+                    if !matches!(
+                        op,
+                        Op::Eq | Op::Ne | Op::Gt | Op::Ge | Op::Lt | Op::Le | Op::In | Op::NotIn
+                    ) && !(v["type"] == "AGGREGATION"
+                        && matches!(op, Op::Contains | Op::StartsWith | Op::EndsWith | Op::Regex))
                     {
                         return Err(invalid("invalid row filter"));
                     }
@@ -499,7 +508,30 @@ impl Code {
                             compile_regex(pattern)?;
                         }
                     }
+                    predicates.push(RowPredicate {
+                        path: path.clone(),
+                        op: *op,
+                        operand: (**r).clone(),
+                    });
                     self.expr.insert(s.into(), e);
+                }
+                if matches!(text(&v["type"]), "AGGREGATION" | "TEMPORAL") {
+                    self.queries.insert(
+                        id.into(),
+                        FeatureQuery {
+                            entity: text(&v["entity"]).into(),
+                            dimension: text(&v["dimension"]).into(),
+                            timestamp: v["timestamp_field"]
+                                .as_str()
+                                .unwrap_or("event_timestamp")
+                                .into(),
+                            window_seconds: window,
+                            method: text(&v["method"]).into(),
+                            field: v["field"].as_str().map(str::to_owned),
+                            predicates,
+                        }
+                        .into(),
+                    );
                 }
             }
             _ => (),
@@ -543,8 +575,39 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     p.table_rows = c.tables;
     p.steps = c.steps;
     p.expressions = c.expr;
+    p.queries = c.queries;
     p.templates = c.tpl;
     p.patterns = c.patterns;
     p.dependencies = c.deps;
+    for id in p.all("model").map(|(k, _)| k.clone()).collect::<Vec<_>>() {
+        let mut plan = Vec::new();
+        model_order(p, &id, &mut BTreeSet::new(), &mut plan)
+            .map_err(|e| e.at(&p.origins[&("model".into(), id.clone())], "/model/params"))?;
+        p.model_plans.insert(id, plan);
+    }
     super::flow::verify(p)
+}
+fn model_order(
+    p: &Program,
+    id: &str,
+    active: &mut BTreeSet<String>,
+    plan: &mut Vec<String>,
+) -> Result<()> {
+    if plan.iter().any(|x| x == id) {
+        return Ok(());
+    }
+    if !active.insert(id.into()) {
+        return Err(graph("cyclic Model dependencies"));
+    }
+    if active.len() + plan.len() > 128 {
+        return Err(graph("Model plan exceeds 128 nodes"));
+    }
+    for (_, v) in pairs(&p.get("model", id)?["params"]) {
+        if let Some(tail) = text(v).strip_prefix("model.") {
+            model_order(p, tail.split('.').next().unwrap(), active, plan)?;
+        }
+    }
+    active.remove(id);
+    plan.push(id.into());
+    Ok(())
 }

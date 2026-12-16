@@ -1,12 +1,56 @@
 import ai.corint.codel.Policy;
+import ai.corint.codel.Engine;
 import com.google.gson.*;
 import java.nio.file.*;
 import java.util.*;
 
 public class Contract {
     public static void main(String[] args) throws Exception {
+        if (System.getenv("CODEL_RELOAD") != null) {
+            Path root = Path.of(System.getenv("CODEL_RELOAD"));
+            Path source = root.resolve("registry.cdl");
+            String original = Files.readString(source);
+            Policy pinned;
+            try (Engine engine = new Engine(root)) {
+                pinned = engine.snapshot();
+                if (!engine.reload().equals(pinned.revision())) throw new AssertionError("unchanged revision");
+                Files.writeString(source, "invalid: [");
+                try {
+                    engine.reload();
+                    throw new AssertionError("invalid reload succeeded");
+                } catch (Policy.Diagnostic expected) {
+                    if (!engine.revision().equals(pinned.revision()) ||
+                        !"PASS".equals(engine.execute(new JsonObject(), 0).get("outcome").getAsString()))
+                        throw new AssertionError("lost snapshot");
+                }
+                Files.writeString(source, original.replace("PASS", "DECLINE"));
+                if (!engine.reload().equals(engine.revision()) || engine.revision().equals(pinned.revision()) ||
+                    !"DECLINE".equals(engine.execute(new JsonObject(), 0).get("outcome").getAsString()))
+                    throw new AssertionError("reload");
+            }
+            try (pinned) {
+                if (!"PASS".equals(pinned.execute(new JsonObject(), 0).get("outcome").getAsString()))
+                    throw new AssertionError("pin");
+            }
+            Files.writeString(source, original);
+            for (String mode : List.of("watch", "poll")) {
+                try (Engine live = new Engine(root, new Engine.ReloadConfig(mode, 30, 50))) {
+                    if (!mode.equals(live.reloadStatus().get("mode").getAsString())) throw new AssertionError("mode");
+                    Files.writeString(source, original.replace("PASS", "DECLINE"));
+                    long deadline = System.nanoTime() + 6_000_000_000L;
+                    while (live.reloadStatus().get("attempts").getAsInt() == 0) {
+                        if (System.nanoTime() >= deadline) throw new AssertionError(live.reloadStatus());
+                        Thread.sleep(20);
+                    }
+                    if (!"DECLINE".equals(live.execute(new JsonObject(), 0).get("outcome").getAsString()))
+                        throw new AssertionError("automatic reload");
+                }
+                Files.writeString(source, original);
+            }
+        }
         if (System.getenv("CODEL_TEST_BINDINGS") != null) {
-            try (Policy bound = Policy.withBindings(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_BINDINGS")))) {
+            try (Engine bound = Engine.withBindings(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_BINDINGS")))) {
+                if (!bound.reload().equals(bound.revision())) throw new AssertionError("bound reload");
                 JsonObject input = new JsonObject();
                 input.addProperty("user_id", "alice");
                 var value = bound.execute(input, 120);
@@ -83,7 +127,7 @@ public class Contract {
                     JsonParser.parseString(call.get("kind").getAsString().equals("commit")
                         ? "{\"committed\":true}" : "{\"found\":false}"))).join();
             if (!result.equals(deferred)) throw new AssertionError("deferred result mismatch");
-            System.out.println(p.revision);
+            System.out.println(p.revision());
         }
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         try (Policy lost = new Policy(Path.of("tests/policies/case-review"), call -> {

@@ -46,7 +46,7 @@ non-payment requests through its final route.
 |---|---:|---|
 | [Risk](data/risk.json) | 27 | Affordability, limit tiers, credit score, exposure, arrears and pricing |
 | [Fraud](data/fraud.json) | 28 | Login, identity, linked accounts, promotion eligibility, transfer verification and payment |
-| [Security](data/security.json) | 17 | Cross-tenant reads, export approvals, response masking and privileged changes |
+| [Security](data/security.json) | 17 | Cross-project reads, export approvals, response masking and privileged changes |
 | [Agent governance](data/agent-governance.json) | 28 | Delegation, tool permissions, budgets, task scope, instruction handling and data transfers |
 
 Each JSON object is keyed by example directory. Add a row with a unique

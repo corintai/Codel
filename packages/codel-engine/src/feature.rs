@@ -4,7 +4,6 @@ use eval::{apply, equal, scalar};
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
-use Expression as E;
 
 const NANOS: i128 = 1_000_000_000;
 
@@ -69,6 +68,36 @@ fn reduce_numeric(method: &str, xs: &[f64]) -> Result<V> {
     } else {
         value
     })
+}
+
+// Both live results and recorded observations cross this validation boundary.
+fn pushed_value(method: &str, response: &V) -> Result<V> {
+    let invalid = || provider_error("invalid aggregate response");
+    if response["aggregate"] != method || !response.as_object().is_some_and(|o| o.len() == 2) {
+        return Err(invalid());
+    }
+    let value = response.get("value").ok_or_else(invalid)?;
+    match method {
+        "COUNT" | "DISTINCT" => integer(i128::from(value.as_u64().ok_or_else(invalid)?)),
+        "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "PERCENTILE" | "MEDIAN"
+            if value.is_null() || matches_type(value, "NUMBER") =>
+        {
+            Ok(value.clone())
+        }
+        _ => Err(invalid()),
+    }
+}
+
+// Avoid database-specific rounding of AVG (in particular MySQL DECIMAL scale).
+pub fn integer_average(sum: i128, count: u64) -> Result<V> {
+    if count == 0 {
+        return Ok(V::Null);
+    }
+    number(
+        BigRational::new(sum.into(), count.into())
+            .to_f64()
+            .ok_or_else(|| err("E_NUMBER_OVERFLOW", "average out of range"))?,
+    )
 }
 
 fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
@@ -223,16 +252,15 @@ impl Run<'_> {
         }
         let dimension = self.value(&d["dimension_value"]).await?;
         scalar(&dimension)?;
-        let mut conditions = vec![];
-        for fil in filters(d) {
-            let E::Binary(l, op, r) = &self.p.expressions[text(fil)] else {
-                return Err(failure("bad filter"));
-            };
-            let E::FieldAccess(path) = &**l else {
-                return Err(failure("bad row field"));
-            };
-            let operand = Box::pin(self.eval(r)).await?;
-            let pattern = if *op == Operator::Regex {
+        let plan = self
+            .p
+            .queries
+            .get(id)
+            .ok_or_else(|| failure("missing Feature query"))?;
+        let mut conditions = Vec::with_capacity(plan.predicates.len());
+        for filter in &plan.predicates {
+            let operand = Box::pin(self.eval(&filter.operand)).await?;
+            let pattern = if filter.op == Operator::Regex {
                 Some(compile_regex(
                     operand
                         .as_str()
@@ -241,10 +269,10 @@ impl Run<'_> {
             } else {
                 None
             };
-            conditions.push((path, *op, operand, pattern))
+            conditions.push((&filter.path, filter.op, operand, pattern))
         }
-        let ts = d["timestamp_field"].as_str().unwrap_or("event_timestamp");
-        let window = d["window"].as_str().map(window_seconds).transpose()?;
+        let ts = plan.timestamp.as_str();
+        let window = plan.window_seconds;
         let predicates: Vec<_> = conditions
             .iter()
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
@@ -254,6 +282,9 @@ impl Run<'_> {
             Err(e) if kind == "TEMPORAL" => return fallback(e),
             result => result?,
         };
+        if kind == "AGGREGATION" && v.is_object() {
+            return pushed_value(&plan.method, &v);
+        }
         let rows = v
             .as_array()
             .ok_or_else(|| provider_error("Feature provider must return rows"))?;
@@ -264,6 +295,20 @@ impl Run<'_> {
             let key = &row[text(&d["dimension"])];
             if key.is_null() || !equal(key, &dimension)? {
                 continue;
+            }
+            if let Some(field) = d["available_at_field"].as_str() {
+                let visible = match row[field].as_i64() {
+                    Some(sec) => i128::from(sec) * NANOS,
+                    None => timestamp(&row[field]).map_err(|_| {
+                        err(
+                            "E_AS_OF_UNAVAILABLE",
+                            "missing or invalid availability timestamp",
+                        )
+                    })?,
+                };
+                if visible > cutoff {
+                    continue;
+                }
             }
             for (path, op, x, pattern) in &conditions {
                 let Some(left) = eval::lookup(row, path)? else {

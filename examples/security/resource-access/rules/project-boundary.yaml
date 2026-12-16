@@ -1,0 +1,8 @@
+rule:
+  id: project_boundary
+  name: "Reject empty or mismatched project identities"
+  when:
+    any:
+      - facts.subject_project == ""
+      - facts.resource_project == ""
+      - facts.subject_project != facts.resource_project

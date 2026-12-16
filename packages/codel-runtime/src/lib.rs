@@ -1,8 +1,12 @@
 //! Codel's optional standard Provider. Bindings are trusted deployment input,
 //! deliberately separate from the compiled policy and replay tape.
+mod evidence;
 mod freshness;
 mod local;
+mod managed_list;
+pub use managed_list::ManagedList;
 mod state;
+pub use codel_connectors::{config_env_key, resolve_config_value, QueryTrace};
 use codel_connectors::{invalid, stale, Endpoint, Request, Source};
 use codel_engine::{BatchReader, Call, Provider, StaticList};
 use codel_lang::{err, json, Error, Program, Result, V};
@@ -21,11 +25,13 @@ type Map<T> = BTreeMap<String, T>;
 
 /// Replay consumes the original Codel tape. Freshness metadata is audit evidence,
 /// kept separate from the values consumed by the engine.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Deserialize)]
 pub struct RuntimeRecord {
     #[serde(flatten)]
     pub record: codel_engine::Record,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<V>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub feature_freshness: Map<V>,
 }
 impl From<codel_engine::Record> for RuntimeRecord {
@@ -33,6 +39,7 @@ impl From<codel_engine::Record> for RuntimeRecord {
         Self {
             record,
             feature_freshness: Map::new(),
+            evidence: Vec::new(),
         }
     }
 }
@@ -46,7 +53,7 @@ enum ModelBinding {
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct Config {
+pub struct RuntimeConfig {
     services: Map<Endpoint>,
     providers: Map<Endpoint>,
     lists: Map<StaticList>,
@@ -56,16 +63,20 @@ struct Config {
     contents: Map<local::Detector>,
     states: Map<state::Store>,
     freshness: Map<freshness::Freshness>,
-    datasources: Map<codel_connectors::SourceConfig>,
+    pub datasources: Map<codel_connectors::SourceConfig>,
+    /// Provided by the embedding application only, never read from policy or binding files.
+    #[serde(skip)]
+    pub headers: Map<String>,
+    #[serde(skip)]
+    pub state_namespace: String,
 }
 
 #[derive(Default)]
 pub struct Runtime {
-    config: Config,
+    config: RuntimeConfig,
     sources: Map<Source>,
     models: Map<codel_inference::Model>,
     remote: Map<codel_inference::HttpModel>,
-    headers: Map<String>,
     custom: Map<std::sync::Arc<dyn Provider>>,
 }
 
@@ -107,14 +118,31 @@ where
         Err(_) => run(),
     }
 }
-impl Runtime {
-    pub fn load(path: &Path) -> Result<Self> {
+impl RuntimeConfig {
+    fn read(path: &Path) -> Result<Self> {
         let bytes =
             std::fs::read(path).map_err(|_| err("E_BINDING", "cannot read bindings file"))?;
-        Self::from_json(&bytes, path.parent().unwrap_or(Path::new(".")))
+        if !matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("yaml" | "yml")
+        ) {
+            return Self::parse_json(&bytes);
+        }
+        serde_json::from_value(Self::decode_yaml(&bytes)?).map_err(|_| invalid())
     }
-    pub fn from_json(data: &[u8], base: &Path) -> Result<Self> {
-        let mut config: Config = serde_json::from_slice(data).map_err(|e| {
+    fn decode_yaml(bytes: &[u8]) -> Result<V> {
+        // Use the policy decoder's restricted YAML syntax, without importing
+        // bindings into the policy graph or accepting multiple documents.
+        let src = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+        let mut docs =
+            codel_compiler::decode(src).map_err(|_| err("E_BINDING", "invalid bindings YAML"))?;
+        if docs.len() != 1 || !docs[0].is_object() {
+            return Err(err("E_BINDING", "expected one bindings mapping"));
+        }
+        Ok(docs.remove(0))
+    }
+    fn parse_json(data: &[u8]) -> Result<Self> {
+        serde_json::from_slice(data).map_err(|e| {
             err(
                 "E_BINDING",
                 format!(
@@ -123,9 +151,58 @@ impl Runtime {
                     e.column()
                 ),
             )
-        })?;
-        for ep in config.providers.values().chain(config.services.values()) {
-            ep.validate()?;
+        })
+    }
+}
+/// Host metadata. This is never deserialized from a repository.
+#[derive(Default)]
+pub struct RuntimeContext {
+    pub headers: BTreeMap<String, String>,
+    pub state_namespace: String,
+}
+
+impl Runtime {
+    pub fn load(path: &Path) -> Result<Self> {
+        Self::load_with(path, |_| Ok(()))
+    }
+    /// Configure host constraints before opening connections or preparing queries.
+    pub fn load_with(
+        path: &Path,
+        configure: impl FnOnce(&mut RuntimeConfig) -> Result<()>,
+    ) -> Result<Self> {
+        let mut config = RuntimeConfig::read(path)?;
+        configure(&mut config)?;
+        Self::prepare(config, path.parent().unwrap_or(Path::new(".")))
+    }
+    /// Validate the typed configuration and its decoded source together.
+    /// The callback runs before any connector is prepared, even for an absent file.
+    pub fn from_repository(
+        base: &Path,
+        document: Option<&str>,
+        validate: impl FnOnce(&RuntimeConfig, Option<&V>) -> Result<RuntimeContext>,
+    ) -> Result<Self> {
+        let decoded = document
+            .map(|text| RuntimeConfig::decode_yaml(text.as_bytes()))
+            .transpose()?;
+        let mut config = match &decoded {
+            Some(value) => RuntimeConfig::deserialize(value).map_err(|_| invalid())?,
+            None => RuntimeConfig::default(),
+        };
+        let context = validate(&config, decoded.as_ref())?;
+        config.headers = context.headers;
+        config.state_namespace = context.state_namespace;
+        Self::prepare(config, base)
+    }
+    pub fn from_json(data: &[u8], base: &Path) -> Result<Self> {
+        Self::prepare(RuntimeConfig::parse_json(data)?, base)
+    }
+    fn prepare(mut config: RuntimeConfig, base: &Path) -> Result<Self> {
+        for ep in config
+            .providers
+            .values_mut()
+            .chain(config.services.values_mut())
+        {
+            ep.prepare()?;
         }
         for rule in config.freshness.values() {
             rule.check()?;
@@ -137,7 +214,9 @@ impl Runtime {
             graph.prepare()?;
         }
         for list in config.list_files.values_mut() {
-            list.path = base.join(&list.path);
+            list.path = base.join(resolve_config_value(
+                list.path.to_str().ok_or_else(invalid)?,
+            )?);
         }
         for state in config.states.values_mut() {
             state.prepare(base)?;
@@ -177,7 +256,7 @@ impl Runtime {
         for (name, binding) in std::mem::take(&mut config.models) {
             match binding {
                 ModelBinding::Http(cfg) => {
-                    remote.insert(name, cfg.open(base)?);
+                    remote.insert(name, cfg.open(base, &config.headers)?);
                 }
                 ModelBinding::Local(mut model) => {
                     model.prepare(base)?;
@@ -215,28 +294,8 @@ impl Runtime {
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
-    /// Supply trusted scope headers once, before sharing the runtime.
-    pub fn with_scope(mut self, headers: Map<String>) -> Self {
-        for source in self.sources.values_mut() {
-            source.reset_cache();
-        }
-        self.headers = headers;
-        self
-    }
-    fn tenant(&self) -> Option<&str> {
-        self.headers.get("x-corint-tenant").map(String::as_str)
-    }
-    fn check_scope(&self) -> Result<()> {
-        if let Some(tenant) = self.headers.get("x-corint-tenant") {
-            for source in self.sources.values() {
-                source.check_tenant(tenant)?;
-            }
-        }
-        Ok(())
-    }
     pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
         let cfg = &self.config;
-        self.check_scope()?;
         for id in cfg.freshness.keys() {
             if !p.get("feature", id).is_ok_and(|d| {
                 d["enabled"] != false && d["type"] != "EXPRESSION" && d["datasource"].is_string()
@@ -262,9 +321,15 @@ impl Runtime {
                 continue;
             }
             match op {
-                "lookup" | "feature" | "list" if self.sources.contains_key(name) => self.sources
-                    [name]
-                    .check(op, id, d, op != "list" && cfg.freshness.contains_key(id))?,
+                "lookup" | "feature" | "list" if self.sources.contains_key(name) => {
+                    self.sources[name].prepare(
+                        op,
+                        id,
+                        d,
+                        op != "list" && cfg.freshness.contains_key(id),
+                        p.queries.get(id),
+                    )?
+                }
                 "list" if cfg.lists.contains_key(name) => {
                     if d["reload_interval"].as_u64().unwrap_or(0) > 0 {
                         return Err(err("E_BINDING", "static list cannot refresh"));
@@ -279,7 +344,29 @@ impl Runtime {
                 "model" if self.models.contains_key(name) => self.models[name].check(d)?,
                 "model" if self.remote.contains_key(name) => {
                     let model = &self.remote[name];
-                    model.check(self.tenant(), d)?;
+                    model.check(d)?;
+                    let mut types = Map::new();
+                    for (param, path) in codel_lang::pairs(&d["params"]) {
+                        let parts: Vec<_> = codel_lang::text(path).split('.').collect();
+                        let ty = match parts.as_slice() {
+                            ["facts", tail @ ..] => {
+                                tail.iter().fold(&p.input, |v, key| &v["fields"][*key])["type"]
+                                    .as_str()
+                            }
+                            ["model", upstream, field] => {
+                                p.get("model", upstream)?["fields"][*field].as_str()
+                            }
+                            ["feature", id] => match p.get("feature", id)?["type"].as_str() {
+                                Some("AGGREGATION" | "TEMPORAL") => Some("NUMBER"),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if let Some(ty) = ty {
+                            types.insert(param.clone(), ty.to_owned());
+                        }
+                    }
+                    model.check_inputs(&types)?;
                     activate.insert(name);
                 }
                 "state" if cfg.states.contains_key(name) => {}
@@ -296,10 +383,22 @@ impl Runtime {
                 }
             }
         }
-        // Only contact model services once all static checks and tenant checks pass.
+        // Only contact model services once all static checks pass.
         let until = Instant::now() + Duration::from_secs(30);
         for name in activate {
             wait(until, self.remote[name].activate(until))?;
+        }
+        Ok(())
+    }
+    pub fn cache_stats(&self) -> Map<V> {
+        self.sources
+            .iter()
+            .map(|(name, source)| (name.clone(), source.cache_stats()))
+            .collect()
+    }
+    pub fn clear_cache(&self) -> Result<()> {
+        for source in self.sources.values() {
+            source.clear_cache()?;
         }
         Ok(())
     }
@@ -307,7 +406,10 @@ impl Runtime {
     /// journal and will never resubmit this transaction ID.
     pub fn forget_receipt(&self, name: &str, transaction: &str) -> Result<()> {
         if let Some(store) = self.config.states.get(name) {
-            store.forget(&json!([self.headers, name]).to_string(), transaction)?;
+            store.forget(
+                &json!([self.config.state_namespace, name]).to_string(),
+                transaction,
+            )?;
         }
         Ok(())
     }
@@ -330,7 +432,15 @@ impl Runtime {
         status: bool,
         proofs: Option<&Proofs>,
     ) -> Result<V> {
-        self.dispatch(c, transaction, until, status, proofs, SystemTime::now())
+        self.dispatch(
+            c,
+            transaction,
+            until,
+            status,
+            proofs,
+            SystemTime::now(),
+            None,
+        )
     }
     /// Hosts may capture the live request clock before admission or journaling.
     pub fn evaluation<'a>(
@@ -339,7 +449,16 @@ impl Runtime {
         until: Instant,
         proofs: Option<&'a Proofs>,
     ) -> impl Provider + 'a {
-        move |c: &Call| self.dispatch(c, None, until, false, proofs, start)
+        self.evaluation_with_trace(start, until, proofs, None)
+    }
+    pub fn evaluation_with_trace<'a>(
+        &'a self,
+        start: SystemTime,
+        until: Instant,
+        proofs: Option<&'a Proofs>,
+        trace: Option<&'a QueryTrace>,
+    ) -> impl Provider + 'a {
+        move |c: &Call| self.dispatch(c, None, until, false, proofs, start, trace)
     }
     /// Only group calls that have already been reached by the engine. Rows can
     /// take different branches and their positions must survive every round.
@@ -348,12 +467,12 @@ impl Runtime {
         let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         for (i, c) in calls.iter().enumerate() {
             if c.kind == "model" && self.remote.contains_key(&c.binding) {
-                match self.remote[&c.binding].check(self.tenant(), &c.declaration) {
+                match self.remote[&c.binding].check(&c.declaration) {
                     Ok(()) => groups.entry(&c.binding).or_default().push(i),
                     Err(e) => results[i] = Err(e),
                 }
             } else if c.kind != "commit" && (c.kind != "service" || c.args["method"] == "GET") {
-                results[i] = self.dispatch(c, None, until, false, None, start);
+                results[i] = self.dispatch(c, None, until, false, None, start, None);
             }
         }
         for (name, indices) in groups {
@@ -380,6 +499,7 @@ impl Runtime {
         status: bool,
         proofs: Option<&Proofs>,
         start: SystemTime,
+        trace: Option<&QueryTrace>,
     ) -> Result<V> {
         if Instant::now() >= until {
             return Err(err("E_EXECUTION_LIMIT", "decision deadline"));
@@ -406,7 +526,7 @@ impl Runtime {
             "content" if cfg.contents.contains_key(name) => return cfg.contents[name].inspect(c),
             "graph" if cfg.graphs.contains_key(name) => return cfg.graphs[name].traverse(c),
             "state" | "commit" if cfg.states.contains_key(name) => {
-                let scope = json!([self.headers, name]).to_string();
+                let scope = json!([self.config.state_namespace, name]).to_string();
                 return cfg.states[name].run(&scope, c, transaction, status, until);
             }
             "model" if self.models.contains_key(name) => {
@@ -414,7 +534,7 @@ impl Runtime {
             }
             "model" if self.remote.contains_key(name) => {
                 let model = &self.remote[name];
-                model.check(self.tenant(), &c.declaration)?;
+                model.check(&c.declaration)?;
                 return wait(until, model.predict(&c.args, until));
             }
             _ => {}
@@ -449,10 +569,7 @@ impl Runtime {
             .get(name)
             .filter(|_| matches!(c.kind.as_str(), "lookup" | "feature" | "list"))
         {
-            if let Some(tenant) = self.headers.get("x-corint-tenant") {
-                source.check_tenant(tenant)?;
-            }
-            wait(until, source.read(c, strict, start)).map(|v| v.to_string().into_bytes())
+            wait(until, source.read(c, strict, start, trace)).map(|v| v.to_string().into_bytes())
         } else {
             let endpoints = if c.kind == "service" {
                 &cfg.services
@@ -473,7 +590,7 @@ impl Runtime {
                 until,
                 ep.send(Request {
                     call: c,
-                    headers: &self.headers,
+                    headers: &self.config.headers,
                     strict,
                     transaction: transaction.or(tx.as_deref()),
                     status,

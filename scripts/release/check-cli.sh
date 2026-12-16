@@ -15,8 +15,9 @@ else
 fi
 cli="$work/bin/codel"
 [[ $("$cli" --version) = "codel-cli $version" ]]
-"$cli" init --root "$work/policy demo"
-"$cli" test --root "$work/policy demo"
+"$cli" init --policy "$work/policy demo"
+"$cli" test -p "$work/policy demo" -f request.json
+(cd "$work/policy demo" && "$cli" execute)
 if "$cli" invalid-command >/dev/null 2>&1; then
   echo 'The npm CLI failed to forward the exit status' >&2
   exit 1

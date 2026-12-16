@@ -5,16 +5,16 @@
   },
   "calls": ["service.directory.grant", "list.administrators"],
   "check_args": {
-    "service.directory.grant": {"path": "/tenants/t1/documents/report_2/grant", "query": "subject=user%2F7"}
+    "service.directory.grant": {"path": "/projects/t1/documents/report_2/grant", "query": "subject=user%2F7"}
   },
   "cases": [
     {
-      "name": "cross tenant skips directory",
-      "facts": {"resource_tenant": "t2"},
+      "name": "cross project skips directory",
+      "facts": {"resource_project": "t2"},
       "calls": [],
       "expected": {
         "outcome": "DECLINE",
-        "reasons": [{"code": "TENANT_BOUNDARY", "visibility": "INTERNAL"}]
+        "reasons": [{"code": "PROJECT_BOUNDARY", "visibility": "INTERNAL"}]
       }
     },
     {

@@ -3,7 +3,7 @@
 Use the standard Provider to run a policy directly from an application or the CLI.
 The engine evaluates policy expressions, aggregation windows, control flow and
 State writes. Runtime resolves the named resources, checks source evidence and
-performs I/O. Decision uses the same implementation and adds tenant identity,
+performs I/O. Decision uses the same implementation and adds authentication,
 publication, a durable journal and recovery.
 
 ## Query a RisingWave materialized view
@@ -18,11 +18,11 @@ with `VELOCITY_DB` set to a disposable RisingWave PostgreSQL URL.
 ```sh
 psql -X "$VELOCITY_DB" -v ON_ERROR_STOP=1 -f tests/bindings/velocity.sql
 cargo build --locked -p codel-cli -p codel-ffi
-target/debug/codel execute --root tests/bindings/runtime --as-of 120 \
+target/debug/codel execute --policy tests/bindings/runtime --as-of 120 \
   --bindings tests/bindings/velocity.json
-target/debug/codel explain --root tests/bindings/runtime --as-of 120 \
+target/debug/codel explain --policy tests/bindings/runtime --as-of 120 \
   --bindings tests/bindings/velocity.json --record /tmp/velocity-record.json
-target/debug/codel replay --root tests/bindings/runtime --record /tmp/velocity-record.json
+target/debug/codel replay --policy tests/bindings/runtime --record /tmp/velocity-record.json
 ```
 
 Expected decision is `{"outcome":"DECLINE","set":{"count":12}}`. The publication
@@ -80,19 +80,52 @@ a request start time and deadline before journal admission.
 
 ## Trusted bindings
 
-Pass a separate JSON file explicitly. Never allow a policy author or an API
-request to select it. Files resolve relative to the binding file. Only the
-operator controls environment variable names, endpoints, model interpreters,
-database access, immutable graph snapshots and local files. Provision a
-separate runtime per tenant. Use restricted database roles, row scopes and
-separate Redis keyspaces. When Decision sets the tenant, SQL bindings need
-`scope: {"tenant_id":"acme"}` matching that tenant. Set `tenant_column` to
-select another fixed column. Redis bindings require `key_prefix: "acme:"`
-matching the tenant. Runtime always prepends this prefix to the request key.
-The prefix is one identifier followed by a colon. The State prefix `codel:`
-is reserved. Only set `shared: true` for an explicitly shared dataset or a
-dedicated connection whose access controls already enforce isolation.
-This disables the tenant comparison and retains the configured scope or prefix.
+A repository can contain `bindings.yaml` beside `registry.yaml` and
+`input-schema.yaml`. Use one mapping in Codel's restricted YAML syntax.
+Duplicate keys, aliases, anchors and tags are rejected. The CLI discovers
+the file for live execution. An explicit `--bindings` path overrides discovery
+and supports YAML or JSON. Keep production access decisions under
+operator control. In configuration fields such as `url`, `status_url`, `token`
+and `path`, use a literal or a quoted whole-field reference like `"${DEMO_URL}"`.
+Use references for all secrets. Hosts authorize the original reference before
+the runtime reads the environment. Names match `[A-Za-z_][A-Za-z0-9_]*`.
+Embedded references, shell defaults and recursive expansion are unsupported.
+Policy expressions such as `${facts.subject}` use a separate evaluator.
+Missing or blank values fail binding unless explicitly optional. For example, to run with a local HTTP mock and an
+isolated state file, supply the following binding and set both variables.
+
+```yaml
+services:
+  checks: {url: '${DEMO_CHECKS_URL}'}
+states:
+  quota: {path: '${DEMO_QUOTA_FILE}'}
+```
+
+Only execute repositories that you trust or have authorized.
+Relative binding paths resolve from the containing directory.
+Rust applications can inspect the compiled policy, typed configuration and
+the decoded YAML mapping before Codel opens resources. An absent document
+yields `None`. Validation errors abort activation. Use `source.sql_access()`
+for the tables and effective columns of SQL mappings and `source.scope`
+for fixed predicates. The application defines its own access rules.
+
+```rust
+let repo = codel::Repository::load_with(root, |policy, config, document| {
+    // Application callback checks only the requested resources and operations.
+    permissions.validate(policy, config, document)?;
+    let mut context = codel::RuntimeContext::default();
+    context.headers.insert("x-application".into(), "checkout".into());
+    context.state_namespace = "checkout/eu".into();
+    Ok(context)
+})?;
+let result = repo.policy.execute(facts, now, &repo.runtime)?;
+```
+
+The host owns the headers sent to HTTP providers, services and remote models.
+The state namespace separates keys and transaction receipts independently of
+request headers. Neither field is accepted in a binding file. SQL `scope` adds
+constant predicates to queries. Redis `key_prefix` prefixes all lookup keys.
+Use 1–256 ASCII letters, digits, underscores or hyphens followed by a colon. The State prefix `codel:` is reserved.
 
 | Binding map | What is configured |
 |---|---|
@@ -110,9 +143,19 @@ This disables the tenant comparison and retains the configured scope or prefix.
 
 Start from the [bindings fixture](../../tests/bindings/velocity.json).
 For SQL set `driver` to `risingwave`, `postgres`, `sqlite`, `mysql` or
-`clickhouse`. Set `url_env` to the variable holding the connection URL.
-ClickHouse uses its HTTP endpoint. An unqualified table needs `default_schema`
-(`main` for SQLite). Optional `scope` maps column names to constant values
+`clickhouse`. Set `url` to a reference such as `"${DATABASE_URL}"`.
+ClickHouse uses its HTTP endpoint. Unqualified tables require `default_schema`
+(`main` for SQLite), except that MySQL can select its database from the URL.
+Without a default schema Codel emits an unqualified MySQL table name, keeping
+the configured database name out of SQL traces.
+
+PostgreSQL, MySQL and RisingWave bindings may set `optional: true` when independent
+examples share a policy set. Only an absent URL variable defers the connection.
+The mapping is still validated. Reading an unconfigured source fails with
+`E_PROVIDER`. Blank or malformed URLs still fail binding. By default all URL
+variables are required. Reload the deployment after configuring the environment.
+
+Optional `scope` maps column names to constant values
 added to every query. The SQL pool defaults to four connections. The source
 timeout defaults to 3000 ms.
 
@@ -128,6 +171,115 @@ a field containing an array. A positive `cache_ttl` reuses the validated List
 for its cutoff and matching mode, bounded by a positive `reload_interval`.
 Explicit zero disables caching. See [snapshot tests](../../tests/runtime/snapshots.py).
 Set `json: true` to decode a text field containing JSON.
+
+For a ClickHouse snapshot, declare any non-text key types in `key_types`,
+for example `{"account_id":"integer"}`. Keys default to text on ClickHouse.
+This lets the connector prepare typed placeholders before the first request.
+
+#### Event aggregation
+
+Use `events` on a live resource for SQLite, PostgreSQL, MySQL, RisingWave
+or ClickHouse. Each row in the table or view represents one event.
+For example, supply this entry under `resources` for the Feature `failures`.
+
+```yaml
+failures:
+  table: attempts
+  keys: [subject]
+  current: true
+  events:
+    timestamp: occurred_at
+    dimension_type: text
+    columns: {status: text, amount: integer}
+```
+
+The Feature declaration chooses the aggregation and filters. The binding
+authorizes the physical table, dimension, timestamp and columns available for
+filtering and aggregation. Use a non-null integer UTC Unix timestamp in seconds
+and a complete event source where an empty match proves zero events.
+The dimension defaults to `text`. The other supported column types are
+`integer`, `number` and `boolean`. Use exact Codel integers and finite numbers.
+
+| Method | Supported input | Empty result |
+|---|---|---|
+| COUNT | All matching rows, including null fields | 0 |
+| DISTINCT | Any declared column, ignoring nulls | 0 |
+| MIN, MAX | Integer or number | null |
+| SUM, AVG | Integer | null |
+| STDDEV, MEDIAN, PERCENTILE | Integer or number on SQLite, PostgreSQL and RisingWave with the required SQL functions | null |
+
+Use `==` and `!=` on typed columns and ordering comparisons on numeric columns.
+A literal null comparison compiles to `IS NULL` or `IS NOT NULL`. Use a flat
+`all` for multiple predicates. The compiler prepares a logical plan from the
+parsed expressions. During policy activation, the runtime validates the
+binding and generates a parameterized SQL template for the target dialect.
+Execution binds the scope, dimension, interval and filter operands in order.
+The interval is `[as_of - window, as_of)`. Without a window the upper bound
+still applies. For indexed reads, index scope, dimension, equality filters
+and timestamp in that order.
+
+AVG retrieves the integer sum and non-null count and divides once in Codel.
+Use columns whose sums fit the backend accumulator. Unsupported types, methods
+or filters fail binding validation. Use row snapshots for other reductions,
+including floating-point sums. SQL population standard deviation and
+interpolated percentiles use database arithmetic. Use row snapshots when
+exact agreement with the in-engine floating-point reduction is required.
+
+Historical reads require versioned snapshots or a complete immutable event log.
+For the latter, omit current mode and set both *append_only* and *available_at*
+inside the events mapping. The named column must hold the actual publication
+time as integer UTC seconds and must never be backdated. An event must occur
+before the cutoff and be published at or before it. An unknown publication
+time fails the query. If the Feature specifies an availability column it
+must agree with the mapping. Deletions and in-place edits invalidate the
+append-only guarantee. Freshness-protected resources still require snapshots.
+
+~~~yaml
+resources:
+  frequency:
+    table: events
+    keys: [uid]
+    events:
+      timestamp: occurred
+      available_at: received
+      append_only: true
+      columns: {amount: integer}
+~~~
+For replay, the engine records the tagged aggregate value.
+
+Pass a fresh `QueryTrace` to `Runtime::evaluation_with_trace` to inspect SQL
+templates, ordered parameters and database time in microseconds. The trace
+retains up to 64 queries. Values are masked by default. For synthetic data only,
+set `trace_parameters: true` on the datasource to show parameters and aggregate
+values. Strings over 512 bytes are omitted. Diagnostic traces are separate
+from replay records.
+
+Run `cargo test -p codel-runtime sqlite_prepared_aggregates` for SQLite and
+`python3 tests/runtime/events.py` for the other four databases. The latter
+uses disposable Docker containers and requires a local `psql` client.
+
+#### Expiring memberships
+
+Use an SQL resource with a scalar value column and *expires_at* for one
+entry per row. A null expiry has no upper bound. Historical rows must retain
+all versions, with non-overlapping membership intervals for each value.
+The reader uses inclusive publication and exclusive expiry and rejects
+results above 10,000 entries. Alternatively use *current* for live-only data.
+
+~~~yaml
+resources:
+  watch:
+    table: memberships
+    field: account
+    visible_at: valid_from
+    expires_at: valid_until
+~~~
+
+Applications may register a separate Rust ManagedList per binding for
+in-memory administration. Its add, remove and get_all operations keep
+time-bounded membership. Persist administrative changes in the host.
+
+#### Published snapshots
 
 For published snapshots, configure `visible_at` with the timestamp column.
 The latest version at or before the cutoff must be unique. An optional
@@ -172,9 +324,9 @@ configure an HTTP Provider.
   "contents": {"scanner": {"detector":"restricted", "pattern":"(?i)restricted"}},
   "states": {
     "local": {"path":"state.sqlite"},
-    "shared": {"driver":"postgres","url_env":"STATE_URL","namespace":"payments"}
+    "shared": {"driver":"postgres","url":"${STATE_URL}","namespace":"payments"}
   },
-  "services": {"signals": {"url":"https://signals.example.invalid","token_env":"SIGNALS_TOKEN"}},
+  "services": {"signals": {"url":"https://signals.example.invalid","token":"${SIGNALS_TOKEN}"}},
   "providers": {"remote": {"url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}}
 }
 ```
@@ -193,6 +345,27 @@ HTTP reads support `timeout_ms`, `concurrency`, `read_retries` (0–2) and
 For Service the smaller of the binding timeout and policy timeout applies.
 Keep the host journal for cross-process idempotency and reconciliation.
 
+### Diagnostics and verification
+
+The Rust Policy API exposes feature_catalog, feature_plan, prepare_features,
+feature_values and model_plan. Prepare a standalone feature projection against
+the target runtime before calling feature_values. A request reuses each
+observation. Runtime.cache_stats reports cross-request lookup hits and misses
+per datasource. Runtime.clear_cache invalidates stored SQL lists and lookup
+results. Protected reads bypass cross-request lookup caching.
+
+Use Policy.profile with a shared Metrics instance for operand traces, skip
+reasons, durations and latency histograms. Protect the diagnostic output
+as sensitive business data. Wall-clock samples stay outside the replay tape.
+
+Policy.record_runtime captures binding, policy plan and observation digests
+alongside freshness metadata. Retain the original record in a trusted journal.
+These digests detect differences against that record but do not authenticate
+the journal. Policy.reverify_models checks offline replay and evidence before
+resubmitting frozen inputs only to the recorded HTTP models. Credentials and
+endpoint routing remain deployment settings. Custom providers own the identity
+and audit of their underlying physical connections.
+
 ### HTTP model service
 
 Use `models.<provider>` with `driver: "http"` for the independent Decision
@@ -201,10 +374,23 @@ Use `models.<provider>` with `driver: "http"` for the independent Decision
 Python dependencies on the service. The generic `providers` map speaks
 the Codel Call protocol and cannot be pointed at `/v1/predict`.
 
+An optional *activation_cases* array on an HTTP binding contains one to
+sixteen model-level examples. Each includes all named inputs and expected
+outputs. A mismatch blocks activation. Absolute and relative tolerances default
+to zero. Each output must satisfy abs(actual − expected) ≤ atol + rtol × abs(expected).
+
+~~~yaml
+activation_cases:
+  - inputs: {amount: 100, frequency: 3}
+    expected: {risk: 0.42}
+    atol: 0.000001
+    rtol: 0
+~~~
+
 During deployment, save the approved version's
 `GET /v1/models/{model_id}/versions/{revision}/test-config` response as
 `test-config.json`. The following example extracts just the model metadata.
-Change the endpoint and tenant to match the deployment.
+The host supplies any routing headers required by the service.
 
 ```python
 import json
@@ -212,12 +398,12 @@ from pathlib import Path
 
 model = json.loads(Path("test-config.json").read_text())["model"]
 binding = dict(driver="http", endpoint="http://127.0.0.1:8380",
-               tenant="local", model=model, timeout_ms=1000, concurrency=8)
+               model=model, timeout_ms=1000, concurrency=8)
 Path("bindings.json").write_text(json.dumps({"models": {"predictor": binding}}))
 ```
 
 For a policy that already uses other resources, merge this entry into its
-bindings. This declaration matches the [real-service test](../../tests/runtime/model_service.py).
+bindings. For example, the corresponding policy can declare this model.
 
 ```yaml
 model:
@@ -238,8 +424,7 @@ exposes `model.risk.risk` in this example.
 - Use the service base URL. Plain HTTP permits only `127.0.0.1` and `[::1]`.
   For HTTPS set `tls` in the binding with PEM file paths `ca_path`,
   `certificate_path` and `private_key_path` for mutual TLS.
-- The required `tenant` sets `X-Corint-Tenant` and must match the Decision
-  tenant. Activation checks the schema and execution hashes, then calls
+- Activation checks the schema and execution hashes, then calls
   `POST /v1/describe` to verify identity, readiness and runtime build.
 - Each `POST /v1/predict` or `POST /v1/predict-batch` checks the execution
   identity, unique invocation ID and SHA-256 of typed, ordered inputs.
@@ -277,13 +462,4 @@ with Docker for isolated MySQL 8.4 and ClickHouse 25.8 checks. The tests use
 the embedded connectors directly and stop their containers after each run.
 
 The [protocol test](../../tests/runtime/model_http.py) runs with the standard
-bindings suite. To exercise real models, use the Decision inference environment
-and its fixture generator with a built Codel native library. This starts an
-isolated service on a temporary port. To also run Decision HTTP checks,
-build `corint-decision-server` in that checkout and set `CODEL_TEST_DECISION=1`.
-
-```sh
-D=../corint-decision
-PYTHONPATH="packages/codel-sdk-python:$D/crates/corint-decision-inference/python:$D/tests" \
-  OMP_NUM_THREADS=1 "$D/.venv-inference/bin/python" tests/runtime/model_service.py
-```
+bindings suite. Tests against a deployed model server belong to its host.

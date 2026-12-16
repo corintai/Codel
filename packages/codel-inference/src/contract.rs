@@ -167,6 +167,24 @@ impl Spec {
         }
         Ok(())
     }
+    pub fn check_inputs(&self, types: &std::collections::BTreeMap<String, String>) -> Result<()> {
+        for field in &self.profile.io.inputs {
+            if let Some(declared) = types.get(&field.name) {
+                if !matches!(
+                    (declared.as_str(), field.kind.as_str()),
+                    ("NUMBER" | "INTEGER", "number")
+                        | ("BOOLEAN", "boolean")
+                        | ("STRING", "string")
+                ) {
+                    return Err(err(
+                        "E_BINDING",
+                        format!("incompatible input type for {}", field.name),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn prepare(&self, args: &V) -> Result<(Vec<V>, String)> {
         let invalid_input = || err("E_PROVIDER", "model inputs differ from published schema");
         let fields = &self.profile.io.inputs;

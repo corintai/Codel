@@ -99,17 +99,22 @@ class CodelRecord {
   toJSON() { return this.raw }
 }
 class Policy {
-  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml', bindings) {
+  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml', bindings, reload) {
     if (provider && bindings !== undefined) throw new TypeError('choose bindings or a callback')
-    const result = request({ op: 'compile', root, entry, input, bindings })
+    const op = this instanceof Engine ? 'open' : 'compile'
+    const result = request({ op, root, entry, input, bindings, reload, host_provider: provider != null })
+    this._attach(result, provider)
+  }
+  _attach(result, provider) {
     this.handle = result.handle
-    this.revision = result.revision
-    this.managed = bindings != null
+    this._revision = result.revision
+    this.managed = result.managed
     if (this.managed) Object.defineProperty(this, 'provider', { value: undefined, writable: false })
     else this.provider = provider
   }
+  get revision() { return this._revision }
   static withBindings(root, bindings, entry, input) {
-    return new Policy(root, undefined, entry, input, bindings)
+    return new this(root, undefined, entry, input, bindings)
   }
   execute(facts, asOf) {
     return request({ op: 'execute', handle: this.handle, facts, as_of: asOf }, this.provider)
@@ -163,4 +168,23 @@ class Policy {
   replay(record) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record }) }
   close() { request({ op: 'close', handle: this.handle }); this.handle = 0 }
 }
-module.exports = { Policy, CodelRecord, CodelError, StateConflict, validate: source => request({ op: 'validate', source }) }
+class Engine extends Policy {
+  constructor(root, options = {}, entry, input) {
+    if (typeof options === 'function') options = { provider: options }
+    const { provider, bindings, reload = 'manual', debounceMs, pollIntervalMs } = options
+    super(root, provider, options.entry ?? entry, options.input ?? input, bindings,
+      { mode: reload, debounce_ms: debounceMs, poll_interval_ms: pollIntervalMs })
+  }
+  static withBindings(root, bindings, entry, input, options) {
+    return new Engine(root, { ...options, bindings, entry, input })
+  }
+  reloadStatus() { return request({ op: 'reload_status', handle: this.handle }) }
+  get revision() { return request({ op: 'revision', handle: this.handle }) }
+  reload() { return request({ op: 'reload', handle: this.handle }) }
+  snapshot() {
+    const pinned = Object.create(Policy.prototype)
+    pinned._attach(request({ op: 'snapshot', handle: this.handle }), this.provider)
+    return pinned
+  }
+}
+module.exports = { Engine, Policy, CodelRecord, CodelError, StateConflict, validate: source => request({ op: 'validate', source }) }

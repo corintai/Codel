@@ -450,3 +450,33 @@ fn variable_null_guards_refine_only_the_non_null_branch() {
     let error = Policy::compile(&["registry.yaml"], &optional, |_| Ok(doc.clone())).unwrap_err();
     assert_eq!(error.code, "E_INVALID_REF");
 }
+
+#[test]
+fn pushed_count_matches_rows_and_replays_without_source_data() {
+    let count = metric(&format!(
+        "{AGG}\n    method: COUNT\n    window: 1h\n    when: status == \"failed\""
+    ))
+    .unwrap();
+    let rows = json!([
+        {"id":1,"status":"failed","event_timestamp":"2025-12-31T22:59:59Z"},
+        {"id":1,"status":"failed","event_timestamp":"2025-12-31T23:00:00Z"},
+        {"id":1,"status":"failed","event_timestamp":"2025-12-31T23:59:59Z"},
+        {"id":1,"status":"failed","event_timestamp":"2026-01-01T00:00:00Z"},
+        {"id":1,"status":"success","event_timestamp":"2025-12-31T23:00:00Z"}
+    ]);
+    let result = measure(&count, Ok(rows)).unwrap();
+    assert_eq!(result, 2);
+    let pushed = json!({"aggregate":"COUNT","value":2});
+    assert_eq!(measure(&count, Ok(pushed.clone())).unwrap(), result);
+    for bad in [
+        json!(-1),
+        json!(1.5),
+        json!("2"),
+        json!(null),
+        json!(9007199254740992u64),
+    ] {
+        assert!(measure(&count, Ok(json!({"aggregate":"COUNT","value":bad}))).is_err());
+    }
+    let sum = metric(&format!("{AGG}\n    method: SUM\n    field: amount")).unwrap();
+    assert!(measure(&sum, Ok(pushed)).is_err());
+}

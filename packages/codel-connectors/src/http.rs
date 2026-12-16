@@ -37,9 +37,10 @@ pub(crate) async fn body(mut res: Response) -> Result<Vec<u8>> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
+    #[serde(default)]
     pub url: String,
     status_url: Option<String>,
-    token_env: Option<String>,
+    token: Option<String>,
     capabilities: Option<Vec<String>>,
     model_revision: Option<String>,
     timeout_ms: Option<u64>,
@@ -62,6 +63,13 @@ pub struct Request<'a> {
     pub deadline: Instant,
 }
 impl Endpoint {
+    pub fn prepare(&mut self) -> Result<()> {
+        self.url = resolve_config_value(&self.url)?;
+        if let Some(url) = &mut self.status_url {
+            *url = resolve_config_value(url)?;
+        }
+        self.validate()
+    }
     pub fn validate(&self) -> Result<()> {
         if !matches!(self.concurrency, None | Some(1..=4096))
             || self.read_retries > 2
@@ -83,8 +91,8 @@ impl Endpoint {
         Ok(())
     }
     pub fn check(&self, op: &str, d: &V, write: bool, name: &str) -> Result<()> {
-        if let Some(key) = &self.token_env {
-            if !environment(key).is_ok_and(|s| s.bytes().all(|b| b.is_ascii_graphic())) {
+        if let Some(key) = &self.token {
+            if !resolve_config_value(key).is_ok_and(|s| s.bytes().all(|b| b.is_ascii_graphic())) {
                 return Err(err(
                     "E_BINDING",
                     format!("missing or invalid provider token for {name}"),
@@ -144,8 +152,8 @@ impl Endpoint {
         for (key, val) in r.headers {
             req = req.header(key, val);
         }
-        if let Some(name) = &self.token_env {
-            req = req.bearer_auth(environment(name)?);
+        if let Some(name) = &self.token {
+            req = req.bearer_auth(resolve_config_value(name)?);
         }
         if r.strict {
             req = req.header("X-Corint-Require-Freshness", "1");

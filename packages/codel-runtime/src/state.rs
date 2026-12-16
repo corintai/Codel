@@ -6,6 +6,7 @@ use std::path::PathBuf;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Sqlite {
+    #[serde(default)]
     pub path: PathBuf,
     busy_timeout_ms: Option<u32>,
     #[serde(skip)]
@@ -44,7 +45,7 @@ impl Store {
                 if s.busy_timeout_ms.is_some_and(|ms| ms > 120000) {
                     return Err(invalid());
                 }
-                s.path = base.join(&s.path);
+                s.path = base.join(resolve_config_value(s.path.to_str().ok_or_else(invalid)?)?);
                 Ok(())
             }
             Self::Remote(remote) => {

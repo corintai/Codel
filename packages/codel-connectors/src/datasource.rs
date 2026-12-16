@@ -1,8 +1,13 @@
+mod dialect;
+mod sql;
 use super::*;
 use codel_engine::Call;
 use codel_lang::json;
+use codel_lang::FeatureQuery;
 use serde::Deserialize;
+use sql::{Events, Template};
 use sqlx::{Column, Row, TypeInfo, ValueRef};
+use std::sync::{Arc, RwLock, Weak};
 use std::{
     collections::BTreeMap,
     sync::Mutex,
@@ -26,31 +31,36 @@ fn default_pool() -> u32 {
 fn default_timeout() -> u64 {
     3000
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    driver: String,
-    url_env: String,
+    pub driver: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    optional: bool,
     #[serde(default = "default_pool")]
     pool_size: u32,
     #[serde(default = "default_timeout")]
     timeout_ms: u64,
-    default_schema: Option<String>,
-    key_prefix: Option<String>,
+    pub default_schema: Option<String>,
+    pub key_prefix: Option<String>,
     #[serde(default)]
-    shared: bool,
-    tenant_column: Option<String>,
+    pub scope: BTreeMap<String, V>,
     #[serde(default)]
-    scope: BTreeMap<String, V>,
+    pub trace_parameters: bool,
     resources: BTreeMap<String, Mapping>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Mapping {
     table: Option<String>,
+    events: Option<Events>,
     field: Option<String>,
     #[serde(default)]
     keys: Vec<String>,
+    #[serde(default)]
+    key_types: BTreeMap<String, sql::Type>,
+    expires_at: Option<String>,
     visible_at: Option<String>,
     watermark: Option<String>,
     source_revision: Option<String>,
@@ -62,7 +72,60 @@ struct Mapping {
     #[serde(default)]
     json: bool,
 }
+impl Config {
+    /// Report all SQL columns accessible through each mapping before opening
+    /// the connection. The host separately sees fixed predicates via scope.
+    pub fn sql_access(&self) -> impl Iterator<Item = (&str, std::collections::BTreeSet<&str>)> {
+        self.resources.iter().filter_map(|(id, mapping)| {
+            let table = mapping.table.as_deref()?;
+            let mut columns: std::collections::BTreeSet<_> =
+                mapping.keys.iter().map(String::as_str).collect();
+            if let Some(events) = &mapping.events {
+                columns.insert(events.timestamp.as_str());
+                columns.extend(events.available_at.as_deref());
+                columns.extend(events.columns.keys().map(String::as_str));
+            } else {
+                columns.insert(mapping.field.as_deref().unwrap_or(id));
+                columns.extend(
+                    [
+                        &mapping.expires_at,
+                        &mapping.visible_at,
+                        &mapping.watermark,
+                        &mapping.source_revision,
+                        &mapping.found,
+                    ]
+                    .into_iter()
+                    .filter_map(|column| column.as_deref()),
+                );
+            }
+            Some((table, columns))
+        })
+    }
+}
+
+/// Created by the host for a single diagnostic request. No process-wide log.
+#[derive(Default)]
+pub struct QueryTrace(Mutex<Vec<V>>);
+
+impl QueryTrace {
+    pub fn entries(&self) -> Vec<V> {
+        self.0
+            .lock()
+            .map(|entries| entries.clone())
+            .unwrap_or_default()
+    }
+}
+
+// Multiple revisions can share a runtime during reload. Entries live as long
+// as their compiled policy and are selected by the complete declaration.
+struct Prepared {
+    plan: Weak<FeatureQuery>,
+    declaration: V,
+    template: Arc<Template>,
+}
+
 enum Database {
+    Unconfigured,
     Pg(sqlx::PgPool),
     Sqlite(sqlx::SqlitePool),
     MySql(sqlx::MySqlPool),
@@ -73,7 +136,11 @@ pub struct Source {
     config: Config,
     lists: Mutex<BTreeMap<String, ListSnapshot>>,
     db: Database,
+    snapshots: BTreeMap<String, [Option<Arc<Template>>; 2]>,
+    queries: RwLock<BTreeMap<String, Vec<Prepared>>>,
     // Per binding and per Runtime. Only authoritative positive Lookup observations are reusable.
+    hits: std::sync::atomic::AtomicU64,
+    misses: std::sync::atomic::AtomicU64,
     cache: Mutex<BTreeMap<String, (Instant, V)>>,
 }
 struct ListSnapshot {
@@ -85,29 +152,73 @@ struct ListSnapshot {
 type Rows = Vec<Vec<V>>;
 
 impl Source {
-    // Lazy pools let normal query failures reach the language's recovery rules.
-    pub fn open(config: Config) -> Result<Self> {
-        let url = environment(&config.url_env)?;
-        let size = config.pool_size;
-        if !(1..=256).contains(&size)
-            || !(1..=120000).contains(&config.timeout_ms)
-            || config.resources.is_empty()
+    pub fn cache_stats(&self) -> V {
+        use std::sync::atomic::Ordering::Relaxed;
+        let hits = self.hits.load(Relaxed);
+        let misses = self.misses.load(Relaxed);
+        json!({"hits":hits,"misses":misses,"hit_rate":hits as f64/(hits+misses).max(1) as f64})
+    }
+    pub fn clear_cache(&self) -> Result<()> {
+        self.cache.lock().map_err(|_| invalid())?.clear();
+        self.lists.lock().map_err(|_| invalid())?.clear();
+        Ok(())
+    }
+    /// Excludes the database URL and connection credentials.
+    pub fn binding_manifest(&self, id: &str) -> V {
+        let cfg = &self.config;
+        json!([
+            cfg.driver,
+            config_env_key(&cfg.url)
+                .ok()
+                .flatten()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    use sha2::{Digest, Sha256};
+                    format!("sha256:{:x}", Sha256::digest(cfg.url.as_bytes()))
+                }),
+            cfg.default_schema,
+            cfg.key_prefix,
+            cfg.scope,
+            cfg.resources.get(id)
+        ])
+    }
+    fn connect(config: &Config) -> Result<Database> {
+        if config.optional && !matches!(config.driver.as_str(), "postgres" | "mysql" | "risingwave")
         {
             return Err(invalid());
         }
-        let db = match config.driver.as_str() {
+        let url = match resolve_optional(&config.url)? {
+            Some(url) => url,
+            None if config.optional => return Ok(Database::Unconfigured),
+            None => return Err(err("E_BINDING", "required datasource URL is unset")),
+        };
+        let size = config.pool_size;
+        Ok(match config.driver.as_str() {
             "risingwave" | "postgres" => Database::Pg(
                 sqlx::postgres::PgPoolOptions::new()
                     .max_connections(size)
                     .connect_lazy(&url)
                     .map_err(|_| invalid())?,
             ),
-            "mysql" => Database::MySql(
-                sqlx::mysql::MySqlPoolOptions::new()
-                    .max_connections(size)
-                    .connect_lazy(&url)
-                    .map_err(|_| invalid())?,
-            ),
+            "mysql" => {
+                let options = url
+                    .parse::<sqlx::mysql::MySqlConnectOptions>()
+                    .map_err(|_| invalid())?;
+                if config.default_schema.is_none()
+                    && config
+                        .resources
+                        .values()
+                        .any(|m| m.table.as_deref().is_some_and(|t| !t.contains('.')))
+                    && options.get_database().is_none_or(str::is_empty)
+                {
+                    return Err(invalid());
+                }
+                Database::MySql(
+                    sqlx::mysql::MySqlPoolOptions::new()
+                        .max_connections(size)
+                        .connect_lazy_with(options),
+                )
+            }
             "sqlite" => Database::Sqlite(
                 sqlx::sqlite::SqlitePoolOptions::new()
                     .max_connections(size)
@@ -129,24 +240,35 @@ impl Source {
                 Database::ClickHouse(super::http::client()?, url)
             }
             _ => return Err(invalid()),
-        };
+        })
+    }
+
+    pub fn open(config: Config) -> Result<Self> {
+        let size = config.pool_size;
+        if !(1..=256).contains(&size)
+            || !(1..=120000).contains(&config.timeout_ms)
+            || config.resources.is_empty()
+        {
+            return Err(invalid());
+        }
+        let db = Self::connect(&config)?;
         if matches!(db, Database::Redis(_)) {
             let prefix = config
                 .key_prefix
                 .as_deref()
                 .and_then(|p| p.strip_suffix(':'))
                 .ok_or_else(invalid)?;
-            identifier(prefix)?;
-            if prefix == "codel" || config.tenant_column.is_some() {
+            if prefix == "codel"
+                || prefix.is_empty()
+                || prefix.len() > 256
+                || !prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            {
                 return Err(invalid());
             }
         } else if config.key_prefix.is_some() {
             return Err(invalid());
-        }
-        if let Some(column) = &config.tenant_column {
-            if config.shared || !config.scope.contains_key(column) {
-                return Err(invalid());
-            }
         }
         if let Some(schema) = &config.default_schema {
             identifier(schema)?;
@@ -157,13 +279,53 @@ impl Source {
                 return Err(invalid());
             }
         }
+        let mut snapshots = BTreeMap::new();
         for (id, m) in &config.resources {
             if id.trim().is_empty()
-                || m.current == m.visible_at.is_some()
+                || (m.current || m.events.as_ref().is_some_and(|e| e.append_only))
+                    == m.visible_at.is_some()
                 || m.watermark.is_some() != m.source_revision.is_some()
                 || m.current && m.watermark.is_some()
             {
                 return Err(invalid());
+            }
+            if !m.key_types.is_empty()
+                && (m.events.is_some() || m.key_types.keys().any(|key| !m.keys.contains(key)))
+            {
+                return Err(invalid());
+            }
+            if let Some(expiry) = &m.expires_at {
+                identifier(expiry)?;
+                if !m.keys.is_empty()
+                    || m.found.is_some()
+                    || m.watermark.is_some()
+                    || m.events.is_some()
+                    || m.json
+                    || matches!(db, Database::Redis(_))
+                {
+                    return Err(invalid());
+                }
+            }
+            if let Some(events) = &m.events {
+                if matches!(db, Database::Redis(_))
+                    || m.current == events.append_only
+                    || events.append_only
+                        && (events.available_at.is_none() || m.watermark.is_some())
+                    || m.json
+                    || m.field.is_some()
+                    || m.found.is_some()
+                    || m.keys.len() != 1
+                    || m.cache_ttl_seconds != 0
+                {
+                    return Err(invalid());
+                }
+                identifier(&events.timestamp)?;
+                if let Some(col) = &events.available_at {
+                    identifier(col)?;
+                }
+                for field in events.columns.keys() {
+                    identifier(field)?;
+                }
             }
             if matches!(db, Database::Redis(_)) {
                 if !m.current
@@ -178,7 +340,9 @@ impl Source {
             }
             let table = m.table.as_deref().ok_or_else(invalid)?;
             let names: Vec<_> = table.split('.').collect();
-            if names.len() > 2 || names.len() == 1 && config.default_schema.is_none() {
+            if names.len() > 2
+                || names.len() == 1 && config.default_schema.is_none() && config.driver != "mysql"
+            {
                 return Err(invalid());
             }
             for name in names {
@@ -200,33 +364,27 @@ impl Source {
             {
                 return Err(invalid());
             }
-            identifier(m.field.as_deref().unwrap_or(id))?;
+            if m.events.is_none() {
+                identifier(m.field.as_deref().unwrap_or(id))?;
+                let normal = Template::snapshot(&config, id, m, false)?;
+                let strict = m
+                    .watermark
+                    .as_ref()
+                    .map(|_| Template::snapshot(&config, id, m, true).map(Arc::new))
+                    .transpose()?;
+                snapshots.insert(id.clone(), [Some(Arc::new(normal)), strict]);
+            }
         }
         Ok(Self {
+            snapshots,
+            queries: RwLock::default(),
             db,
             config,
+            hits: Default::default(),
+            misses: Default::default(),
             cache: Mutex::default(),
             lists: Mutex::default(),
         })
-    }
-    pub fn check_tenant(&self, tenant: &str) -> Result<()> {
-        if self.config.shared {
-            return Ok(());
-        }
-        let matches = match self.config.key_prefix.as_deref() {
-            Some(prefix) => prefix.strip_suffix(':') == Some(tenant),
-            None => {
-                self.config
-                    .scope
-                    .get(self.config.tenant_column.as_deref().unwrap_or("tenant_id"))
-                    .and_then(V::as_str)
-                    == Some(tenant)
-            }
-        };
-        if !matches {
-            return Err(err("E_BINDING", "datasource scope does not match tenant"));
-        }
-        Ok(())
     }
     pub fn check(&self, kind: &str, id: &str, d: &V, strict: bool) -> Result<()> {
         let m = self.config.resources.get(id).ok_or_else(invalid)?;
@@ -243,6 +401,17 @@ impl Source {
                 return Err(invalid());
             }
             return Ok(());
+        }
+        if m.expires_at.is_some() && kind != "list" {
+            return Err(invalid());
+        }
+        if let (Some(events), Some(field)) = (&m.events, d["available_at_field"].as_str()) {
+            if events.available_at.as_deref() != Some(field) {
+                return Err(invalid());
+            }
+        }
+        if m.events.is_some() && (kind != "feature" || d["type"] != "AGGREGATION") {
+            return Err(invalid());
         }
         let valid = match kind {
             "lookup" => {
@@ -263,11 +432,40 @@ impl Source {
             Err(invalid())
         }
     }
-    pub fn reset_cache(&mut self) {
-        self.cache = Mutex::default();
-        self.lists = Mutex::default();
+    pub fn prepare(
+        &self,
+        kind: &str,
+        id: &str,
+        d: &V,
+        strict: bool,
+        plan: Option<&Arc<FeatureQuery>>,
+    ) -> Result<()> {
+        self.check(kind, id, d, strict)?;
+        let m = &self.config.resources[id];
+        if m.events.is_some() {
+            let plan = plan.ok_or_else(invalid)?;
+            let template = Template::events(&self.config, m, plan, d)?;
+            let mut queries = self.queries.write().map_err(|_| invalid())?;
+            let plans = queries.entry(id.to_owned()).or_default();
+            plans.retain(|p| p.plan.strong_count() > 0);
+            let owner = Arc::downgrade(plan);
+            if !plans.iter().any(|p| p.plan.ptr_eq(&owner)) {
+                plans.push(Prepared {
+                    plan: owner,
+                    declaration: d.clone(),
+                    template: Arc::new(template),
+                });
+            }
+        }
+        Ok(())
     }
-    pub async fn read(&self, c: &Call, strict: bool, started: std::time::SystemTime) -> Result<V> {
+    pub async fn read(
+        &self,
+        c: &Call,
+        strict: bool,
+        started: std::time::SystemTime,
+        trace: Option<&QueryTrace>,
+    ) -> Result<V> {
         self.check(&c.kind, &c.id, &c.declaration, strict)?;
         let m = &self.config.resources[&c.id];
         if m.current {
@@ -280,7 +478,7 @@ impl Source {
             }
         }
         if c.kind == "list" {
-            return self.list(c, m).await;
+            return self.list(c, m, trace).await;
         }
         // Snapshot keys include the cutoff. A later historical request may see
         // a different version, even if the cached response is still recent.
@@ -297,13 +495,18 @@ impl Source {
             let guard = self.cache.lock().map_err(|_| invalid())?;
             if let Some((expiry, value)) = guard.get(key) {
                 if *expiry > Instant::now() {
+                    self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok(value.clone());
                 }
             }
         }
+        if cache_key.is_some() {
+            self.misses
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let result = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, m, strict),
+            self.fetch(c, m, strict, trace),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "datasource timeout"))??;
@@ -323,9 +526,9 @@ impl Source {
         }
         Ok(result)
     }
-    async fn list(&self, c: &Call, m: &Mapping) -> Result<V> {
+    async fn list(&self, c: &Call, m: &Mapping, trace: Option<&QueryTrace>) -> Result<V> {
         let mode = c.declaration["match_type"].as_str().unwrap_or("EXACT");
-        let cutoff = (!m.current).then_some(c.as_of);
+        let cutoff = (!m.current || m.expires_at.is_some()).then_some(c.as_of);
         let ttl = c.declaration["cache_ttl"]
             .as_u64()
             .unwrap_or(m.cache_ttl_seconds);
@@ -348,7 +551,7 @@ impl Source {
         }
         let rows = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, m, false),
+            self.fetch(c, m, false, trace),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "list timeout"))??;
@@ -370,7 +573,13 @@ impl Source {
         }
         Ok(V::Bool(hit))
     }
-    async fn fetch(&self, c: &Call, m: &Mapping, strict: bool) -> Result<V> {
+    async fn fetch(
+        &self,
+        c: &Call,
+        m: &Mapping,
+        strict: bool,
+        trace: Option<&QueryTrace>,
+    ) -> Result<V> {
         if let Database::Redis(client) = &self.db {
             let key = c.args["key"]
                 .as_str()
@@ -401,82 +610,76 @@ impl Source {
                 Some(s) => Ok(json!({"found":true,"value":decode(V::String(s),m.json)?})),
             };
         }
-        let q = if matches!(
-            self.db,
-            Database::Sqlite(_) | Database::MySql(_) | Database::ClickHouse(..)
-        ) {
-            '`'
+        let template = if m.events.is_some() {
+            let plans = self.queries.read().map_err(|_| invalid())?;
+            plans
+                .get(&c.id)
+                .and_then(|items| items.iter().find(|p| p.declaration == c.declaration))
+                .map(|p| p.template.clone())
+                .ok_or_else(|| err("E_BINDING", "event query not prepared for this policy"))?
         } else {
-            '"'
+            self.snapshots[&c.id][usize::from(strict)]
+                .clone()
+                .ok_or_else(invalid)?
         };
-        let quote = |s: &str| format!("{q}{s}{q}");
-        let table = m.table.as_deref().ok_or_else(invalid)?;
-        let (schema, name) = table.split_once('.').unwrap_or((
-            self.config.default_schema.as_deref().unwrap_or_default(),
-            table,
-        ));
-        let mut columns = vec![quote(m.field.as_deref().unwrap_or(&c.id))];
-        if let Some(vis) = &m.visible_at {
-            columns.push(quote(vis));
+        let (sql, values) = template.bind(c)?;
+        let parameters = trace.map(|_| {
+            values
+                .iter()
+                .map(|v| {
+                    if !self.config.trace_parameters {
+                        json!("***")
+                    } else if v.as_str().is_some_and(|s| s.len() > 512) {
+                        json!("…")
+                    } else {
+                        v.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        let start = trace.map(|_| Instant::now());
+        let result = self.query(sql, values).await;
+        let elapsed = start.map(|t| t.elapsed().as_micros());
+        let decoded = result.and_then(|mut rows| {
+            if let Some(method) = &template.aggregate {
+                if m.events.as_ref().is_some_and(|e| e.available_at.is_some())
+                    && rows.first_mut().and_then(Vec::pop).and_then(|n| n.as_u64()) != Some(0)
+                {
+                    return Err(history());
+                }
+                sql::result(method, rows)
+            } else if m.expires_at.is_some() {
+                if rows.len() > 10000 || rows.iter().any(|r| r.len() != 1) {
+                    return Err(invalid());
+                }
+                Ok(V::Array(rows.into_iter().flatten().collect()))
+            } else {
+                self.snapshot(c, m, strict, rows)
+            }
+        });
+        if let (Some(trace), Some(parameters)) = (trace, parameters) {
+            if let Ok(mut items) = trace.0.lock() {
+                if items.len() < 64 {
+                    let mut entry = json!({"resource":c.id,"datasource":c.binding,"driver":self.config.driver,
+                        "sql":sql,"parameters":parameters,"duration_us":elapsed,
+                        "status":if decoded.is_ok() {"ok"}else{"error"}});
+                    if template.aggregate.is_some() && self.config.trace_parameters {
+                        if let Ok(value) = &decoded {
+                            entry["value"] = value["value"].clone();
+                        }
+                    }
+                    items.push(entry);
+                }
+            }
         }
-        if strict {
-            columns.push(quote(m.watermark.as_deref().ok_or_else(invalid)?));
-            columns.push(quote(m.source_revision.as_deref().ok_or_else(invalid)?));
-        }
-        if let Some(found) = &m.found {
-            columns.push(quote(found));
-        }
-        let mut values = Vec::new();
-        let mut clauses = Vec::new();
-        let mut parameter = |column: &str, op: &str, v: V| -> Result<()> {
-            let t = match &v {
-                V::Number(n) if n.is_i64() => "Int64",
-                V::Number(_) => "Float64",
-                V::String(_) => "String",
-                V::Bool(_) => "Bool",
-                _ => return Err(invalid()),
-            };
-            values.push(v);
-            let placeholder = match self.db {
-                Database::Pg(_) => format!("${}", values.len()),
-                Database::ClickHouse(..) => format!("{{p{}:{t}}}", values.len()),
-                _ => "?".into(),
-            };
-            clauses.push(format!("{} {op} {placeholder}", quote(column)));
-            Ok(())
-        };
-        for key in &m.keys {
-            parameter(
-                key,
-                "=",
-                if c.kind == "feature" {
-                    c.args["dimension"].clone()
-                } else {
-                    c.args["key"][key].clone()
-                },
-            )?;
-        }
-        for (key, v) in &self.config.scope {
-            parameter(key, "=", v.clone())?;
-        }
-        if let Some(vis) = &m.visible_at {
-            parameter(vis, "<=", json!(c.as_of))?;
-        }
-        let mut sql = format!(
-            "SELECT {} FROM {}.{}",
-            columns.join(","),
-            quote(schema),
-            quote(name)
-        );
-        if !clauses.is_empty() {
-            sql.push_str(&format!(" WHERE {}", clauses.join(" AND ")));
-        }
-        if let Some(vis) = &m.visible_at {
-            sql.push_str(&format!(" ORDER BY {} DESC", quote(vis)));
-        }
-        sql.push_str(" LIMIT 2");
-        let rows = self.query(&sql, values).await?;
-        if rows.len() > 2 || rows.iter().any(|r| r.len() != columns.len()) {
+        decoded
+    }
+    fn snapshot(&self, c: &Call, m: &Mapping, strict: bool, rows: Rows) -> Result<V> {
+        let columns = 1
+            + usize::from(m.visible_at.is_some())
+            + 2 * usize::from(strict)
+            + usize::from(m.found.is_some());
+        if rows.len() > 2 || rows.iter().any(|r| r.len() != columns) {
             return Err(invalid());
         }
         let Some(row) = rows.first() else {
@@ -568,6 +771,7 @@ impl Source {
             }};
         }
         match &self.db {
+            Database::Unconfigured => Err(unavailable()),
             Database::Pg(pool) => fetch!(pool, pg),
             Database::Sqlite(pool) => fetch!(pool, sqlite),
             Database::MySql(pool) => fetch!(pool, mysql),
@@ -690,4 +894,43 @@ fn mysql(row: &sqlx::mysql::MySqlRow, i: usize) -> Result<V> {
         "JSON" => get!(row, i, V),
         _ => return Err(invalid()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn missing_url(driver: &str, optional: bool) -> Config {
+        serde_json::from_value(json!({
+            "driver":driver,"optional":optional,"url":"${CODEL_TEST_MISSING_SQL_URL_97B13}",
+            "default_schema":"demo",
+            "resources":{"score":{"table":"reports","keys":["id"],"current":true}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn optional_sql_still_validates_and_fails_on_use() {
+        for driver in ["mysql", "postgres", "risingwave"] {
+            assert!(Source::open(missing_url(driver, false)).is_err());
+            let source = Source::open(missing_url(driver, true)).unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            assert!(runtime.block_on(source.query("SELECT 1", vec![])).is_err());
+            let mut bad = missing_url(driver, true);
+            bad.default_schema = Some("bad schema".into());
+            assert!(Source::open(bad).is_err());
+        }
+        assert!(Source::open(missing_url("sqlite", true)).is_err());
+    }
+
+    #[test]
+    fn only_mysql_can_use_the_url_database_for_unqualified_tables() {
+        for driver in ["mysql", "postgres", "risingwave"] {
+            let mut config = missing_url(driver, true);
+            config.default_schema = None;
+            assert_eq!(Source::open(config).is_ok(), driver == "mysql");
+        }
+    }
 }

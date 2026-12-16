@@ -3,7 +3,7 @@
     "velocity": {
       "driver": "risingwave",
       "default_schema": "public",
-      "url_env": "VELOCITY_DB",
+      "url": "${VELOCITY_DB}",
       "resources": {
         "transaction_count_5m": {
           "table": "user_counts",

@@ -9,6 +9,7 @@ description = "Configurable resource bindings for the Codel SDK"
 exclude = ["tests/"]
 
 [dependencies]
+codel-compiler.workspace = true
 codel-lang.workspace = true
 serde.workspace = true
 serde_json.workspace = true

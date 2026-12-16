@@ -283,9 +283,112 @@ fn rollback_is_offline_and_rejects_tampered_backups() {
 }
 
 #[test]
-fn cargo_and_local_npm_binaries_are_never_overwritten() {
+fn concise_output_keeps_full_notes_opt_in() {
+    let f = Fixture::standalone();
+    let summary = f.run(&["--check"]);
+    assert!(summary.status.success());
+    let text = String::from_utf8(summary.stdout).unwrap();
+    assert!(text.starts_with(concat!("Codel CLI ", env!("CARGO_PKG_VERSION"))));
+    assert!(text.contains("→ 99.1.2 (standalone)"));
+    assert!(text.contains("codel upgrade"));
+    assert_eq!(text.lines().count(), 2);
+    let notes = f.run(&["--check", "--changelog"]);
+    assert!(notes.status.success());
+    assert!(String::from_utf8(notes.stdout)
+        .unwrap()
+        .contains("First line\nSecond line"));
+    fs::write(f.file("version.json"), codel::VERSION_JSON).unwrap();
+    let same = f.run(&["--check"]);
+    assert_eq!(
+        String::from_utf8(same.stdout).unwrap(),
+        format!(
+            "Codel CLI {} (standalone) is up to date.\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+}
+
+fn cargo_record(f: &Fixture, name: &str) {
+    let root = f.exe.parent().unwrap().parent().unwrap();
+    let id = format!("{name} {} (path+file:///source)", env!("CARGO_PKG_VERSION"));
+    fs::write(
+        root.join(".crates2.json"),
+        json!({"installs":{(id):{"bins":["codel"]}}}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn cargo_builds_the_confirmed_tag_in_the_original_root() {
+    let f = Fixture::new("custom root/bin/codel");
+    cargo_record(&f, "codel-cli");
+    script(
+        &f.file("cargo"),
+        r#"
+printf '%s\n' "$@" > "$FIXTURE/args"
+cp "$FIXTURE/replacement" "$FIXTURE/new"
+mv "$FIXTURE/new" "$FIXTURE/custom root/bin/codel"
+"#,
+    );
+    script(
+        &f.file("replacement"),
+        r#"[ "$*" = "version --json" ]; cat "$FIXTURE/version.json""#,
+    );
+    let check = ok(f.run(&["--check", "--json"]));
+    assert_eq!(check["install_method"], "cargo");
+    assert!(check["restriction"].is_null());
+    error(f.run(&["--json"]), "--yes");
+    assert!(!f.file("args").exists());
+    let report = ok(f.run(&["--yes", "--json"]));
+    assert_eq!(report["status"], "installed");
+    let args = fs::read_to_string(f.file("args")).unwrap();
+    assert_eq!(
+        args.lines().collect::<Vec<_>>(),
+        [
+            "install",
+            "--locked",
+            "--force",
+            "--git",
+            "https://github.com/corintai/Codel.git",
+            "--tag",
+            "v99.1.2",
+            "--version",
+            "=99.1.2",
+            "--bin",
+            "codel",
+            "--root",
+            f.file("custom root")
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "codel-cli"
+        ]
+    );
+}
+
+#[test]
+fn cargo_failures_and_unexpected_installed_builds_are_reported() {
+    let f = Fixture::new(".cargo/bin/codel");
+    cargo_record(&f, "codel-cli");
+    script(&f.file("cargo"), "echo failed-build >&2; exit 1");
+    error(f.run(&["--yes", "--json"]), "failed-build");
+    script(&f.file("cargo"), "exit 0");
+    error(
+        f.run(&["--version", VERSION, "--yes", "--json"]),
+        "build differs",
+    );
+}
+
+#[test]
+fn untracked_cargo_builds_and_local_npm_binaries_are_never_overwritten() {
     let cargo = Fixture::new(".cargo/bin/codel");
+    script(&cargo.file("cargo"), "exit 99");
     error(cargo.run(&["--yes", "--json"]), "cargo install");
+    cargo_record(&cargo, "another-package");
+    error(cargo.run(&["--yes", "--json"]), "cargo install");
+    let source = Fixture::new("target/release/codel");
+    error(source.run(&["--yes", "--json"]), "cargo install");
     error(
         cargo.run(&["--rollback", "--json"]),
         "only available for standalone",

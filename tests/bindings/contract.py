@@ -1,14 +1,47 @@
 import json
+import time
 import os
 import asyncio
 from pathlib import Path
 import corint_codel as codel
 
+if root := os.getenv("CODEL_RELOAD"):
+    source = Path(root, "registry.cdl")
+    original = source.read_text()
+    with codel.Engine(root) as engine:
+        pinned = engine.snapshot()
+        assert engine.reload() == pinned.revision
+        source.write_text("invalid: [")
+        try:
+            engine.reload()
+            raise AssertionError("invalid reload succeeded")
+        except codel.CodelError:
+            assert engine.revision == pinned.revision
+            assert engine.execute({}, 0)["outcome"] == "PASS"
+        source.write_text(original.replace("PASS", "DECLINE"))
+        assert engine.reload() == engine.revision != pinned.revision
+        assert asyncio.run(engine.execute_async({}, 0))["outcome"] == "DECLINE"
+    with pinned:
+        assert pinned.execute({}, 0)["outcome"] == "PASS"
+    source.write_text(original)
+    for mode in ("watch", "poll"):
+        with codel.Engine(root, reload=mode, debounce_ms=30, poll_interval_ms=50) as live:
+            assert live.reload_status()["mode"] == mode
+            for text, success in [("invalid: [", False), (original.replace("PASS", "DECLINE"), True)]:
+                source.write_text(text)
+                deadline = time.monotonic() + 6
+                while live.reload_status()["last_reload_success"] is not success:
+                    assert time.monotonic() < deadline, live.reload_status()
+                    time.sleep(0.02)
+                assert live.execute({}, 0)["outcome"] == ("DECLINE" if success else "PASS")
+        source.write_text(original)
+
 expected = json.loads(Path("tests/bindings/expected.json").read_text())
 calls = []
 
 if os.getenv("CODEL_TEST_BINDINGS"):
-    with codel.Policy("tests/bindings/runtime", bindings=os.environ["CODEL_TEST_BINDINGS"]) as native:
+    with codel.Engine("tests/bindings/runtime", bindings=os.environ["CODEL_TEST_BINDINGS"]) as native:
+        assert native.reload() == native.revision
         valid = {"user_id": "alice"}
         declined = {"outcome": "DECLINE", "set": {"count": 12}}
         assert native.execute(valid, 120) == declined

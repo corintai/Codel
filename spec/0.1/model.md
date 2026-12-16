@@ -28,8 +28,22 @@ also requires these fields.
 | Field | Contract |
 |---|---|
 | `revision` | Nonblank string selecting the exact model revision. Never substitute a different revision. |
-| `params` | Nonempty map from model input names to scalar fact paths. Pass only these values, preserving their types. |
+| `params` | Nonempty map from input names to scalar paths in facts, features or upstream models. Pass only these values, preserving their types. |
 | `fields` | Nonempty map from result names to `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. |
+
+## Input dependencies
+
+Each input selects one scalar using `facts.<path>`, `feature.<name>` or
+`model.<id>.<field>`. Declare direct imports in the referring file.
+For example, `params: {amount: facts.amount, frequency: feature.count, risk: model.first.risk}`
+uses a Feature and an earlier prediction. Optional facts must be guarded at the
+point of use, including those reached through upstream models. A missing or
+null input fails before calling the dependent model.
+
+Compile each target into a dependency order, visiting parameters by name.
+Reject cycles, missing output fields and plans larger than 128 models.
+Evaluation starts only when the target is read. Shared models and features
+are evaluated once per decision. Replay consumes the same ordered observations.
 
 ## Reading a prediction
 
@@ -59,6 +73,6 @@ rule:
 ```
 
 Reject `params: {text: vars.cleaned}` and `model.submission.score`.
-The former needs a scalar fact path. The latter needs a declared field.
+The former needs an allowed input path. The latter needs a declared field.
 Request inference through a guarded expression. Pipeline steps cannot call a Model directly. When changing `revision`, check every parameter and every
 field against the new binding, including fields no Rule reads.

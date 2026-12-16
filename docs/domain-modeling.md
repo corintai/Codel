@@ -15,7 +15,7 @@ keywords, resource types or automatic checks.
 
 | Concept | Question | How the example answers it |
 |---|---|---|
-| Authorization | May this user read this document? | [Document access](../examples/security/resource-access/rulesets/document-access.yaml) checks the read grant, tenant boundary and restrictions on confidential documents. |
+| Authorization | May this user read this document? | [Document access](../examples/security/resource-access/rulesets/document-access.yaml) checks the read grant, project boundary and restrictions on confidential documents. |
 | Delegation | May an agent grant part of its authority to another agent? | [Delegation bounds](../examples/agent-governance/delegation/rulesets/delegation-bounds.yaml) checks the verified chain, permission to delegate, scope, lifetime and depth. |
 | Obligation | What must happen before the operation can proceed? | [Data export](../examples/security/data-export/pipelines/data-export.yaml) returns `REVIEW` and requests the next missing approval. The host obtains it and submits updated facts. |
 | Constraint | What limit applies even after approval? | [Purchase limits](../examples/agent-governance/purchase-budget/rules/budget-exceeded.yaml) subtracts both spent and reserved funds from the budget. Confirmation cannot override the limit. |
@@ -47,7 +47,7 @@ The policy uses integer cents.
    the [Pipeline](../examples/agent-governance/purchase-budget/pipelines/purchase-budget.yaml)
    returns `HOLD` and `REQUEST_USER_CONFIRMATION`. The host pauses the purchase.
 4. **Verify the response.** The host checks that the confirmation covers the
-   principal, delegation, tenant, payee, amount and other operation arguments,
+   principal, delegation, payee, amount and other operation arguments,
    and that it has not expired. A change to the payee or amount invalidates
    the previous confirmation. The host rechecks authority and submits fresh facts.
 5. **Reserve once.** With valid confirmation and enough remaining budget, the

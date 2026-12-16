@@ -363,8 +363,18 @@ impl Check<'_> {
                 self.fact(s, b, false)?;
             }
         }
-        for (_, val) in pairs(&v["params"]) {
-            self.fact(text(val), b, false)?;
+        if kind == "model" {
+            let mut seen = Proof::new();
+            for upstream in &p.model_plans[id] {
+                for (_, val) in pairs(&p.get("model", upstream)?["params"]) {
+                    let path = text(val);
+                    if let Some(name) = path.strip_prefix("feature.") {
+                        self.feature_facts(name, b, &mut seen)?;
+                    } else if path.starts_with("facts.") {
+                        scalar(&self.fact(path, b, false)?)?;
+                    }
+                }
+            }
         }
         match (kind, a[2].as_str()) {
             ("model", s) => Ok(v["fields"][s].as_str().ok_or_else(issue)?.into()),
@@ -1044,7 +1054,9 @@ pub fn verify(p: &Program) -> Result<()> {
         for (_, v) in p.all(k) {
             if k == "model" {
                 for (_, x) in pairs(&v[key]) {
-                    scalar(&c.fact(text(x), &Proof::new(), true)?)?
+                    if text(x).starts_with("facts.") {
+                        scalar(&c.fact(text(x), &Proof::new(), true)?)?
+                    }
                 }
             } else {
                 let t = c.fact(text(&v[key]), &Proof::new(), true)?;

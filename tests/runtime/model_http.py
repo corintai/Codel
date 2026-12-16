@@ -1,6 +1,9 @@
 """Independent wire checks using only the standard library and the built SDK."""
 from contextlib import contextmanager
 import hashlib
+import os
+import subprocess
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -65,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        assert self.headers.get_all("X-Corint-Tenant") == ["local"]
+        assert not any(key.lower().startswith("x-corint-") for key in self.headers)
         assert "Authorization" not in self.headers
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         events.append((self.path, len(body.get("requests", []))))
@@ -138,13 +141,13 @@ pipeline:
     path = root / "bindings.json"
 
     def load(**patch):
-        binding = dict(driver="http", endpoint=url, tenant="local", model=model, timeout_ms=2000)
+        binding = dict(driver="http", endpoint=url, model=model, timeout_ms=2000)
         binding.update(patch)
         path.write_text(json.dumps({"models": {"predictor": binding}}))
         return Policy(root, bindings=path)
 
     mode = "normal"
-    for patch in (dict(endpoint="http://example.invalid"), dict(tenant=".hidden"),
+    for patch in (dict(endpoint="http://example.invalid"), dict(headers={"X-Override": "bad"}),
                   dict(model=dict(model, profile=dict(profile, timeout_ms=300))),
                   dict(model=dict(model, identity=dict(identity, revision="r2")))):
         with fails("E_BINDING"):
@@ -155,10 +158,37 @@ pipeline:
         load()
     mode = "normal"
     row = dict(x=0.5, enabled=False, label="设备😀")
-    with load() as sdk:
-        assert sdk.execute(row, 1)["set"] == {"p": 0.5, "a": 0}
+    sample = dict(inputs=row, expected=dict(risk=0.50001, aux=0))
+    with fails("E_BINDING"):
+        load(activation_cases=[sample])
+    with load(activation_cases=[dict(sample, atol=0.00002)]) as sdk:
+        assert events[-1] == ("/v1/predict", 0)
+        result = sdk.execute(row, 1)
+        assert result["set"] == {"p": 0.5, "a": 0}
         assert events[-1] == ("/v1/predict", 0)
         events.clear()
+        if binary := os.environ.get("CODEL_TEST_CLI"):
+            (root / "request.json").write_text(json.dumps(row))
+            record = root / "saved.json"
+            args = ["--policy", str(root), "--bindings", str(path), "--record", str(record)]
+            trace = subprocess.run([binary, "explain", *args, "--as-of", "1", "--profile"],
+                                   check=True, capture_output=True)
+            assert json.loads(trace.stdout)["profile"]["metrics"]["counts"]["decisions"] == 1
+            assert "profile" not in json.loads(record.read_text())
+            check = [binary, "reverify", *args]
+            verified = subprocess.run(check, check=True, capture_output=True)
+            assert json.loads(verified.stdout)["verified"] == 1
+            saved = json.loads(record.read_text())
+            saved["evidence"][0]["binding_sha256"] = "0" * 64
+            record.write_text(json.dumps(saved))
+            events.clear()
+            assert subprocess.run(check, capture_output=True).returncode != 0
+            assert not events
+        tape = sdk.record(row, 1)
+        events.clear()
+        with Policy(root) as offline:
+            assert offline.replay(tape) == result
+        assert not events
         batch = sdk.execute_batch([dict(row, x=-1), row, dict(row, x=-0.0)] + [row] * 126, 1)
         assert batch[0]["outcome"] == "DECLINE" and batch[2]["set"]["p"] == 0
         assert events == [("/v1/predict-batch", 127), ("/v1/predict-batch", 1)]
@@ -171,6 +201,53 @@ pipeline:
             with fails("E_TIMEOUT" if mode == "partial" else "E_PROVIDER",
                        "batch[1]" if mode == "partial" else "batch[0]"):
                 sdk.execute_batch([row, row], 1)
+    mode = "normal"
+    registry = root / "registry.yaml"
+    original = registry.read_text()
+    registry.write_text(original.replace("registry:", "import:\n  models: [first.yaml]\nregistry:")
+                        .replace("x: facts.x", "x: model.first.risk"))
+    (root / "first.yaml").write_text("""features:
+  - name: frequency
+    type: AGGREGATION
+    method: COUNT
+    datasource: data
+    entity: events
+    dimension: label
+    dimension_value: ${facts.label}
+    available_at_field: received
+    window: 5m
+model:
+  id: first
+  provider: predictor
+  revision: r1
+  params: {enabled: facts.enabled, label: facts.label, x: feature.frequency}
+  fields: {risk: NUMBER, aux: NUMBER}
+""")
+    db_file = root / "source.sqlite"
+    os.environ["CODEL_MODEL_CHAIN_TEST"] = "sqlite://" + str(db_file)
+    with sqlite3.connect(db_file) as db:
+        db.execute("CREATE TABLE events(label TEXT, records TEXT, at INT, wm INT, rev TEXT)")
+        rows = [dict(label=row["label"], event_timestamp="1970-01-01T00:00:10Z",
+                     received=at) for at in (115, 121)]
+        db.execute("INSERT INTO events VALUES (?,?,118,115,'v1')", (row["label"], json.dumps(rows)))
+    mapping = dict(table="events", field="records", keys=["label"], json=True,
+                   visible_at="at", watermark="wm", source_revision="rev")
+    source = dict(driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
+                  resources=dict(frequency=mapping))
+    path.write_text(json.dumps(dict(
+        datasources=dict(data=source), freshness=dict(frequency=dict(max_lag_seconds=5, source_revision="v1")),
+        models=dict(predictor=dict(driver="http", endpoint=url, model=model, timeout_ms=2000)))))
+    with Policy(root, bindings=path) as sdk:
+        events.clear()
+        assert sdk.execute(row, 120)["set"]["p"] == 1
+        assert events == [("/v1/predict", 0)] * 2
+    if binary := os.environ.get("CODEL_TEST_CLI"):
+        subprocess.run([binary, "explain", *args, "--as-of", "120"], check=True, capture_output=True)
+        with sqlite3.connect(db_file) as db:
+            db.execute("DROP TABLE events")
+        verified = subprocess.run(check, check=True, capture_output=True)
+        assert json.loads(verified.stdout)["verified"] == 2
+    registry.write_text(original)
     mode = "slow"
     with load(timeout_ms=100) as sdk, fails("E_TIMEOUT"):
         sdk.execute(row, 1)

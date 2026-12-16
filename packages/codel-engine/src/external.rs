@@ -264,19 +264,41 @@ impl Run<'_> {
         let result = match k {
             "feature" => Box::pin(self.feature(id, d)).await?,
             "model" => {
-                let mut params = json!({});
-                for (k, v) in pairs(&d["params"]) {
-                    params[k] = self.fact(text(v))?
-                }
-                let v = self.call(k, id, binding, d, params).await?;
-                let mut out = json!({});
-                for (name, t) in pairs(&d["fields"]) {
-                    if !matches_type(&v[name], text(t)) {
-                        return Err(provider_error("invalid model field"));
+                for name in &self.p.model_plans[id] {
+                    let cache_key = format!("model.{name}");
+                    if self.cache.contains_key(&cache_key) {
+                        continue;
                     }
-                    out[name] = v[name].clone()
+                    let decl = self.p.get("model", name)?;
+                    let mut params = json!({});
+                    for (param, source) in pairs(&decl["params"]) {
+                        let path = text(source);
+                        let value = if let Some(feature) = path.strip_prefix("feature.") {
+                            Box::pin(self.observe("feature", feature)).await?
+                        } else if let Some((model, field)) = path
+                            .rsplit_once('.')
+                            .filter(|(x, _)| x.starts_with("model."))
+                        {
+                            self.cache[model][field].clone()
+                        } else {
+                            self.fact(path)?
+                        };
+                        scalar(&value)?;
+                        params[param] = value;
+                    }
+                    let v = self
+                        .call("model", name, text(&decl["provider"]), decl, params)
+                        .await?;
+                    let mut out = json!({});
+                    for (field, t) in pairs(&decl["fields"]) {
+                        if !matches_type(&v[field], text(t)) {
+                            return Err(provider_error("invalid model field"));
+                        }
+                        out[field] = v[field].clone();
+                    }
+                    self.cache.insert(cache_key, out);
                 }
-                out
+                return Ok(self.cache[&key].clone());
             }
             "content" | "graph" => {
                 let x = self.fact(text(&d[if k == "graph" { "start" } else { "source" }]))?;

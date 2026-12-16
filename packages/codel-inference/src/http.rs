@@ -4,6 +4,7 @@ use codel_lang::{err, json, Error, Result, V};
 use reqwest::{Certificate, Client, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -21,15 +22,46 @@ struct Tls {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HttpConfig {
+    activation_cases: Option<Vec<ActivationCase>>,
     driver: String,
     endpoint: String,
-    tenant: String,
     model: Spec,
     tls: Option<Tls>,
     timeout_ms: Option<u64>,
     concurrency: Option<usize>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivationCase {
+    inputs: V,
+    expected: V,
+    #[serde(default)]
+    atol: f64,
+    #[serde(default)]
+    rtol: f64,
+}
+pub fn verify_prediction(expected: &V, actual: &V, atol: f64, rtol: f64) -> Result<()> {
+    let fields = expected.as_object().ok_or_else(mismatch)?;
+    if fields.is_empty()
+        || actual.as_object().map(|o| o.len()) != Some(fields.len())
+        || !atol.is_finite()
+        || !rtol.is_finite()
+        || atol < 0.0
+        || rtol < 0.0
+    {
+        return Err(mismatch());
+    }
+    for (k, v) in fields {
+        let a = v.as_f64().ok_or_else(mismatch)?;
+        let b = actual[k].as_f64().ok_or_else(mismatch)?;
+        let tolerance = atol + rtol * a.abs();
+        if !tolerance.is_finite() || (a - b).abs() > tolerance {
+            return Err(mismatch());
+        }
+    }
+    Ok(())
+}
 pub struct HttpModel {
     config: HttpConfig,
     client: Client,
@@ -39,15 +71,22 @@ pub struct HttpModel {
 }
 
 impl HttpConfig {
-    pub fn open(mut self, base: &Path) -> Result<HttpModel> {
+    pub fn open(mut self, base: &Path, headers: &BTreeMap<String, String>) -> Result<HttpModel> {
         self.model.validate()?;
+        if let Some(cases) = &self.activation_cases {
+            if !(1..=16).contains(&cases.len()) {
+                return Err(invalid());
+            }
+            for sample in cases {
+                self.model.prepare(&sample.inputs).map_err(|_| invalid())?;
+                verify_prediction(&sample.expected, &sample.expected, sample.atol, sample.rtol)
+                    .map_err(|_| invalid())?;
+            }
+        }
         let url = Url::parse(&self.endpoint).map_err(|_| invalid())?;
         let cap = self.concurrency.unwrap_or(64);
         let ms = self.timeout_ms.unwrap_or(self.model.profile.timeout_ms);
         if self.driver != "http"
-            || !valid_id(&self.tenant)
-            || self.tenant.starts_with('.')
-            || self.tenant == "catalog.json"
             || !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
@@ -57,7 +96,15 @@ impl HttpConfig {
         {
             return Err(invalid());
         }
+        let mut defaults = reqwest::header::HeaderMap::new();
+        for (name, value) in headers {
+            let key =
+                reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+            let value = reqwest::header::HeaderValue::from_str(value).map_err(|_| invalid())?;
+            defaults.insert(key, value);
+        }
         let mut builder = Client::builder()
+            .default_headers(defaults)
             .use_rustls_tls()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -157,10 +204,10 @@ fn failure(code: &str) -> Error {
     }
 }
 impl HttpModel {
-    pub fn check(&self, tenant: Option<&str>, declaration: &V) -> Result<()> {
-        if tenant.is_some_and(|t| t != self.config.tenant) {
-            return Err(err("E_BINDING", "model tenant mismatch"));
-        }
+    pub fn check_inputs(&self, types: &BTreeMap<String, String>) -> Result<()> {
+        self.config.model.check_inputs(types)
+    }
+    pub fn check(&self, declaration: &V) -> Result<()> {
         self.config.model.check(declaration)
     }
 
@@ -176,7 +223,6 @@ impl HttpModel {
         let mut response = self
             .client
             .post(format!("{}/v1/{path}", self.config.endpoint))
-            .header("X-Corint-Tenant", &self.config.tenant)
             .header("Content-Type", "application/json")
             .timeout(remaining(end)?)
             .body(bytes)
@@ -232,10 +278,19 @@ impl HttpModel {
 
     pub async fn activate(&self, until: Instant) -> Result<()> {
         if self.ready.initialized() {
-            self.describe(until).await
+            self.describe(until).await?;
         } else {
-            self.ensure_ready(until).await
+            self.ensure_ready(until).await?;
         }
+        for case in self.config.activation_cases.iter().flatten() {
+            let actual = self.predict(&case.inputs, until).await?;
+            verify_prediction(&case.expected, &actual, case.atol, case.rtol)
+                .map_err(|_| err("E_BINDING", "HTTP model activation case failed"))?;
+        }
+        Ok(())
+    }
+    pub fn identity(&self) -> V {
+        json!(self.config.model.identity)
     }
 
     fn request(&self, args: &V, end: Instant) -> Result<Request<'_>> {

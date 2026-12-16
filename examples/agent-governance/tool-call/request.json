@@ -1,5 +1,4 @@
 {
-  "operation": "tool.invoke",
   "tool": "report.publish",
   "user_permitted": true,
   "agent_permitted": true,

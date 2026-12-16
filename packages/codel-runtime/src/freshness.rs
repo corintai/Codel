@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::Value;
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Freshness {
     source_revision: String,

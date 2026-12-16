@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command};
 fn cli(root: &Path, args: &[&str], success: bool) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_codel"))
         .args(args)
-        .arg("--root")
+        .arg("--policy")
         .arg(root)
         .output()
         .unwrap();
@@ -199,6 +199,17 @@ fn historical_diff_verifies_baseline_and_preserves_report() {
         data
     );
     cli(&candidate, &args[..5], false);
+    let mut labelled = record;
+    labelled["feedback"] = serde_json::json!({"decision_id":"case-1","expected_outcome":"REVIEW"});
+    fs::write(&tape, serde_json::to_vec(&labelled).unwrap()).unwrap();
+    let info = cli(&baseline, &args[..5], true);
+    assert_eq!(info["feedback"]["regressed"], 1);
+    let mut gated = args[..5].to_vec();
+    gated.push("--gate");
+    cli(&baseline, &gated, false);
+    labelled["feedback"]["expected_outcome"] = serde_json::json!("APPROVE");
+    fs::write(&tape, serde_json::to_vec(&labelled).unwrap()).unwrap();
+    assert_eq!(cli(&baseline, &gated, true)["feedback"]["improved"], 1);
 }
 
 #[test]
@@ -372,4 +383,61 @@ fn registry_scope_violation_returns_a_compiler_diagnostic() {
     assert_eq!(diagnostic["code"], "E_INVALID_REF");
     assert_eq!(diagnostic["source"], "registry.yaml");
     assert_eq!(diagnostic["field"], "/registry/0/when");
+}
+
+#[test]
+fn policy_directory_is_explicit_or_current_and_never_discovered_recursively() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    let first = base.join("first");
+    fs::create_dir(&first).unwrap();
+    let run = |cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_codel"))
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&first, &["init"]).status.success());
+    assert!(!run(&first, &["init"]).status.success());
+    assert!(!run(base, &["execute"]).status.success());
+    assert!(run(base, &["init", "-p", "second"]).status.success());
+    fs::write(first.join("alt.json"), r#"{"amount":1}"#).unwrap();
+    fs::write(base.join("alt.json"), r#"{"amount":200}"#).unwrap();
+    for (cwd, args, expected) in [
+        (first.as_path(), &["execute"][..], "REVIEW"),
+        (first.as_path(), &["execute", "-f", "alt.json"], "APPROVE"),
+        (
+            base,
+            &["execute", "-p", "first", "-f", "alt.json"],
+            "APPROVE",
+        ),
+        (
+            base,
+            &["execute", "--policy", "first", "--facts", "alt.json"],
+            "APPROVE",
+        ),
+        (base, &["execute", "-p", "second"], "REVIEW"),
+    ] {
+        let output = run(cwd, args);
+        assert!(output.status.success(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["outcome"], expected);
+    }
+}
+
+#[test]
+fn commands_agree_on_the_registry_in_the_selected_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    cli(dir, &["init"], true);
+    fs::rename(dir.join("registry.yaml"), dir.join("registry.cdl")).unwrap();
+    for op in ["validate", "resolve", "compile", "execute", "test"] {
+        cli(dir, &[op], true);
+    }
+    fs::copy(dir.join("registry.cdl"), dir.join("registry.yml")).unwrap();
+    for op in ["validate", "resolve", "compile", "execute", "test"] {
+        cli(dir, &[op], false);
+        cli(dir, &[op, "--entry", "registry.cdl"], true);
+    }
 }

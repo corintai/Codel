@@ -19,10 +19,13 @@ fn no_arguments_show_help_and_succeed() {
     let help = stdout(&[]);
     assert_eq!(help, stdout(&["--help"]));
     assert_eq!(help, stdout(&["-h"]));
-    assert!(help.starts_with(concat!("Codel ", env!("CARGO_PKG_VERSION"))));
+    assert_eq!(
+        help.lines().next(),
+        Some(concat!("Codel CLI ", env!("CARGO_PKG_VERSION")))
+    );
     assert!(help.contains("Usage: codel <COMMAND>"));
     for command in ["init", "test", "execute"] {
-        assert!(help.contains(&format!("codel {command} --root demo")));
+        assert!(help.contains(&format!("codel {command} --policy demo")));
     }
     assert!(!help.contains("<OP>"));
 }
@@ -31,7 +34,7 @@ fn no_arguments_show_help_and_succeed() {
 fn help_lists_only_applicable_options() {
     let top = stdout(&[]);
     for (name, included, excluded) in [
-        ("init", "--root", "--entry"),
+        ("init", "--policy", "--entry"),
         ("validate", "--entry", "--input"),
         ("resolve", "--entry", "--input"),
         ("compile", "--input", "--facts"),
@@ -43,14 +46,22 @@ fn help_lists_only_applicable_options() {
         ("lint", "--input", "--check"),
         ("diff", "--against", "--iterations"),
         ("bench", "--iterations", "--against"),
-        ("upgrade", "--rollback", "--root"),
-        ("version", "--json", "--root"),
+        ("upgrade", "--rollback", "--policy"),
+        ("version", "--json", "--policy"),
     ] {
         assert!(top
             .lines()
             .any(|line| line.split_whitespace().next() == Some(name)));
         let help = stdout(&[name, "--help"]);
         assert!(help.contains(&format!("Usage: codel {name}")));
+        if !matches!(name, "upgrade" | "version") {
+            assert!(help.contains("-p, --policy <DIR>"), "{help}");
+        }
+        assert_eq!(
+            help.contains("-f, --facts <FILE>"),
+            matches!(name, "execute" | "test" | "explain" | "diff" | "bench"),
+            "{help}"
+        );
         assert!(help.contains(included), "{help}");
         assert!(!help.contains(excluded), "{help}");
     }
@@ -60,7 +71,8 @@ fn help_lists_only_applicable_options() {
 #[test]
 fn usage_errors_are_reported_before_loading_files() {
     for (args, flag) in [
-        (&["init"][..], "--root"),
+        (&["init", "-p", "one", "--policy", "two"][..], "--policy"),
+        (&["execute", "--root", "."], "--root"),
         (&["diff"], "--against"),
         (&["replay"], "--record"),
         (&["execute", "--coverage"], "--coverage"),
@@ -88,6 +100,6 @@ fn version_output_stays_compatible_with_installers() {
     );
     assert_eq!(
         stdout(&["version"]),
-        format!("Codel {version} (build {})\n", metadata["build"])
+        format!("Codel CLI {version} (build {})\n", metadata["build"])
     );
 }

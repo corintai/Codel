@@ -71,15 +71,29 @@ def validate(source):
 
 
 class Policy:
+    """Fixed policy, optionally pinned from a live engine."""
+
     def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml", *, bindings=None):
+        self._open("compile", root, provider, entry, input_schema, bindings)
+
+    def _open(self, op, root, provider, entry, input_schema, bindings, **options):
         if bindings is not None and provider is not None:
             raise ValueError("choose bindings or a callback")
-        options = {} if bindings is None else {"bindings": os.fspath(bindings)}
-        result = _invoke("compile", root=os.fspath(root), entry=entry, input=input_schema, **options)
-        self._managed = bindings is not None
+        if bindings is not None:
+            options["bindings"] = os.fspath(bindings)
+        result = _invoke(op, root=os.fspath(root), entry=entry, input=input_schema,
+                         host_provider=provider is not None, **options)
+        self._attach(result, provider)
+
+    def _attach(self, result, provider):
+        self._managed = result["managed"]
         self._handle = result["handle"]
-        self.revision = result["revision"]
+        self._revision = result["revision"]
         self.provider = provider
+
+    @property
+    def revision(self):
+        return self._revision
 
     def execute(self, facts, as_of):
         return _invoke("execute", self.provider, handle=self._handle, facts=facts, as_of=as_of)
@@ -164,3 +178,27 @@ class Policy:
 
     def __exit__(self, *_):
         self.close()
+
+
+class Engine(Policy):
+    """Reloadable repository. Close each pinned Policy independently."""
+
+    def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml", *,
+                 bindings=None, reload="manual", debounce_ms=500, poll_interval_ms=5000):
+        config = dict(mode=reload, debounce_ms=debounce_ms, poll_interval_ms=poll_interval_ms)
+        self._open("open", root, provider, entry, input_schema, bindings, reload=config)
+
+    def reload_status(self):
+        return _invoke("reload_status", handle=self._handle)
+
+    @property
+    def revision(self):
+        return _invoke("revision", handle=self._handle)
+
+    def reload(self):
+        return _invoke("reload", handle=self._handle)
+
+    def snapshot(self):
+        pinned = Policy.__new__(Policy)
+        pinned._attach(_invoke("snapshot", handle=self._handle), self.provider)
+        return pinned

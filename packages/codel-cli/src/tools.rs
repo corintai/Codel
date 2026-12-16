@@ -308,7 +308,7 @@ fn normalized(src: &str) -> Result<String, codel::Error> {
 
 pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
     let a = &policy.source;
-    let graph = codel::resolve(&a.root, &a.entry)?;
+    let graph = codel::resolve(&a.root, a.entry_in(&a.root)?)?;
     let mut names: BTreeSet<_> = graph["files"].as_object().unwrap().keys().collect();
     names.insert(&policy.input);
     let mut changes = Vec::new();

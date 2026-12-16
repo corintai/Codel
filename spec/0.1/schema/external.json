@@ -48,6 +48,7 @@
         "entity": {"$ref": "common.json#/definitions/text"},
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
+        "available_at_field": {"$ref":"common.json#/definitions/identifier"},
         "timestamp_field": {"$ref": "common.json#/definitions/text"},
         "when": {"$ref": "#/definitions/rowFilter"},
         "method": {"enum": ["COUNT", "SUM", "AVG", "MIN", "MAX", "DISTINCT", "STDDEV", "MEDIAN", "PERCENTILE"]},
@@ -105,6 +106,7 @@
         "entity": {"$ref": "common.json#/definitions/text"},
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
+        "available_at_field": {"$ref":"common.json#/definitions/identifier"},
         "timestamp_field": {"$ref": "common.json#/definitions/text"},
         "when": {"$ref": "#/definitions/rowFilter"},
         "method": {"const": "TIME_SINCE"},
@@ -374,7 +376,10 @@
           "type": "object",
           "minProperties": 1,
           "propertyNames": {"$ref": "common.json#/definitions/identifier"},
-          "additionalProperties": {"$ref": "common.json#/definitions/factPath"}
+          "additionalProperties": {"oneOf": [
+            {"$ref": "common.json#/definitions/factPath"},
+            {"type":"string","pattern":"^(feature\\.[A-Za-z_][A-Za-z0-9_]*|model\\.[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*)(?![\\s\\S])"}
+          ]}
         },
         "fields": {
           "type": "object",

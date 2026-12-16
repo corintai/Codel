@@ -285,6 +285,9 @@ impl Run<'_> {
                 let a = Box::pin(self.eval(l)).await?;
                 if matches!(op, And | Or) {
                     if boolean(&a)? == (*op == Or) {
+                        if let Some(log) = self.diagnostics.as_mut() {
+                            log.push(json!({"kind":"skip","reason":"short_circuit","operator":format!("{op:?}"),"operand":"right"}));
+                        }
                         return Ok(a);
                     }
                     return Ok(json!(boolean(&Box::pin(self.eval(r)).await?)?));
@@ -310,7 +313,13 @@ impl Run<'_> {
                     let s = a.as_str().ok_or_else(|| failure("regex requires text"))?;
                     return Ok(json!(self.p.patterns[text(&b)].is_match(s)));
                 }
-                apply(&a, *op, &b, self.formula)
+                let result = apply(&a, *op, &b, self.formula)?;
+                if result.is_boolean() {
+                    if let Some(log) = self.diagnostics.as_mut() {
+                        log.push(json!({"kind":"comparison","operator":format!("{op:?}"),"left":a,"right":b,"result":result}));
+                    }
+                }
+                Ok(result)
             }
         }
     }

@@ -12,6 +12,19 @@ cleanup() {
 trap cleanup EXIT
 cargo build --locked -p codel-ffi -p codel-cli
 export CODEL_TAPES="$out"
+export CODEL_RELOAD="$out/reload"
+mkdir "$CODEL_RELOAD"
+printf 'name: demo\nfields: {}\n' >"$CODEL_RELOAD/input-schema.yaml"
+cat >"$CODEL_RELOAD/registry.cdl" <<'YAML'
+codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: Example
+  decision:
+    - default: true
+      results: {outcome: PASS}
+YAML
 # Always exercise the native runtime. A supplied fixture may target a disposable RisingWave instance.
 if [[ -z "${CODEL_TEST_BINDINGS:-}" ]]; then
   export CODEL_TEST_BINDINGS="$out/runtime.json" CODEL_TEST_DB="sqlite://$out/features.sqlite"
@@ -20,7 +33,7 @@ import json, sqlite3, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 config = json.loads(Path('tests/bindings/velocity.json').read_text())
-config["datasources"]["velocity"].update(driver="sqlite", default_schema="main", url_env="CODEL_TEST_DB")
+config["datasources"]["velocity"].update(driver="sqlite", default_schema="main", url="${CODEL_TEST_DB}")
 (root / 'runtime.json').write_text(json.dumps(config))
 with sqlite3.connect(root / 'features.sqlite') as db:
     db.execute("CREATE TABLE user_counts(user_id TEXT, transaction_count_5m INT, published_at INT, complete_through INT, source_rev TEXT)")

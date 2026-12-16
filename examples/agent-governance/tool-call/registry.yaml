@@ -8,4 +8,5 @@ import:
     - pipelines/tool-call.yaml
 registry:
   - pipeline: tool_call
-    when: facts.operation == "tool.invoke"
+    # This policy handles every schema-valid tool request, including unknown tools.
+    when: "true"

@@ -2,9 +2,17 @@
 
 ## Facts and results
 
-Bind the validated request directly to immutable `facts`. The payload has
-no `facts` wrapper. All calls see the same input. Reading it performs no
-lookup. A Pipeline never redeclares inputs.
+The request is a JSON object whose top-level fields are declared by the
+policy input schema. Bind it directly to immutable `facts`. The engine never
+unwraps `event`, `input` or `facts`. These names have ordinary field semantics
+if explicitly declared. No global field such as `event_type` or `operation`
+is required. All calls see the same input. Reading it performs no lookup.
+A Pipeline never redeclares inputs.
+
+For example, a request `{"action":"document.read"}` exposes `facts.action`
+when the schema declares that field. A Registry may also route every valid
+request to one Pipeline with `when: "true"`. Keep transport metadata such as
+retry keys outside the business object.
 
 Supply a [request schema](schema/input.json) separately from the policy.
 Each field key is its identifier. Objects are closed. Reject

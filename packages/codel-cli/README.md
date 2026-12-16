@@ -6,9 +6,9 @@ See the [three installation methods](../../README.md#install-the-cli).
 For a specific release, pass its product version to the installer or npm.
 
 ```sh
-curl -fsSL https://corint.ai/codel/install | bash -s -- --version 0.1.0
+curl -fsSL https://corint.ai/codel/install | bash -s -- --version 0.1.1
 # Or use npm
-npm install -g @corint/codel-cli@0.1.0
+npm install -g @corint/codel-cli@0.1.1
 ```
 
 To inspect the installer before running it or choose a different directory,
@@ -28,6 +28,7 @@ Use these manual upgrade commands if your CLI predates `codel upgrade`
 | curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.local/bin`) |
 | Homebrew | `brew update && brew upgrade corintai/tap/codel` | `brew uninstall corintai/tap/codel` |
 | npm | `npm install -g @corint/codel-cli@latest` | `npm uninstall -g @corint/codel-cli` |
+| Cargo (from an updated checkout) | `cargo install --locked --path packages/codel-cli --force` | `cargo uninstall codel-cli` |
 
 Run `command -v codel` to check which installation your shell uses.
 The Bash installer leaves your shell profiles unchanged.
@@ -35,10 +36,11 @@ The Bash installer leaves your shell profiles unchanged.
 ## Upgrade
 
 ```sh
-codel upgrade --check        # Compare builds without installing
-codel upgrade                # Show the changelog and ask for confirmation
-codel upgrade --version X.Y.Z # Select an exact stable release, even an older one
-codel upgrade --rollback     # Restore the previous standalone binary offline
+codel upgrade --check             # Compare builds without installing
+codel upgrade                     # Show the version change and ask for confirmation
+codel upgrade --check --changelog # Include full release notes in the check
+codel upgrade --version X.Y.Z     # Select an exact stable release, even an older one
+codel upgrade --rollback          # Restore the previous standalone binary offline
 ```
 
 The CLI uses `curl` to fetch `version.json` from GitHub Releases. By default
@@ -50,7 +52,13 @@ such as `0.1.0`, optionally prefixed with `v`. Press Enter to cancel a change.
 | Standalone (curl or archive) | The embedded Bash installer verifies SHA-256. The CLI verifies the version and build, saves the current executable in `.codel.rollback/` beside `codel`, then atomically replaces it. Rollback verifies and consumes this backup. |
 | Homebrew | Runs `brew update` and `brew upgrade corintai/tap/codel`. Only the latest formula is available. |
 | Global npm | Installs the selected `@corint/codel-cli` version with optional dependencies enabled. Manage project-local packages in their project. |
-| Cargo or source build | Shows rebuild instructions. From an updated checkout, run `cargo install --locked --path packages/codel-cli --force`. |
+| Cargo | Rebuilds `codel-cli` from the official Git tag with `cargo install --locked`, reuses the original install root and verifies the installed version and build. |
+| Local build or untracked Cargo executable | Shows manual installation instructions. The CLI leaves development builds under `target/` untouched. |
+
+The published 0.1.1 CLI requires a manual Cargo update. To use Cargo upgrades
+and `--changelog` from this checkout, run the manual Cargo command above once.
+Cargo upgrades require a Rust toolchain and a matching installation record
+in the install root's `.crates2.json`. They leave your source checkout unchanged.
 
 Package managers can lag behind GitHub Releases. If the installed build
 differs from the selected one, the CLI reports an error. Use the package
@@ -88,35 +96,53 @@ the bundled pricing example to exercise the same [SDK](../codel-sdk-rust/README.
 as an embedded application.
 
 ```sh
-root=examples/risk/risk-pricing
-target/debug/codel validate --root "$root"
-target/debug/codel resolve --root "$root"
-target/debug/codel compile --root "$root"
-target/debug/codel execute --root "$root" --facts request.json
-target/debug/codel test --root "$root" --expected expected.json
-target/debug/codel explain --root "$root" --as-of 1767225600 --record /tmp/codel-record.json
-target/debug/codel replay --root "$root" --record /tmp/codel-record.json
+policy=examples/risk/risk-pricing
+target/debug/codel validate --policy "$policy"
+target/debug/codel resolve --policy "$policy"
+target/debug/codel compile --policy "$policy"
+target/debug/codel execute --policy "$policy" --facts request.json
+target/debug/codel test --policy "$policy" --expected expected.json
+target/debug/codel explain --policy "$policy" --as-of 1767225600 --record /tmp/codel-record.json
+target/debug/codel replay --policy "$policy" --record /tmp/codel-record.json
 ```
 
-`--entry` defaults to `registry.yaml`. Validation checks that source alone.
+`--policy DIR` (`-p DIR`) selects a single policy directory. Omit it to use the
+current working directory. Codel looks for exactly one of `registry.yaml`,
+`registry.yml` and `registry.cdl` there. It does not search child directories.
+Use `--entry` to select a specific Registry file.
+
+`--facts FILE` (`-f FILE`) accepts an absolute path or a path relative to the
+selected directory. These commands run the same request from a checkout.
+
+```sh
+target/debug/codel execute -p examples/risk/risk-pricing -f request.json
+(cd examples/risk/risk-pricing && ../../../target/debug/codel execute)
+```
+
+Validation checks the selected Registry alone.
 Resolution follows imports. Compilation and execution also read the input
 contract selected by `--input` (default `input-schema.yaml`). Facts and expected
 JSON files default to `request.json` and `expected.json` under the root.
 Record paths resolve from the working directory. Restrict access to records
 and explanation output, which can include sensitive inputs and internal reasons.
 
-The CLI uses `Unbound` by default for new evaluations. Use the SDK to supply external
-resources or test State changes. Replay works from the recorded observations.
+`codel execute --policy ./policy` and `codel explain --policy ./policy` load
+[bindings.yaml](../codel-runtime/README.md#trusted-bindings) from the policy
+root if present. Run these commands only on trusted repositories. An explicit
+`--bindings` file takes precedence and resolves from the working directory.
+Without either file execution uses `Unbound`. Fixture simulations, compilation
+and replay do not open live connections.
+Replay works from the recorded observations.
 Successful policy operations write JSON to stdout. Errors produce a nonzero exit status.
 
 ## Start a policy
 
 ```sh
-codel init --root ./my-policy
-codel test --root ./my-policy
+codel init --policy ./my-policy
+codel test --policy ./my-policy
 ```
 
-The target directory must be new. The generated Registry declares the language
+The target directory must be new or empty. In an empty directory, run `codel init`. The generated Registry declares the language
 version. `codel --version` prints the implementation version. Use `codel version`
 for the build ID and `codel version --json` for metadata including the changelog.
 Build the standalone
@@ -127,12 +153,12 @@ CLI archive and checksum with `bash scripts/package.sh` from the repository root
 Run these commands from a Codel checkout with a compiled CLI on PATH.
 
 ```sh
-root=examples/risk/risk-pricing
-codel fmt --root "$root" --check
-codel lint --root "$root"
-codel test --root "$root" --coverage
-codel diff --root "$root" --against ./candidate --facts requests.json
-codel bench --root "$root" --iterations 10000
+policy=examples/risk/risk-pricing
+codel fmt --policy "$policy" --check
+codel lint --policy "$policy"
+codel test --policy "$policy" --coverage
+codel diff --policy "$policy" --against ./candidate --facts requests.json
+codel bench --policy "$policy" --iterations 10000
 ```
 
 - `fmt --check` exits nonzero when formatting would change a file. Omit
@@ -160,8 +186,8 @@ codel bench --root "$root" --iterations 10000
 ## Compare historical records offline
 
 ```sh
-codel diff --root ./baseline --against ./candidate --records ./history --report ./impact.json
-codel explain --root ./baseline --facts request.json --as-of 1767225600 --fixture ./observations.json
+codel diff --policy ./baseline --against ./candidate --records ./history --report ./impact.json
+codel explain --policy ./baseline --facts request.json --as-of 1767225600 --fixture ./observations.json
 ```
 
 Use a single Record, a nonempty JSON array or a directory of JSON files
@@ -184,3 +210,34 @@ from a trusted record. Supply its exact `--as-of` time. Paths for fixtures,
 records and reports are relative to the working directory. To detect shadowed
 numeric thresholds, use `lint`. It compares simple bounds on the same field
 and preserves strict versus inclusive endpoints.
+
+### Model verification and candidate checks
+
+```sh
+codel explain --policy baseline --bindings bindings.json --profile --record decision.json
+codel replay --policy baseline --record decision.json
+codel reverify --policy baseline --record decision.json --bindings bindings.json --atol 0.000001
+codel diff --policy baseline --against candidate --records history --target-bindings next.json --gate --report comparison.json
+```
+
+Use `--profile` only where sensitive operand values can be shown. The CLI
+prints condition details, timing and metrics separately from the saved record.
+Replay stays offline. Reverification requires the evidence from a runtime
+record and makes live predictions using recorded inputs. Both `--atol` and
+`--rtol` default to zero.
+
+For a historical diff, optionally add a top-level feedback object to each
+journal record. Keep the original record in the trusted journal.
+
+```json
+{"feedback":{"decision_id":"purchase-17","expected_outcome":"REVIEW"}}
+```
+
+Each supplied ID must be unique across the run. The report separates
+unlabelled and incomparable records from directly comparable feedback.
+The compatibility section flags changes to the input schema and required
+resources for review. Use `--target-bindings` for actual candidate binding
+validation, including any HTTP activation cases. The comparison itself uses
+recorded observations. With `--gate`, errors, incomparable cases and changes
+from a correct to an incorrect labelled decision cause a nonzero exit. An
+unlabelled decision change alone does not fail the gate.

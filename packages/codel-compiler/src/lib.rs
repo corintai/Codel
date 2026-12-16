@@ -154,8 +154,7 @@ impl Graph {
                 }
             }
         }
-        self.files
-            .insert(label_.into(), format!("{:x}", Sha256::digest(src)));
+        self.files.insert(label_.into(), source_digest(&src));
         self.imports
             .insert(label_.into(), docs[0]["import"].clone());
         let mut height = 1;
@@ -247,6 +246,20 @@ pub fn compile(
     contract: &str,
     load: impl Fn(&str) -> Result<String>,
 ) -> Result<Program> {
+    compile_with_dependencies(entries, contract, load).map(|(program, _)| program)
+}
+
+/// Digest used by the resolver for the exact bytes of each source.
+pub fn source_digest(source: &str) -> String {
+    format!("{:x}", Sha256::digest(source))
+}
+
+/// Preserve the resolved dependency fingerprints for incremental loading.
+pub fn compile_with_dependencies(
+    entries: &[&str],
+    contract: &str,
+    load: impl Fn(&str) -> Result<String>,
+) -> Result<(Program, BTreeMap<String, String>)> {
     let mut g = resolve(entries, load)?;
     let bytes = g.bytes;
     if bytes + contract.len() > 16 << 20 {
@@ -261,5 +274,5 @@ pub fn compile(
         Sha256::digest(serde_json::to_vec(&(entries, &g.files, contract)).unwrap())
     );
     check::compile(&mut g)?;
-    Ok(g.program)
+    Ok((g.program, g.files))
 }

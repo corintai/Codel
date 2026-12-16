@@ -23,3 +23,50 @@ the wrapper produces a JSON string containing the original record.
 With `executeAsync`, independent GETs in an explicit `parallel` group may overlap.
 Use a provider that supports concurrent calls. The engine consumes replies in
 declaration order. Synchronous ABI callbacks run serially.
+
+## Snapshots and hot reload
+
+```ts
+import { Engine } from '@corint/codel'
+
+const engine = new Engine('examples/risk/risk-pricing')
+try {
+  const pinned = engine.snapshot()
+  try {
+    engine.reload()
+    console.log(pinned.revision, engine.revision)
+  } finally {
+    pinned.close()
+  }
+} finally {
+  engine.close()
+}
+```
+
+Call `reload()` after preparing an update. It returns the published revision
+or throws while keeping the previous snapshot active. Use
+`Engine.withBindings(root, path)` for an explicit runtime. Both handles support
+the execution methods of `Policy`. See [snapshot lifetime](../../docs/architecture.md#snapshots-and-hot-reload).
+
+## Automatic reload
+
+The default is `manual`. Use `watch` for filesystem notifications or `poll`
+for periodic checks. A failed update leaves the current policy active.
+See [automatic reload](../../docs/architecture.md#automatic-reload) for
+timing, monitored files and status fields.
+
+Pass options as the second argument. The same object accepts `bindings` or
+`provider` and optional `entry` and `input` paths.
+
+```ts
+import { Engine } from '@corint/codel'
+
+const engine = new Engine('examples/risk/risk-pricing', {
+  reload: 'watch', debounceMs: 500, pollIntervalMs: 5000
+})
+try {
+  console.log(engine.reloadStatus())
+} finally {
+  engine.close()
+}
+```

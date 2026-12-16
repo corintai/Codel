@@ -104,7 +104,7 @@ data migration separately.
 - **State provider** — Atomically apply the staged values only if each
   written key still matches its observed revision or absence. On conflict,
   apply none and return `E_STATE_CONFLICT`.
-- **Host** — Configure storage and tenant isolation. Manage request IDs,
+- **Host** — Configure storage and state namespaces. Manage request IDs,
   duplicate delivery and retries. Resolve uncertain commits before retrying.
 
 A request may read multiple providers. If executed writes target more than

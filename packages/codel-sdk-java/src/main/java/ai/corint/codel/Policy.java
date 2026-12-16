@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
 /** A compiled policy with synchronous and resumable host calls. */
-public final class Policy implements AutoCloseable {
+public class Policy implements AutoCloseable {
     public interface Provider extends Function<JsonObject, JsonElement> {}
     public interface AsyncProvider extends Function<JsonObject, CompletionStage<JsonElement>> {}
     public interface CallbackFn extends Callback {
@@ -40,7 +40,7 @@ public final class Policy implements AutoCloseable {
     private final long handle;
     private final Provider provider;
     private final boolean managed;
-    public final String revision;
+
 
     private static String code(Throwable failure) {
         if (failure instanceof CompletionException) failure = failure.getCause();
@@ -88,12 +88,22 @@ public final class Policy implements AutoCloseable {
         return new Policy(null, Map.of("op", "compile", "root", root.toString(),
             "bindings", bindings.toString(), "entry", entry, "input", input));
     }
-    private Policy(Provider provider, Map<String, Object> command) {
+    Policy(Provider provider, Map<String, Object> command) {
+        this(provider, request(command, null).getAsJsonObject());
+    }
+    private Policy(Provider provider, JsonObject result) {
         this.provider = provider;
-        managed = command.containsKey("bindings");
-        JsonObject result = request(command, null).getAsJsonObject();
+        this.managed = result.get("managed").getAsBoolean();
         handle = result.get("handle").getAsLong();
-        revision = result.get("revision").getAsString();
+    }
+    final JsonElement operation(String op) {
+        return request(Map.of("op", op, "handle", handle), null);
+    }
+    final Policy pin() {
+        return new Policy(provider, operation("snapshot").getAsJsonObject());
+    }
+    public final String revision() {
+        return operation("revision").getAsString();
     }
     public JsonObject execute(JsonObject facts, long asOf) {
         return request(Map.of("op", "execute", "handle", handle, "facts", facts, "as_of", asOf),

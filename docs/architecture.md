@@ -85,6 +85,94 @@ Only successfully compiled policies reach the engine.
 | Test | A policy, sample requests, controlled providers and expected outcomes | Per-case results and differences from the expected decisions |
 | Explain and replay | A trace or the policy, input and recorded provider observations | A decision explanation or a reproduced evaluation |
 
+### Snapshots and hot reload
+
+Use a fixed `Policy` for one version or open a long-lived `Engine` for one
+publication unit. The Rust SDK implements the lifecycle for all bindings.
+Opening an engine compiles the initial policy. Evaluation reads a snapshot
+without scanning files. Explicit `reload` works in every mode. Use an
+immutable package and change its manifest atomically when several files
+must become visible together. Debouncing alone cannot guarantee that a
+multi-file update is complete.
+
+| SDK | Open | Pin a fixed version | Read current revision | Reload |
+| --- | --- | --- | --- | --- |
+| Rust | `Engine::open(root)?` | `engine.snapshot()` | `engine.revision()` | `engine.reload()?` |
+| Python | `Engine(root)` | `engine.snapshot()` | `engine.revision` | `engine.reload()` |
+| TypeScript | `new Engine(root)` | `engine.snapshot()` | `engine.revision` | `engine.reload()` |
+| Java | `new Engine(root)` | `engine.snapshot()` | `engine.revision()` | `engine.reload()` |
+| Go | `codel.Open(root, nil)` | `engine.Snapshot()` | `engine.Revision()` | `engine.Reload()` |
+
+On reload, the SDK checks the entry label, input contract and SHA-256
+fingerprints of every resolved source. Matching programs are reused.
+Native bindings are prepared and validated again even on a cache hit.
+When the application owns external calls, pass a provider when opening the
+engine (Rust uses `Engine::open_for_provider`). Keep callback repositories
+free of `bindings.yaml`. A policy revision identifies
+source and contract bytes. Changing a connector alone can change behavior
+without changing that revision. The cache is local to an engine and retains
+the programs of its current deployment. It stores no decision results.
+
+A single writer prepares the candidate while readers keep using the active
+snapshot. A second concurrent reload reports busy. A failure leaves both
+the previous cache and snapshot active. Successful publication switches
+policy and runtime together. An execution, batch or suspended continuation
+keeps its original version. Pin a snapshot to use one version across several
+calls. Close it separately in each non-Rust SDK. Pins survive engine closure.
+A snapshot fixes resource bindings, not the data returned by live services.
+
+A Rust host can use `Engine::with_loader` to assemble multiple policies,
+resource grants and deployment metadata as a single snapshot. The loader
+receives a scoped `CompilationCache`. The host supplies deployment checks to
+`reload_if` and controls tenant routing and rollout. The SDK publishes the
+complete candidate only after the loader succeeds.
+
+#### Automatic reload
+
+Each live engine can run one background worker. All SDKs share the Rust
+implementation through the [native ABI](../packages/codel-ffi/README.md).
+
+| Mode | Trigger | Typical use |
+| --- | --- | --- |
+| `manual` (default) | An explicit reload call | Coordinated releases |
+| `watch` | Native filesystem events with periodic digest checks to catch missed events | Local policy editing |
+| `poll` | Periodic digest checks | Network shares and mounted directories |
+
+The default debounce window is 500 ms. The default polling interval is
+5,000 ms in both automatic modes. The interval must be positive. Both
+values are in milliseconds and can be at most one day. A watch registration
+failure fails the open call. Choose `poll` where native events are unavailable.
+
+The worker observes the Registry candidates, input schema, resolved imports
+and applicable bindings file, including an explicit bindings path outside the
+repository. Saving identical bytes or editing an unrelated file does not
+publish a snapshot. Adding a missing import can repair a failed load. Once
+a new snapshot is active, removed imports no longer trigger reloads. Use
+manual reload for changes to environment variables or external services.
+
+| SDK | Enable notifications | Read status |
+| --- | --- | --- |
+| [Rust](../packages/codel-sdk-rust/README.md) | `Engine::builder().repository(root).watch().build()?` | `engine.reload_status()` |
+| [Python](../packages/codel-sdk-python/README.md) | `Engine(root, reload="watch")` | `engine.reload_status()` |
+| [TypeScript](../packages/codel-sdk-typescript/README.md) | `new Engine(root, { reload: 'watch' })` | `engine.reloadStatus()` |
+| [Java](../packages/codel-sdk-java/README.md) | `new Engine(root, new Engine.ReloadConfig("watch"))` | `engine.reloadStatus()` |
+| [Go](../packages/codel-sdk-go/README.md) | `codel.Open(root, nil, codel.ReloadConfig{Mode: "watch"})` | `engine.ReloadStatus()` |
+
+Status includes `mode`, `status` (manual, watching or polling), the running
+`revision`, `attempts`, `last_reload_at` (UTC), `last_reload_success` and
+`last_error` (a diagnostic code). The last three fields start as null. Failed
+loads preserve the active revision. A corrected file triggers another
+attempt. Closing the engine stops the worker and releases native watches.
+Fixed policy handles never start workers.
+
+A custom Rust loader tracks repository sources with `cache.load_with`. For a
+release store, call `cache.track_file(&manifest)` before reading the pointer,
+then use `cache.from_sources_with` for each immutable package. Attach the
+worker with `engine.with_reload(config, &manifest)?`. Only the manifest
+triggers automatic publication in this arrangement.
+
+### Compilation and execution
+
 The SDK delegates language checks to the compiler and evaluation to the engine.
 The Registry's `codel` declaration selects the language for the whole
 policy. Resolve all resources under that selection, including shared
@@ -139,7 +227,7 @@ lookup failures according to the [List contract](../spec/0.1/list.md). The stand
 a file, a versioned SQL snapshot or an HTTP Provider. A skipped branch makes no request.
 
 For a published [HTTP model](../packages/codel-runtime/README.md#http-model-service),
-the runtime verifies the configured tenant and model identity at activation.
+the runtime verifies the configured model identity at activation.
 Under a read-only batch it groups predictions by binding after the engine
 reaches them. It checks the returned inputs' digest, invocation ID and model
 identity before exposing scores. The independent model service owns
@@ -147,7 +235,7 @@ publication, artifacts and inference. A local model binding still supports
 embedded deployment.
 
 When you build your own service, you control connector credentials, policy
-deployment and rollback, authentication, tenant isolation, request limits
+deployment and rollback, authentication, resource isolation, request limits
 and audit storage. Corint Decision manages these functions for its users.
 In every deployment, the host decides how to act on returned intents.
 The engine never performs those actions on its own.
@@ -185,6 +273,8 @@ Codel release conformance is independent of service integration tests.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Describe automatic reload, dependency tracking and monitoring across all SDKs. |
+| 2026-12-16 | Document the shared SDK compilation cache, snapshot lifetime and explicit reload. |
 | 2026-12-15 | Document HTTP model activation and batched inference. |
 | 2026-12-15 | Describe the embedded runtime, scoped connectors and model execution. |
 | 2026-12-15 | Align the language references with Codel 0.1. |

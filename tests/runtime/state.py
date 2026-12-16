@@ -18,7 +18,7 @@ with TemporaryDirectory() as directory:
             if not os.environ.get(key):
                 print(f"Skipping {driver}, set {key} to a disposable database")
                 continue
-            store = dict(driver=driver, url_env=key, namespace=uuid4().hex)
+            store = dict(driver=driver, url="${" + key + "}", namespace=uuid4().hex)
         config.write_text(json.dumps({"states": {"case_store": store}}))
         with Policy("tests/policies/case-review", bindings=config) as policy:
             tape = policy.record(facts, 120)

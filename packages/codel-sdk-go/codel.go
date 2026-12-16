@@ -36,8 +36,15 @@ type Diagnostic struct{ Code, Message, Source, Field, Operation string }
 func (e *Diagnostic) Error() string { return e.Code + ": " + e.Message }
 
 type Policy struct {
-	handle   uint32
+	*runner
 	Revision string
+}
+
+// Engine owns a reloadable policy repository.
+type Engine struct{ *runner }
+
+type runner struct {
+	handle   uint32
 	provider Provider
 	managed  bool
 }
@@ -130,13 +137,83 @@ func compile(request map[string]any, provider Provider) (*Policy, error) {
 	var loaded struct {
 		Handle   uint32
 		Revision string
+		Managed  bool
 	}
 	if err = json.Unmarshal(data, &loaded); err != nil {
 		return nil, err
 	}
-	return &Policy{loaded.Handle, loaded.Revision, provider, request["bindings"] != nil}, nil
+	return &Policy{&runner{loaded.Handle, provider, loaded.Managed}, loaded.Revision}, nil
 }
-func (p *Policy) Execute(facts any, asOf int64) (json.RawMessage, error) {
+
+type ReloadConfig struct {
+	Mode           string `json:"mode"`
+	DebounceMs     uint64 `json:"debounce_ms,omitempty"`
+	PollIntervalMs uint64 `json:"poll_interval_ms,omitempty"`
+}
+
+type ReloadStatus struct {
+	Mode              string  `json:"mode"`
+	Status            string  `json:"status"`
+	Revision          string  `json:"revision"`
+	Attempts          uint64  `json:"attempts"`
+	LastReloadAt      *string `json:"last_reload_at"`
+	LastReloadSuccess *bool   `json:"last_reload_success"`
+	LastError         *string `json:"last_error"`
+}
+
+func (e *Engine) ReloadStatus() (ReloadStatus, error) {
+	var status ReloadStatus
+	data, err := invoke(map[string]any{"op": "reload_status", "handle": e.handle}, nil)
+	if err != nil {
+		return status, err
+	}
+	err = json.Unmarshal(data, &status)
+	return status, err
+}
+
+func Open(root string, provider Provider, config ...ReloadConfig) (*Engine, error) {
+	return OpenFiles(root, "registry.yaml", "input-schema.yaml", provider, config...)
+}
+func OpenFiles(root, entry, input string, provider Provider, config ...ReloadConfig) (*Engine, error) {
+	return openEngine(map[string]any{"op": "open", "root": root, "entry": entry, "input": input}, provider, config...)
+}
+func OpenWithBindings(root, bindings string, config ...ReloadConfig) (*Engine, error) {
+	return OpenFilesWithBindings(root, "registry.yaml", "input-schema.yaml", bindings, config...)
+}
+func OpenFilesWithBindings(root, entry, input, bindings string, config ...ReloadConfig) (*Engine, error) {
+	return openEngine(map[string]any{"op": "open", "root": root, "entry": entry, "input": input, "bindings": bindings}, nil, config...)
+}
+func openEngine(command map[string]any, provider Provider, config ...ReloadConfig) (*Engine, error) {
+	if len(config) > 1 {
+		return nil, errors.New("expected one reload configuration")
+	}
+	if len(config) == 1 {
+		command["reload"] = config[0]
+	}
+	command["host_provider"] = provider != nil
+	p, err := compile(command, provider)
+	if err != nil {
+		return nil, err
+	}
+	return &Engine{p.runner}, nil
+}
+func (e *Engine) revision(op string) (string, error) {
+	data, err := invoke(map[string]any{"op": op, "handle": e.handle}, nil)
+	if err != nil {
+		return "", err
+	}
+	var revision string
+	err = json.Unmarshal(data, &revision)
+	return revision, err
+}
+func (e *Engine) Revision() (string, error) { return e.revision("revision") }
+func (e *Engine) Reload() (string, error)   { return e.revision("reload") }
+
+// Snapshot returns an independent policy. The caller must close it.
+func (e *Engine) Snapshot() (*Policy, error) {
+	return compile(map[string]any{"op": "snapshot", "handle": e.handle}, e.provider)
+}
+func (p *runner) Execute(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "execute", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
 }
 
@@ -145,7 +222,7 @@ type Result struct {
 	Err      error
 }
 
-func (p *Policy) ExecuteAsync(facts any, asOf int64) <-chan Result {
+func (p *runner) ExecuteAsync(facts any, asOf int64) <-chan Result {
 	out := make(chan Result, 1)
 	data, err := json.Marshal(facts)
 	if err != nil {
@@ -163,7 +240,7 @@ func (p *Policy) ExecuteAsync(facts any, asOf int64) <-chan Result {
 
 // ExecuteContext releases the native call stack before invoking a Provider.
 // The caller should also pass ctx to its own I/O operations.
-func (p *Policy) ExecuteContext(ctx context.Context, facts any, asOf int64) (decision json.RawMessage, failure error) {
+func (p *runner) ExecuteContext(ctx context.Context, facts any, asOf int64) (decision json.RawMessage, failure error) {
 	if p.managed && ctx.Done() != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -258,7 +335,7 @@ func (p *Policy) ExecuteContext(ctx context.Context, facts any, asOf int64) (dec
 	}
 }
 
-func (p *Policy) reply(call json.RawMessage) (response map[string]any) {
+func (p *runner) reply(call json.RawMessage) (response map[string]any) {
 	defer func() {
 		if recover() != nil {
 			response = map[string]any{"error": "E_PROVIDER"}
@@ -288,7 +365,7 @@ func (p *Policy) reply(call json.RawMessage) (response map[string]any) {
 	return response
 }
 
-func (p *Policy) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, error) {
+func (p *runner) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, error) {
 	if requests == nil {
 		requests = []any{}
 	}
@@ -300,13 +377,13 @@ func (p *Policy) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, er
 	err = json.Unmarshal(data, &result)
 	return result, err
 }
-func (p *Policy) Record(facts any, asOf int64) (json.RawMessage, error) {
+func (p *runner) Record(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "record", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
 }
-func (p *Policy) Replay(tape json.RawMessage) (json.RawMessage, error) {
+func (p *runner) Replay(tape json.RawMessage) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "replay", "handle": p.handle, "record": tape}, nil)
 }
-func (p *Policy) Close() error {
+func (p *runner) Close() error {
 	_, err := invoke(map[string]any{"op": "close", "handle": p.handle}, nil)
 	return err
 }

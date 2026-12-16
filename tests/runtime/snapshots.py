@@ -58,7 +58,7 @@ pipeline:
     rows = dict(table="events", field="records", keys=["user_id"], json=True,
                 visible_at="at", watermark="wm", source_revision="rev")
     rule = dict(max_lag_seconds=5, source_revision="v1")
-    cfg = dict(driver="sqlite", url_env="SNAPSHOT_TEST_DB", default_schema="main",
+    cfg = dict(driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
                resources=dict(payments=rows, age=rows, watch=dict(table="lists", field="members",
                                                                    json=True, visible_at="at")))
     binding.write_text(json.dumps(dict(datasources={"data": cfg}, freshness=dict(age=rule, payments=rule))))

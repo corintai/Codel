@@ -30,3 +30,31 @@ export class Policy {
   replay(record: CodelRecord | string | Data): Data
   close(): void
 }
+export type ReloadMode = 'manual' | 'watch' | 'poll'
+export interface ReloadOptions {
+  reload?: ReloadMode
+  debounceMs?: number
+  pollIntervalMs?: number
+}
+export interface EngineOptions extends ReloadOptions {
+  provider?: Provider
+  bindings?: string
+  entry?: string
+  input?: string
+}
+export interface ReloadStatus {
+  mode: ReloadMode
+  status: 'manual' | 'watching' | 'polling'
+  revision: string
+  attempts: number
+  last_reload_at: string | null
+  last_reload_success: boolean | null
+  last_error: string | null
+}
+export class Engine extends Policy {
+  constructor(root: string, options?: EngineOptions | Provider, entry?: string, input?: string)
+  static withBindings(root: string, bindings: string, entry?: string, input?: string, options?: ReloadOptions): Engine
+  reloadStatus(): ReloadStatus
+  reload(): string
+  snapshot(): Policy
+}

@@ -76,35 +76,44 @@ fn suite(domain: &str) {
             assert_ne!(facts, base, "{} changes nothing", case.name);
             check(&case.name, facts, &case.expected);
         }
-        // A required discriminator must be present and typed. The payment
-        // Registry has an explicit catch-all for non-payment requests.
-        let key = if scenario == "payment" {
-            "type"
-        } else {
-            "operation"
+        // Each example defines its own required field and routing behavior.
+        let key = match scenario.as_str() {
+            "payment" => "type",
+            "resource-access" => "action",
+            "tool-call" => "tool",
+            _ => "operation",
         };
-        for (replacement, code) in [
-            (None, "E_INPUT_SCHEMA"),
-            (Some(json!(42)), "E_INPUT_SCHEMA"),
-            (Some(json!("unregistered")), "E_NO_PIPELINE_MATCH"),
+        let mut missing = base.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        let mut wrong_type = base.clone();
+        wrong_type[key] = json!(42);
+        for invalid in [
+            missing,
+            wrong_type,
+            json!({"event": base}),
+            json!({"facts": base}),
         ] {
-            let mut facts = base.clone();
-            if let Some(v) = replacement {
-                facts[key] = v;
-            } else {
-                facts.as_object_mut().unwrap().remove(key);
-            }
-            let rec = run(&policy, facts, &Unbound);
-            if scenario == "payment" && code == "E_NO_PIPELINE_MATCH" {
-                expect(
-                    "payment catch-all",
-                    &rec,
-                    &decision("PASS", "NON_PAYMENT", &[]),
-                );
-            } else {
-                assert_eq!(rec.result.as_ref().unwrap_err().code, code, "{dir}");
-            }
+            let rec = run(&policy, invalid, &Unbound);
+            assert_eq!(rec.result.unwrap_err().code, "E_INPUT_SCHEMA", "{dir}");
             assert!(rec.observations.is_empty());
+        }
+
+        let mut unknown = base;
+        unknown[key] = json!("unregistered");
+        let rec = run(&policy, unknown, &Unbound);
+        assert!(rec.observations.is_empty());
+        match scenario.as_str() {
+            "payment" => expect(
+                "payment catch-all",
+                &rec,
+                &decision("PASS", "NON_PAYMENT", &[]),
+            ),
+            "tool-call" => expect(
+                "unknown tool",
+                &rec,
+                &decision("DECLINE", "TOOL_DENIED", &[]),
+            ),
+            _ => assert_eq!(rec.result.unwrap_err().code, "E_NO_PIPELINE_MATCH", "{dir}"),
         }
     }
 }

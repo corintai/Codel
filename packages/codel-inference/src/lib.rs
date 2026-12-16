@@ -2,7 +2,7 @@
 mod contract;
 mod http;
 use codel_lang::{err, json, Error, Result, V};
-pub use http::{HttpConfig, HttpModel};
+pub use http::{verify_prediction, HttpConfig, HttpModel};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{

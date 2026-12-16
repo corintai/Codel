@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct RemoteStore {
     driver: String,
-    url_env: String,
+    url: String,
     namespace: String,
     #[serde(skip)]
     db: Option<Backend>,
@@ -131,7 +131,7 @@ impl RemoteStore {
         if self.namespace.trim().is_empty() {
             return Err(invalid());
         }
-        let url = environment(&self.url_env)?;
+        let url = resolve_config_value(&self.url)?;
         self.destination = digest(&json!([self.driver, url, self.namespace]).to_string());
         self.db = Some(match self.driver.as_str() {
             "redis" => Backend::Redis(redis::Client::open(url).map_err(|_| invalid())?),

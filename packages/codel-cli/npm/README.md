@@ -5,8 +5,8 @@ Install the command-line tools for [Codel](https://github.com/corintai/Codel).
 ```sh
 npm install -g @corint/codel-cli
 codel --version
-codel init --root demo
-codel test --root demo
+codel init --policy demo
+codel test --policy demo
 ```
 
 The CLI requires macOS or Linux with glibc on x64 or ARM64. Keep optional

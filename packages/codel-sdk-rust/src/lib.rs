@@ -1,11 +1,17 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
+mod catalog;
+mod engine;
 pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
 pub use codel_engine::{
-    BatchReader, Call, Continuation, ExecutionLimits, Observation, OrderedProvider, Progress,
-    Provider, Record, StaticList, Unbound,
+    BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
+    Progress, Provider, Record, StaticList, Unbound,
 };
-pub use codel_lang::{err, Error, Result, V as Value};
+pub use codel_lang::{err, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
+pub use engine::{
+    CompilationCache, Engine, EngineBuilder, ReloadConfig, ReloadError, ReloadMode, ReloadStatus,
+    Snapshot,
+};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 // Poll every outstanding host future, preserving input order even if replies race.
 async fn join_calls<F: std::future::Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output> {
@@ -33,7 +39,15 @@ async fn join_calls<F: std::future::Future>(futures: impl Iterator<Item = F>) ->
 pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
-pub use codel_runtime::{Proofs, Runtime, RuntimeRecord};
+pub use codel_runtime::{
+    config_env_key, resolve_config_value, ManagedList, Proofs, QueryTrace, Runtime, RuntimeConfig,
+    RuntimeContext, RuntimeRecord,
+};
+
+#[cfg(feature = "runtime")]
+mod repository;
+#[cfg(feature = "runtime")]
+pub use repository::Repository;
 
 #[derive(Clone, Debug)]
 pub struct Policy(Arc<codel_lang::Program>);
@@ -52,6 +66,21 @@ impl Policy {
     #[cfg(feature = "runtime")]
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
         runtime.check(&self.0, &self.requirements())
+    }
+    /// Locate the unique entry in a policy repository.
+    pub fn repository_entry(root: &Path) -> Result<&'static str> {
+        let mut found = None;
+        for name in ["registry.yaml", "registry.yml", "registry.cdl"] {
+            match root.join(name).symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Ok(m) if m.is_file() && found.is_none() => found = Some(name),
+                _ => return Err(err("E_INVALID_IMPORT", "one regular Registry required")),
+            }
+        }
+        found.ok_or_else(|| err("E_INVALID_IMPORT", "missing Registry"))
+    }
+    pub fn load_repository(root: &Path) -> Result<Self> {
+        Self::load(root, Self::repository_entry(root)?, "input-schema.yaml")
     }
     pub fn load(root: &Path, entry: &str, input: &str) -> Result<Self> {
         let contract = codel_compiler::read(root, input)?;
@@ -76,6 +105,11 @@ impl Policy {
                 .ok_or_else(|| err("E_INVALID_IMPORT", name).stage("resolve"))
         })
     }
+    /// Logical query before deployment-specific SQL lowering.
+    pub fn feature_query(&self, id: &str) -> Option<&FeatureQuery> {
+        self.0.queries.get(id).map(AsRef::as_ref)
+    }
+
     /// Immutable, resolved declarations for deployment checks and editor tooling.
     pub fn resources(&self, kind: &str) -> impl Iterator<Item = (&String, &Value)> {
         self.0.all(kind)
@@ -110,6 +144,21 @@ impl Policy {
                 Unary(_, a) => queue.push(a),
                 Call(_, args) => queue.extend(args),
                 _ => {}
+            }
+        }
+        let targets: Vec<_> = refs
+            .keys()
+            .filter(|(kind, _)| kind == "model")
+            .map(|(_, id)| id.clone())
+            .collect();
+        for target in targets {
+            for model in &self.0.model_plans[&target] {
+                refs.insert(("model".into(), model.clone()), false);
+                for (_, v) in codel_lang::pairs(&self.0.resources["model"][model]["params"]) {
+                    if let Some(name) = codel_lang::text(v).strip_prefix("feature.") {
+                        refs.insert(("feature".into(), name.into()), false);
+                    }
+                }
             }
         }
         for deps in self.0.dependencies.values() {
@@ -394,6 +443,16 @@ impl Policy {
         }
         Ok(completed.into_iter().map(Option::unwrap).collect())
     }
+    /// Timings are deliberately outside the deterministic replay record.
+    pub fn profile(
+        &self,
+        facts: Value,
+        as_of: i64,
+        provider: &dyn Provider,
+        metrics: &Metrics,
+    ) -> (Record, Vec<Value>) {
+        codel_engine::profile(&self.0, provider, facts, as_of, metrics)
+    }
     /// Offline evaluation. Only exact recorded calls, in order, may supply data.
     /// A candidate may skip calls. An unrecorded call invalidates the comparison
     /// even if a policy fallback would otherwise hide it.
@@ -436,6 +495,8 @@ impl Policy {
             false,
         )
     }
+    /// Pass the business object described by the input schema directly.
+    /// Its fields are available as `facts.*` without an envelope or a required routing key.
     pub fn execute(&self, facts: Value, as_of: i64, provider: &dyn Provider) -> Result<Value> {
         codel_engine::execute(&self.0, provider, facts, as_of, false).result
     }
@@ -531,10 +592,19 @@ impl Policy {
             as_of,
             &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
         );
-        RuntimeRecord {
-            record,
-            feature_freshness: proofs.into_inner().expect("exclusive evidence"),
-        }
+        runtime.attach_evidence(record, proofs.into_inner().expect("exclusive evidence"))
+    }
+    /// Verify the decision offline before contacting only the recorded HTTP models.
+    #[cfg(feature = "runtime")]
+    pub fn reverify_models(
+        &self,
+        runtime: &Runtime,
+        saved: &RuntimeRecord,
+        atol: f64,
+        rtol: f64,
+    ) -> Result<usize> {
+        self.replay(&saved.record)?;
+        runtime.reverify_models(saved, atol, rtol)
     }
     /// Capture provider observations for deterministic replay, optionally with step events.
     pub fn record_with(

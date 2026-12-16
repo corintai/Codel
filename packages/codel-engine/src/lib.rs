@@ -3,11 +3,14 @@ use codel_lang::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 mod driver;
+mod profile;
+pub use profile::{profile, Metrics};
 mod eval;
 pub use driver::{start, Continuation, Progress};
 mod external;
 pub use external::StaticList;
 mod feature;
+pub use feature::integer_average;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Call {
     pub kind: String,
@@ -113,6 +116,7 @@ pub struct Record {
     pub result: Result<V>,
 }
 struct Run<'a> {
+    diagnostics: Option<&'a mut Vec<V>>,
     p: &'a Program,
     provider: driver::Driver<'a>,
     record: Record,
@@ -226,18 +230,51 @@ pub fn execute_with(
         limits,
         collect,
         trace,
+        None,
     ))
 }
-async fn run_policy(
+/// Evaluate a named projection using a single request clock, budget and feature cache.
+pub fn feature_values(
     p: &Program,
-    provider: driver::Driver<'_>,
+    ids: &[&str],
+    provider: &dyn Provider,
+    facts: V,
+    as_of: i64,
+) -> Result<V> {
+    for id in ids {
+        p.get("feature", id)?;
+    }
+    let request = provider.begin_request();
+    let mut run = new_run(
+        p,
+        driver::Driver::Inline(request.as_deref().unwrap_or(provider)),
+        facts,
+        as_of,
+        ExecutionLimits::default(),
+        false,
+        false,
+        None,
+    );
+    run.validate_facts()?;
+    let mut values = json!({});
+    for id in ids {
+        values[*id] = driver::complete(run.observe("feature", id))?;
+    }
+    Ok(values)
+}
+#[allow(clippy::too_many_arguments)]
+fn new_run<'a>(
+    p: &'a Program,
+    provider: driver::Driver<'a>,
     facts: V,
     as_of: i64,
     limits: ExecutionLimits,
     collect: bool,
     trace: bool,
-) -> Record {
-    let mut run = Run {
+    diagnostics: Option<&'a mut Vec<V>>,
+) -> Run<'a> {
+    Run {
+        diagnostics,
         collect,
         remaining: limits.clone(),
         p,
@@ -262,7 +299,29 @@ async fn run_policy(
             trace: vec![],
             result: Ok(V::Null),
         },
-    };
+    }
+}
+#[allow(clippy::too_many_arguments)]
+async fn run_policy(
+    p: &Program,
+    provider: driver::Driver<'_>,
+    facts: V,
+    as_of: i64,
+    limits: ExecutionLimits,
+    collect: bool,
+    trace: bool,
+    diagnostics: Option<&mut Vec<V>>,
+) -> Record {
+    let mut run = new_run(
+        p,
+        provider,
+        facts,
+        as_of,
+        limits,
+        collect,
+        trace,
+        diagnostics,
+    );
     let result = run.decision().await.map_err(|mut e| {
         e.operation = "execute".into();
         e
@@ -350,9 +409,12 @@ impl Run<'_> {
             })
         }
     }
-    async fn decision(&mut self) -> Result<V> {
+    fn validate_facts(&mut self) -> Result<()> {
         decode_request(&self.p.input["fields"], &mut self.record.facts);
-        check_fields(&self.p.input["fields"], &self.record.facts)?;
+        check_fields(&self.p.input["fields"], &self.record.facts)
+    }
+    async fn decision(&mut self) -> Result<V> {
+        self.validate_facts()?;
         let p = self.p;
         let row = self
             .choose(items(&p.registry))
@@ -417,10 +479,27 @@ impl Run<'_> {
         if v.is_null() {
             return Ok(true);
         }
+        let result = self.condition(v).await;
+        if let Some(log) = self.diagnostics.as_mut() {
+            let source = v
+                .as_str()
+                .or_else(|| pairs(v).next().map(|(k, _)| k.as_str()));
+            log.push(
+                json!({"kind":"condition","source":source,"result":result,"scope":self.stack}),
+            );
+        }
+        result
+    }
+    async fn condition(&mut self, v: &V) -> Result<bool> {
+        if v.is_null() {
+            return Ok(true);
+        }
         if let Some(s) = v.as_str() {
             let expr = &self.p.expressions[s];
-            if let Some(result) = self.simple_guard(expr) {
-                return result;
+            if self.diagnostics.is_none() {
+                if let Some(result) = self.simple_guard(expr) {
+                    return result;
+                }
             }
             return self
                 .eval(expr)
@@ -429,12 +508,17 @@ impl Run<'_> {
                 .ok_or_else(|| failure("expected Boolean condition"));
         }
         let (k, xs) = pairs(v).next().ok_or_else(|| failure("condition"))?;
-        for x in items(xs) {
+        for (i, x) in items(xs).iter().enumerate() {
             let hit = Box::pin(self.when(x)).await?;
             if k == "not" {
                 return Ok(!hit);
             }
             if hit == (k == "any") {
+                if let Some(log) = self.diagnostics.as_mut() {
+                    for skipped in &items(xs)[i + 1..] {
+                        log.push(json!({"kind":"skip","reason":"short_circuit","group":k,"condition":skipped}));
+                    }
+                }
                 return Ok(hit);
             }
         }
@@ -474,6 +558,14 @@ impl Run<'_> {
         Ok(row.get("signal").cloned().unwrap_or_else(|| json!("PASS")))
     }
     async fn rule(&mut self, id: &str, scored: bool) -> Result<bool> {
+        let timer = self.diagnostics.as_ref().map(|_| std::time::Instant::now());
+        let result = self.evaluate_rule(id, scored).await;
+        if let Some(start) = timer {
+            self.timing("rule", id, start);
+        }
+        result
+    }
+    async fn evaluate_rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let r = self.p.get("rule", id)?;
         let matched = self.when(&r["when"]).await?;
         if self.trace {
@@ -554,11 +646,17 @@ impl Run<'_> {
                 .get(next)
                 .and_then(|i| rows.get(*i))
                 .ok_or_else(|| failure("invalid step"))?;
+            let timer = self.diagnostics.as_ref().map(|_| std::time::Instant::now());
             let kind = step_kind(step)?;
             let id = text(&step[kind]);
             let run = self.when(&step["when"]).await?;
             if self.trace {
                 self.event(if run { "step" } else { "skipped" }, json!(next));
+            }
+            if !run {
+                if let Some(log) = self.diagnostics.as_mut() {
+                    log.push(json!({"kind":"skip","step":next,"reason":"guard_false"}));
+                }
             }
             if kind == "router" {
                 let (fallback, routes) = items(&step["routes"])
@@ -572,6 +670,9 @@ impl Run<'_> {
                 next = text(&selected.unwrap_or(fallback)["next"]);
                 if self.trace {
                     self.event("edge", json!(next));
+                }
+                if let Some(start) = timer {
+                    self.timing("step", text(&step["id"]), start);
                 }
                 continue;
             }
@@ -620,6 +721,9 @@ impl Run<'_> {
                     }
                     self.results[text(&step["id"])] = res;
                 }
+            }
+            if let Some(start) = timer {
+                self.timing("step", text(&step["id"]), start);
             }
         }
         let row = self

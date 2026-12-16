@@ -23,3 +23,36 @@ the native engine. Each synchronous provider call runs in a worker. Independent 
 Report timeouts with `TimeoutError` and transfer failures with `ConnectionError`.
 Raise `AsOfUnavailable` when the requested historical snapshot is unavailable.
 Wait for completion before leaving the context manager.
+
+## Snapshots and hot reload
+
+```python
+from corint_codel import Engine
+
+with Engine("examples/risk/risk-pricing") as engine:
+    with engine.snapshot() as pinned:
+        revision = engine.reload()
+        print(pinned.revision, engine.revision)
+```
+
+Call `reload()` after preparing a complete update. On `CodelError` the previous
+version stays active. Use `Engine(root, bindings=path)` for an explicit runtime.
+Both handles support the same execution methods as `Policy`.
+See [snapshot lifetime](../../docs/architecture.md#snapshots-and-hot-reload).
+
+## Automatic reload
+
+The default is `manual`. Use `watch` for filesystem notifications or `poll`
+for periodic checks. A failed update leaves the current policy active.
+See [automatic reload](../../docs/architecture.md#automatic-reload) for
+timing, monitored files and status fields.
+
+Use the context manager for the lifetime of the application.
+
+```python
+from corint_codel import Engine
+
+with Engine("examples/risk/risk-pricing", reload="watch",
+            debounce_ms=500, poll_interval_ms=5000) as engine:
+    print(engine.reload_status())
+```

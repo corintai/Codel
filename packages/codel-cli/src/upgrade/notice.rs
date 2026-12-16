@@ -27,7 +27,7 @@ fn notify_inner() -> io::Result<()> {
         let current = Release::current();
         if latest.build > current.build {
             eprintln!(
-                "Codel {} is available (installed {}). Run 'codel upgrade' to update.",
+                "Codel CLI {} is available (installed {}). Run 'codel upgrade' to update.",
                 latest.version, current.version
             );
         }

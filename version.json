@@ -8,7 +8,7 @@
     "## Embedded resource execution",
     "- Load trusted bindings in the CLI and SDKs for Feature, Model, List, Graph, Content, State and Service.",
     "- Query SQL and Redis, verify snapshot freshness, and retain evidence for offline replay.",
-    "- Validate local model artifacts and enforce tenant scopes, request budgets and atomic State updates.",
+    "- Validate local model artifacts and enforce request budgets and atomic State updates.",
     "- Rust applications can enable the runtime Cargo feature. The language remains Codel Spec 0.1."
   ]
 }

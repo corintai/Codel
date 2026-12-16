@@ -21,3 +21,43 @@ Return `ErrAsOfUnavailable` when the requested historical snapshot is unavailabl
 With `ExecuteContext`, independent GETs in an explicit `parallel` group may overlap.
 Use a provider that supports concurrent calls. The engine consumes replies in
 declaration order. Synchronous ABI callbacks run serially.
+
+## Snapshots and hot reload
+
+```go
+engine, err := codel.Open("examples/risk/risk-pricing", nil)
+if err != nil { return err }
+defer engine.Close()
+pinned, err := engine.Snapshot()
+if err != nil { return err }
+defer pinned.Close()
+published, err := engine.Reload()
+if err != nil { return err }
+fmt.Println(pinned.Revision, published)
+```
+
+Call `Reload()` after preparing an update. On failure, the previous version
+stays active. Use `OpenWithBindings(root, path)` for an explicit runtime.
+Read the current version with `engine.Revision()`. Both handles expose the
+same execution methods. See [snapshot lifetime](../../docs/architecture.md#snapshots-and-hot-reload).
+
+## Automatic reload
+
+The default is `manual`. Use `watch` for filesystem notifications or `poll`
+for periodic checks. A failed update leaves the current policy active.
+See [automatic reload](../../docs/architecture.md#automatic-reload) for
+timing, monitored files and status fields.
+
+Pass an optional `ReloadConfig` to the Open functions. Zero-valued timing
+fields use the SDK defaults.
+
+```go
+engine, err := codel.Open("examples/risk/risk-pricing", nil, codel.ReloadConfig{
+    Mode: "watch", DebounceMs: 500, PollIntervalMs: 5000,
+})
+if err != nil { return err }
+defer engine.Close()
+status, err := engine.ReloadStatus()
+if err != nil { return err }
+fmt.Println(status.Revision, status.Attempts)
+```

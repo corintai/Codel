@@ -9,7 +9,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-const CARGO_GUIDANCE: &str = "Cargo manages this executable. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --force";
+const SOURCE_GUIDANCE: &str = "Cargo cannot verify ownership of this build. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --force";
+const REPOSITORY: &str = "https://github.com/corintai/Codel.git";
 const FORMULA: &str = "corintai/tap/codel";
 const INSTALLER: &str = include_str!("../../../../scripts/install.sh");
 
@@ -19,6 +20,29 @@ pub(super) enum Method {
     Brew,
     Npm,
     Cargo,
+    Source,
+}
+
+// A checkout's target directory and untracked binaries must never be installation targets.
+// Check Cargo's record in the running binary's own root, including custom --root installs.
+fn cargo_root(exe: &Path) -> Option<&Path> {
+    if !exe.ends_with("bin/codel") {
+        return None;
+    }
+    let root = exe.parent()?.parent()?;
+    let bytes = fs::read(root.join(".crates2.json")).ok()?;
+    let metadata: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let prefix = concat!("codel-cli ", env!("CARGO_PKG_VERSION"), " (");
+    metadata["installs"]
+        .as_object()?
+        .iter()
+        .any(|(id, record)| {
+            id.starts_with(prefix)
+                && record["bins"]
+                    .as_array()
+                    .is_some_and(|bins| bins.iter().any(|bin| bin == "codel"))
+        })
+        .then_some(root)
 }
 
 impl Method {
@@ -30,17 +54,21 @@ impl Method {
         if exe.ancestors().any(|p| p.ends_with("node_modules")) {
             return Self::Npm;
         }
+        if cargo_root(exe).is_some() {
+            return Self::Cargo;
+        }
         let custom_cargo = env::var_os("CARGO_HOME").map(PathBuf::from);
         let custom_target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
         if dir.ends_with(".cargo/bin")
             || dir.join("../.crates2.json").is_file()
+            || dir.join("../.crates.toml").is_file()
             || custom_cargo
                 .is_some_and(|home| home.join("bin").canonicalize().is_ok_and(|p| p == dir))
             || exe
                 .ancestors()
                 .any(|p| p.ends_with("target") || custom_target.as_deref() == Some(p))
         {
-            return Self::Cargo;
+            return Self::Source;
         }
         Self::Standalone
     }
@@ -51,12 +79,13 @@ impl Method {
             Self::Brew => "homebrew",
             Self::Npm => "npm",
             Self::Cargo => "cargo",
+            Self::Source => "source",
         }
     }
 
     pub fn restriction(self, pin: Option<&str>) -> Option<&'static str> {
         match self {
-            Self::Cargo => Some(CARGO_GUIDANCE),
+            Self::Source => Some(SOURCE_GUIDANCE),
             Self::Brew if pin.is_some() => Some("Homebrew only supports the latest formula. Use a standalone installation to select a version."),
             _ => None,
         }
@@ -102,7 +131,33 @@ impl Method {
                 launcher.arg(package.join("codel.cjs"));
                 verify(launcher, target)
             }
-            Self::Cargo => Err(CARGO_GUIDANCE.into()),
+            Self::Cargo => {
+                let root = cargo_root(exe).ok_or(SOURCE_GUIDANCE)?;
+                // Build the selected tag independently of the caller's checkout and Cargo config.
+                let work = tempfile::tempdir()?;
+                invoke(
+                    Command::new("cargo")
+                        .current_dir(work.path())
+                        .args([
+                            "install",
+                            "--locked",
+                            "--force",
+                            "--git",
+                            REPOSITORY,
+                            "--tag",
+                            &format!("v{}", target.version),
+                            "--version",
+                            &format!("={}", target.version),
+                            "--bin",
+                            "codel",
+                            "--root",
+                        ])
+                        .arg(root)
+                        .arg("codel-cli"),
+                )?;
+                verify(Command::new(exe), target)
+            }
+            Self::Source => Err(SOURCE_GUIDANCE.into()),
         }
     }
 }

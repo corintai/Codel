@@ -15,11 +15,13 @@ remaining stages unverified. Never invent flags from operation names.
 
 ## Run from a Codel checkout
 
-Use `cargo run --locked -p codel-cli -- compile --root <policy-root>` with a
+Use `cargo run --locked -p codel-cli -- compile --policy <policy-root>` with a
 Registry and input schema. Use `--entry` and `--input` for nondefault paths.
-Run `test` against separate request and expectation files. The local CLI uses
-`Unbound` for live evaluations. Use a controlled SDK provider to test policies
-that read external data or write State. A replay uses only its recorded observations.
+Select a single directory containing the Registry with `--policy` or `-p`.
+The current directory is the default. Relative `--facts` or `-f` paths resolve
+inside the selected directory. Run `test` with separate request and expectation
+files. `execute` and `explain` can use the selected policy's `bindings.yaml`.
+Use only trusted bindings for live evaluations. A replay uses only its recorded observations.
 
 ## Choose the operation
 
@@ -56,21 +58,21 @@ state which references or input types could not be checked.
 
 ## Starting a new local policy
 
-With CLI 0.1.0+, use `codel init --root <new-directory>` to create a self-contained
+Use `codel init --policy <new-or-empty-directory>` to create a self-contained
 example. For an existing policy keep the current root and edit in place. Run
-`codel test --root <directory>` against the updated request and expected files.
+`codel test --policy <directory>` against the updated request and expected files.
 
 ## Compare an edit
 
 For this checkout run `lint` and `fmt --check` with the intended root.
 Use `test --coverage` with aligned request and expectation files. Inspect
 missed branches and add cases for any changed decision path. Use
-`diff --root <before> --against <after> --facts requests.json` for local
+`diff --policy <before> --against <after> --facts requests.json` for local
 policies with shared inputs. Review changes to set fields, actions and reasons
 even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
 for sampling limits and benchmark scope.
 
-For historical analysis use `codel diff --root <baseline> --against <candidate>
+For historical analysis use `codel diff --policy <baseline> --against <candidate>
 --records <history> --report <new-file>`. Verify the baseline revision before
 comparing. Report missing observations, errors and incomparable counts next
 to the comparable denominator. Do not substitute live data for a missing

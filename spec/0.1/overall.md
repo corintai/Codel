@@ -165,7 +165,7 @@ Supplied display names must be nonblank.
 | `model`, `state`, `graph`, `content` | One object per key | [Plural import group](import.md#2-import-groups), then kind and ID |
 
 Use [file headers](import.md#1-source-structure) and the resource keys above.
-The request schema and the request itself are separate inputs. `facts`, `vars` and `results` name
+The request schema and the request itself are separate inputs. Pass the [business object](context.md#facts-and-results) directly without an envelope. `facts`, `vars` and `results` name
 evaluation data. Only decision rows declare a `results` object.
 
 The [schemas](#schemas) define decoded shapes. The references define

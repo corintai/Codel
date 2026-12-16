@@ -25,7 +25,14 @@ filesystem fallback. `Policy::revision` identifies the source and contract bytes
 ## Providing data
 
 Enable the `runtime` feature to use the [standard bindings](../codel-runtime/README.md).
-Load them with `policy.runtime(path)?` and pass the runtime to `execute`.
+Load an entire trusted directory with `let repo = codel::Repository::load(root)?;`.
+This resolves the unique Registry, input schema, imports and optional
+`bindings.yaml`. Call `repo.policy.execute(facts, now, &repo.runtime)?`.
+Use [`Repository::load_with`](../codel-runtime/README.md#trusted-bindings)
+for application authorization before opening resources. Packaged deployments
+can call `Repository::from_sources_with` on the captured files.
+For compilation alone use `Policy::load_repository(root)`. For a separate
+binding file use `policy.runtime(path)?`.
 Use `record_runtime` for a tape that also includes verified source timestamps.
 
 Pass a synchronous `Provider` or a thread-safe closure to `execute` or `record`.
@@ -35,7 +42,7 @@ See [the scenario providers](tests/scenarios.rs) for complete examples.
 
 | Call kind | Successful response |
 |---|---|
-| `feature` | Array of source rows for the declared feature |
+| `feature` | Array of source rows or a tagged aggregate, e.g. `{"aggregate":"COUNT","value":6}` |
 | `lookup` | Object with `found` and the selected `value` when found |
 | `list` | Collection of entries or an authoritative Boolean match |
 | `service` | HTTP `status` and a decoded JSON `body` when available |
@@ -50,6 +57,15 @@ internal reasons and must be filtered before public display.
 
 For in-memory collections, construct a `StaticList` once. Pass the declaration’s
 matching mode and the query key to `matches`. Record the resulting Boolean.
+Inspect the planned filters, dimension, projection and window with
+`policy.feature_query(id)`. Use `policy.runtime(path)` or call
+`policy.check_runtime(&runtime)` before executing a policy with SQL events.
+This compiles the physical templates for that policy and datasource.
+
+A provider returning a tagged aggregate must apply every filter and use the
+declared dimension, time bounds and method. COUNT and DISTINCT return
+nonnegative exact integers. SUM, AVG, MIN and MAX return a number or null
+when no non-null value matches. See [event aggregation](../codel-runtime/README.md#event-aggregation).
 Providers must honor `Call.as_of` and report `E_AS_OF_UNAVAILABLE` when they
 cannot reproduce historical visibility.
 
@@ -117,3 +133,62 @@ order. Within a request, only explicit parallel groups allow overlapping calls.
 `compare_record` verifies the baseline and simulates the candidate offline.
 `simulate` accepts trusted recorded observations. Missing calls return
 `E_INCOMPARABLE`. Neither API accepts a live binding.
+
+## Snapshots and hot reload
+
+```rust
+use codel::Engine;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let engine = Engine::open("examples/risk/risk-pricing")?;
+    let pinned = engine.snapshot();
+    let published = engine.reload()?;
+    println!("{} -> {}", pinned.revision(), published.revision());
+    let facts = serde_json::json!({"operation":"credit.quote","grade":"B","term_months":24});
+    println!("{}", pinned.execute(facts.clone(), 1767225600)?);
+    println!("{}", engine.execute(facts, 1767225600)?);
+    Ok(())
+}
+```
+
+Keep one engine per independent deployment. Enable the `runtime` feature for
+repository bindings. Use `Engine::open_files` to select an explicit entry,
+contract or bindings path. To supply a host provider, open with
+`Engine::open_for_provider(root, entry, input)` and execute through
+`pinned.policy.execute(facts, as_of, &provider)`.
+
+For custom deployments, `Engine::with_loader` passes a scoped
+`CompilationCache` to the host. Use `cache.load_with` for a directory or
+`cache.from_sources_with` for a closed package. Both rerun the binding validator
+on every load. `reload_if` checks a host precondition before loading.
+`ReloadError::Busy`, `Stale` and `Invalid` preserve the previous snapshot.
+See [snapshot lifetime](../../docs/architecture.md#snapshots-and-hot-reload).
+
+## Automatic reload
+
+The default is `manual`. Use `watch` for filesystem notifications or `poll`
+for periodic checks. A failed update leaves the current policy active.
+See [automatic reload](../../docs/architecture.md#automatic-reload) for
+timing, monitored files and status fields.
+
+Use the builder to enable native file notifications. Replace `.watch()`
+with `.poll()` for periodic checks. Dropping the engine stops its worker.
+
+```rust
+use codel::Engine;
+use std::time::Duration;
+
+fn main() -> codel::Result<()> {
+    let engine = Engine::builder()
+        .repository("examples/risk/risk-pricing")
+        .watch()
+        .debounce(Duration::from_millis(500))
+        .poll_interval(Duration::from_secs(5))
+        .build()?;
+    println!("{:?}", engine.reload_status());
+    Ok(())
+}
+```
+
+For an explicit bindings path or a custom provider, use `open_files` or
+`open_for_provider`, then attach `.with_reload(config, root)?`.

@@ -170,6 +170,13 @@ prefixed with `last_`. A day is 24 hours, a week 7 days and a month 30 days.
 Reject malformed windows and durations exceeding signed 64-bit seconds
 during validation and before querying.
 
+For aggregation and temporal rows, an optional `available_at_field`
+names the actual publication timestamp. Accept integer UTC Unix seconds or
+the supported timestamp strings. Exclude rows published after the evaluation
+instant, even if the event occurred earlier. Missing or invalid publication
+times on matching rows fail with `E_AS_OF_UNAVAILABLE`. A pushed aggregate
+must enforce the same cutoff in its query.
+
 Use the half-open interval `[as_of - window, as_of)`. Include the lower
 boundary and exclude the cutoff itself. The binding specifies deduplication,
 late-record handling and any separate treatment of the current request.
