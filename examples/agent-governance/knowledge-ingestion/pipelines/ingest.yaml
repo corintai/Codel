@@ -8,7 +8,7 @@ pipeline:
   id: ingest_document
   name: "Check a document before indexing"
 
-  steps:
+  step:
     - id: scan
       service: document.inspect
       params:

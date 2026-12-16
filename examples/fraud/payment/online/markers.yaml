@@ -5,7 +5,9 @@ ruleset:
   id: preparation_markers
   name: "Preparation markers"
 
-  rules: [email_on_blocklist, loyal_customer_marker]
+  rules:
+    - email_on_blocklist
+    - loyal_customer_marker
 
   conclusion:
     - default: true

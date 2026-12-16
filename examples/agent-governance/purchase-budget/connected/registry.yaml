@@ -34,7 +34,7 @@ pipeline:
   id: purchase_budget
   name: "Reserve funds only for eligible and confirmed purchases"
 
-  steps:
+  step:
     - id: check
       rule: eligible
       next: reserve

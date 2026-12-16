@@ -6,7 +6,7 @@ pipeline:
   id: credit_limit
   name: "Check a requested credit limit"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate credit eligibility"
       ruleset: credit_eligibility

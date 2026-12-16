@@ -6,7 +6,7 @@ pipeline:
   id: data_export
   name: "Control customer data exports"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate export restrictions"
       ruleset: export_restrictions

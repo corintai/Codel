@@ -115,7 +115,7 @@
     "table": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "columns", "rows"],
+      "required": ["id", "columns", "row"],
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
@@ -124,7 +124,7 @@
           "type": "array", "minItems": 1, "uniqueItems": true,
           "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+(?![\\s\\S])"}
         },
-        "rows": {
+        "row": {
           "allOf": [{"$ref": "#/definitions/orderedRows"}],
           "minItems": 2,
           "items": {
@@ -204,7 +204,7 @@
     },
     "serviceTarget": {
       "type": "string",
-      "description": "Service ID and operation key, separated by one dot.",
+      "description": "Service ID and operation ID, separated by one dot.",
       "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"
     },
     "step": {
@@ -285,11 +285,11 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "routes"],
+          "required": ["id", "route"],
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "name": {"$ref": "common.json#/definitions/text"},
-            "routes": {
+            "route": {
               "allOf": [{"$ref": "#/definitions/orderedRows"}],
               "items": {"$ref": "#/definitions/route"}
             },
@@ -352,7 +352,7 @@
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "when": {"$ref": "common.json#/definitions/condition"},
-        "steps": {
+        "step": {
           "type": "array",
           "minItems": 1,
           "items": {"$ref": "#/definitions/step"}

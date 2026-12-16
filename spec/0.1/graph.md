@@ -14,7 +14,6 @@ Optional fields are a nonblank `name` and a string `description`. For cross-file
 graph:
   - id: authors
     provider: account_network
-
     start: facts.author_id
     relation: shares_device
     target: blocked_account

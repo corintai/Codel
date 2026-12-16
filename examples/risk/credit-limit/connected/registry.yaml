@@ -13,23 +13,21 @@ service:
     provider: records
     timeout_ms: 800
 
-    operations:
-      credit:
+    operation:
+      - id: credit
         method: GET
         path: "/reports/{id}"
-
         response:
           mapping:
             score: score
             overdue: overdue
           fallback: {on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR], value: {score: null, overdue: null}}
 
-      income:
+      - id: income
         method: GET
         path: "/income/{id}"
         params: {months: 12}
         query_params: [months]
-
         response:
           mapping:
             monthly: verified.monthly_cents
@@ -48,7 +46,7 @@ pipeline:
   id: credit_limit
   name: "Limit an offer using two independent reports"
 
-  steps:
+  step:
     - id: fetch
       parallel:
         - id: bureau

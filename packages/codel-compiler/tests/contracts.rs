@@ -136,12 +136,12 @@ fn resources_require_ids_and_allow_optional_display_metadata() {
         ("pipeline", "decision: [{default: true, results: {outcome: PASS}}]"),
         ("rule", "when: 'true'"),
         ("ruleset", "mode: VETO, rules: [check]"),
-        ("table", "columns: [facts.amount], rows: [{conditions: ['> 1'], signal: REVIEW}, {default: true, signal: PASS}]"),
+        ("table", "columns: [facts.amount], row: [{conditions: ['> 1'], signal: REVIEW}, {default: true, signal: PASS}]"),
         ("feature", "expression: '1'"),
         ("feature", "type: EXPRESSION, expression: '1'"),
         ("feature_group", "provider: db, source: {from: events, by: {amount: '${facts.amount}'}}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
         ("list", "provider: db"),
-        ("service", "provider: api, operations: {query: {method: GET, path: /}}"),
+        ("service", "provider: api, operation: [{id: query, method: GET, path: /}]"),
         ("model", "provider: ml, revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}"),
         ("state", "provider: db, key: facts.amount, value_type: INTEGER"),
         ("graph", "provider: db, start: facts.amount, relation: links, target: banned, hops: 2"),
@@ -172,7 +172,7 @@ feature:
   - {id: total, name: label, dependencies: [base], expression: "feature.base + 1"}
 pipeline:
   id: main
-  steps: [{id: run, rule: check, next: end}]
+  step: [{id: run, rule: check, next: end}]
   decision: [{default: true, results: {outcome: PASS}}]
 rule:
   id: check
@@ -224,7 +224,7 @@ fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
         ("list", "cache_ttl: 60"),
         (
             "service",
-            "operations: {lookup: {method: GET, path: /check}}",
+            "operation: [{id: lookup, method: GET, path: /check}]",
         ),
     ] {
         let item = format!("{{id: first, provider: backend, {options}}}");
@@ -257,6 +257,61 @@ fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
 }
 
 #[test]
+fn declarations_require_singular_keys() {
+    for (key, doc) in [
+        ("step", "pipeline: {id: p, step: [{id: check, rule: r, next: end}], decision: [{default: true, results: {outcome: PASS}}]}"),
+        ("route", "pipeline: {id: p, step: [{id: check, route: [{default: true, next: end}]}], decision: [{default: true, results: {outcome: PASS}}]}"),
+        ("row", "table: {id: t, columns: [facts.amount], row: [{conditions: ['> 0'], signal: REVIEW}, {default: true, signal: PASS}]}"),
+        ("operation", "service: [{id: api, provider: h, operation: [{id: check, method: GET, path: /}]}]"),
+    ] {
+        validate(doc).unwrap();
+        let old = doc.replace(&format!("{key}:"), &format!("{key}s:"));
+        assert!(validate(&old).is_err(), "{old}");
+    }
+}
+
+#[test]
+fn service_operations_require_unique_local_ids() {
+    let declarations = r#"service:
+  - id: catalog
+    provider: api
+    operation:
+      - id: check
+        name: Check inventory
+        description: Check available items
+        method: GET
+        path: /stock
+  - id: orders
+    provider: api
+    operation:
+      - id: check
+        method: POST
+        path: /reserve
+"#;
+    validate(declarations).unwrap();
+    let duplicate = format!("{declarations}      - {{id: check, method: GET, path: /other}}\n");
+    let error = validate(&duplicate).unwrap_err();
+    assert_eq!(error.code, "E_DUPLICATE_ID");
+    assert_eq!(error.field, "/service/1/operation/1/id");
+    for invalid in [
+        "[]",
+        "{check: {method: GET, path: /stock}}",
+        "[{name: check, method: GET, path: /stock}]",
+        "[{id: invalid.id, method: GET, path: /stock}]",
+        "[{id: check, name: ' ', method: GET, path: /stock}]",
+        "[{id: check, description: false, method: GET, path: /stock}]",
+    ] {
+        assert!(
+            validate(&format!(
+                "service: [{{id: catalog, provider: api, operation: {invalid}}}]"
+            ))
+            .is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn singular_declarations_keep_plural_import_groups() {
     let root = r#"codel: "0.1"
 import:
@@ -265,7 +320,7 @@ registry: [{when: "true", pipeline: main}]
 pipeline:
   id: main
   name: Stock check
-  steps:
+  step:
     - {id: check, service: catalog.stock, next: reserve}
     - {id: reserve, service: orders.create, next: end}
   decision: [{default: true, results: {outcome: PASS}}]
@@ -273,13 +328,17 @@ pipeline:
     let services = r#"service:
   - id: catalog
     provider: api
-    operations:
-      stock: {method: GET, path: /stock}
+    operation:
+      - id: stock
+        method: GET
+        path: /stock
 
   - id: orders
     provider: api
-    operations:
-      create: {method: POST, path: /reserve}
+    operation:
+      - id: create
+        method: POST
+        path: /reserve
 "#;
     let build = |root: &str| {
         compile(&["registry.yaml"], INPUT, |path| {

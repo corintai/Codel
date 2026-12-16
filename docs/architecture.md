@@ -255,7 +255,19 @@ The engine never performs those actions on its own.
 
 ### Provider configuration
 
-The host binds logical provider names to data, connectors and credentials.
+The host binds logical provider IDs to data, connectors and credentials.
+In `bindings.yaml`, the top-level `provider` key declares a list. Each entry
+has a unique `id` and a `type`. In a policy, `provider: inventory_api` resolves
+one entry by ID. The host checks duplicates before installing any connector
+and indexes declarations by ID for authorization. Declaration order grants
+no precedence. Provider permissions such as `access.operations` remain lists
+of allowed IDs.
+
+The [naming guide](guides/policy-authoring.md#naming-declarations-and-collections)
+covers the same distinction for `operation`, `step`, `route` and `row`.
+For the binding format and authorization callback, see the
+[runtime contract](../packages/codel-runtime/README.md#binding-contract).
+
 Keep HTTP authentication headers, connection settings and file parsing
 in those bindings. When moving a List between backends, preserve its
 [matching and refresh rules](../spec/0.1/list.md#matching).
@@ -346,6 +358,7 @@ with valid bindings. Service integration tests are independent of this check.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-16 | Document provider IDs, list declarations and host authorization. |
 | 2026-12-16 | Collect provider setup, query caching and implementation conformance checks. |
 | 2026-12-16 | Document how Codel classifies external resources and when to add a new kind. |
 | 2026-12-16 | Align the provider overview with the six external resource kinds. |

@@ -1,6 +1,7 @@
 {
-  "providers": {
-    "velocity": {
+  "provider": [
+    {
+      "id": "velocity",
       "type": "sql",
       "driver": "risingwave",
       "default_schema": "public",
@@ -13,7 +14,7 @@
         }
       }
     }
-  },
+  ],
   "freshness": {
     "transaction_count_5m": {"source_revision": "v1", "max_lag_seconds": 5}
   }

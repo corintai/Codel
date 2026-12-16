@@ -1,10 +1,12 @@
 use super::*;
 
+fn source_binding(mut def: V) -> V {
+    def["id"] = json!("source");
+    json!({"provider": [def]})
+}
+
 fn runtime(def: V) -> Result<Runtime> {
-    Runtime::from_json(
-        json!({"providers":{"source":def}}).to_string().as_bytes(),
-        Path::new("."),
-    )
+    Runtime::from_json(source_binding(def).to_string().as_bytes(), Path::new("."))
 }
 
 const INPUT: &str = "name: demo\nfields: {uid: {type: STRING, required: true}}";
@@ -35,6 +37,37 @@ fn compile(doc: &str) -> Result<Program> {
 }
 
 #[test]
+fn provider_ids_are_required_and_unique_before_authorization() {
+    let dir = tempdir().unwrap();
+    for input in [
+        r#"{"providers":{"local":{"type":"memory","entries":[]}}}"#,
+        r#"{"provider":{"local":{"type":"memory","entries":[]}}}"#,
+        r#"{"provider":[]}"#,
+        r#"{"provider":[{"type":"memory","entries":[]}]}"#,
+        r#"{"provider":[{"id":" ","type":"memory","entries":[]}]}"#,
+        r#"{"provider":[{"id":"local","type":"memory","entries":[]},{"id":"local","type":"http","url":"http://localhost"}]}"#,
+    ] {
+        let reject = |_: &RuntimeConfig, _: Option<&V>| -> Result<RuntimeContext> {
+            panic!("invalid provider reached host")
+        };
+        assert_eq!(
+            Runtime::from_repository(dir.path(), Some(input), reject)
+                .err()
+                .unwrap()
+                .code,
+            "E_BINDING"
+        );
+        assert_eq!(
+            Runtime::from_json(input.as_bytes(), dir.path())
+                .err()
+                .unwrap()
+                .code,
+            "E_BINDING"
+        );
+    }
+}
+
+#[test]
 fn explicit_providers_execute_and_replay() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("test.db");
@@ -46,8 +79,8 @@ fn explicit_providers_execute_and_replay() {
         )
         .unwrap();
     let yaml = format!(
-        r#"providers:
-  source:
+        r#"provider:
+  - id: source
     type: sql
     driver: sqlite
     url: "sqlite://{}"
@@ -61,7 +94,7 @@ fn explicit_providers_execute_and_replay() {
       scope: {{tenant: a}}
       tables:
         scores: {{columns: [uid, score, at]}}
-  local:
+  - id: local
     type: memory
     entries: [x]
 "#,
@@ -121,14 +154,20 @@ registry: [{when: "true", pipeline: p}]
 service:
   - id: checks
     provider: source
-    operations:
-      first: {method: GET, path: /one}
-      second: {method: GET, path: /two}
-      unused: {method: POST, path: /other}
+    operation:
+      - id: first
+        method: GET
+        path: /one
+      - id: second
+        method: GET
+        path: /two
+      - id: unused
+        method: POST
+        path: /other
 pipeline:
   id: p
   name: Checks
-  steps:
+  step:
     - {id: start, service: checks.first, next: group}
     - id: group
       parallel:
@@ -184,12 +223,12 @@ fn mixed_memory_and_directory_lists_have_resource_limits() {
     fs::write(dir.path().join("watch.json"), r#"["x"]"#).unwrap();
     let rt = configured(
         dir.path(),
-        json!({"providers":{
-            "source":{"type":"memory","entries":["x"],
+        json!({"provider":[
+            {"id":"source","type":"memory","entries":["x"],
                 "graph":{"relation":"link","target":"bad","edges":[[1,2]],"targets":[2]},
                 "limits":{"max_concurrency":1}},
-            "files":{"type":"file","driver":"local","root":".","access":{"resources":["watch"]}}
-        }}),
+            {"id":"files","type":"file","driver":"local","root":".","access":{"resources":["watch"]}}
+        ]}),
     );
     let mut list = call("list", "watch", json!("x"), V::Null);
     let permit = rt.config.registry.admit("source").unwrap();
@@ -235,7 +274,7 @@ fn provider_rules_reject_unsupported_or_ambiguous_declarations() {
         "states",
         "models",
     ] {
-        let document = json!({"providers":{"db":{"type":"memory","entries":[]}},(old): {}});
+        let document = json!({"provider":[{"id":"db","type":"memory","entries":[]}],(old): {}});
         let error = Runtime::from_json(document.to_string().as_bytes(), Path::new("."))
             .err()
             .unwrap();
@@ -269,9 +308,9 @@ fn state_restricts_every_write_before_the_atomic_commit() {
     let read = call("state", "n", json!(1), V::Null);
     let mut readonly = def.clone();
     readonly["access"]["mode"] = json!("read_only");
-    let rt = configured(dir.path(), json!({"providers":{"source":readonly}}));
+    let rt = configured(dir.path(), source_binding(readonly));
     assert_eq!(rt.call(&batch).unwrap_err().code, "E_BINDING");
-    let rt = configured(dir.path(), json!({"providers":{"source":def}}));
+    let rt = configured(dir.path(), source_binding(def));
     batch
         .args
         .as_array_mut()
@@ -290,8 +329,8 @@ fn host_capabilities_only_narrow_typed_grants() {
     let file = dir.path().join("bindings.yaml");
     fs::write(
         &file,
-        r#"providers:
-  source:
+        r#"provider:
+  - id: source
     type: http
     protocol: codel-provider
     url: "http://127.0.0.1:1"

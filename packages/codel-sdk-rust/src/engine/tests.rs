@@ -129,7 +129,7 @@ fn removing_a_required_binding_fails_before_publication() {
     let path = fixture.0.join("bindings.yaml");
     fs::write(
         &path,
-        "providers: {profiles: {type: http, protocol: codel-provider, url: 'http://127.0.0.1:8088'}}",
+        "provider: [{id: profiles, type: http, protocol: codel-provider, url: 'http://127.0.0.1:8088'}]",
     )
     .unwrap();
     let engine = Engine::open(&fixture.0).unwrap();

@@ -6,7 +6,7 @@ pipeline:
   id: tool_call
   name: "Authorize a report assistant tool call"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate tool authority"
       ruleset: tool_authority

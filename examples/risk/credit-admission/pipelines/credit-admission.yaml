@@ -6,7 +6,7 @@ pipeline:
   id: credit_admission
   name: "Check loan affordability"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate affordability"
       ruleset: affordability

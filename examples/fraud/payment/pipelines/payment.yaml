@@ -13,14 +13,14 @@ pipeline:
 
   when: facts.amount_cents > 0
 
-  steps:
+  step:
     - id: blocklist_check
       name: "Check blocked email"
       rule: blocklisted_email
       next: choose_provider
 
     - id: choose_provider
-      routes:
+      route:
         - when: facts.evidence.provider_required
           next: identity_check
 

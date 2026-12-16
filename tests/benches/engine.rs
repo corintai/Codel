@@ -13,7 +13,7 @@ fn synthetic(count: usize) -> Policy {
         ));
     }
     source.push_str(&format!("---\nruleset: {{id: checks, mode: ALL, rules: [{}], conclusion: [{{default: true, signal: PASS}}]}}\n",names.join(", ")));
-    source.push_str("---\npipeline: {id: bench, name: Benchmark, steps: [{id: evaluate, ruleset: checks, next: end}], decision: [{default: true, results: {outcome: APPROVE}}]}\n");
+    source.push_str("---\npipeline: {id: bench, name: Benchmark, step: [{id: evaluate, ruleset: checks, next: end}], decision: [{default: true, results: {outcome: APPROVE}}]}\n");
     Policy::compile(
         &["registry.yaml"],
         "name: sample\nfields: {amount: {type: INTEGER, required: true}}",

@@ -14,12 +14,11 @@ service:
   - id: export
     provider: data_loss_prevention
 
-    operations:
-      inspect:
+    operation:
+      - id: inspect
         method: POST
         path: /inspect
         request_body: '{"text": ${text}, "detector": "personal_identifiers"}'
-
         response:
           fields:
             complete: BOOLEAN
@@ -30,7 +29,7 @@ pipeline:
   id: data_export
   name: "Inspect the complete payload before releasing an export"
 
-  steps:
+  step:
     - id: scan
       output: vars.inspection
       service: export.inspect

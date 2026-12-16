@@ -6,7 +6,7 @@ pipeline:
   id: purchase_budget
   name: "Guard a delegated purchase"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate purchase limits"
       ruleset: purchase_limits

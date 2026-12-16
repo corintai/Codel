@@ -44,7 +44,7 @@ pipeline:
   id: exposure_control
   name: "Check projected exposure with open reservations"
 
-  steps:
+  step:
     - id: start
       rule: reserve_total
       next: count

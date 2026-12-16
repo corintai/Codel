@@ -6,7 +6,7 @@ pipeline:
   id: privileged_operation
   name: "Authorize a temporary privileged change"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate change authority"
       ruleset: change_authority

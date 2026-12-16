@@ -17,14 +17,14 @@ fn duration_field(stack: &[(V, Option<String>)]) -> bool {
             | [
                 Some("service"),
                 None,
-                Some("operations"),
-                Some(_),
+                Some("operation"),
+                None,
                 Some("timeout_ms")
             ]
-            | [Some("pipeline"), Some("steps"), None, Some("timeout_ms")]
+            | [Some("pipeline"), Some("step"), None, Some("timeout_ms")]
             | [
                 Some("pipeline"),
-                Some("steps"),
+                Some("step"),
                 None,
                 Some("parallel"),
                 None,
@@ -277,7 +277,7 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
             V::Array(xs) => xs.as_mut_slice(),
             x => std::slice::from_mut(x),
         };
-        for item in group {
+        for (index, item) in group.iter_mut().enumerate() {
             match kind.as_str() {
                 "rule" => integer_at(item, "score")?,
                 "graph" => integer_at(item, "hops")?,
@@ -293,8 +293,19 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
                 }
                 "service" => {
                     integer_at(item, "timeout_ms")?;
-                    if let Some(ops) = item.get_mut("operations").and_then(V::as_object_mut) {
-                        for op in ops.values_mut() {
+                    let service_id = text(&item["id"]).to_owned();
+                    if let Some(ops) = item.get_mut("operation").and_then(V::as_array_mut) {
+                        let mut ids = std::collections::BTreeSet::new();
+                        for (op_index, op) in ops.iter_mut().enumerate() {
+                            let id = text(&op["id"]);
+                            if !ids.insert(id.to_owned()) {
+                                return Err(err(
+                                    "E_DUPLICATE_ID",
+                                    format!("duplicate operation {service_id}.{id}"),
+                                )
+                                .stage("validate")
+                                .at("", &format!("/service/{index}/operation/{op_index}/id")));
+                            }
                             integer_at(op, "timeout_ms")?;
                             if let Some(response) = op.get_mut("response") {
                                 if response.get("mapping").is_none() {
@@ -314,7 +325,7 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
                     }
                 }
                 "pipeline" => {
-                    if let Some(steps) = item.get_mut("steps").and_then(V::as_array_mut) {
+                    if let Some(steps) = item.get_mut("step").and_then(V::as_array_mut) {
                         for step in steps {
                             integer_at(step, "timeout_ms")?;
                             if let Some(members) =

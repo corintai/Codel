@@ -6,7 +6,7 @@ pipeline:
   id: risk_pricing
   name: "Select an illustrative annual rate"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate price offer"
       ruleset: price_offer

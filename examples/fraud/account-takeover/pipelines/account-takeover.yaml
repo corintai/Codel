@@ -6,7 +6,7 @@ pipeline:
   id: account_takeover
   name: "Assess account takeover risk"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate login risk"
       ruleset: login_risk

@@ -37,7 +37,15 @@ Use the same root, `--entry` and `--input` as compilation. The formatter
 follows imports and includes the input schema and the policy root's
 `bindings.yaml` when present. Keep one blank line between providers and between
 resource list items. Keep `id` and any optional `name` and `description` together.
-Migrate old reference fields before running `fmt`. Preserve plural path lists under `import`. Expand Service `response.fields` and `response.mapping` into blocks.
+Before running `fmt`, migrate `operations`, `steps`, `routes` and `rows`
+to `operation`, `step`, `route` and `row`. In `bindings.yaml`, move each
+`providers` map key to an `id` under the `provider` sequence. Leave
+`access.operations` intact. Formatting preserves the parsed document.
+Keep fields together in each Model, Graph and Service operation. Separate
+adjacent declarations with a blank line. Expand Service `response.fields`
+and `response.mapping` into blocks. Format `ruleset.rules` vertically with
+one ID per line in evaluation order and no blank lines between IDs.
+Preserve plural path lists under `import`.
 For a declared array, `fmt` can rewrite literal membership in a one-line
 condition to `facts.roles contains "admin"` or `facts.roles not contains "guest"`.
 Review changed conditions and keep the input schema aligned with the policy.

@@ -86,7 +86,19 @@ Use singular declaration keys. Write `feature`, `feature_group`, `list`,
 `model`, `service`, `graph` and `state` as nonempty lists, including singletons.
 Use `feature` for group members. Keep file import keys plural, including
 `import.features` for groups and `import.services` for Services.
-Read them through singular paths such as `model.risk.score`. Use an HTTP
+Use `pipeline.step`, `step.route` and `table.row` for lists of steps,
+branches and table rows. Keep `ruleset.rules`, `columns` and `conditions`
+plural. In `bindings.yaml`, declare a `provider` list with a unique `id`
+and `type` per item. In a resource, `provider` is a scalar reference to that
+ID. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
+
+Give each Service a nonempty `operation` list. Each item requires an `id`
+unique within the Service. `name` and `description` are optional. Call it
+with `service: <service_id>.<operation_id>`. Write `ruleset.rules` as a block
+list in evaluation order. Keep each Model, Graph and operation compact
+with one blank line between declarations.
+
+Read resources through singular paths such as `model.risk.score`. Use an HTTP
 `service` operation with [typed response fields](../../spec/0.1/service.md#typed-response-fields)
 for text inspection. See [authoring guidance](references/policy-authoring.md).
 

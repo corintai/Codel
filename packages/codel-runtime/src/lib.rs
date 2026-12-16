@@ -193,7 +193,9 @@ impl Runtime {
         configure(&mut config)?;
         Self::prepare(config, path.parent().unwrap_or(Path::new(".")))
     }
-    /// Validate the typed configuration and its decoded source together.
+    /// Validate the typed configuration and its host authorization view together.
+    /// The view indexes the source provider list by ID under `providers`,
+    /// with environment references still unresolved.
     /// The callback runs before any connector is prepared, even for an absent file.
     pub fn from_repository(
         base: &Path,
@@ -203,11 +205,15 @@ impl Runtime {
         let decoded = document
             .map(|text| RuntimeConfig::decode_yaml(text.as_bytes()))
             .transpose()?;
-        let mut config = match &decoded {
-            Some(value) => RuntimeConfig::from_value(value)?,
-            None => RuntimeConfig::default(),
+        let (mut config, host_document) = match decoded {
+            Some(value) => {
+                let bindings = registry::Bindings::deserialize(&value).map_err(|_| invalid())?;
+                let view = bindings.host_document(value);
+                (RuntimeConfig::try_from(bindings)?, Some(view))
+            }
+            None => (RuntimeConfig::default(), None),
         };
-        let context = validate(&config, decoded.as_ref())?;
+        let context = validate(&config, host_document.as_ref())?;
         config.headers = context.headers;
         config.state_namespace = context.state_namespace;
         let mut runtime = Self::prepare(config, base)?;
@@ -380,7 +386,7 @@ impl Runtime {
         }
         // Check only referenced operations, including every parallel member.
         for (_, pipeline) in p.all("pipeline") {
-            for step in codel_lang::items(&pipeline["steps"])
+            for step in codel_lang::items(&pipeline["step"])
                 .iter()
                 .flat_map(|s| std::iter::once(s).chain(codel_lang::items(&s["parallel"])))
             {

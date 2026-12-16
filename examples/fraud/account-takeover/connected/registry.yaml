@@ -39,7 +39,9 @@ ruleset:
   id: login_risk
   mode: ALL
 
-  rules: [unfamiliar, velocity]
+  rules:
+    - unfamiliar
+    - velocity
 
   conclusion:
     - when: total_score >= 40
@@ -56,7 +58,7 @@ pipeline:
   id: account_takeover
   name: "Block confirmed devices before looking up history"
 
-  steps:
+  step:
     - id: score
       when: facts.device_id not in list.blocked_devices
       ruleset: login_risk

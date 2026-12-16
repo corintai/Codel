@@ -141,7 +141,7 @@ fn deferred_batches_limits_fallback_and_first_error() {
 fn without_limit(source: &str, limit: i64) -> String {
     let mut docs = codel::decode_source(source).unwrap();
     let table = &mut docs[0];
-    let row = table["table"]["rows"]
+    let row = table["table"]["row"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
@@ -179,7 +179,7 @@ fn reject_unsafe_groups_and_malformed_tables() {
         (
             ENTRY.replacen("method: GET", "method: POST", 1),
             "E_INVALID_STRUCTURE",
-            "/pipeline/steps/parallel",
+            "/pipeline/step/parallel",
         ),
         (
             ENTRY.replace("id: bureau", "id: price"),
@@ -202,17 +202,17 @@ fn reject_unsafe_groups_and_malformed_tables() {
                 "service: signals.income\n          output: vars.x",
             ),
             "E_INVALID_STRUCTURE",
-            "/pipeline/steps/1",
+            "/pipeline/step/1",
         ),
         (
             ENTRY.replace("signals.income", "signals.missing"),
             "E_UNRESOLVED_REFERENCE",
-            "/pipeline/steps",
+            "/pipeline/step",
         ),
         (
             ENTRY.replace("signals.income", "signals\n          operation: income"),
             "E_INVALID_STRUCTURE",
-            "/pipeline/steps/1",
+            "/pipeline/step/1",
         ),
         (
             ENTRY.replace("next: price", "next: payroll"),
@@ -258,7 +258,7 @@ fn reject_unsafe_groups_and_malformed_tables() {
         (
             LIMITS.replace("default: true", "conditions: [\"*\", \"*\"]"),
             "E_INVALID_STRUCTURE",
-            "/table/rows",
+            "/table/row",
         ),
         (without_limit(LIMITS, 100000), "E_INVALID_REF", "/pipeline"),
         (

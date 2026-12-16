@@ -277,7 +277,7 @@ fn child_pipeline_uses_parent_transaction_until_final_results_are_computed() {
 pipeline:
   id: child
   name: "Add two attempts"
-  steps:
+  step:
     - {id: more, state: attempts, operation: INCREMENT, value: 2, next: end}
   decision:
     - default: true

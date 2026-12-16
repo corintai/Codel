@@ -116,10 +116,10 @@ registry: [{pipeline: select_path, when: "true"}]
 pipeline:
   id: select_path
   name: "Select a path"
-  steps:
+  step:
     - id: branch
       name: "Choose"
-      routes:
+      route:
         - when: facts.manual
           next: end
         - default: true
@@ -295,7 +295,7 @@ fields:
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w["at"] == "table/limit_table/rows"
+        .any(|w| w["at"] == "table/limit_table/row"
             && w["index"] == 1
             && w["code"] == "unreachable_row"));
 }
@@ -336,7 +336,7 @@ registry: [{when: "true", pipeline: p}]
 pipeline:
   id: p
   name: "Score"
-  steps: [{id: score, ruleset: pricing, next: end}]
+  step: [{id: score, ruleset: pricing, next: end}]
   decision: [{default: true, results: {outcome: PASS}}]
 ruleset:
   id: pricing
@@ -538,8 +538,8 @@ fn format_optional_bindings_without_resolving_providers() {
     cli(root, &["fmt"], true);
     assert!(!path.exists());
 
-    let original = r#"providers:
-  history:
+    let original = r#"provider:
+  - id: history
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
@@ -547,10 +547,10 @@ fn format_optional_bindings_without_resolving_providers() {
       one: {table: a}
       two: {table: b}
   # Local fallback
-  local: {type: memory, entries: [a, b]}
+  - {id: local, type: memory, entries: [a, b]}
 
 
-  remote:
+  - id: remote
     type: http
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
@@ -561,8 +561,8 @@ fn format_optional_bindings_without_resolving_providers() {
 
     let changed = cli(root, &["format"], true);
     assert_eq!(changed["changed"], serde_json::json!(["bindings.yaml"]));
-    let expected = r#"providers:
-  history:
+    let expected = r#"provider:
+  - id: history
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
@@ -571,11 +571,11 @@ fn format_optional_bindings_without_resolving_providers() {
       two: {table: b}
 
   # Local fallback
-  local:
+  - id: local
     type: memory
     entries: [a, b]
 
-  remote:
+  - id: remote
     type: http
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
@@ -590,7 +590,7 @@ fn malformed_bindings_stop_formatting_without_exposing_values() {
     let root = tmp.path();
     cli(root, &["init"], true);
     let path = root.join("bindings.yaml");
-    let original = "providers:\n  private_marker: {}\n  private_marker: {}\n";
+    let original = "provider:\n  - id: private_marker\n    id: private_marker\n";
     fs::write(&path, original).unwrap();
     let registry = root.join("registry.yaml");
     let unformatted = format!("{}\n", fs::read_to_string(&registry).unwrap());

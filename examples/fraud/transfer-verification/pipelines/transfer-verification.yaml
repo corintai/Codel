@@ -6,7 +6,7 @@ pipeline:
   id: transfer_verification
   name: "Request identity verification for elevated transfer risk"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate transfer risk"
       ruleset: transfer_risk

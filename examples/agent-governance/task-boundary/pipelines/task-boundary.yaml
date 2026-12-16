@@ -6,7 +6,7 @@ pipeline:
   id: task_boundary
   name: "Enforce a report-only task boundary"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate report scope"
       ruleset: report_scope

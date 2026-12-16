@@ -97,7 +97,7 @@ pub fn lint(p: &Policy) -> Value {
     conditions(p, "registry", p.registry(), &mut warnings);
     for (id, _) in p.resources("table") {
         if let Some(rows) = p.table_rows(id) {
-            conditions(p, &format!("table/{id}/rows"), rows, &mut warnings);
+            conditions(p, &format!("table/{id}/row"), rows, &mut warnings);
         }
     }
     for (id, set) in p.resources("ruleset") {
@@ -119,14 +119,14 @@ pub fn lint(p: &Policy) -> Value {
             rows(&pipe["decision"]),
             &mut warnings,
         );
-        for step in rows(&pipe["steps"]) {
+        for step in rows(&pipe["step"]) {
             if let Some(rule) = step.get("rule") {
                 used.insert(text(rule));
             }
             conditions(
                 p,
                 &format!("pipeline/{id}/{}", text(&step["id"])),
-                rows(&step["routes"]),
+                rows(&step["route"]),
                 &mut warnings,
             );
         }
@@ -232,24 +232,24 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     for (kind, field) in [
         ("pipeline", "decision"),
         ("ruleset", "conclusion"),
-        ("table", "rows"),
+        ("table", "row"),
     ] {
         for (id, obj) in p.resources(kind) {
             for i in 0..rows(&obj[field]).len() {
                 targets
-                    .entry(field)
+                    .entry(if kind == "table" { "rows" } else { field })
                     .or_default()
                     .push(format!("row/{id}/{i}"));
             }
-            for s in rows(&obj["steps"]) {
+            for s in rows(&obj["step"]) {
                 let name = text(&s["id"]);
                 targets
                     .entry("steps")
                     .or_default()
                     .push(format!("step/{id}/{name}"));
-                if s.get("routes").is_some() {
+                if s.get("route").is_some() {
                     let routes = targets.entry("routes").or_default();
-                    for i in 0..rows(&s["routes"]).len().saturating_sub(1) {
+                    for i in 0..rows(&s["route"]).len().saturating_sub(1) {
                         routes.push(format!("route/{id}/{name}/{i}"));
                     }
                     routes.push(format!("route/{id}/{name}/default"));

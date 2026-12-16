@@ -8,7 +8,7 @@ pipeline:
   id: prepare_payment
   name: "Prepare payment facts"
 
-  steps:
+  step:
     - id: lookup
       name: "Obtain provider facts"
       service: customer_risk.assess

@@ -71,7 +71,7 @@ spellings. In expressions, compare an enum with a quoted string, as in
 identifiers and business data in their declared spelling. For example,
 `mode: ALL` selects a Ruleset mode and `all:` groups conditions.
 
-Resource IDs and Service operation keys are case-sensitive.
+Resource IDs and Service operation IDs are case-sensitive.
 For multiline text, `|` preserves line breaks and keeps a final newline
 when present. Use `|-` to strip trailing line breaks. Use `>` or `>-`
 only to fold ordinary line breaks into spaces. YAML has no triple-quoted
@@ -95,7 +95,7 @@ registry:
 pipeline:
   id: triage
   name: "Route batches"
-  steps:
+  step:
     - id: check
       rule: large_batch
       next: end
@@ -167,13 +167,28 @@ own schema and requires a name.
 | `rule`, `ruleset` | One object or a nonempty sequence of objects | `import.rules`, `import.rulesets` by file, calls by ID |
 | [`feature_group`](feature.md#feature-groups) | Nonempty sequence of shared sources and their members | `import.features`, then `feature.<id>` |
 | `feature`, `list` | Nonempty sequence of objects | Matching plural import group, then `feature.<id>` or `list.<id>` |
-| `service` | Nonempty sequence of named Services | `import.services`, then call by ID and operation |
+| `service` | Nonempty sequence of named Services | `import.services`, then call by Service ID and operation ID |
 | `model`, `state`, `graph` | Nonempty sequence per key | [Plural import group](import.md#2-import-groups), then singular kind and ID |
 
-Use singular resource keys and plural import groups. Each external resource
+### Declaration and collection names
+
+Use singular keys for resource declarations and for the nested declarations
+`service.operation`, `pipeline.step`, `step.route` and `table.row`. A sequence
+indicates how many items are declared. A single item still uses the sequence
+form for these four keys. Step and operation IDs identify declarations.
+Routes and table rows use their position and have no ID.
+
+Keep plural keys for file imports, ID references such as `ruleset.rules`
+and `dependencies`, and data collections such as `columns`, `conditions`,
+`params` and `fields`. A resource's `provider` is a single host binding ID.
+The Service selector `service: catalog.stock` and State write
+`operation: INCREMENT` remain scalar values.
+
+Each external resource
 declaration is a nonempty sequence, even for a single item. A `feature_group`
 contains its own `feature` sequence and shares `import.features` with standalone
-Features. Keep `operations` as a map within each Service.
+Features. Each Service declares a nonempty `operation` sequence.
+[Operation IDs](service.md#operation-fields) are unique within their Service.
 
 Use [file headers](import.md#1-source-structure) and the resource keys above.
 The request schema and the request itself are separate inputs. Pass the [business object](context.md#facts-and-results) directly without an envelope. `facts`, `vars` and `results` name
@@ -327,7 +342,7 @@ field, calling path and expected values where applicable.
 - Resolve [external reads](context.md#external-reads) by kind and ID.
   Verify fact paths, model field names, coverage guards and State value
   types. Reject `INCREMENT` on non-integer State, even in skipped steps.
-- Require one final default in each `routes`, `decision`, `table.rows` and `conclusion` list.
+- Require one final default in each `route`, `decision`, `table.row` and `conclusion` list.
 
 ## Worked example
 
@@ -355,7 +370,7 @@ registry:
 pipeline:
   id: credit_offer
   name: "Decide the credit offer"
-  steps:
+  step:
     - id: screen
       name: "Check the applicant against the blocklist"
       ruleset: admission
@@ -410,7 +425,7 @@ rule:
 table:
   id: limit_table
   columns: [facts.credit_score]
-  rows:
+  row:
     - conditions: [">= 700"]
       set: {vars.limit_fen: 800000}
     - conditions: [">= 600"]
@@ -549,7 +564,7 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
 | A Service declares `response.fields` | Check field names and types at compilation and validate each mapped value before exposing the result. A missing or mistyped field triggers `INVALID_RESPONSE`. |
 | A Service maps `risk` only and supplies a fallback | Accept null or a fallback value with the single key `risk`, including the explicit `on` form. Reject scalars at schema validation and mismatched object keys at compilation. |
-| A Pipeline omits `steps` | Run its guard and decision. Reject explicit `entry` and empty step lists. |
+| A Pipeline omits `step` | Run its guard and decision. Reject explicit `entry` and empty step lists. |
 | A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
 | A Router bypasses a call only when `facts.manual` is true | In the [routing example](pipeline.md#4-routing-and-guarded-calls), short-circuiting protects the read on the manual path. Reversing the operands is invalid. |
 | A zero divisor occurs in an evaluated expression | Return null in Feature arithmetic. Raise `E_DIVISION_BY_ZERO` in a Rule. |

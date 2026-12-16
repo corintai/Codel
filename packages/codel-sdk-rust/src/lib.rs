@@ -177,7 +177,7 @@ impl Policy {
             }
         }
         for (_, p) in self.resources("pipeline") {
-            for step in items(&p["steps"])
+            for step in items(&p["step"])
                 .iter()
                 .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
             {
@@ -400,7 +400,7 @@ impl Policy {
     {
         // Refuse write-capable policies before issuing even the first read.
         for (_, pipeline) in self.resources("pipeline") {
-            for step in items(&pipeline["steps"]) {
+            for step in items(&pipeline["step"]) {
                 let writes = if step.get("service").is_some() {
                     let (name, operation) = service_target(step)?;
                     self.0.get("service", name)?["operations"][operation]["method"] != "GET"

@@ -48,19 +48,19 @@ pipeline:
                       sha256=hashlib.sha256(artifact.read_bytes()).hexdigest(),
                       inputs=["x"], output="probability", revision="v1")
         bindings = root / "runtime.json"
-        bindings.write_text(json.dumps({"providers": {"predictor": config}}))
+        bindings.write_text(json.dumps({"provider": [{"id": "predictor", **config}]}))
         with Policy(root, bindings=bindings) as policy:
             for i in (0, 39, 2):
                 actual = policy.execute({"x": i}, 0)["set"]["p"]
                 assert abs(actual - expected[i]) < 1e-6, (actual, expected[i])
         for patch in ({"inputs": ["x", "extra"]}, {"python": str(root / "missing")}):
-            bindings.write_text(json.dumps({"providers": {"predictor": {**config, **patch}}}))
+            bindings.write_text(json.dumps({"provider": [{"id": "predictor", **config, **patch}]}))
             try:
                 with Policy(root, bindings=bindings):
                     raise AssertionError("invalid worker accepted")
             except CodelError as failure:
                 assert failure.diagnostic["code"] == "E_BINDING"
-        bindings.write_text(json.dumps({"providers": {"predictor": config}}))
+        bindings.write_text(json.dumps({"provider": [{"id": "predictor", **config}]}))
         artifact.write_bytes(b"changed")
         try:
             with Policy(root, bindings=bindings):

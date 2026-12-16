@@ -136,10 +136,30 @@ impl Graph {
                             .stage("resolve")
                             .at(label_, self.expansion.path(kind, id, key)));
                     }
+                    let mut resource = obj.clone();
+                    if kind == "service" {
+                        // Keep the execution contract indexed by operation ID. Validation
+                        // already checked the sequence and uniqueness within this Service.
+                        let Some(V::Array(declarations)) =
+                            resource.as_object_mut().unwrap().remove("operation")
+                        else {
+                            unreachable!("validated operation list")
+                        };
+                        let mut operations = serde_json::Map::new();
+                        for (op_index, mut op) in declarations.into_iter().enumerate() {
+                            let Some(V::String(op_id)) = op.as_object_mut().unwrap().remove("id")
+                            else {
+                                unreachable!("validated operation ID")
+                            };
+                            self.expansion.record_operation(id, &op_id, index, op_index);
+                            operations.insert(op_id, op);
+                        }
+                        resource["operations"] = V::Object(operations);
+                    }
                     p.resources
                         .entry(kind.into())
                         .or_default()
-                        .insert(id.into(), obj.clone());
+                        .insert(id.into(), resource);
                 }
                 if matches!(kind, "rule" | "ruleset") {
                     for obj in coll {

@@ -6,7 +6,7 @@ pipeline:
   id: data_transfer
   name: "Check external email after summarization"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate transfer restrictions"
       ruleset: transfer_restrictions

@@ -12,12 +12,12 @@ enum Section {
     CompactResource,
     Guard,
     Resource,
+    RuleRefs,
     Entries,
     Entry,
     Operations,
     Operation,
     Response,
-    Providers,
     Groups,
     Group,
     Features,
@@ -32,23 +32,19 @@ impl Section {
         use Section::*;
         match (self, key) {
             (Root, "registry") => Entries,
-            (Root, "rule") => CompactResource,
+            (Root, "rule" | "model" | "graph") => CompactResource,
             (Resource | CompactResource | Entry, "when") | (Guard, "all" | "any" | "not") => Guard,
-            (Root, "providers") => Providers,
-            (Providers, _) => Fields,
-            (
-                Root,
-                "pipeline" | "ruleset" | "table" | "list" | "service" | "model" | "graph" | "state",
-            ) => Resource,
-            (Resource, "steps" | "decision" | "conclusion" | "rows")
-            | (Entry, "parallel" | "routes") => Entries,
-            (Resource, "operations") => Operations,
+            (Root, "provider") => CompactResource,
+            (Root, "pipeline" | "ruleset" | "table" | "list" | "service" | "state") => Resource,
+            (Resource, "step" | "decision" | "conclusion" | "row")
+            | (Entry, "parallel" | "route") => Entries,
+            (Resource, "operation") => Operations,
+            (Resource, "rules") => RuleRefs,
             (Entry, "results")
             | (Resource | Entry | CompactResource, "set" | "params")
             | (Fields, "set") => Fields,
-            (Operations, _) => Operation,
             (Operation, "response") => Response,
-            (Response, "fields" | "mapping") | (Resource, "fields") => Fields,
+            (Response, "fields" | "mapping") | (Resource | CompactResource, "fields") => Fields,
             (Root, "feature_group") => Groups,
             (Root | Group, "feature") => Features,
             (Group, "source") | (Feature, "aggregate" | "temporal" | "lookup") => Query,
@@ -67,19 +63,16 @@ impl Section {
                 key,
                 "when"
                     | "rules"
-                    | "steps"
+                    | "step"
                     | "decision"
                     | "conclusion"
                     | "columns"
-                    | "rows"
-                    | "operations"
+                    | "row"
+                    | "operation"
                     | "params"
                     | "fields"
-                    | "start"
             ),
             Group => matches!(key, "source" | "feature"),
-            Operations | Providers => true,
-            Operation => key == "response",
             _ => false,
         }
     }
@@ -91,6 +84,7 @@ struct Layout {
     guards: Vec<(usize, usize, String)>,
     compact_fields: BTreeSet<usize>,
     expand: BTreeSet<usize>,
+    rule_lists: BTreeSet<(usize, usize)>,
 }
 
 // Use YAML events to distinguish declarations from import.features, fields
@@ -134,7 +128,9 @@ impl Layout {
                     let child = section.child(&key);
                     let identity = matches!(section, Resource | Feature | Group)
                         && matches!(key.as_str(), "id" | "name" | "description");
-                    if (!first && section == CompactResource) || (identity && previous_identity) {
+                    if (!first && matches!(section, CompactResource | Operation))
+                        || (identity && previous_identity)
+                    {
                         self.compact_fields.insert(pos.line() - 1);
                     } else if !first && (section.starts_section(&key) || after_condition) {
                         self.gaps.insert(pos.line() - 1);
@@ -146,15 +142,21 @@ impl Layout {
                 }
             }
             Event::SequenceStart(..) => {
+                if section == RuleRefs {
+                    self.rule_lists.insert((start.line() - 1, start.col()));
+                }
                 let item = match section {
                     Resource | CompactResource | Guard => section,
                     Entries => Entry,
                     Groups => Group,
                     Features => Feature,
+                    Operations => Operation,
                     _ => Other,
                 };
                 while !matches!(parser.peek().ok()?.0, Event::SequenceEnd) {
-                    if !matches!(item, Other | Guard) && !first {
+                    if section == RuleRefs && !first {
+                        self.compact_fields.insert(parser.peek().ok()?.1.line() - 1);
+                    } else if !matches!(item, Other | Guard) && !first {
                         self.gaps.insert(parser.peek().ok()?.1.line() - 1);
                     }
                     self.node(parser, item)?;
@@ -179,8 +181,8 @@ impl Layout {
     fn apply(self, src: &str) -> Option<String> {
         let mut expanded = String::new();
         for (i, line) in src.lines().enumerate() {
-            if self.expand.contains(&i) && line.contains('{') {
-                if let Some(block) = expand_line(line) {
+            if self.expand.contains(&i) && line.contains(['{', '[']) {
+                if let Some(block) = expand_line(line, |col| self.rule_lists.contains(&(i, col))) {
                     expanded.push_str(&block);
                     continue;
                 }
@@ -230,7 +232,7 @@ impl Layout {
 
 // Split only at YAML collection delimiters. Copy the original scalar spelling,
 // including interpolation, Unicode, quoted commas and escaped quotes.
-fn expand_line(line: &str) -> Option<String> {
+fn expand_line(line: &str, rule_list: impl Fn(usize) -> bool) -> Option<String> {
     use TokenType::*;
     let mut chars = line.chars();
     let mut cursor = 0;
@@ -257,9 +259,10 @@ fn expand_line(line: &str) -> Option<String> {
         let len = token.0.index().checked_sub(cursor)?;
         let part: String = chars.clone().take(len).collect();
         let part = part.trim();
-        // Only lists of mappings need one entry per block. Short lists of
-        // references, tags and scalar conditions stay together.
+        // Expand ruleset.rules in evaluation order. Leave import paths,
+        // tags and other scalar lists in their original style.
         if token.1 == FlowSequenceStart
+            && !rule_list(token.0.col())
             && chars.clone().skip(len + 1).find(|c| !c.is_whitespace()) != Some('{')
         {
             skip = 1;
@@ -274,8 +277,10 @@ fn expand_line(line: &str) -> Option<String> {
             dash = true;
             indent += 2;
         } else if !part.is_empty() {
+            // Mapping entries have already advanced past the sequence
+            // indent. Scalar rule references sit at the sequence indent.
             out.push_str(&" ".repeat(if dash { indent.checked_sub(2)? } else { indent }));
-            if dash {
+            if dash || stack.last() == Some(&true) {
                 out.push_str("- ");
                 dash = false;
             }
@@ -377,7 +382,7 @@ registry: [{pipeline: review, when: "true"}]
 pipeline:
   id: review
   name: Review
-  steps: [{id: first, rule: check, next: second}, {id: second, rule: flag, next: end}]
+  step: [{id: first, rule: check, next: second}, {id: second, rule: flag, next: end}]
   decision:
     - when:
         all:
@@ -402,7 +407,7 @@ pipeline:
   id: review
   name: Review
 
-  steps:
+  step:
     - id: first
       rule: check
       next: second
@@ -451,17 +456,17 @@ ruleset:
       signal: PASS
 service:
   - id: checks
-    operations:
-      verify:
+    operation:
+      - id: verify
         method: GET
         path: /verify
-      record:
+      - id: record
         method: POST
         path: /record
 table:
   id: limits
   columns: [facts.amount]
-  rows:
+  row:
     - conditions: ["> 1"]
       signal: REVIEW
     - default: true
@@ -471,9 +476,9 @@ table:
         for fragment in [
             "id: check\n    when: facts.enabled\n    score: 10\n\n  - id: flag",
             "score: 5\n\nruleset:",
-            "mode: ALL\n\n  rules: [check, flag]\n\n  conclusion:",
-            "path: /verify\n\n      record:",
-            "columns: [facts.amount]\n\n  rows:",
+            "mode: ALL\n\n  rules:\n    - check\n    - flag\n\n  conclusion:",
+            "path: /verify\n\n      - id: record",
+            "columns: [facts.amount]\n\n  row:",
         ] {
             assert!(out.contains(fragment), "{out}");
         }
@@ -482,14 +487,31 @@ table:
     }
 
     #[test]
+    fn rule_references_keep_order_and_comments_without_expanding_imports() {
+        let src = "import:\n  rules: [rules/check.yaml]\nruleset:\n  id: check\n  rules: ['z', a] # order\n";
+        let out = normalized(src).unwrap();
+        assert!(out.contains("  rules: [rules/check.yaml]"));
+        assert!(
+            out.contains("  rules:  # order\n    - 'z'\n    - a\n"),
+            "{out}"
+        );
+        assert_eq!(normalized(&out).unwrap(), out);
+        assert_eq!(
+            normalized(&out.replace("    - a", "\n    - a")).unwrap(),
+            out
+        );
+    }
+
+    #[test]
     fn expand_service_fields_and_keep_the_group_source_separate() {
         let src = r#"service:
   - id: outbound
     provider: scanner
-    operations:
-      inspect:
+    operation:
+      - id: inspect
         method: POST
         path: /inspect
+
         response:
           fields: {complete: BOOLEAN, matched: BOOLEAN}
 feature_group:
@@ -506,7 +528,7 @@ feature_group:
 "#;
         let out = normalized(src).unwrap();
         assert!(out.contains(
-            "fields:\n            complete: BOOLEAN\n            matched: BOOLEAN\n\nfeature_group:"
+            "path: /inspect\n        response:\n          fields:\n            complete: BOOLEAN\n            matched: BOOLEAN\n\nfeature_group:"
         ));
         assert!(out.contains("provider: db\n\n    source:"));
         assert_eq!(normalized(&out).unwrap(), out);
@@ -544,9 +566,19 @@ feature_group:
             assert!(out.contains("provider: first\n\n  - id: b"));
             assert_eq!(normalized(&out).unwrap(), out);
         }
-        let out =
-            normalized("model:\n  - id: m\n    fields: {flag: BOOLEAN, risk: NUMBER}\n").unwrap();
-        assert!(out.contains("id: m\n\n    fields:\n      flag: BOOLEAN\n      risk: NUMBER"));
+        let src = "model:\n  - id: m\n    revision: v1\n\n    params: {text: facts.text}\n\n    fields: {flag: BOOLEAN, risk: NUMBER}\n  - id: next\n";
+        let out = normalized(src).unwrap();
+        assert_eq!(out, "model:\n  - id: m\n    revision: v1\n    params:\n      text: facts.text\n    fields:\n      flag: BOOLEAN\n      risk: NUMBER\n\n  - id: next\n");
+        assert_eq!(normalized(&out).unwrap(), out);
+    }
+
+    #[test]
+    fn keep_graph_fields_together_and_separate_graphs() {
+        let src = "graph:\n  - id: devices\n    provider: links\n\n    start: facts.subject\n    relation: shared\n    target: restricted\n    hops: 2\n  - id: users\n    provider: people\n";
+        let out = normalized(src).unwrap();
+        assert!(out.contains("provider: links\n    start: facts.subject"));
+        assert!(out.contains("hops: 2\n\n  - id: users"));
+        assert_eq!(normalized(&out).unwrap(), out);
     }
 
     #[test]
@@ -556,15 +588,19 @@ feature_group:
 service:
   - id: catalog
     provider: inventory
-    operations:
-      stock: {method: GET, path: /stock}
+    operation:
+      - id: stock
+        method: GET
+        path: /stock
   - id: orders
     provider: inventory
-    operations:
-      reserve: {method: POST, path: /reserve}
+    operation:
+      - id: reserve
+        method: POST
+        path: /reserve
 pipeline:
   id: buy
-  steps:
+  step:
     - id: reserve
       service: orders.reserve
       next: end

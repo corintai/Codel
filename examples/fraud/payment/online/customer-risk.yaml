@@ -3,8 +3,8 @@ service:
     provider: customer_risk
     timeout_ms: 5000
 
-    operations:
-      assess:
+    operation:
+      - id: assess
         method: POST
         path: "/customers/{customer_id}/risk"
         timeout_ms: 2000
@@ -15,7 +15,6 @@ service:
           {"amount_cents": ${amount_cents}, "request_id": ${request_id},
            "note": ${note}, "flow": ${flow}, "score_limit": ${score_limit},
            "tags": ${tags}}
-
         response:
           mapping:
             score: risk.score
@@ -26,12 +25,11 @@ service:
             available: false
             reference: "unavailable"
 
-      explain:
+      - id: explain
         method: POST
         path: "/assessments/{reference}/explanation"
         request_body: |-
           {"score": ${score}, "note": ${note}}
-
         response:
           mapping:
             text: explanation

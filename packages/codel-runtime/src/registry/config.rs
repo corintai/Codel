@@ -5,8 +5,50 @@ use super::*;
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Bindings {
-    providers: Map<V>,
+    #[serde(deserialize_with = "provider_index")]
+    provider: Map<V>,
     freshness: Map<freshness::Freshness>,
+}
+
+#[derive(Deserialize)]
+struct ProviderDeclaration {
+    id: String,
+    #[serde(flatten)]
+    settings: serde_json::Map<String, V>,
+}
+
+// Index before installing adapters so duplicate IDs cannot merge capabilities
+// or replace a provider's access rules.
+fn provider_index<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Map<V>, D::Error> {
+    use serde::de::Error;
+    let declarations = Vec::<ProviderDeclaration>::deserialize(input)?;
+    if declarations.is_empty() {
+        return Err(D::Error::custom("empty provider list"));
+    }
+    let mut providers = Map::new();
+    for ProviderDeclaration { id, settings } in declarations {
+        if id.trim().is_empty() || providers.insert(id, V::Object(settings)).is_some() {
+            return Err(D::Error::custom("missing or duplicate provider ID"));
+        }
+    }
+    Ok(providers)
+}
+
+impl Bindings {
+    // Preserve the host authorization view, including unresolved references.
+    pub(crate) fn host_document(&self, mut document: V) -> V {
+        if document
+            .as_object_mut()
+            .unwrap()
+            .remove("provider")
+            .is_some()
+        {
+            document["providers"] = json!(self.provider);
+        }
+        document
+    }
 }
 
 fn decode<T: serde::de::DeserializeOwned>(v: V) -> Result<T> {
@@ -20,7 +62,7 @@ impl TryFrom<Bindings> for RuntimeConfig {
             freshness: b.freshness,
             ..Default::default()
         };
-        for (name, value) in b.providers {
+        for (name, value) in b.provider {
             config
                 .install(&name, value)
                 .map_err(|e| err("E_BINDING", format!("provider {name}: {}", e.message)))?;

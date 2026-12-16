@@ -8,7 +8,7 @@ registry: [{when: "true", pipeline: p}]
 pipeline:
   id: p
   name: Score
-  steps:
+  step:
     - {id: check, rule: large, next: end}
   decision:
     - when: results.check.matched

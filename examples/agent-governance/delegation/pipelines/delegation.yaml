@@ -6,7 +6,7 @@ pipeline:
   id: delegation
   name: "Authorize a child agent delegation"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate delegation bounds"
       ruleset: delegation_bounds

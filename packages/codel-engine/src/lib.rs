@@ -638,7 +638,7 @@ impl Run<'_> {
             .steps
             .get(pipeline)
             .ok_or_else(|| failure("missing step plan"))?;
-        let rows = items(&p["steps"]);
+        let rows = items(&p["step"]);
         let mut next = plan.entry(rows);
         while next != "end" {
             let step = plan
@@ -659,7 +659,7 @@ impl Run<'_> {
                 }
             }
             if kind == "router" {
-                let (fallback, routes) = items(&step["routes"])
+                let (fallback, routes) = items(&step["route"])
                     .split_last()
                     .ok_or_else(|| failure("missing default route"))?;
                 let selected = if run {

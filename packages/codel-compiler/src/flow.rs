@@ -606,7 +606,7 @@ impl Check<'_> {
                                     "signal" if k == "pipeline" => items(&res["decision"])
                                         .iter()
                                         .any(|x| x["results"]["outcome"] == *s),
-                                    "signal" if k == "table" => items(&res["rows"])
+                                    "signal" if k == "table" => items(&res["row"])
                                         .iter()
                                         .any(|x| x.get("signal").map_or(s == "PASS", |v| v == s)),
                                     "signal" if res["mode"] == "VETO" => {
@@ -703,7 +703,7 @@ impl Check<'_> {
             }
         }
         for (_, pipe) in p.all("pipeline") {
-            for step in items(&pipe["steps"]) {
+            for step in items(&pipe["step"]) {
                 let key = text(&step["output"]);
                 if key.starts_with("vars.") {
                     let (id, op) = service_target(step)?;
@@ -723,7 +723,7 @@ impl Check<'_> {
             let (id, row, key, val) = writes[i];
             let locate = |e: Error| {
                 let (kind, path) = match row {
-                    Some(i) => ("table", format!("/table/rows/{i}/set/{key}")),
+                    Some(i) => ("table", format!("/table/row/{i}/set/{key}")),
                     None => ("rule", format!("/rule/set/{key}")),
                 };
                 e.at(&p.origins[&(kind.into(), id.clone())], &path)
@@ -747,10 +747,7 @@ impl Check<'_> {
                     self.value(value, &empty).map_err(|e| {
                         e.at(
                             &p.origins[&("service".into(), id.clone())],
-                            &format!(
-                                "{}/operations/{op}/params/{key}",
-                                expansion.path("service", id, "/service")
-                            ),
+                            &format!("{}/params/{key}", expansion.operation_path(id, op)),
                         )
                     })?;
                 }
@@ -879,7 +876,7 @@ impl Check<'_> {
         self.cond(&v["when"], b)?;
         self.refine(b, &v["when"], true);
         let plan = &p.steps[id];
-        let rows = items(&v["steps"]);
+        let rows = items(&v["step"]);
         let mut incoming = BTreeMap::from([(plan.entry(rows), b.clone())]);
 
         for &i in &plan.order {
@@ -898,7 +895,7 @@ impl Check<'_> {
             let mut conditional = guard.as_str() != Some("true") && !guard.is_null();
             match k {
                 "router" => {
-                    let (fallback, routes) = items(&s["routes"])
+                    let (fallback, routes) = items(&s["route"])
                         .split_last()
                         .ok_or_else(|| bad("missing default route"))?;
                     for route in routes {

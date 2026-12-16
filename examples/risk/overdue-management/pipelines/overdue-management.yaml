@@ -6,7 +6,7 @@ pipeline:
   id: overdue_management
   name: "Route an overdue account for servicing"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate outreach restrictions"
       ruleset: outreach_restrictions

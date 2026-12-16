@@ -207,7 +207,10 @@ codel bench --policy "$policy" --iterations 10000
 
 - `codel format --policy "$policy"` (also `codel fmt`) updates the linked
   sources, input contract and the policy root's `bindings.yaml` when present.
-  It leaves one blank line between providers without resolving environment
+  Write the `provider` list in `bindings.yaml` with `- id:` entries. Migrate
+  old keys before formatting. See the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections)
+  for `operation`, `step`, `route` and `row`.
+  The formatter leaves one blank line between providers without resolving environment
   variables or opening connections. Add `--check` to list files that would
   change and exit nonzero without writing. The formatter uses two-space indentation
   and separates sections throughout the policy with one blank line. Registry
@@ -215,10 +218,12 @@ codel bench --policy "$policy" --iterations 10000
   Features, Feature groups, Lists, Services, Models, Graphs and States each get
   their own block. Adjacent `id`, `name` and `description` fields stay together.
   The formatter preserves field order and omits no supplied metadata.
-  Inside a Rule, the header,
-  `when` and `score` or `set` stay together without blank lines.
+  Each Rule, Model, Graph and Service operation keeps its fields together.
+  The formatter puts one blank line between declarations of the same kind.
+  It expands `ruleset.rules` to one ID per line in evaluation order without
+  inserting blank lines between IDs. Import lists retain their original style.
   Inline declarations and mappings such as `by`, `window`, `response.fields`, `response.mapping`, `results`
-  and `set` expand while short scalar lists stay inline. Layout changes
+  and `set` expand while other short scalar lists stay inline. Layout changes
   preserve parsed YAML values. For single-line conditions, the formatter
   also rewrites `"admin" in facts.roles` as `facts.roles contains "admin"`
   when the contract declares an array. It maps `not in` and `not_in` to

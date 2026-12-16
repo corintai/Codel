@@ -6,7 +6,7 @@ pipeline:
   id: resource_access
   name: "Authorize reading one document"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate document access"
       ruleset: document_access

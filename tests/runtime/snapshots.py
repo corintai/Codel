@@ -56,7 +56,7 @@ pipeline:
     cfg = dict(type="sql", driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
                entities=dict(events=rows, watch=dict(table="lists",
                                                                    json=True, visible_at="at")))
-    binding.write_text(json.dumps(dict(providers={"data": cfg}, freshness=dict(age=rule, payments=rule))))
+    binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(age=rule, payments=rule))))
     facts = {"user_id": "alice"}
     with sqlite3.connect(folder / "data.sqlite") as db, Policy(folder, bindings=binding) as policy:
         db.executescript("""CREATE TABLE events(user_id TEXT, records TEXT, at INT, wm INT, rev TEXT);

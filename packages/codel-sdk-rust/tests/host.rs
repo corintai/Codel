@@ -6,8 +6,10 @@ registry: [{pipeline: evaluate, when: "true"}]
 service:
   - id: scoring
     provider: scoring
-    operations:
-      lookup:
+    operation:
+      - id: lookup
+        name: Check customer risk
+        description: Retrieve a score for the customer
         method: GET
         path: /risk
         response:
@@ -18,7 +20,7 @@ service:
 pipeline:
   id: evaluate
   name: "Check customer"
-  steps:
+  step:
     - {id: lookup, service: scoring.lookup, next: end}
   decision:
     - when: service.lookup.score == null
@@ -401,12 +403,14 @@ registry: [{pipeline: evaluate, when: "true"}]
 service:
   - id: scoring
     provider: scoring
-    operations:
-      lookup: {method: GET, path: /risk}
+    operation:
+      - id: lookup
+        method: GET
+        path: /risk
 pipeline:
   id: evaluate
   name: Check
-  steps:
+  step:
     - {id: check, service: scoring.lookup, when: "exists(facts.scores[0])", output: vars.raw, next: end}
   decision:
     - when: null == vars.raw.items[0].score

@@ -8,7 +8,6 @@ registry:
 graph:
   - id: neighbors
     provider: account_network
-
     start: facts.account_id
     relation: shares_device
     target: confirmed_fraud
@@ -53,7 +52,10 @@ ruleset:
   id: network
   mode: ALL
 
-  rules: [connected, shared, rotating]
+  rules:
+    - connected
+    - shared
+    - rotating
 
   conclusion:
     - when: total_score >= 90
@@ -70,7 +72,7 @@ pipeline:
   id: fraud_ring
   name: "Combine network evidence and observed devices"
 
-  steps:
+  step:
     - id: assess
       ruleset: network
       next: end

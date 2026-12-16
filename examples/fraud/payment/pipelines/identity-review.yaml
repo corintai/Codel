@@ -7,7 +7,7 @@ pipeline:
 
   when: facts.evidence.provider_available
 
-  steps:
+  step:
     - id: assess_provider
       name: "Check provider facts"
       rule: provider_risk

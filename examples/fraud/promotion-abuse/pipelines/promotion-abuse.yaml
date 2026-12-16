@@ -6,7 +6,7 @@ pipeline:
   id: promotion_abuse
   name: "Protect a welcome coupon"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate coupon exclusions"
       ruleset: coupon_exclusions

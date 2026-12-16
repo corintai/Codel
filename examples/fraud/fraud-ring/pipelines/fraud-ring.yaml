@@ -6,7 +6,7 @@ pipeline:
   id: fraud_ring
   name: "Assess links to a known fraud network"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate ring risk"
       ruleset: ring_risk

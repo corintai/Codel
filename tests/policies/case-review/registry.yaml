@@ -21,10 +21,10 @@ pipeline:
   id: review_case
   name: "Route case reviews and record accepted submissions"
 
-  steps:
+  step:
     - id: authorize
       name: "Reject unassigned or invalid cases before any writes"
-      routes:
+      route:
         - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
           next: end
 

@@ -33,7 +33,7 @@ import json, sqlite3, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 config = json.loads(Path('tests/bindings/velocity.json').read_text())
-config["providers"]["velocity"].update(driver="sqlite", default_schema="main", url="${CODEL_TEST_DB}")
+config["provider"][0].update(driver="sqlite", default_schema="main", url="${CODEL_TEST_DB}")
 (root / 'runtime.json').write_text(json.dumps(config))
 with sqlite3.connect(root / 'features.sqlite') as db:
     db.execute("CREATE TABLE user_counts(user_id TEXT, transaction_count_5m INT, published_at INT, complete_through INT, source_rev TEXT)")

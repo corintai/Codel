@@ -6,7 +6,7 @@ pipeline:
   id: identity_fraud
   name: "Route identity checks during onboarding"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate identity conflicts"
       ruleset: identity_conflicts

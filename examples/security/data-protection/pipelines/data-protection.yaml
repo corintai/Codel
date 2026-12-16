@@ -6,7 +6,7 @@ pipeline:
   id: data_protection
   name: "Control sensitive fields in a support response"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate response controls"
       ruleset: response_controls

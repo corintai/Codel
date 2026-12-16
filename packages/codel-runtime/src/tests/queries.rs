@@ -41,11 +41,11 @@ fn check(rt: &Runtime, p: &Program) -> Result<()> {
 fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
     configured(
         Path::new("."),
-        json!({"providers":{"source":{"type":"sql",
+        json!({"provider":[{"id":"source","type":"sql",
             "driver":driver,"default_schema":schema,"url":format!("${{{env}}}"),
             "trace_parameters":show, "scope":{"region":"a"},
             "entities":{"attempts":{"columns":{"status":"text","amount":"integer"}}}
-        }}}),
+        }]}),
     )
 }
 
@@ -191,11 +191,11 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     );
     let rt = configured(
         dir.path(),
-        json!({"providers":{"source":{"type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_ADVANCED_QUERY}",
+        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_ADVANCED_QUERY}",
         "entities":{
             "attempts":{"append_only":true,"available_at":"received","columns":{"amount":"integer","status":"text"}},
             "block":{"table":"members","field":"entry","visible_at":"start","expires_at":"expires","cache_ttl_seconds":60}
-        }}}}),
+        }}]}),
     );
     for (method, expected) in [("STDDEV", 2.0), ("MEDIAN", 4.0), ("PERCENTILE", 3.0)] {
         let field = if method == "PERCENTILE" {
@@ -254,8 +254,8 @@ fn aggregation_requires_no_feature_bindings_and_reports_physical_columns() {
         format!("sqlite://{}", path.display()),
     );
     let text = r#"
-providers:
-  source:
+provider:
+  - id: source
     type: sql
     driver: sqlite
     url: "${CODEL_TEST_AUTO_AGGREGATION}"

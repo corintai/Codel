@@ -46,7 +46,8 @@ Validate each document. Imports neither merge fields nor change execution order.
 
 Declaration keys are singular. Each import group uses a plural name and
 contains file paths. For example, `import.services` can point to one file
-with several named Services. A step selects one using `service: catalog.stock`.
+with several named Services. A step uses `service: catalog.stock` to select
+operation `stock` within Service `catalog`.
 Reject singular import groups and plural resource declarations.
 
 | Group | Required declaration in each target file |
@@ -121,7 +122,7 @@ import:
   features: [shared/batch.yaml]
 pipeline:
   id: triage
-  steps:
+  step:
     - {id: check, rule: large_batch, next: end}
   decision:
     - when: results.check.matched

@@ -8,7 +8,7 @@ Declare one object per document. Use `import.tables` across files.
 table:
   id: limits
   columns: [facts.score, facts.income]
-  rows:
+  row:
     - conditions: [">= 750", ">= 20000"]
       signal: APPROVE
       set: {vars.limit: 500000}
@@ -23,7 +23,7 @@ table:
 ## Structure
 
 The [schema](schema/language.json#/definitions/table) requires `id`,
-`columns` and `rows`. A nonblank `name` and a `description` are optional.
+`columns` and `row`. A nonblank `name` and a `description` are optional.
 
 - List unique, dot-separated identifier paths in [Rule scope](context.md#expression-scope).
   Use at least one column. Every column must have a test in some row.
@@ -67,7 +67,7 @@ registry:
     pipeline: pricing
 pipeline:
   id: pricing
-  steps:
+  step:
     - {id: price, table: limits, next: end}
   decision:
     - when: results.price.signal == "APPROVE"

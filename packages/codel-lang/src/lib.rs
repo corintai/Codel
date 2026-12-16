@@ -81,12 +81,12 @@ pub fn matches_type(x: &V, t: &str) -> bool {
 /// The step schema requires exactly one selector. Routes have no resource ID.
 pub fn step_kind(step: &V) -> Result<&'static str> {
     let mut selectors = [
-        "rule", "ruleset", "table", "parallel", "pipeline", "service", "state", "routes",
+        "rule", "ruleset", "table", "parallel", "pipeline", "service", "state", "route",
     ]
     .into_iter()
     .filter(|key| step.get(*key).is_some());
     match (selectors.next(), selectors.next()) {
-        (Some("routes"), None) => Ok("router"),
+        (Some("route"), None) => Ok("router"),
         (Some(key), None) => Ok(key),
         _ => Err(err("E_INVALID_STRUCTURE", "expected one step selector")),
     }

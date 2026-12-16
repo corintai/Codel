@@ -8,7 +8,7 @@ registry: [{when: "true", pipeline: p}]
 pipeline:
   id: p
   name: "Example"
-  steps:
+  step:
     - {id: check, rule: large, next: end}
   decision:
     - when: results.check.matched
@@ -254,11 +254,11 @@ fn validate_reports_language_errors_under_one_of() {
 #[test]
 fn defaults_are_checked_even_when_overridden() {
     let src = BASE.replace(
-        "  steps:\n",
-        "  steps:\n    - {id: fetch, service: db.get, params: {id: 3}, next: check}\n",
+        "  step:\n",
+        "  step:\n    - {id: fetch, service: db.get, params: {id: 3}, next: check}\n",
     );
     for entry in [BASE, src.as_str()] {
-        let doc=format!("{entry}service:\n  - id: db\n    provider: db\n    operations:\n      get:\n        method: GET\n        path: /data\n        params: {{id: \"${{EXPR}}\"}}\n");
+        let doc=format!("{entry}service:\n  - id: db\n    provider: db\n    operation:\n      - id: get\n        method: GET\n        path: /data\n        params: {{id: \"${{EXPR}}\"}}\n");
         for expr in [
             "unknown_ns.foo",
             "results.check.matched",
@@ -267,6 +267,8 @@ fn defaults_are_checked_even_when_overridden() {
         ] {
             assert!(compile(&doc.replace("EXPR", expr)).is_err(), "{expr}");
         }
+        let error = compile(&doc.replace("EXPR", "facts.missing")).unwrap_err();
+        assert_eq!(error.field, "/service/0/operation/0/params/id");
         compile(&doc.replace("EXPR", "service.previous.id")).unwrap();
         compile(&doc.replace("EXPR", "vars.limit")).unwrap();
     }
@@ -274,7 +276,7 @@ fn defaults_are_checked_even_when_overridden() {
 
 #[test]
 fn explicit_mapped_fallback_shape_is_checked_before_compilation() {
-    let doc="service:\n  - id: db\n    provider: db\n    operations:\n      get:\n        method: GET\n        path: /data\n        response:\n          mapping: {risk: data.risk}\n          fallback: ";
+    let doc="service:\n  - id: db\n    provider: db\n    operation:\n      - id: get\n        method: GET\n        path: /data\n        response:\n          mapping: {risk: data.risk}\n          fallback: ";
     for value in [
         "0",
         "{}",
@@ -367,8 +369,8 @@ fn feature_depth_uses_longest_path_in_both_naming_orders() {
 #[test]
 fn variable_declarations_do_not_depend_on_caller_or_traversal_order() {
     let read = BASE.replace(
-        "  steps:\n",
-        "  steps:\n    - {id: early, rule: reader, next: check}\n",
+        "  step:\n",
+        "  step:\n    - {id: early, rule: reader, next: check}\n",
     );
     let read=read+"---\nrule: {id: reader, name: Read, when: 'exists(vars.limit.sub) && vars.limit.sub == 1'}\n";
     assert_eq!(compile(&read).unwrap_err().code, "E_INVALID_REF");
@@ -379,7 +381,7 @@ fn variable_declarations_do_not_depend_on_caller_or_traversal_order() {
 pipeline:
   id: other
   name: "Other"
-  steps: [{id: write, rule: label, next: end}]
+  step: [{id: write, rule: label, next: end}]
   decision: [{default: true, results: {outcome: PASS}}]
 rule: {id: label, name: Label, when: "true", set: {vars.limit: "high"}}
 "#;
@@ -391,13 +393,13 @@ registry: [{{when: "true", pipeline: p}}]
 pipeline:
   id: p
   name: "Router"
-  steps:
+  step:
     - id: choose
-      routes: [{{when: facts.n > 0, next: {read}}}, {{default: true, next: {write}}}]
+      route: [{{when: facts.n > 0, next: {read}}}, {{default: true, next: {write}}}]
     - {{id: {read}, rule: test, next: end}}
     - {{id: {write}, service: stock.get, output: vars.stock, next: end}}
   decision: [{{default: true, results: {{outcome: PASS}}}}]
-service: [{{id: stock, provider: stock, operations: {{get: {{method: GET, path: /stock}}}}}}]
+service: [{{id: stock, provider: stock, operation: [{{id: get, method: GET, path: /stock}}]}}]
 rule: {{id: test, name: Read, when: exists(vars.stock)}}
 "#
         );
@@ -409,7 +411,7 @@ rule: {{id: test, name: Read, when: exists(vars.stock)}}
 fn integer_configuration_does_not_relax_payload_limits() {
     for spelling in ["2", "2.0", "2e0", "18446744073709551615"] {
         let list = format!("list: [{{id: names, provider: names, cache_ttl: {spelling}, reload_interval: {spelling}}}]");
-        let service = format!("service: [{{id: api, provider: api, timeout_ms: {spelling}, operations: {{get: {{method: GET, path: /, timeout_ms: {spelling}}}}}}}]");
+        let service = format!("service: [{{id: api, provider: api, timeout_ms: {spelling}, operation: [{{id: get, method: GET, path: /, timeout_ms: {spelling}}}]}}]");
         validate(&list).unwrap();
         validate(&service).unwrap();
     }
@@ -419,7 +421,7 @@ fn integer_configuration_does_not_relax_payload_limits() {
         ))
         .is_err());
     }
-    assert!(validate("service: [{id: api, provider: api, operations: {get: {method: GET, path: /, params: {timeout_ms: 18446744073709551615}}}}]").is_err());
+    assert!(validate("service: [{id: api, provider: api, operation: [{id: get, method: GET, path: /, params: {timeout_ms: 18446744073709551615}}]}]").is_err());
 }
 
 #[test]

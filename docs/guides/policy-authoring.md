@@ -161,6 +161,62 @@ and requests `PRESENT_QUOTE` on approval. A decline returns neither.
 The 18-month case catches an overly broad grade C condition. The A and B
 cases check that existing customers still receive the same quotes.
 
+## Naming declarations and collections
+
+Follow the [language naming rules](../../spec/0.1/overall.md#declaration-and-collection-names)
+when writing a policy. Use the shape of a field to distinguish a declaration
+from a reference. For example, a Service declares its operations, while a
+Ruleset lists the IDs of existing Rules.
+
+| Purpose | Current syntax | Migration |
+|---|---|---|
+| Declare operations in a Service | `service.operation` | Rename `operations` and keep each operation's `id`. |
+| Declare Pipeline steps | `pipeline.step` | Rename `steps` and preserve step IDs and `next` targets. |
+| Define branches in a router | `step.route` | Rename `routes` and keep the final default branch last. |
+| Define decision table rows | `table.row` | Rename `rows` and preserve row order and column positions. |
+| Declare providers in `bindings.yaml` | `provider` | Convert the `providers` map to a list and move each key into `id`. |
+| Refer to a provider in a resource | `provider: inventory_api` | Keep the scalar ID. |
+| Import files or reference IDs | `import.services`, `ruleset.rules`, `access.operations` | Keep the plural keys and the original items. |
+| Supply data or return results | `params`, `fields`, `columns`, `conditions`, `results`, `reasons`, `actions` | Keep the existing names and value types. |
+
+For [Service operations](../../spec/0.1/service.md#operation-fields),
+move each former map key into the operation's `id`. Keep the Pipeline selector
+`service: catalog.stock` and any provider permissions unchanged.
+
+```yaml
+service:
+  - id: catalog
+    provider: inventory_api
+
+    operation:
+      - id: stock
+        name: Check stock
+        method: GET
+        path: /stock
+        response:
+          fields:
+            available: BOOLEAN
+```
+
+Each operation ID is local to the Service. A second Service may also
+declare `stock`. Use `name` and `description` for optional display text.
+
+In `bindings.yaml`, declare the provider that `catalog` references. The host
+resolves `INVENTORY_URL` when it opens the connection.
+
+```yaml
+provider:
+  - id: inventory_api
+    type: http
+    url: "${INVENTORY_URL}"
+    access:
+      operations: [stock]
+```
+
+See [provider configuration](../architecture.md#provider-configuration). Keep
+`operation: SET` and `operation: INCREMENT` as scalar values on State steps.
+Run `codel fmt` after migrating both files, then compile and test the policy.
+
 ## Choosing a resource
 
 Start with the question the policy needs to answer. If the request already
@@ -349,8 +405,8 @@ output untouched. Store the whole response at `vars.review_note` and use
 `vars.review_note.text != null` to check that the field is present
 and non-null. The application binds the Service address and credentials.
 
-Write a [step](../../spec/0.1/pipeline.md#2-supported-steps) directly in
-`steps`. For example, `- {id: check, rule: large_batch, next: end}` calls the
+Write each [step](../../spec/0.1/pipeline.md#2-supported-steps) directly in
+`pipeline.step`. For example, `- {id: check, rule: large_batch, next: end}` calls the
 Rule and then evaluates the Pipeline decision. Add a display `name` if it
 helps explain the call. Keep the reserved target `end` lowercase.
 
@@ -362,7 +418,7 @@ Use distinct step IDs when calling the same resource twice. Each call has
 its own `results.<step_id>` entry if reached.
 
 For a [decision without steps](../../examples/fraud/payment/pipelines/unhandled.yaml)
-omit `steps`. Use a final default even for a single outcome.
+omit `step`. Use a final default even for a single outcome.
 
 ## Working with optional data
 
@@ -422,7 +478,7 @@ first. Check the boundary at 750 and incomes immediately below and above 20000.
 table:
   id: limits
   columns: [facts.score, facts.income]
-  rows:
+  row:
     - conditions: [">= 750", ">= 20000"]
       signal: APPROVE
       set: {vars.limit: 500000}
@@ -456,8 +512,7 @@ Use singular declaration keys and plural import groups. For example,
 `import.features` loads files containing `feature` and `feature_group`.
 Each group has its own `feature` list. The other external declarations
 `list`, `model`, `service`, `graph` and `state` also take a list, even for
-one item. A Service step still selects a single operation such as
-`service: catalog.stock`.
+one item.
 
 When migrating older policies, move a Feature's `feature_key` into `id`.
 Preserve its separate display name and description. Keep any former opaque
@@ -521,7 +576,10 @@ one and two. Check a different subject too.
 Run `codel format --policy ./policy` on the complete policy. It formats the
 Registry, imported resources, input schema and optional `bindings.yaml` at the
 policy root. It separates sections, resource declarations, steps, decision rows
-and provider definitions with a blank line. Use
+and provider definitions with a blank line. It keeps fields together within
+a Model, Graph or Service operation and separates adjacent declarations with one
+blank line. It expands `ruleset.rules` in evaluation order, one ID per line.
+Use
 `codel fmt --policy ./policy --check` in CI to check the same layout without
 writing files.
 
@@ -567,6 +625,7 @@ the expected results above to trace each example by hand.
 
 | Date | Changes |
 |---|---|
+| 2026-12-16 | Document singular declarations, plural references and provider list migration. |
 | 2026-12-16 | Show how one Feature ID maps to Redis keys, Hash members and SQL columns. |
 | 2026-12-16 | Add file splitting, resource selection examples, scanner migration and CLI checks. |
 | 2026-12-16 | Explain how to choose among request data, external resources and action intents. |

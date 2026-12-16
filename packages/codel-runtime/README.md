@@ -80,7 +80,7 @@ a request start time and deadline before journal admission.
 
 ## Named providers
 
-Declare the operation in policy and choose a provider by name. A change from
+Declare the operation in policy and choose a provider by ID. A change from
 SQL SELECT to Redis GET still requires an explicit change to the Lookup.
 
 ```yaml
@@ -100,15 +100,18 @@ list:
 service:
   - id: checks
     provider: risk_api
-    operations:
-      assess: {method: GET, path: /score}
+
+    operation:
+      - id: assess
+        method: GET
+        path: /score
 ```
 
 Configure connections and permissions once in a trusted `bindings.yaml`.
 
 ```yaml
-providers:
-  history:
+provider:
+  - id: history
     type: sql
     driver: postgres
     url: "${RISK_DB}"
@@ -124,11 +127,11 @@ providers:
         profiles: {columns: [uid, score]}
       scope: {tenant: checkout}
 
-  local:
+  - id: local
     type: memory
     entries: [acct_7, acct_8]
 
-  risk_api:
+  - id: risk_api
     type: http
     url: "${RISK_API}"
     auth: {type: bearer, token: "${RISK_TOKEN}"}
@@ -139,7 +142,7 @@ providers:
       paths: [/score]
 ```
 
-Each name selects one provider. Omit `capabilities` to use all operations
+Each ID selects one provider. Omit `capabilities` to use all operations
 implemented by its configured adapters. An explicit list is an allowlist.
 An empty list grants nothing. Unknown or unsupported grants fail with
 `E_BINDING`. The runtime checks each required capability before activation
@@ -197,8 +200,12 @@ provider when State needs different credentials.
 
 Declare `provider` explicitly on each external resource, including Service.
 EXPRESSION Features compute locally and reject this field. Each configured
-provider needs a `type`. The only top-level keys in a bindings document are
-`providers` and `freshness`. Key freshness rules by Feature ID.
+provider needs a `type` and a unique, nonblank string `id`. The top-level
+`provider` key takes a nonempty list in both YAML and JSON. Omit the key if
+there are no providers. Move each former `providers` map key into the item's
+`id`. The loader rejects legacy maps, missing IDs and duplicate IDs with
+`E_BINDING` before opening connectors. The optional `freshness` map remains
+keyed by Feature ID. Keep `access.operations` as a list of allowed IDs.
 Update policies and their bindings together. Replay uses the original
 declarations and recorded responses without opening providers.
 
@@ -219,12 +226,12 @@ Missing or blank values fail binding unless explicitly optional. For example, to
 isolated state file, supply the following binding and set both variables.
 
 ```yaml
-providers:
-  checks:
+provider:
+  - id: checks
     type: http
     url: '${DEMO_CHECKS_URL}'
 
-  quota:
+  - id: quota
     type: sql
     driver: sqlite
     protocol: state
@@ -234,7 +241,10 @@ providers:
 Only execute repositories that you trust or have authorized.
 Relative binding paths resolve from the containing directory.
 Rust applications can inspect the compiled policy, typed configuration and
-the decoded YAML mapping before Codel opens resources. An absent document
+an indexed view before Codel opens resources. In this callback,
+`document["providers"][id]` contains the provider settings with unresolved
+environment references. The SDK also exposes compiled Service operations
+under `service["operations"][id]` for host checks. An absent document
 yields `None`. Validation errors abort activation. Use `config.source(name)` to inspect a query provider and `source.sql_access()`
 for the tables and effective columns of SQL mappings and `source.scope`
 for fixed predicates. The application defines its own access rules.
@@ -283,8 +293,8 @@ by `sql_access` before preparing any connector. Standalone policies are
 trusted. Per-Feature `resources` mappings are no longer accepted.
 
 ~~~yaml
-providers:
-  transactions:
+provider:
+  - id: transactions
     type: sql
     driver: postgres
     url: "${TRANSACTIONS_URL}"
@@ -444,16 +454,16 @@ provider for [text inspection](../../spec/0.1/service.md#text-inspection).
 
 ```json
 {
-  "providers": {
-    "blocked": {"type":"memory","entries":["acct-7"]},
-    "watch": {"type":"file","driver":"local","path":"watch.json"},
-    "network": {"type":"memory","graph":{"relation":"shared","target":"blocked","edges":[[1,2],[2,3]],"targets":[3]}},
-    "document_scanner": {"type":"http","url":"https://scanner.example.invalid"},
-    "local": {"type":"sql","driver":"sqlite","protocol":"state","path":"state.sqlite"},
-    "shared": {"type":"sql","driver":"postgres","protocol":"state","url":"${STATE_URL}","namespace":"payments"},
-    "signals": {"type":"http","url":"https://signals.example.invalid","auth":{"type":"bearer","token":"${SIGNALS_TOKEN}"}},
-    "remote": {"type":"http","protocol":"codel-provider","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
-  }
+  "provider": [
+    {"id":"blocked","type":"memory","entries":["acct-7"]},
+    {"id":"watch","type":"file","driver":"local","path":"watch.json"},
+    {"id":"network","type":"memory","graph":{"relation":"shared","target":"blocked","edges":[[1,2],[2,3]],"targets":[3]}},
+    {"id":"document_scanner","type":"http","url":"https://scanner.example.invalid"},
+    {"id":"local","type":"sql","driver":"sqlite","protocol":"state","path":"state.sqlite"},
+    {"id":"shared","type":"sql","driver":"postgres","protocol":"state","url":"${STATE_URL}","namespace":"payments"},
+    {"id":"signals","type":"http","url":"https://signals.example.invalid","auth":{"type":"bearer","token":"${SIGNALS_TOKEN}"}},
+    {"id":"remote","type":"http","protocol":"codel-provider","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
+  ]
 }
 ```
 
@@ -525,7 +535,7 @@ from pathlib import Path
 model = json.loads(Path("test-config.json").read_text())["model"]
 binding = dict(type="http", protocol="codel-model", url="http://127.0.0.1:8380",
                model=model, timeout_ms=1000, concurrency=8)
-Path("bindings.json").write_text(json.dumps({"providers": {"predictor": binding}}))
+Path("bindings.json").write_text(json.dumps({"provider": [{"id": "predictor", **binding}]}))
 ```
 
 For a policy that already uses other resources, merge this entry into its

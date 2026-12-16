@@ -143,7 +143,7 @@ pipeline:
     def load(**patch):
         binding = dict(type="http", protocol="codel-model", url=url, model=model, timeout_ms=2000)
         binding.update(patch)
-        path.write_text(json.dumps({"providers": {"predictor": binding}}))
+        path.write_text(json.dumps({"provider": [{"id": "predictor", **binding}]}))
         return Policy(root, bindings=path)
 
     mode = "normal"
@@ -162,11 +162,11 @@ pipeline:
     typed = dict(type="http", protocol="codel-model", url="${CODEL_TEST_MODEL_ENDPOINT}",
                  model=model, timeout_ms=2000, capabilities=["model.predict"])
     events.clear()
-    path.write_text(json.dumps({"providers": {"predictor": dict(typed, access=dict(resources=["other"]))}}))
+    path.write_text(json.dumps({"provider": [dict(typed, id="predictor", access=dict(resources=["other"]))]}))
     with fails("E_BINDING"):
         Policy(root, bindings=path)
     assert not events
-    path.write_text(json.dumps({"providers": {"predictor": typed}}))
+    path.write_text(json.dumps({"provider": [{"id": "predictor", **typed}]}))
     with Policy(root, bindings=path) as sdk:
         events.clear()
         assert sdk.execute_batch([row, row], 1)[1]["set"]["p"] == 0.5
@@ -248,7 +248,7 @@ model:
     source = dict(type="sql", driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
                   entities=dict(events=mapping))
     path.write_text(json.dumps(dict(
-        providers=dict(data=source, predictor=typed),
+        provider=[dict(source, id="data"), dict(typed, id="predictor")],
         freshness=dict(frequency=dict(max_lag_seconds=5, source_revision="v1")))))
     with Policy(root, bindings=path) as sdk:
         events.clear()

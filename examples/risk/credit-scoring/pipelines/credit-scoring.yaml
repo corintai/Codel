@@ -6,7 +6,7 @@ pipeline:
   id: credit_scoring
   name: "Score repayment risk"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate repayment risk"
       ruleset: repayment_risk

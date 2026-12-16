@@ -32,7 +32,7 @@ pub fn link(g: &Graph) -> Result<()> {
                 }
             }
             "pipeline" => {
-                for s in items(&p.get(kind, id)?["steps"]) {
+                for s in items(&p.get(kind, id)?["step"]) {
                     let k = step_kind(s)?;
                     if matches!(k, "parallel" | "service") {
                         let calls = if k == "parallel" {
@@ -48,11 +48,11 @@ pub fn link(g: &Graph) -> Result<()> {
                                     "E_UNRESOLVED_REFERENCE",
                                     format!("unknown Service operation {service}.{operation}"),
                                 )
-                                .at(f, "/pipeline/steps")
+                                .at(f, "/pipeline/step")
                             })?;
                             if k == "parallel" && op["method"] != "GET" {
                                 return Err(bad("parallel requires GET operations")
-                                    .at(f, "/pipeline/steps/parallel"));
+                                    .at(f, "/pipeline/step/parallel"));
                             }
                         }
                     } else if k != "router" {
@@ -91,7 +91,7 @@ pub fn link(g: &Graph) -> Result<()> {
     Ok(())
 }
 fn steps(v: &V) -> Result<StepPlan> {
-    let rows = items(&v["steps"]);
+    let rows = items(&v["step"]);
     let mut offsets = BTreeMap::new();
     for (i, s) in rows.iter().enumerate() {
         if offsets.insert(text(&s["id"]).to_owned(), i).is_some() {
@@ -117,8 +117,8 @@ fn steps(v: &V) -> Result<StepPlan> {
     let mut edges = BTreeMap::new();
     for s in rows {
         let id = text(&s["id"]);
-        let targets = if s.get("routes").is_some() {
-            items(&s["routes"])
+        let targets = if s.get("route").is_some() {
+            items(&s["route"])
                 .iter()
                 .map(|r| text(&r["next"]))
                 .collect()
@@ -162,15 +162,15 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
         return Err(graph("recursive or deep Pipeline calls"));
     }
     let q = p.get("pipeline", id)?;
-    *nodes += 1 + items(&q["steps"]).len();
-    for s in items(&q["steps"]) {
+    *nodes += 1 + items(&q["step"]).len();
+    for s in items(&q["step"]) {
         match step_kind(s)? {
             "pipeline" => expansion(p, text(&s["pipeline"]), depth + 1, nodes)?,
             "ruleset" => {
                 *nodes += 1 + items(&p.get("ruleset", text(&s["ruleset"]))?["rules"]).len()
             }
             "rule" => *nodes += 1,
-            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["rows"]).len(),
+            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["row"]).len(),
             "parallel" => *nodes += items(&s["parallel"]).len(),
             _ => (),
         }
@@ -324,7 +324,7 @@ impl Code {
         if let Some(v) = x.get("value") {
             self.value(g, f, v)?
         }
-        for key in ["decision", "conclusion", "routes"] {
+        for key in ["decision", "conclusion", "route"] {
             let rows = items(&x[key]);
             for (i, row) in rows.iter().enumerate() {
                 if (row["default"] == true) != (i + 1 == rows.len()) {
@@ -342,7 +342,7 @@ impl Code {
                 }
             }
         }
-        for step in items(&x["steps"]).iter().chain(items(&x["parallel"])) {
+        for step in items(&x["step"]).iter().chain(items(&x["parallel"])) {
             self.object(g, f, step)?
         }
         Ok(())
@@ -350,7 +350,7 @@ impl Code {
     // Lower positional cells once. Retain the original resource for SDK inspection.
     fn table(&mut self, g: &Graph, f: &str, id: &str, v: &V) -> Result<()> {
         let columns = items(&v["columns"]);
-        let rows = items(&v["rows"]);
+        let rows = items(&v["row"]);
         let mut used = BTreeSet::new();
         let mut compiled = Vec::new();
         let mut bytes = 0usize;
@@ -429,11 +429,16 @@ impl Code {
                 }
             }
             "service" => {
-                for (_, op) in pairs(&v["operations"]) {
-                    self.object(g, f, op)?;
+                for (operation, op) in pairs(&v["operations"]) {
+                    let base = g.expansion.operation_path(id, operation);
+                    for (key, value) in pairs(&op["params"]) {
+                        self.value(g, f, value)
+                            .map_err(|e| e.at(f, &format!("{base}/params/{key}")))?;
+                    }
                     let r = &op["response"];
-                    for (_, path) in pairs(&r["mapping"]) {
-                        mapping_value(&V::Null, text(path))?;
+                    for (key, path) in pairs(&r["mapping"]) {
+                        mapping_value(&V::Null, text(path))
+                            .map_err(|e| e.at(f, &format!("{base}/response/mapping/{key}")))?;
                     }
                     let fb = &r["fallback"];
                     let fb = if fb.get("on").is_some() {
@@ -446,21 +451,24 @@ impl Code {
                         && (pairs(&r["mapping"]).count() != pairs(fb).count()
                             || pairs(&r["mapping"]).any(|(k, _)| fb.get(k).is_none()))
                     {
-                        return Err(bad("fallback keys differ from mapping"));
+                        return Err(bad("fallback keys differ from mapping")
+                            .at(f, &format!("{base}/response/fallback")));
                     }
                     if let Some(fields) = r.get("fields") {
                         if pairs(fields).count() != pairs(&r["mapping"]).count()
                             || pairs(fields).any(|(k, _)| r["mapping"].get(k).is_none())
                         {
-                            return Err(bad("Service response fields differ from mapping"));
+                            return Err(bad("Service response fields differ from mapping")
+                                .at(f, &format!("{base}/response/fields")));
                         }
                         if !fb.is_null()
                             && pairs(fields).any(|(k, t)| !matches_type(&fb[k], text(t)))
                         {
-                            return Err(bad("Service fallback field type mismatch"));
+                            return Err(bad("Service fallback field type mismatch")
+                                .at(f, &format!("{base}/response/fallback")));
                         }
                     }
-                    check_path(text(&op["path"]))?;
+                    check_path(text(&op["path"])).map_err(|e| e.at(f, &format!("{base}/path")))?;
                 }
             }
             "feature" => {

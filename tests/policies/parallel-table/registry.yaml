@@ -12,23 +12,21 @@ service:
   - id: signals
     provider: signals
 
-    operations:
-      credit:
+    operation:
+      - id: credit
         method: GET
         path: /credit
         query_params: [amount]
-
         response:
           mapping:
             score: score
           fallback: {on: [TIMEOUT], value: {score: 0}}
 
-      income:
+      - id: income
         method: GET
         path: /income
         params: {months: 12}
         query_params: [months]
-
         response:
           mapping:
             monthly: monthly
@@ -38,9 +36,9 @@ pipeline:
   id: pricing
   name: "Evaluate a credit limit"
 
-  steps:
+  step:
     - id: route
-      routes:
+      route:
         - when: facts.amount > 0
           next: collect
 

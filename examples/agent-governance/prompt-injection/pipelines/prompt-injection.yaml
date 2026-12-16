@@ -6,7 +6,7 @@ pipeline:
   id: prompt_injection
   name: "Inspect retrieved content before use"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate content admission"
       ruleset: content_admission

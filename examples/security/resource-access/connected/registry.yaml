@@ -9,12 +9,11 @@ service:
   - id: directory
     provider: directory
 
-    operations:
-      grant:
+    operation:
+      - id: grant
         method: GET
         path: "/projects/{project}/documents/{document}/grant"
         query_params: [subject]
-
         response:
           mapping:
             allowed: permissions.read
@@ -29,7 +28,7 @@ pipeline:
   id: resource_access
   name: "Check project isolation before querying a document grant"
 
-  steps:
+  step:
     - id: grant
       service: directory.grant
       when: facts.subject_project != "" && facts.subject_project == facts.resource_project

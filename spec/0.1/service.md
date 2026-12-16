@@ -6,10 +6,10 @@ ambiguous bindings fail. No automatic discovery, retry or cache applies.
 ## HTTP definition
 
 Declare one or more named Services in a nonempty `service` sequence.
-Each item has its own provider and operation map. Service IDs must be
+Each item has its own provider and operation list. Service IDs must be
 unique across the resolved policy. Different Services may share a provider.
 Import files with `import.services`. In a Pipeline step, `service` remains a
-single `<service_id>.<operation>` selector.
+single `<service_id>.<operation_id>` selector.
 
 ```yaml
 service:
@@ -17,16 +17,18 @@ service:
     name: Product catalog
     provider: inventory_api
 
-    operations:
-      stock:
+    operation:
+      - id: stock
+        name: Check stock
+        description: Return the available quantity
         method: GET
         path: /stock
 
   - id: orders
     provider: orders_api
 
-    operations:
-      reserve:
+    operation:
+      - id: reserve
         method: POST
         path: /reserve
 ```
@@ -41,9 +43,9 @@ defines the fields of each Service.
 | `name`, `description` | Optional nonblank display name and optional description string. |
 | `provider` | Required nonblank host binding name. |
 | `timeout_ms` | Positive default timeout in milliseconds. Defaults to 10000. |
-| `operations` | Required nonempty map keyed by operation identifier. |
+| `operation` | Required nonempty sequence of [operations](#operation-fields), even for a single operation. |
 
-Service IDs and operation keys are case-sensitive [identifiers](schema/common.json#/definitions/identifier).
+Service IDs and operation IDs are case-sensitive [identifiers](schema/common.json#/definitions/identifier).
 Use `customer_risk` for a Service ID. A hyphenated HTTP route belongs in `path`.
 
 The host binds the selected provider to an HTTP or HTTPS base URL with a host, optional
@@ -51,8 +53,17 @@ path prefix and query, and no fragment. Reject an invalid binding with `E_BINDIN
 
 ### Operation fields
 
+Each [operation](schema/external.json#/definitions/operation) has an ID local
+to its Service. Different Services may reuse an operation ID. Reject duplicate
+IDs within a Service with `E_DUPLICATE_ID`. A map keyed by operation ID is
+invalid. Declaration order has no effect on invocation. The Pipeline selects
+each operation by ID.
+
 | Field | Contract |
 | --- | --- |
+| `id` | Required case-sensitive [identifier](schema/common.json#/definitions/identifier) unique within the Service. |
+| `name` | Optional nonblank display text. |
+| `description` | Optional string. |
 | `method` | Required HTTP method. Use `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `path` | Required non-empty request path appended to the base URL's path prefix. `{name}` placeholders use resolved parameters. |
 | `timeout_ms` | Optional positive timeout overriding the service default. |
@@ -98,12 +109,11 @@ service:
   - id: document
     provider: document_scanner
 
-    operations:
-      inspect:
+    operation:
+      - id: inspect
         method: POST
         path: /inspect
         request_body: '{"text": ${text}, "detector": "restricted_material"}'
-
         response:
           fields:
             complete: BOOLEAN
@@ -113,7 +123,7 @@ pipeline:
   id: screen
   name: Screen a document
 
-  steps:
+  step:
     - id: scan
       service: document.inspect
       params:
@@ -143,9 +153,9 @@ For independent read-only GETs, a [parallel step](pipeline.md#25-parallel-reads)
 uses the same request, timeout, mapping and fallback rules per member.
 
 A [Service step](pipeline.md#2-supported-steps) requires `id`,
-`service: <service_id>.<operation>` and `next`. Both identifiers are
+`service: <service_id>.<operation_id>` and `next`. Both identifiers are
 case-sensitive. Resolve the first against the Service ID and the second
-against its `operations` map. Reject a bare ID or a separate `operation`
+against the operation IDs declared by that Service. Reject a bare ID or a separate `operation`
 field. A parallel member uses the same selector and inherits the group's
 control flow.
 
@@ -242,13 +252,12 @@ service:
   - id: catalog
     provider: catalog
 
-    operations:
-      stock:
+    operation:
+      - id: stock
         method: GET
         path: "/items/{item_id}"
         params: {warehouse: "central"}
         query_params: [warehouse]
-
         response:
           mapping:
             available: stock.available
@@ -258,7 +267,7 @@ pipeline:
   id: check_stock
   name: "Check stock"
 
-  steps:
+  step:
     - id: lookup
       name: "Check availability"
       service: catalog.stock

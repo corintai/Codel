@@ -6,7 +6,7 @@ pipeline:
   id: exposure_control
   name: "Enforce a counterparty exposure limit"
 
-  steps:
+  step:
     - id: check
       name: "Evaluate exposure ceiling"
       ruleset: exposure_ceiling

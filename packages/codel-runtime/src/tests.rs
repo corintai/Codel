@@ -20,10 +20,10 @@ fn configured(dir: &Path, v: V) -> Runtime {
 fn graph_counts_distinct_targets_through_non_targets_and_cycles() {
     let rt = configured(
         Path::new("."),
-        json!({"providers":{"source":{"type":"memory","graph":{
+        json!({"provider":[{"id":"source","type":"memory","graph":{
             "relation":"shared","target":"blocked",
             "edges":[[1,2],[1,3],[2,4],[3,4],[3,1],[4,5],[1,"1"]],"targets":[1,"1",4,5]
-        }}}}),
+        }}]}),
     );
     let mut c = call(
         "graph",
@@ -38,7 +38,7 @@ fn graph_counts_distinct_targets_through_non_targets_and_cycles() {
 
 #[test]
 fn retired_content_provider_is_rejected() {
-    let legacy = json!({"providers":{"source":{"type":"memory","content":{"detector":"tags","pattern":"x"}}}});
+    let legacy = json!({"provider":[{"id":"source","type":"memory","content":{"detector":"tags","pattern":"x"}}]});
     assert!(Runtime::from_json(&serde_json::to_vec(&legacy).unwrap(), Path::new(".")).is_err());
     assert!(serde_json::from_str::<Capability>(r#""content.inspect""#).is_err());
 }
@@ -50,7 +50,7 @@ fn file_lists_publish_only_complete_replacements() {
     fs::write(&path, r#"["acct-"]"#).unwrap();
     let rt = configured(
         folder.path(),
-        json!({"providers":{"source":{"type":"file","driver":"local","path":"ids.json"}}}),
+        json!({"provider":[{"id":"source","type":"file","driver":"local","path":"ids.json"}]}),
     );
     let c = call(
         "list",
@@ -73,7 +73,7 @@ fn atomic_state_keeps_typed_keys_receipts_and_scope_after_reopen() {
     let path = dir.path().join("state.yaml");
     fs::write(
         &path,
-        "providers: {source: {type: sql, driver: sqlite, protocol: state, path: state.db}}",
+        "provider: [{id: source, type: sql, driver: sqlite, protocol: state, path: state.db}]",
     )
     .unwrap();
     let open = |namespace: &str| {
@@ -132,9 +132,9 @@ fn scoped_sql_with_history_rejects_ambiguous_rows_and_invalid_identifiers() {
     );
     let rt = configured(
         dir.path(),
-        json!({"providers":{"source":{"type":"sql","driver":"sqlite","default_schema":"main",
+        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main",
         "url":"${CODEL_TEST_SCOPED_SQL}","scope":{"region":"a"},
-        "entities":{"samples":{"visible_at":"at","watermark":"wm","source_revision":"rev"}}}},
+        "entities":{"samples":{"visible_at":"at","watermark":"wm","source_revision":"rev"}}}],
         "freshness":{"score":{"max_lag_seconds":5,"source_revision":"v1"}}}),
     );
     let mut c = call(
@@ -167,8 +167,8 @@ fn lookup_cache_separates_cutoffs_and_does_not_store_missing_history() {
     std::env::set_var("CODEL_CACHE_DB", format!("sqlite://{}", path.display()));
     let rt = configured(
         dir.path(),
-        json!({"providers":{"source":{"type":"sql","driver":"sqlite","default_schema":"main",
-        "url":"${CODEL_CACHE_DB}","entities":{"profiles":{"visible_at":"at","cache_ttl_seconds":60}}}}}),
+        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main",
+        "url":"${CODEL_CACHE_DB}","entities":{"profiles":{"visible_at":"at","cache_ttl_seconds":60}}}]}),
     );
     let mut c = call(
         "lookup",
@@ -199,8 +199,8 @@ fn http_service_forwards_query_and_typed_history_failure_stops_retries() {
     let rt = configured(
         Path::new("."),
         json!({
-            "providers":{"source":{"type":"http","url":url},
-            "store":{"type":"http","protocol":"codel-provider","url":url,"read_retries":2}}
+            "provider":[{"id":"source","type":"http","url":url},
+            {"id":"store","type":"http","protocol":"codel-provider","url":url,"read_retries":2}]
         }),
     );
     let server = std::thread::spawn(move || {
@@ -255,8 +255,8 @@ fn live_reads_use_request_start_and_reject_historical_instants() {
     std::env::set_var("CODEL_LIVE_DB", format!("sqlite://{}", path.display()));
     let rt = configured(
         dir.path(),
-        json!({"providers":{"source":{"type":"sql","driver":"sqlite","default_schema":"main",
-        "url":"${CODEL_LIVE_DB}"}}}),
+        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main",
+        "url":"${CODEL_LIVE_DB}"}]}),
     );
     let mut c = call(
         "lookup",
@@ -280,12 +280,12 @@ fn live_reads_use_request_start_and_reject_historical_instants() {
 fn redis_prefix_is_a_generic_key_namespace() {
     std::env::set_var("CODEL_ISO_URL", "redis://localhost/");
     let mut cfg =
-        json!({"providers":{"source":{"type":"kv","driver":"redis","url":"${CODEL_ISO_URL}"}}});
+        json!({"provider":[{"id":"source","type":"kv","driver":"redis","url":"${CODEL_ISO_URL}"}]});
     for prefix in ["", "codel:", "unbounded"] {
-        cfg["providers"]["source"]["key_prefix"] = json!(prefix);
+        cfg["provider"][0]["key_prefix"] = json!(prefix);
         assert!(Runtime::from_json(cfg.to_string().as_bytes(), Path::new(".")).is_err());
     }
-    cfg["providers"]["source"]["key_prefix"] = json!("payments:");
+    cfg["provider"][0]["key_prefix"] = json!("payments:");
     configured(Path::new("."), cfg);
 }
 
@@ -299,18 +299,18 @@ fn bindings_yaml_and_json_share_validation_and_relative_paths() {
     let expected = configured(
         dir.path(),
         json!({
-            "providers":{
-                "checks":{"type":"http","protocol":"codel-provider","url":"http://127.0.0.1:4321/test"},
-                "counter":{"type":"sql","driver":"sqlite","protocol":"state","path":"local.sqlite"}
-            }
+            "provider":[
+                {"id":"checks","type":"http","protocol":"codel-provider","url":"http://127.0.0.1:4321/test"},
+                {"id":"counter","type":"sql","driver":"sqlite","protocol":"state","path":"local.sqlite"}
+            ]
         }),
     );
     for ext in ["yaml", "yml", "json"] {
         let path = dir.path().join(format!("runtime.{ext}"));
         let text = if ext == "json" {
-            r#"{"providers":{"checks":{"type":"http","protocol":"codel-provider","url":"${CODEL_TEST_BINDING_HTTP}"},"counter":{"type":"sql","driver":"sqlite","protocol":"state","path":"${CODEL_TEST_BINDING_STATE}"}}}"#
+            r#"{"provider":[{"id":"checks","type":"http","protocol":"codel-provider","url":"${CODEL_TEST_BINDING_HTTP}"},{"id":"counter","type":"sql","driver":"sqlite","protocol":"state","path":"${CODEL_TEST_BINDING_STATE}"}]}"#
         } else {
-            "# Local endpoints\nproviders:\n  checks: {type: http, protocol: codel-provider, url: '${CODEL_TEST_BINDING_HTTP}'}\n  counter: {type: sql, driver: sqlite, protocol: state, path: '${CODEL_TEST_BINDING_STATE}'}\n"
+            "# Local endpoints\nprovider:\n  - {id: checks, type: http, protocol: codel-provider, url: '${CODEL_TEST_BINDING_HTTP}'}\n  - {id: counter, type: sql, driver: sqlite, protocol: state, path: '${CODEL_TEST_BINDING_STATE}'}\n"
         };
         fs::write(&path, text).unwrap();
         let rt = Runtime::load(&path).unwrap();
@@ -330,18 +330,18 @@ fn bindings_reject_ambiguous_documents_and_unresolved_endpoints() {
         "unknown: true",
         "headers: {x-test: bad}",
         "state_namespace: bad",
-        "providers: {}\nproviders: {}",
-        "providers: {}\n---\nproviders: {}",
-        "providers: {checks: {type: http, url: '${CODEL_TEST_MISSING_BINDING_URL}'}}",
-        "providers: {checks: {type: http, url: 'http://localhost', url: '${BAD}'}}",
-        "providers: {quota: {type: sql, driver: sqlite, protocol: state, path: test.sqlite, path: '${BAD}'}}",
-        "providers: {checks: {type: http, url_env: CODEL_TEST_BINDING_HTTP}}",
-        "providers: {checks: {type: http, url: 'http://localhost', token_env: TOKEN}}",
-        "providers: {quota: {type: sql, driver: sqlite, protocol: state, path_env: QUOTA}}",
-        "providers: {checks: {type: http, url: 'http://localhost', status_url: '${9BAD}'}}",
-        "providers: {quota: {type: sql, driver: sqlite, protocol: state, path: '${ROOT}/data.sqlite'}}",
-        "providers: {source: {type: sql, driver: sqlite, url: 'sqlite::memory:', resources: {}}}",
-        "providers: {quota: {type: sql, driver: sqlite, protocol: state}}",
+        "provider: []\nprovider: []",
+        "provider: []\n---\nprovider: []",
+        "provider: [{id: checks, type: http, url: '${CODEL_TEST_MISSING_BINDING_URL}'}]",
+        "provider: [{id: checks, type: http, url: 'http://localhost', url: '${BAD}'}]",
+        "provider: [{id: quota, type: sql, driver: sqlite, protocol: state, path: test.sqlite, path: '${BAD}'}]",
+        "provider: [{id: checks, type: http, url_env: CODEL_TEST_BINDING_HTTP}]",
+        "provider: [{id: checks, type: http, url: 'http://localhost', token_env: TOKEN}]",
+        "provider: [{id: quota, type: sql, driver: sqlite, protocol: state, path_env: QUOTA}]",
+        "provider: [{id: checks, type: http, url: 'http://localhost', status_url: '${9BAD}'}]",
+        "provider: [{id: quota, type: sql, driver: sqlite, protocol: state, path: '${ROOT}/data.sqlite'}]",
+        "provider: [{id: source, type: sql, driver: sqlite, url: 'sqlite::memory:', resources: {}}]",
+        "provider: [{id: quota, type: sql, driver: sqlite, protocol: state}]",
     ] {
         fs::write(&path, text).unwrap();
         assert_eq!(Runtime::load(&path).err().unwrap().code, "E_BINDING");
@@ -350,7 +350,7 @@ fn bindings_reject_ambiguous_documents_and_unresolved_endpoints() {
 
 #[test]
 fn repository_validates_before_open_and_checks_missing_documents() {
-    let text = "providers:\n  db:\n    type: sql\n    driver: sqlite\n    url: '${CODEL_MISSING_REPO_SOURCE}'\n";
+    let text = "provider:\n  - id: db\n    type: sql\n    driver: sqlite\n    url: '${CODEL_MISSING_REPO_SOURCE}'\n";
     let rejected = Runtime::from_repository(Path::new("."), Some(text), |cfg, document| {
         assert_eq!(cfg.source("db").unwrap().driver, "sqlite");
         assert_eq!(

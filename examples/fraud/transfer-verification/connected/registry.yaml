@@ -9,11 +9,9 @@ model:
   - id: transfer
     provider: transfer_classifier
     revision: "v3"
-
     params:
       sender: facts.sender_id
       cents: facts.amount_cents
-
     fields:
       probability: NUMBER
 
@@ -22,14 +20,13 @@ service:
   - id: identity
     provider: identity
 
-    operations:
-      verify:
+    operation:
+      - id: verify
         method: POST
         path: "/transfers/{id}/verify"
         timeout_ms: 700
         request_body: |-
           {"sender": ${sender}, "amount_cents": ${amount}}
-
         response:
           mapping:
             status: verification.status
@@ -42,7 +39,7 @@ pipeline:
   id: transfer_verification
   name: "Verify the sender only in the intermediate risk band"
 
-  steps:
+  step:
     - id: proof
       service: identity.verify
       output: vars.proof

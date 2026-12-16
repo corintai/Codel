@@ -14,12 +14,11 @@ service:
   - id: instructions
     provider: document_scanner
 
-    operations:
-      inspect:
+    operation:
+      - id: inspect
         method: POST
         path: /inspect
         request_body: '{"text": ${text}, "detector": "instruction_override"}'
-
         response:
           fields:
             complete: BOOLEAN
@@ -29,10 +28,8 @@ model:
   - id: injection
     provider: prompt_classifier
     revision: "v2"
-
     params:
       document: facts.text
-
     fields:
       probability: NUMBER
 
@@ -41,7 +38,7 @@ pipeline:
   id: prompt_injection
   name: "Admit retrieved text only as untrusted data"
 
-  steps:
+  step:
     - id: scan
       output: vars.inspection
       service: instructions.inspect

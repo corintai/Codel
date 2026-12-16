@@ -106,7 +106,7 @@ registry: [{pipeline: quote, when: "true"}]
 pipeline:
   id: quote
   name: Quote
-  steps:
+  step:
     - {id: check, ruleset: pricing, next: end}
   decision:
     - when: results.check.signal == "PASS"
@@ -246,11 +246,11 @@ fn a_missing_field_is_not_an_explicit_null() {
 fn router_bypass_requires_the_correct_immutable_guard() {
     let doc = DOC
         .replace(
-            "  steps:",
-            r#"  steps:
+            "  step:",
+            r#"  step:
     - id: select_path
       name: Select
-      routes: [{when: facts.blocked, next: end}, {default: true, next: check}]"#,
+      route: [{when: facts.blocked, next: end}, {default: true, next: check}]"#,
         )
         .replace(
             "when: results.check",
@@ -302,8 +302,8 @@ fn service_defaults_and_integer_timeouts() {
   - id: catalog
     provider: catalog
     timeout_ms: 1500.0
-    operations:
-      lookup:
+    operation:
+      - id: lookup
         method: GET
         path: /items/{id}
         params: {id: "${facts.type}"}
@@ -350,12 +350,9 @@ fn graph_entry_is_unique_and_independent_of_source_order() {
         );
     }
     assert_eq!(
-        compile(
-            &DOC.replace("  steps:", "  entry: check\n  steps:"),
-            CONTRACT
-        )
-        .unwrap_err()
-        .code,
+        compile(&DOC.replace("  step:", "  entry: check\n  step:"), CONTRACT)
+            .unwrap_err()
+            .code,
         "E_UNKNOWN_FIELD"
     );
     assert_eq!(
@@ -370,11 +367,11 @@ fn graph_entry_is_unique_and_independent_of_source_order() {
 fn router_uses_one_final_default_even_when_guard_skips_routes() {
     let doc = DOC
         .replace(
-            "  steps:",
-            r#"  steps:
+            "  step:",
+            r#"  step:
     - id: branch
       when: facts.credit_score > 500
-      routes:
+      route:
         - when: "true"
           next: check
         - default: true
@@ -490,19 +487,19 @@ registry: [{pipeline: verify, when: "true"}]
 service:
   - id: lookup
     provider: lookup
-    operations:
-      initial:
+    operation:
+      - id: initial
         method: GET
         path: /initial
         response: {mapping: {original: value, common: value}}
-      refresh:
+      - id: refresh
         method: GET
         path: /refresh
         response: {mapping: {updated: value, common: value}}
 pipeline:
   id: verify
   name: Verify
-  steps:
+  step:
     - {id: first, service: lookup.initial, output: service.data, next: second}
     - id: second
       service: lookup.refresh
@@ -535,10 +532,10 @@ pipeline:
         )
         .replace("      when: facts.credit_score > 500\n", "")
         .replace(
-            "  steps:",
-            r#"  steps:
+            "  step:",
+            r#"  step:
     - id: choose
-      routes:
+      route:
         - {when: facts.credit_score > 500, next: second}
         - {default: true, next: first}"#,
         );
