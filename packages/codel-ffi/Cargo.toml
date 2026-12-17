@@ -8,6 +8,14 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
+file-s3 = ["codel/file-s3"]
+file-gcs = ["codel/file-gcs"]
+file-oss = ["codel/file-oss"]
+file-sftp = ["codel/file-sftp"]
+file-hdfs = ["codel/file-hdfs"]
+
 [dependencies]
 codel = { workspace = true, features = ["runtime"] }
 serde_json.workspace = true

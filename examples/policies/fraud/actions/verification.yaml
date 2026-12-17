@@ -1,0 +1,13 @@
+action:
+  - id: OPEN_MANUAL_REVIEW
+    to: open_manual_review
+
+    params:
+      operation: STRING
+      probability: NUMBER
+
+  - id: REQUEST_VERIFICATION
+    to: request_verification
+
+    params:
+      operation: STRING

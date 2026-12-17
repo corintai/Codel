@@ -1,0 +1,5 @@
+state:
+  - id: strikes
+    from: agent_state
+    key: facts.author_id
+    value_type: INTEGER

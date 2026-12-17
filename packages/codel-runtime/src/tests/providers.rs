@@ -2,6 +2,9 @@ use super::*;
 
 fn source_binding(mut def: V) -> V {
     def["id"] = json!("source");
+    if def["type"] == "http" {
+        def["services"] = json!({"checks":{"read":{"method":"GET","path":"/one"},"first":{"method":"GET","path":"/one"},"second":{"method":"GET","path":"/two"}}});
+    }
     json!({"provider": [def]})
 }
 
@@ -22,14 +25,12 @@ pipeline:
       results: {outcome: PASS}
 feature:
   - id: score
-    provider: source
+    from: profiles
     lookup:
-      method: SELECT
-      from: profiles
       field: score
       by: {uid: "${facts.uid}"}
 list:
-  - {id: blocked, provider: local}
+  - {id: blocked, from: blocked}
 "#;
 
 fn compile(doc: &str) -> Result<Program> {
@@ -85,7 +86,7 @@ fn explicit_providers_execute_and_replay() {
     driver: sqlite
     url: "sqlite://{}"
     default_schema: main
-    entities:
+    datasets:
       profiles: {{table: scores, visible_at: at}}
     capabilities: [feature.lookup]
     access:
@@ -96,6 +97,7 @@ fn explicit_providers_execute_and_replay() {
         scores: {{columns: [uid, score, at]}}
   - id: local
     type: memory
+    lists: [blocked]
     entries: [x]
 "#,
         path.display()
@@ -118,8 +120,8 @@ fn explicit_providers_execute_and_replay() {
     rt.check(&p, &required).unwrap();
     let rec = codel_engine::execute(&p, &rt, json!({"uid":"x"}), 120, true);
     assert_eq!(rec.result.as_ref().unwrap()["outcome"], "REVIEW");
-    assert_eq!(rec.observations[0].call.binding, "source");
-    assert_eq!(rec.observations[1].call.binding, "local");
+    assert_eq!(rec.observations[0].call.binding, "profiles");
+    assert_eq!(rec.observations[1].call.binding, "blocked");
     assert_eq!(codel_engine::replay(&p, &rec).unwrap(), rec);
     for bad in [
         yaml.replace("[main]", "[other]"),
@@ -133,15 +135,9 @@ fn explicit_providers_execute_and_replay() {
         assert_eq!(rt.check(&p, &required).unwrap_err().code, "E_BINDING");
     }
     for bad in [
-        DOC.replace("provider: source", "datasource: source"),
-        DOC.replace("provider: local", "datasource: local"),
-        DOC.replace(
-            "provider: source",
-            "provider: source\n    datasource: other",
-        ),
-        DOC.replace("provider: local", "provider: local, datasource: local"),
-        DOC.replace("provider: source", ""),
-        DOC.replace("provider: local", "provider: ' '"),
+        DOC.replace("id: score", "id: score\n    provider: source"),
+        DOC.replace("id: blocked", "id: blocked, provider: local"),
+        DOC.replace("lookup:", "lookup:\n      method: SELECT"),
     ] {
         assert!(compile(&bad).is_err(), "{bad}");
     }
@@ -153,17 +149,13 @@ fn service_aliases_cover_single_parallel_and_preflight() {
 registry: [{when: "true", pipeline: p}]
 service:
   - id: checks
-    provider: source
+    from: checks
     operation:
       - id: first
-        method: GET
-        path: /one
+        read_only: true
       - id: second
-        method: GET
-        path: /two
+        read_only: true
       - id: unused
-        method: POST
-        path: /other
 pipeline:
   id: p
   name: Checks
@@ -178,12 +170,18 @@ pipeline:
     - default: true
       results: {outcome: PASS}
 "#;
-    assert!(compile(&doc.replace("  provider: source\n", "")).is_err());
+    assert!(compile(&doc.replace("id: checks", "id: checks\n    provider: source")).is_err());
     let p = compile(doc).unwrap();
     let required = BTreeMap::from([(("service".into(), "checks".into()), false)]);
     let def = json!({"type":"http","url":"http://127.0.0.1:1",
         "access":{"mode":"read_only","methods":["GET"],"paths":["/one","/two"],"operations":["first","second"]}});
-    runtime(def.clone()).unwrap().check(&p, &required).unwrap();
+    let restricted = runtime(def.clone()).unwrap();
+    restricted.check(&p, &required).unwrap();
+    assert!(restricted
+        .config
+        .registry
+        .resolve("source", "model", "checks", &V::Null, false)
+        .is_err());
     for restriction in [
         json!({"paths":["/one"]}),
         json!({"operations":["first"]}),
@@ -205,7 +203,7 @@ pipeline:
         &p,
         &|c: &Call| {
             assert_eq!(c.id, "checks");
-            assert_eq!(c.binding, "source");
+            assert_eq!(c.binding, "checks");
             Ok(json!({"status":200,"body":{}}))
         },
         json!({"uid":"x"}),
@@ -227,7 +225,7 @@ fn mixed_memory_and_directory_lists_have_resource_limits() {
             {"id":"source","type":"memory","entries":["x"],
                 "graph":{"relation":"link","target":"bad","edges":[[1,2]],"targets":[2]},
                 "limits":{"max_concurrency":1}},
-            {"id":"files","type":"file","driver":"local","root":".","access":{"resources":["watch"]}}
+            {"id":"files","type":"file","driver":"json","root":".","access":{"resources":["watch"]}}
         ]}),
     );
     let mut list = call("list", "watch", json!("x"), V::Null);
@@ -253,11 +251,16 @@ fn provider_rules_reject_unsupported_or_ambiguous_declarations() {
     for def in [
         json!({"type":"sql","driver":"redis","url":"redis://localhost","key_prefix":"test:"}),
         json!({"type":"kv","driver":"redis","url":"redis://localhost","key_prefix":"test:","capabilities":["list.contains"]}),
-        json!({"type":"http","url":"http://localhost","capabilities":["model.predict"]}),
+        json!({"type":"http","driver":"rest","url":"http://localhost"}),
+        json!({"type":"http","protocol":"rest","url":"http://localhost"}),
+        json!({"type":"sql","driver":"sqlite","protocol":"state","path":"db"}),
+        json!({"type":"kafka","brokers":["localhost:9092"],"topic":"test"}),
+        json!({"type":"mq","driver":"http","url":"http://localhost"}),
+        json!({"type":"file","driver":"local","path":"list.json"}),
         json!({"type":"memory","entries":[],"capabilities":["unknown"]}),
         json!({"type":"memory","entries":[],"access":{"methods":["GET"]}}),
         json!({"type":"memory","entries":[],"limits":{"max_concurrency":0}}),
-        json!({"type":"file","driver":"local","root":".","path":"x"}),
+        json!({"type":"file","driver":"json","root":".","path":"x"}),
         json!({"type":"inference","driver":"unknown"}),
         json!({"url":"http://localhost"}),
         json!({"type":"http","url":"http://localhost","token":"old"}),
@@ -298,7 +301,8 @@ fn provider_rules_reject_unsupported_or_ambiguous_declarations() {
 #[test]
 fn state_restricts_every_write_before_the_atomic_commit() {
     let dir = tempdir().unwrap();
-    let def = json!({"type":"sql","driver":"sqlite","protocol":"state","path":"counter.db","access":{"resources":["n"]}});
+    let def =
+        json!({"type":"sql","driver":"sqlite","path":"counter.db","access":{"resources":["n"]}});
     let mut batch = call(
         "commit",
         "",
@@ -308,9 +312,13 @@ fn state_restricts_every_write_before_the_atomic_commit() {
     let read = call("state", "n", json!(1), V::Null);
     let mut readonly = def.clone();
     readonly["access"]["mode"] = json!("read_only");
-    let rt = configured(dir.path(), source_binding(readonly));
+    let mut bindings = source_binding(readonly);
+    bindings["provider"][0]["stores"] = json!(["n"]);
+    let rt = configured(dir.path(), bindings);
     assert_eq!(rt.call(&batch).unwrap_err().code, "E_BINDING");
-    let rt = configured(dir.path(), source_binding(def));
+    let mut bindings = source_binding(def);
+    bindings["provider"][0]["stores"] = json!(["n", "hidden"]);
+    let rt = configured(dir.path(), bindings);
     batch
         .args
         .as_array_mut()
@@ -324,6 +332,29 @@ fn state_restricts_every_write_before_the_atomic_commit() {
 }
 
 #[test]
+fn http_denies_feature_operations_even_for_direct_calls() {
+    let rt = runtime(json!({"type":"http","url":"http://127.0.0.1:1"})).unwrap();
+    for (kind, declaration, capability) in [
+        ("lookup", V::Null, "feature.lookup"),
+        (
+            "feature",
+            json!({"type":"AGGREGATION"}),
+            "feature.aggregate",
+        ),
+        ("feature", json!({"type":"TEMPORAL"}), "feature.temporal"),
+    ] {
+        let error = rt
+            .call(&call(kind, "metric", V::Null, declaration))
+            .unwrap_err();
+        assert_eq!(error.code, "E_BINDING");
+        assert!(error.message.contains(capability));
+        let def = json!({"type":"http","url":"http://127.0.0.1:1",
+            "capabilities":["service.invoke", capability]});
+        assert_eq!(runtime(def).err().unwrap().code, "E_BINDING");
+    }
+}
+
+#[test]
 fn host_capabilities_only_narrow_typed_grants() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("bindings.yaml");
@@ -332,24 +363,19 @@ fn host_capabilities_only_narrow_typed_grants() {
         r#"provider:
   - id: source
     type: http
-    protocol: codel-provider
     url: "http://127.0.0.1:1"
-    capabilities: [feature.aggregate, feature.temporal, state.read]
+    capabilities: [list.contains, model.predict, state.read]
 "#,
     )
     .unwrap();
     let rt = Runtime::load_with(&file, |cfg| {
         cfg.restrict_capabilities(
             "source",
-            &[Capability::Temporal, Capability::Read, Capability::Write],
+            &[Capability::Model, Capability::Read, Capability::Write],
         )?;
         cfg.restrict_capabilities(
             "source",
-            &[
-                Capability::Temporal,
-                Capability::Aggregate,
-                Capability::Read,
-            ],
+            &[Capability::Model, Capability::List, Capability::Read],
         )?;
         Ok(())
     })
@@ -357,22 +383,16 @@ fn host_capabilities_only_narrow_typed_grants() {
     let registry = &rt.config.registry;
     assert_eq!(
         registry
-            .resolve(
-                "source",
-                "feature",
-                "age",
-                &json!({"type":"TEMPORAL"}),
-                false
-            )
+            .resolve("source", "model", "score", &V::Null, false)
             .unwrap(),
         Route::Http
     );
-    let agg = call("feature", "total", V::Null, json!({"type":"AGGREGATION"}));
+    let list = call("list", "blocked", V::Null, V::Null);
     assert!(rt
-        .call(&agg)
+        .call(&list)
         .unwrap_err()
         .message
-        .contains("feature.aggregate"));
+        .contains("list.contains"));
     assert!(registry
         .resolve("source", "state", "n", &V::Null, true)
         .unwrap_err()
@@ -408,9 +428,78 @@ fn typed_http_auth_and_service_binding_reach_the_selected_endpoint() {
     let request = call(
         "service",
         "checks",
-        json!({"method":"GET","operation":"read","path":"/one"}),
+        json!({"operation":"read","params":{}}),
         V::Null,
     );
     assert_eq!(rt.call(&request).unwrap()["status"], 200);
     thread.join().unwrap();
+}
+
+#[test]
+fn state_routes_must_resolve_to_one_store_before_any_mutation() {
+    let dir = tempdir().unwrap();
+    let rt = configured(
+        dir.path(),
+        json!({
+            "provider":[{"id":"left","stores":["a"],"type":"sql","driver":"sqlite","path":"left.db"},
+                        {"id":"right","stores":["b"],"type":"sql","driver":"sqlite","path":"right.db"}]
+        }),
+    );
+    let mut batch = call(
+        "commit",
+        "",
+        json!([
+            {"id":"a","key":1,"baseline":{"found":false},"value":1},
+            {"id":"b","key":1,"baseline":{"found":false},"value":1}
+        ]),
+        V::Null,
+    );
+    batch.binding.clear();
+    assert!(rt
+        .call(&batch)
+        .unwrap_err()
+        .message
+        .contains("not attempted"));
+    assert!(!dir.path().join("left.db").exists());
+    assert!(!dir.path().join("right.db").exists());
+}
+
+#[test]
+fn operation_templates_keep_transport_and_projection_out_of_replay() {
+    let cfg = Bindings::from_value(&json!({
+        "provider":[{"id":"api","type":"http","url":"https://private.invalid",
+        "services":{"scoring":{"assess":{
+            "method":"POST","path":"/users/{id}","query_params":["term"],"timeout_ms":1200,
+            "request_body":r#"{"amount":${amount},"label":${term}}"#,
+            "mapping":{"score":"items[0].scores[1]"}
+        }}}}]
+    }))
+    .unwrap();
+    let op = cfg.operation("scoring", "assess").unwrap();
+    let input = json!({"id":"a/b","term":"x & y","amount":9});
+    let wire = op.args("assess", &input).unwrap();
+    assert_eq!(wire["path"], "/users/a%2Fb");
+    assert_eq!(wire["query"], "term=x%20%26%20y");
+    assert_eq!(wire["body"], json!({"amount":9,"label":"x & y"}));
+    assert_eq!(wire["timeout_ms"], 1200);
+    assert!(op.args("assess", &json!({"id":".."})).is_err());
+    assert!(op.check(&json!({"read_only":true})).is_err());
+    assert!(op
+        .check(&json!({"response":{"fields":{"risk":"NUMBER"}}}))
+        .is_err());
+    let reply = op
+        .project(json!({"status":200,"body":{"items":[{"scores":[1,7]}]}}))
+        .unwrap();
+    assert_eq!(reply["body"], json!({"score":7}));
+    let export = json!(cfg.catalog()).to_string();
+    for private in [
+        "private.invalid",
+        "/users",
+        "items[0]",
+        "request_body",
+        "timeout_ms",
+        "POST",
+    ] {
+        assert!(!export.contains(private));
+    }
 }

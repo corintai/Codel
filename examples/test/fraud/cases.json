@@ -1,0 +1,687 @@
+{
+  "note": "所有请求均为合成数据。金额按字段单位填写，_cents 表示分，利率以基点计。需要外部数据库的用例仅限测试环境。输出动作只用于展示。",
+  "groups": [
+    {
+      "category": "反欺诈",
+      "title": "转账风控",
+      "pipeline": "transfer",
+      "hint": "查看「SQL」中的窗口聚合。对比「分散转出」与「熟客减分」，观察相同历史流水下收款人和金额对评分的影响。",
+      "examples": [
+        {
+          "name": "日常转账",
+          "request": {
+            "operation": "transfer.check",
+            "subject": "regular",
+            "amount": 500,
+            "new_payee": false
+          },
+          "expected": {
+            "outcome": "APPROVE"
+          }
+        },
+        {
+          "name": "金额突增",
+          "request": {
+            "operation": "transfer.check",
+            "subject": "regular",
+            "amount": 2500,
+            "new_payee": true
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "mean_30d_cny": 500,
+              "payees_1h": 1
+            }
+          }
+        },
+        {
+          "name": "分散转出",
+          "request": {
+            "operation": "transfer.check",
+            "subject": "split",
+            "amount": 1000,
+            "new_payee": true
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "set": {
+              "sent_1h_cny": 10000,
+              "payees_1h": 3
+            }
+          }
+        },
+        {
+          "name": "熟客减分",
+          "request": {
+            "operation": "transfer.check",
+            "subject": "split",
+            "amount": 500,
+            "new_payee": false
+          },
+          "expected": {
+            "outcome": "APPROVE"
+          }
+        },
+        {
+          "name": "首次转账",
+          "request": {
+            "operation": "transfer.check",
+            "subject": "new",
+            "amount": 800,
+            "new_payee": true
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "category": "反欺诈",
+      "title": "申请核验",
+      "pipeline": "application",
+      "hint": "名单和冒用信号按顺序否决。通过后再调用身份核验服务，检查两跳内关联的受限账户。",
+      "examples": [
+        {
+          "name": "核验通过",
+          "request": {
+            "operation": "application.verify",
+            "subject": "normal",
+            "signals": []
+          },
+          "expected": {
+            "outcome": "PASS"
+          }
+        },
+        {
+          "name": "双重命中",
+          "request": {
+            "operation": "application.verify",
+            "subject": "blocked",
+            "signals": [
+              "stolen_id"
+            ]
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "set": {
+              "first_hit": "RESTRICTED"
+            }
+          }
+        },
+        {
+          "name": "疑似冒用",
+          "request": {
+            "operation": "application.verify",
+            "subject": "normal",
+            "signals": [
+              "sim_swap",
+              "face_mismatch"
+            ]
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "set": {
+              "first_hit": "IMPERSONATION"
+            }
+          }
+        },
+        {
+          "name": "身份不符",
+          "request": {
+            "operation": "application.verify",
+            "subject": "mismatch",
+            "signals": []
+          },
+          "expected": {
+            "outcome": "DECLINE"
+          }
+        },
+        {
+          "name": "团伙关联",
+          "request": {
+            "operation": "application.verify",
+            "subject": "linked",
+            "signals": []
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "核验中断",
+          "request": {
+            "operation": "application.verify",
+            "subject": "offline",
+            "signals": []
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        },
+        {
+          "name": "仅换卡",
+          "testOnly": true,
+          "request": {
+            "operation": "application.verify",
+            "subject": "normal",
+            "signals": [
+              "sim_swap"
+            ]
+          },
+          "expected": {
+            "outcome": "PASS"
+          }
+        }
+      ]
+    },
+    {
+      "category": "反欺诈",
+      "title": "退款审核",
+      "pipeline": "refund",
+      "hint": "订单已付 1000 元，已退 400 元。比较申请 600 元和 601 元的结果，也可修改订单号或退款去向。",
+      "examples": [
+        {
+          "name": "部分退款",
+          "request": {
+            "operation": "refund.check",
+            "subject": "regular",
+            "refund": {
+              "order_id": "ORD-123456",
+              "paid": 1000,
+              "refunded": 400,
+              "requested": 200,
+              "destination": "original"
+            }
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "remaining_cny": 400
+            }
+          }
+        },
+        {
+          "name": "退清余额",
+          "request": {
+            "operation": "refund.check",
+            "subject": "regular",
+            "refund": {
+              "order_id": "ORD-123456",
+              "paid": 1000,
+              "refunded": 400,
+              "requested": 600,
+              "destination": "original"
+            }
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "remaining_cny": 0
+            }
+          }
+        },
+        {
+          "name": "超退一元",
+          "request": {
+            "operation": "refund.check",
+            "subject": "regular",
+            "refund": {
+              "order_id": "ORD-123456",
+              "paid": 1000,
+              "refunded": 400,
+              "requested": 601,
+              "destination": "original"
+            }
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "set": {
+              "available_cny": 600
+            }
+          }
+        },
+        {
+          "name": "非原路退",
+          "request": {
+            "operation": "refund.check",
+            "subject": "regular",
+            "refund": {
+              "order_id": "ORD-123456",
+              "paid": 1000,
+              "refunded": 400,
+              "requested": 200,
+              "destination": "other"
+            }
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "单号异常",
+          "request": {
+            "operation": "refund.check",
+            "subject": "regular",
+            "refund": {
+              "order_id": "ORD-ABC",
+              "paid": 1000,
+              "refunded": 400,
+              "requested": 200,
+              "destination": "original"
+            }
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "category": "反欺诈",
+      "title": "登录风控",
+      "pipeline": "login",
+      "hint": "按账户天数折算登录失败频率，再结合名单和设备关联评分。",
+      "examples": [
+        {
+          "name": "正常登录",
+          "request": {
+            "operation": "login.check",
+            "subject": "normal"
+          },
+          "expected": {
+            "outcome": "PASS"
+          }
+        },
+        {
+          "name": "短时高频",
+          "request": {
+            "operation": "login.check",
+            "subject": "rapid"
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "set": {
+              "failures": 6
+            }
+          },
+          "default": true
+        },
+        {
+          "name": "设备关联",
+          "request": {
+            "operation": "login.check",
+            "subject": "linked"
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "名单命中",
+          "request": {
+            "operation": "login.check",
+            "subject": "blocked"
+          },
+          "expected": {
+            "outcome": "DECLINE"
+          }
+        }
+      ]
+    },
+    {
+      "category": "反欺诈",
+      "title": "PostgreSQL · 试卡识别",
+      "pipeline": "card_velocity",
+      "requires_env": "CORINT_SCENARIO_POSTGRES_URL",
+      "hint": "按卡号统计最近 10 分钟的拒付尝试。SQL 在 PostgreSQL 过滤时间和状态，排除成功交易与过期记录。",
+      "examples": [
+        {
+          "name": "偶发失败",
+          "request": {
+            "operation": "card.velocity",
+            "subject": "card-regular"
+          },
+          "expected": {
+            "outcome": "PASS",
+            "set": {
+              "declines_10m": 1
+            }
+          }
+        },
+        {
+          "name": "连续试卡",
+          "request": {
+            "operation": "card.velocity",
+            "subject": "card-burst"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "declines_10m": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "category": "反欺诈",
+      "title": "RisingWave · 异地支付",
+      "pipeline": "city_payment",
+      "requires_env": "CORINT_SCENARIO_RISINGWAVE_URL",
+      "hint": "按支付编号读取物化视图中该用户近 7 天在当前城市的成功支付次数。对比零次与无记录的处理。",
+      "examples": [
+        {
+          "name": "常用城市",
+          "request": {
+            "operation": "payment.city",
+            "subject": "sim_pay_000001"
+          },
+          "expected": {
+            "outcome": "PASS"
+          }
+        },
+        {
+          "name": "陌生城市",
+          "request": {
+            "operation": "payment.city",
+            "subject": "sim_pay_000067"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "city_payments_7d": 0
+            }
+          }
+        },
+        {
+          "name": "支付未入库",
+          "request": {
+            "operation": "payment.city",
+            "subject": "sim_pay_missing"
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "title": "账户接管",
+      "pipeline": "account_takeover",
+      "examples": [
+        {
+          "name": "账户接管 · REVIEW",
+          "request": {
+            "operation": "login",
+            "user_id": "u7",
+            "device_id": "d2",
+            "new_device": true
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "LOGIN_VELOCITY",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "CHALLENGE_LOGIN"
+              }
+            ],
+            "set": {
+              "failures": 5
+            }
+          }
+        }
+      ],
+      "category": "反欺诈"
+    },
+    {
+      "title": "团伙欺诈",
+      "pipeline": "fraud_ring",
+      "examples": [
+        {
+          "name": "团伙欺诈 · DECLINE",
+          "request": {
+            "operation": "payout.screen",
+            "account_id": "a9",
+            "instrument": "card_3"
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "NETWORK_RISK_HIGH",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "BLOCK_PAYOUT"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "反欺诈"
+    },
+    {
+      "title": "身份反欺诈",
+      "pipeline": "identity_fraud",
+      "examples": [
+        {
+          "name": "身份反欺诈 · REVIEW",
+          "request": {
+            "operation": "identity.verify",
+            "document_status": "match",
+            "face_status": "unavailable",
+            "document_revoked": false
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "CHECK_UNAVAILABLE",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUEST_IDENTITY_REVIEW"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "反欺诈"
+    },
+    {
+      "title": "支付取证",
+      "pipeline": "prepare_payment",
+      "examples": [
+        {
+          "name": "支付取证 · PASS",
+          "request": {
+            "operation": "payment.prepare",
+            "type": "payment",
+            "request_id": "payment-001",
+            "config": {
+              "max_score": 100
+            },
+            "review_note": "Synthetic review context",
+            "settled_statuses": [
+              "settled"
+            ],
+            "amount_cents": 150000,
+            "currency": "USD",
+            "customer": {
+              "id": "customer/001",
+              "email": "buyer@example.test"
+            },
+            "device": {
+              "id": "browser-001"
+            }
+          },
+          "expected": {
+            "outcome": "PASS",
+            "reasons": [
+              {
+                "code": "FACTS_READY",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [],
+            "set": {
+              "blocked_email": false,
+              "loyal_customer": false,
+              "explanation_present": true,
+              "provider_available": true,
+              "provider_score": 20,
+              "payment_count_1h": 3,
+              "average_amount_cents": 80000
+            }
+          }
+        },
+        {
+          "name": "老客户的账户年龄与信任分",
+          "testOnly": true,
+          "request": {
+            "operation": "payment.prepare",
+            "type": "payment",
+            "request_id": "payment-trusted",
+            "config": {
+              "max_score": 100
+            },
+            "review_note": "Synthetic review context",
+            "settled_statuses": [
+              "settled"
+            ],
+            "amount_cents": 150000,
+            "currency": "USD",
+            "customer": {
+              "id": "trusted/001",
+              "email": "buyer@example.test"
+            },
+            "device": {
+              "id": "browser-001"
+            }
+          },
+          "expected": {
+            "outcome": "PASS",
+            "set": {
+              "loyal_customer": true,
+              "payment_count_1h": 3,
+              "average_amount_cents": 80000
+            }
+          }
+        }
+      ],
+      "category": "反欺诈"
+    },
+    {
+      "title": "支付决策",
+      "pipeline": "payment",
+      "examples": [
+        {
+          "name": "支付决策 · REVIEW",
+          "request": {
+            "operation": "payment.decide",
+            "type": "payment",
+            "amount_cents": 150000,
+            "currency": "USD",
+            "customer": {
+              "id": "customer/001",
+              "email": "buyer@example.test"
+            },
+            "device": {
+              "id": "browser-001"
+            },
+            "evidence": {
+              "blocked_email": false,
+              "loyal_customer": false,
+              "payment_count_1h": 3,
+              "average_amount_cents": 80000,
+              "provider_required": true,
+              "provider_available": true,
+              "provider_score": 20
+            }
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "PAYMENT_PATTERN_REVIEW",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "OPEN_REVIEW"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "反欺诈"
+    },
+    {
+      "title": "优惠滥用",
+      "pipeline": "promotion_abuse",
+      "examples": [
+        {
+          "name": "优惠滥用 · REVIEW",
+          "request": {
+            "operation": "claim_coupon",
+            "already_claimed": false,
+            "device_blocked": false,
+            "accounts_24h": 3
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "SHARED_DEVICE",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "CHECK_DEVICE_SHARING"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "反欺诈"
+    },
+    {
+      "title": "转账核验",
+      "pipeline": "transfer_verification",
+      "examples": [
+        {
+          "name": "转账核验 · APPROVE",
+          "request": {
+            "operation": "transfer.submit",
+            "transfer_id": "tx/7",
+            "sender_id": "u1",
+            "amount_cents": 125000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "reasons": [
+              {
+                "code": "TRANSFER_VERIFIED",
+                "visibility": "INTERNAL"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "反欺诈"
+    }
+  ]
+}

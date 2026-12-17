@@ -1,0 +1,6 @@
+name: login
+
+fields:
+  device:
+    type: STRING
+    required: true

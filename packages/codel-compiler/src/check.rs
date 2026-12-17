@@ -32,6 +32,32 @@ pub fn link(g: &Graph) -> Result<()> {
                 }
             }
             "pipeline" => {
+                for (i, row) in items(&p.get(kind, id)?["decision"]).iter().enumerate() {
+                    let mut seen = BTreeSet::new();
+                    for (j, intent) in items(&row["results"]["actions"]).iter().enumerate() {
+                        let path = format!("/pipeline/decision/{i}/results/actions/{j}");
+                        let action = text(&intent["action"]);
+                        if !seen.insert(action) {
+                            return Err(err(
+                                "E_DUPLICATE_ID",
+                                format!("duplicate Action {action}"),
+                            )
+                            .at(f, &path));
+                        }
+                        let decl = g
+                            .reference(f, "action", action)
+                            .map_err(|e| e.at(f, &path))?;
+                        if pairs(&decl["params"]).count() != pairs(&intent["params"]).count()
+                            || pairs(&decl["params"])
+                                .any(|(k, _)| intent["params"].get(k).is_none())
+                        {
+                            return Err(bad(&format!(
+                                "expected exactly the parameters of Action {action}"
+                            ))
+                            .at(f, &path));
+                        }
+                    }
+                }
                 for s in items(&p.get(kind, id)?["step"]) {
                     let k = step_kind(s)?;
                     if matches!(k, "parallel" | "service") {
@@ -50,13 +76,21 @@ pub fn link(g: &Graph) -> Result<()> {
                                 )
                                 .at(f, "/pipeline/step")
                             })?;
-                            if k == "parallel" && op["method"] != "GET" {
-                                return Err(bad("parallel requires GET operations")
+                            if k == "parallel" && op["read_only"] != true {
+                                return Err(bad("parallel requires read_only operations")
                                     .at(f, "/pipeline/step/parallel"));
                             }
                         }
                     } else if k != "router" {
-                        get(k, text(&s[k]))?;
+                        let target = get(k, text(&s[k]))?;
+                        if k == "pipeline"
+                            && items(&target["decision"])
+                                .iter()
+                                .any(|r| !items(&r["results"]["actions"]).is_empty())
+                        {
+                            return Err(bad("a called Pipeline cannot emit Actions")
+                                .at(f, "/pipeline/step"));
+                        }
                     }
                 }
             }
@@ -252,17 +286,11 @@ impl Code {
                 }
             }
             E::Call(name, args) => {
-                if formula.is_some() {
-                    let arity = match name.as_str() {
-                        "max" | "min" => 2,
-                        "sqrt" | "abs" | "ceil" | "round" | "floor" => 1,
-                        _ => return Err(invalid("unknown formula function")),
-                    };
-                    if args.len() != arity {
-                        return Err(ty("invalid function arity"));
-                    }
-                } else if name != "exists" || args.len() != 1 {
-                    return Err(invalid("expected exists(path)"));
+                let function = Builtin::resolve(name, args.len())?;
+                if formula.is_some() && !function.numeric() {
+                    return Err(invalid(
+                        "only numeric functions are allowed in Feature formulas",
+                    ));
                 }
                 for x in args {
                     self.collect(g, f, x, formula.as_deref_mut())?
@@ -335,6 +363,11 @@ impl Code {
                 for r in items(&row["results"]["reasons"]) {
                     if !codes.insert(text(&r["code"])) {
                         return Err(bad("duplicate reason code"));
+                    }
+                }
+                for intent in items(&row["results"]["actions"]) {
+                    for (_, v) in pairs(&intent["params"]) {
+                        self.value(g, f, v)?
                     }
                 }
                 for (_, v) in pairs(&row["results"]["set"]) {
@@ -436,31 +469,21 @@ impl Code {
                             .map_err(|e| e.at(f, &format!("{base}/params/{key}")))?;
                     }
                     let r = &op["response"];
-                    for (key, path) in pairs(&r["mapping"]) {
-                        mapping_value(&V::Null, text(path))
-                            .map_err(|e| e.at(f, &format!("{base}/response/mapping/{key}")))?;
-                    }
                     let fb = &r["fallback"];
                     let fb = if fb.get("on").is_some() {
                         &fb["value"]
                     } else {
                         fb
                     };
-                    if pairs(&r["mapping"]).next().is_some()
+                    if pairs(&r["fields"]).next().is_some()
                         && !fb.is_null()
-                        && (pairs(&r["mapping"]).count() != pairs(fb).count()
-                            || pairs(&r["mapping"]).any(|(k, _)| fb.get(k).is_none()))
+                        && (pairs(&r["fields"]).count() != pairs(fb).count()
+                            || pairs(&r["fields"]).any(|(k, _)| fb.get(k).is_none()))
                     {
-                        return Err(bad("fallback keys differ from mapping")
+                        return Err(bad("fallback keys differ from fields")
                             .at(f, &format!("{base}/response/fallback")));
                     }
                     if let Some(fields) = r.get("fields") {
-                        if pairs(fields).count() != pairs(&r["mapping"]).count()
-                            || pairs(fields).any(|(k, _)| r["mapping"].get(k).is_none())
-                        {
-                            return Err(bad("Service response fields differ from mapping")
-                                .at(f, &format!("{base}/response/fields")));
-                        }
                         if !fb.is_null()
                             && pairs(fields).any(|(k, t)| !matches_type(&fb[k], text(t)))
                         {
@@ -468,7 +491,6 @@ impl Code {
                                 .at(f, &format!("{base}/response/fallback")));
                         }
                     }
-                    check_path(text(&op["path"])).map_err(|e| e.at(f, &format!("{base}/path")))?;
                 }
             }
             "feature" => {
@@ -486,11 +508,8 @@ impl Code {
                 self.deps.insert(id.into(), deps);
                 let window = v["window"].as_str().map(window_seconds).transpose()?;
                 let mut predicates = Vec::new();
-                let q = &v["lookup"]["query_key"];
-                if v["lookup"]["method"] == "SELECT"
-                    && v["lookup"]["field"].is_null()
-                    && id.len() > 63
-                {
+                let q = v["lookup"].get("key").unwrap_or(&v["lookup"]["by"]);
+                if q.is_object() && v["lookup"]["field"].is_null() && id.len() > 63 {
                     return Err(bad("SQL field exceeds 63 bytes"));
                 }
                 self.value(g, f, &v["dimension_value"])?;
@@ -546,7 +565,7 @@ impl Code {
                     self.queries.insert(
                         id.into(),
                         FeatureQuery {
-                            entity: text(&v["entity"]).into(),
+                            entity: text(&v["from"]).into(),
                             dimension: text(&v["dimension"]).into(),
                             timestamp: v["timestamp_field"]
                                 .as_str()
@@ -565,25 +584,6 @@ impl Code {
         }
         Ok(())
     }
-}
-fn check_path(path: &str) -> Result<()> {
-    let placeholder = regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}").unwrap();
-    if placeholder.replace_all(path, "").contains(['{', '}']) {
-        return Err(bad("invalid Service placeholder"));
-    }
-    if path.contains(['?', '#', '\\'])
-        || path.contains("://")
-        || path.starts_with("//")
-        || path.chars().any(char::is_control)
-        || path
-            .to_ascii_lowercase()
-            .replace("%2e", ".")
-            .split('/')
-            .any(|v| matches!(v, "." | ".."))
-    {
-        return Err(bad("invalid Service path"));
-    }
-    Ok(())
 }
 pub fn compile(g: &mut Graph) -> Result<()> {
     let mut c = Code::default();

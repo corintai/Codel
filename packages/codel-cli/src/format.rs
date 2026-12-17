@@ -35,7 +35,9 @@ impl Section {
             (Root, "rule" | "model" | "graph") => CompactResource,
             (Resource | CompactResource | Entry, "when") | (Guard, "all" | "any" | "not") => Guard,
             (Root, "provider") => CompactResource,
-            (Root, "pipeline" | "ruleset" | "table" | "list" | "service" | "state") => Resource,
+            (Root, "pipeline" | "ruleset" | "table" | "list" | "service" | "state" | "action") => {
+                Resource
+            }
             (Resource, "step" | "decision" | "conclusion" | "row")
             | (Entry, "parallel" | "route") => Entries,
             (Resource, "operation") => Operations,
@@ -44,7 +46,7 @@ impl Section {
             | (Resource | Entry | CompactResource, "set" | "params")
             | (Fields, "set") => Fields,
             (Operation, "response") => Response,
-            (Response, "fields" | "mapping") | (Resource | CompactResource, "fields") => Fields,
+            (Response, "fields") | (Resource | CompactResource, "fields") => Fields,
             (Root, "feature_group") => Groups,
             (Root | Group, "feature") => Features,
             (Group, "source") | (Feature, "aggregate" | "temporal" | "lookup") => Query,
@@ -388,7 +390,7 @@ pipeline:
         all:
           - facts.amount > 100
           - facts.active
-      results: {outcome: REVIEW, actions: [CHECK]}
+      results: {outcome: REVIEW, actions: [{action: CHECK}]}
     # Default
     - default: true
       results: {outcome: PASS}
@@ -423,7 +425,8 @@ pipeline:
           - facts.active
       results:
         outcome: REVIEW
-        actions: [CHECK]
+        actions:
+          - action: CHECK
 
     # Default
     - default: true
@@ -456,13 +459,11 @@ ruleset:
       signal: PASS
 service:
   - id: checks
+    from: checks
     operation:
       - id: verify
-        method: GET
-        path: /verify
+        read_only: true
       - id: record
-        method: POST
-        path: /record
 table:
   id: limits
   columns: [facts.amount]
@@ -477,7 +478,7 @@ table:
             "id: check\n    when: facts.enabled\n    score: 10\n\n  - id: flag",
             "score: 5\n\nruleset:",
             "mode: ALL\n\n  rules:\n    - check\n    - flag\n\n  conclusion:",
-            "path: /verify\n\n      - id: record",
+            "read_only: true\n\n      - id: record",
             "columns: [facts.amount]\n\n  row:",
         ] {
             assert!(out.contains(fragment), "{out}");
@@ -506,19 +507,16 @@ table:
     fn expand_service_fields_and_keep_the_group_source_separate() {
         let src = r#"service:
   - id: outbound
-    provider: scanner
+    from: outbound
     operation:
       - id: inspect
-        method: POST
-        path: /inspect
 
         response:
           fields: {complete: BOOLEAN, matched: BOOLEAN}
 feature_group:
   - id: history
-    provider: db
+    from: events
     source:
-      from: events
       by:
         subject: "${facts.subject}"
     feature:
@@ -528,9 +526,9 @@ feature_group:
 "#;
         let out = normalized(src).unwrap();
         assert!(out.contains(
-            "path: /inspect\n        response:\n          fields:\n            complete: BOOLEAN\n            matched: BOOLEAN\n\nfeature_group:"
+            "id: inspect\n        response:\n          fields:\n            complete: BOOLEAN\n            matched: BOOLEAN\n\nfeature_group:"
         ));
-        assert!(out.contains("provider: db\n\n    source:"));
+        assert!(out.contains("id: history\n    from: events\n\n    source:"));
         assert_eq!(normalized(&out).unwrap(), out);
     }
 
@@ -559,11 +557,9 @@ feature_group:
     #[test]
     fn separate_external_items_and_expand_model_fields() {
         for key in ["model", "graph", "state", "list"] {
-            let src = format!(
-                "{key}:\n  - id: a\n    provider: first\n  - id: b\n    provider: second\n"
-            );
+            let src = format!("{key}:\n  - id: a\n    name: first\n  - id: b\n    name: second\n");
             let out = normalized(&src).unwrap();
-            assert!(out.contains("provider: first\n\n  - id: b"));
+            assert!(out.contains("name: first\n\n  - id: b"));
             assert_eq!(normalized(&out).unwrap(), out);
         }
         let src = "model:\n  - id: m\n    revision: v1\n\n    params: {text: facts.text}\n\n    fields: {flag: BOOLEAN, risk: NUMBER}\n  - id: next\n";
@@ -574,9 +570,9 @@ feature_group:
 
     #[test]
     fn keep_graph_fields_together_and_separate_graphs() {
-        let src = "graph:\n  - id: devices\n    provider: links\n\n    start: facts.subject\n    relation: shared\n    target: restricted\n    hops: 2\n  - id: users\n    provider: people\n";
+        let src = "graph:\n  - id: devices\n    name: links\n\n    start: facts.subject\n    relation: shared\n    target: restricted\n    hops: 2\n  - id: users\n    name: people\n";
         let out = normalized(src).unwrap();
-        assert!(out.contains("provider: links\n    start: facts.subject"));
+        assert!(out.contains("name: links\n    start: facts.subject"));
         assert!(out.contains("hops: 2\n\n  - id: users"));
         assert_eq!(normalized(&out).unwrap(), out);
     }
@@ -587,17 +583,14 @@ feature_group:
   services: [shared.yaml]
 service:
   - id: catalog
-    provider: inventory
+    from: catalog
     operation:
       - id: stock
-        method: GET
-        path: /stock
+        read_only: true
   - id: orders
-    provider: inventory
+    from: orders
     operation:
       - id: reserve
-        method: POST
-        path: /reserve
 pipeline:
   id: buy
   step:
@@ -607,7 +600,7 @@ pipeline:
 "#;
         let out = normalized(src).unwrap();
         assert!(out.contains("  services: [shared.yaml]\n\nservice:\n  - id: catalog"));
-        assert!(out.contains("path: /stock\n\n  - id: orders"));
+        assert!(out.contains("read_only: true\n\n  - id: orders"));
         assert!(out.contains("      service: orders.reserve\n      next: end"));
         assert_eq!(normalized(&out).unwrap(), out);
     }
@@ -637,15 +630,14 @@ pipeline:
 
     #[test]
     fn compact_queries_preserve_quotes_and_nested_maps() {
-        let src = r#"feature: [{id: orders, name: 订单, provider: db, aggregate: {method: COUNT, from: orders, by: {id: "${facts.id}"}, window: {size: 1h, on: at}}}, {id: next, dependencies: [orders, count], expression: 'max(1, 2)'}]
+        let src = r#"feature: [{id: orders, from: orders, name: 订单, aggregate: {method: COUNT, by: {id: "${facts.id}"}, window: {size: 1h, on: at}}}, {id: next, dependencies: [orders, count], expression: 'max(1, 2)'}]
 "#;
         let expected = r#"feature:
   - id: orders
+    from: orders
     name: 订单
-    provider: db
     aggregate:
       method: COUNT
-      from: orders
       by:
         id: "${facts.id}"
       window:
@@ -667,13 +659,13 @@ pipeline:
 ---
 feature_group:
   - id: one
-    provider: db
-    source: {from: attempts, by: {id: 'a,b'}}
+    from: attempts
+    source: {by: {id: 'a,b'}}
     feature:
       - {id: n, aggregate: {method: COUNT}}
   - id: two
-    provider: db
-    source: {from: logins, by: {id: 'a,b'}}
+    from: logins
+    source: {by: {id: 'a,b'}}
     feature:
       - id: m
         description: |

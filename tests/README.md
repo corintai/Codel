@@ -26,6 +26,8 @@ suite when changing the corresponding behavior.
 | Numeric semantics, input validation and concurrent providers | `cargo test --locked -p codel-engine --lib` |
 | Service fallback, table thresholds, request isolation and replay | `cargo test --locked -p codel --all-features --test parallel_table` |
 | State transactions, failed reads and lost commit acknowledgements | `cargo test --locked -p codel-tests --test scenarios cases::` |
+| CLI home selection, catalog refresh and offline checks | `cargo test --locked -p codel-cli --test catalog` |
+| In-memory grants, catalog privacy and atomic reload | `cargo test --locked -p codel --features runtime --test runtime_catalog` |
 | C ABI request handling, callbacks and continuation tokens | `cargo test --locked -p codel-ffi --lib` |
 
 Run `bash tests/bindings/run.sh` to check Python, Node, Java and Go against
@@ -34,28 +36,54 @@ four numeric records and checks the full decision, including the maximum
 exact integer. The suite also checks overlapping calls, the failing batch
 index and a lost commit acknowledgement without a second write.
 
+### File bindings
+
+The binding suite builds the native library with `remote-files`. Its
+[file checks](runtime/files.py) use temporary files and a loopback HTTP
+fixture for S3, GCS and OSS. No cloud account is needed. For a live SFTP
+or HDFS check, provide a read-only test file containing exactly `[1]`
+without a newline. Configure the [host connection](../packages/codel-runtime/README.md#file-locations)
+and set `CODEL_TEST_SFTP_URI` or `CODEL_TEST_HDFS_URI` to the file URI.
+The test checks the SHA-256 and both a hit and a miss.
+
+To exercise the model workers with the same loopback fixture, run
+`tests/runtime/models.py` with the built FFI, Python SDK, NumPy, LightGBM
+and XGBoost available.
+
 ## Business cases
+
+The [four domain policies](../docs/examples.md#domain-policies) share a
+[runner](../examples/test/run.py) with the binding tests. From the repository
+root, run `python3 -B examples/test/run.py test` for the 79 local cases. SQLite supplies Feature data.
+The loopback HTTP server handles Service and Model calls.
+Run `python3 -B tests/runtime/example_databases.py` with Docker and `psql`
+to include the other eight cases. The [database setup](runtime/example_databases.py)
+creates temporary instances and removes them on exit.
 
 [The matrix runner](matrix.rs) loads the policy and input contract from
 [examples](../examples/). It runs the original request, then applies each
 named change to a fresh copy. It also checks missing, mistyped and unmatched
-routing fields for each policy. The payment Registry explicitly accepts
-non-payment requests through its final route.
+routing fields for each policy. The Fraud Registry routes other event types to `unhandled_event` only for
+`payment.decide` requests with the required facts.
 
-| File | Boundary cases | Examples |
-|---|---:|---|
-| [Risk](data/risk.json) | 27 | Affordability, limit tiers, credit score, exposure, arrears and pricing |
-| [Fraud](data/fraud.json) | 28 | Login, identity, linked accounts, promotion eligibility, transfer verification and payment |
-| [Security](data/security.json) | 17 | Cross-project reads, export approvals, response masking and privileged changes |
-| [Agent governance](data/agent-governance.json) | 28 | Delegation, tool permissions, budgets, task scope, instruction handling and data transfers |
+| Domain | Fact-only variations | Provider-backed variations |
+|---|---:|---:|
+| [Risk](data/risk.json) | 13 | 23 |
+| [Fraud](data/fraud.json) | 15 | 23 |
+| [Security](data/security.json) | 9 | 14 |
+| [Agent governance](data/agent-governance.json) | 20 | 18 |
 
-Each JSON object is keyed by example directory. Add a row with a unique
-`name`, a nested `changes` object and an independently specified `expected`
-decision. Use existing fact names. Arrays replace the original array.
-Expectations include outcome, ordered reasons with visibility, action intents
-and returned fields. The runner checks 22 baseline requests, 100 named
-variations and 66 routing or input checks. Cargo reports one test per domain
-for these rows.
+For fact-only decisions, each domain file is keyed by example directory.
+Add a unique `name`, a nested `changes` object and an independently specified
+`expected` decision. Use existing fact names. Arrays replace the original array.
+
+For external resources, put responses, ordered provider calls and named
+cases in the example's [fixture suite](../docs/examples.md#run-the-examples-locally).
+The matrix covers 23 baseline decisions and 135 named variations. The
+[SDK tests](../packages/codel-sdk-rust/tests/scenarios.rs) replay the provider
+cases, including the separate payment preparation stage. The
+[CLI tests](../packages/codel-cli/tests/fixtures.rs) exercise all 23 scenarios
+without live bindings.
 
 ## Database and provider cases
 

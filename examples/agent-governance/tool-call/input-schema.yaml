@@ -1,9 +1,0 @@
-name: "tool-call"
-
-fields:
-  tool: {type: STRING, required: true}
-  user_permitted: {type: BOOLEAN, required: true}
-  agent_permitted: {type: BOOLEAN, required: true}
-  delegation_current: {type: BOOLEAN, required: true}
-  arguments_in_scope: {type: BOOLEAN, required: true}
-  confirmed: {type: BOOLEAN, required: true}

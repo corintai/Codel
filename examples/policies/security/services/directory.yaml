@@ -1,0 +1,12 @@
+service:
+  - id: directory
+    from: directory
+
+    operation:
+      - id: grant
+        read_only: true
+        response:
+          fallback:
+            on: [TIMEOUT, UNAVAILABLE]
+            value:
+              allowed: null

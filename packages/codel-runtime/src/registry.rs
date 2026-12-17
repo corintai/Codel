@@ -3,7 +3,12 @@ use super::*;
 use std::collections::BTreeSet;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
+mod catalog;
 mod config;
+pub use catalog::ResourceCatalog;
+pub(super) fn asset_kind(cap: Capability) -> &'static str {
+    catalog::kind_of(cap)
+}
 pub(super) use config::Bindings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
@@ -24,6 +29,8 @@ pub enum Capability {
     Graph,
     #[serde(rename = "state.read")]
     Read,
+    #[serde(rename = "action.deliver")]
+    Deliver,
     #[serde(rename = "state.write")]
     Write,
 }
@@ -57,6 +64,7 @@ pub(super) enum Route {
     LocalModel,
     RemoteModel,
     Service,
+    Delivery,
     Http,
     Custom,
 }
@@ -77,7 +85,8 @@ impl Route {
             Self::State => &[Read, Write],
             Self::LocalModel | Self::RemoteModel => &[Model],
             Self::Service => &[Service],
-            Self::Http => &[Lookup, Aggregate, Temporal, List, Model, Graph, Read, Write],
+            Self::Delivery => &[Deliver],
+            Self::Http => &[List, Model, Graph, Read, Write],
             Self::Custom => &[
                 Lookup, Aggregate, Temporal, List, Model, Graph, Read, Write, Service,
             ],
@@ -107,6 +116,9 @@ fn accepts(set: &Option<BTreeSet<String>>, key: &str) -> bool {
 
 #[derive(Default)]
 struct Entry {
+    description: Option<String>,
+    datasets: Map<Map<String>>,
+    model: Option<catalog::ModelContract>,
     routes: BTreeMap<Capability, Route>,
     access: Access,
     gate: Option<Semaphore>,
@@ -124,6 +136,11 @@ impl Entry {
 pub(super) struct Registry(Map<Entry>);
 
 impl Registry {
+    pub(super) fn is_custom(&self, name: &str) -> bool {
+        self.0
+            .get(name)
+            .is_some_and(|entry| entry.routes.values().any(|r| *r == Route::Custom))
+    }
     fn add(&mut self, name: &str, route: Route) -> Result<()> {
         if name.trim().is_empty() {
             return Err(invalid());
@@ -203,7 +220,7 @@ impl Registry {
     }
 
     pub(super) fn authorize(&self, c: &Call) -> Result<Route> {
-        let route = self.resolve(&c.binding, &c.kind, &c.id, &c.declaration, false)?;
+        let route = self.resolve(&c.binding, &c.kind, logical(c), &c.declaration, false)?;
         let access = &self.0[&c.binding].access;
         if c.kind == "service" {
             self.service(&c.binding, codel_lang::text(&c.args["operation"]), &c.args)?;
@@ -211,7 +228,11 @@ impl Registry {
             for change in c.args.as_array().ok_or_else(invalid)? {
                 if !accepts(
                     &access.resources,
-                    change["id"].as_str().ok_or_else(invalid)?,
+                    change
+                        .get("from")
+                        .unwrap_or(&change["id"])
+                        .as_str()
+                        .ok_or_else(invalid)?,
                 ) {
                     return Err(err("E_BINDING", "state write denied by provider"));
                 }

@@ -1,9 +1,0 @@
-name: "resource-access"
-
-fields:
-  action: {type: STRING, required: true}
-  subject_project: {type: STRING, required: true}
-  resource_project: {type: STRING, required: true}
-  can_read: {type: BOOLEAN, required: true}
-  classification: {type: STRING, required: true}
-  security_admin: {type: BOOLEAN, required: true}

@@ -1,0 +1,36 @@
+import:
+  rulesets:
+    - rulesets/network.yaml
+  graphs:
+    - graphs/neighbors.yaml
+  actions:
+    - actions/fraud-ring.yaml
+
+pipeline:
+  id: fraud_ring
+  name: "Combine network evidence and observed devices"
+
+  step:
+    - id: assess
+      ruleset: network
+      next: end
+
+  decision:
+    - when: results.assess.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        reasons: [{code: NETWORK_RISK_HIGH, visibility: INTERNAL}]
+        actions:
+          - action: BLOCK_PAYOUT
+
+    - when: graph.neighbors.complete && results.assess.signal == "APPROVE"
+      results:
+        outcome: APPROVE
+        reasons: [{code: NETWORK_RISK_LOW, visibility: INTERNAL}]
+
+    - default: true
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVESTIGATION_REQUIRED, visibility: INTERNAL}]
+        actions:
+          - action: REVIEW_NETWORK

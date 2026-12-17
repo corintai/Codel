@@ -1,0 +1,76 @@
+name: risk
+description: 信贷风控。subject 是主体或交易编号。
+
+fields:
+  operation:
+    type: STRING
+    required: true
+  subject:
+    type: STRING
+    required: false
+  application_id:
+    type: INTEGER
+    required: false
+    description: 征信报告对应的申请编号
+  income:
+    type: INTEGER
+    required: false
+    description: 月收入，单位为元
+  monthly_debt:
+    type: INTEGER
+    required: false
+    description: 已有月还款额（元）
+  installment:
+    type: INTEGER
+    required: false
+    description: 申请贷款预计月供（元）
+  term_months:
+    type: INTEGER
+    required: false
+    description: 贷款期数（月）
+  autopay:
+    type: BOOLEAN
+    required: false
+    description: 是否签约自动还款
+  applicant_id:
+    type: STRING
+    required: false
+  income_cents:
+    type: INTEGER
+    required: false
+  debt_cents:
+    type: INTEGER
+    required: false
+  customer_id:
+    type: STRING
+    required: false
+  requested_cents:
+    type: INTEGER
+    required: false
+  late_payments_12m:
+    type: INTEGER
+    required: false
+  utilization_bps:
+    type: INTEGER
+    required: false
+  history_months:
+    type: INTEGER
+    required: false
+  account_id:
+    type: STRING
+    required: false
+  limit_cents:
+    type: INTEGER
+    required: false
+  days_past_due:
+    type: INTEGER
+    required: false
+  disputed:
+    type: BOOLEAN
+    required: false
+  contact_restricted:
+    type: BOOLEAN
+    required: false
+  grade:
+    type: STRING
+    required: false

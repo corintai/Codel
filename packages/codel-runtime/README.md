@@ -3,8 +3,9 @@
 Use the standard Provider to run a policy directly from an application or the CLI.
 The engine evaluates policy expressions, aggregation windows, control flow and
 State writes. Runtime resolves the named resources, checks source evidence and
-performs I/O. Decision uses the same implementation and adds authentication,
-publication, a durable journal and recovery.
+performs I/O. Hosts can opt into [Action delivery and recovery](../../docs/domains/actions/design.md)
+with a separate local journal. Decision uses the same runtime and adds
+authentication, publication and its own recovery mechanisms.
 
 ## Query a RisingWave materialized view
 
@@ -80,31 +81,29 @@ a request start time and deadline before journal admission.
 
 ## Named providers
 
-Declare the operation in policy and choose a provider by ID. A change from
-SQL SELECT to Redis GET still requires an explicit change to the Lookup.
+Declare logical inputs and outputs in the policy. The host chooses a
+connection for each logical asset and describes the wire format of each operation.
 
 ```yaml
 feature:
   - id: risk_score
-    provider: history
+    from: profiles
     lookup:
-      method: SELECT
-      from: profiles
       field: score
       by:
         uid: "${facts.uid}"
 
 list:
-  - {id: blocked, provider: local}
+  - {id: blocked, from: blocked}
 
 service:
   - id: checks
-    provider: risk_api
-
+    from: checks
     operation:
       - id: assess
-        method: GET
-        path: /score
+        read_only: true
+        response:
+          fields: {score: NUMBER}
 ```
 
 Configure connections and permissions once in a trusted `bindings.yaml`.
@@ -119,9 +118,11 @@ provider:
     pool_size: 8
     timeout_ms: 1000
     capabilities: [feature.lookup]
+    datasets:
+      profiles: {columns: {uid: text, score: number}}
     access:
       mode: read_only
-      resources: [risk_score]
+      resources: [profiles]
       schemas: [risk]
       tables:
         profiles: {columns: [uid, score]}
@@ -129,6 +130,7 @@ provider:
 
   - id: local
     type: memory
+    lists: [blocked]
     entries: [acct_7, acct_8]
 
   - id: risk_api
@@ -140,38 +142,48 @@ provider:
       methods: [GET]
       operations: [assess]
       paths: [/score]
+    services:
+      checks:
+        assess:
+          method: GET
+          path: /score
+          mapping: {score: risk.score}
 ```
 
-Each ID selects one provider. Omit `capabilities` to use all operations
+Each published asset name selects one provider for reads. Several
+Features can query `profiles` without changing this file. Omit `capabilities` to use all operations
 implemented by its configured adapters. An explicit list is an allowlist.
 An empty list grants nothing. Unknown or unsupported grants fail with
 `E_BINDING`. The runtime checks each required capability before activation
 and enforces the restrictions during dispatch, including direct SDK calls,
 parallel reads, model batches and every member of a State commit.
 
-| Type | Driver or protocol | Capabilities and settings |
+`type` selects the connection family. Supply `driver` only for SQL, KV,
+file and MQ. The referenced resource or Action selects the operation.
+Bindings reject `protocol`, unknown drivers and unsupported combinations.
+
+| Type | Driver | Capabilities and settings |
 |---|---|---|
-| `sql` | `driver: postgres`, `mysql`, `sqlite`, `risingwave` or `clickhouse` | `feature.aggregate`, `feature.temporal`, `feature.lookup` (SELECT), `list.contains`. See [SQL and Redis](#sql-and-redis) for driver and snapshot restrictions. |
-| `kv` | `driver: redis` | `feature.lookup` (GET or HGET). Require `url` and `key_prefix`. |
-| `sql` or `kv` | `protocol: state` | `state.read`, `state.write`. Use SQLite with `path`, or PostgreSQL / Redis with `url` and `namespace`. |
-| `http` | `protocol: rest` (default) | `service.invoke` with the configured base `url`. |
-| `http` | `protocol: codel-provider` | Generic Codel call envelope for any capability except `service.invoke`. Restrict this to the operations the server implements. |
-| `http` | `protocol: codel-model` | `model.predict` with `url`, `model` and the [model service contract](#http-model-service), including identity checks and batching. |
-| `file` | `driver: local` | `list.contains`. Use one JSON array at `path` or a directory `root` containing a separate `<list-id>.json` per List. |
-| `inference` | `driver: lightgbm` or `xgboost` | `model.predict`. Supply `path`, `revision`, `sha256`, `inputs`, `output` and optional `python` as in [local models](#local-models). |
-| `memory` | Built in | Supply `entries` for `list.contains`, `graph` for `graph.traverse`, or both. See [other resources](#other-resources). |
+| `sql` | `postgres`, `mysql`, `sqlite`, `risingwave`, `clickhouse` | Query `url` for `feature.aggregate`, `feature.temporal`, `feature.lookup` or `list.contains`. See [SQL and Redis](#sql-and-redis) for driver restrictions. |
+| `kv` | `redis` | `feature.lookup` via GET or HGET. Require `url` and `key_prefix`. |
+| `sql`, `kv` | `sqlite`, `postgres`, `redis` | `state.read` and `state.write`. Use SQLite with `path`, or PostgreSQL or Redis with `url` and `namespace`. |
+| `http` | Omit | Supply `url` for Service, [List, Graph, Model or State](#http-data-requests), or Action. Add `model` for the [model service](#http-model-service) with identity checks and batching. |
+| `file` | `json` | `list.contains` from an array at `path` or a local `root` containing `<list-id>.json` for each List. |
+| `file` | `lightgbm`, `xgboost` | `model.predict` with `path`, `inputs`, `output` and optional `python` and `sha256`. See [local models](#local-models). |
+| `mq` | `kafka`, `rabbitmq` | `action.deliver` with a Kafka topic or a RabbitMQ exchange and routing key. See [delivery](../../docs/domains/actions/design.md). |
+| `memory` | Omit | Supply `entries` for `list.contains`, `graph` for `graph.traverse`, or both. See [other resources](#other-resources). |
 
 For combined reads and State on PostgreSQL or Redis, add
-`state: {namespace: checkout}` to a query provider instead of setting
-`protocol: state`. The transactional adapter uses the same URL, its own
+`state: {namespace: checkout}` to a query provider. The transactional
+adapter uses the same URL, its own
 connection management and the existing State namespace and receipt rules.
 SQL table permissions and Redis key prefixes govern queries. Grant State
-access separately through capabilities and resource IDs. Use a dedicated
+access separately through capabilities and asset names. Use a dedicated
 provider when State needs different credentials.
 
 ### Access and lifecycle
 
-- `access.resources` restricts resource IDs, including Feature and Service IDs. A request writing State needs both read and
+- `access.resources` restricts logical asset names selected by `from`. A request writing State needs both read and
   write capabilities. `access.mode: read_only` disables State writes and
   permits only GET for REST Services. `read_write` adds no capabilities.
 - SQL checks physical identifiers after resolving entity mappings.
@@ -182,8 +194,9 @@ provider when State needs different credentials.
   by the host. Put `scope` or Redis `key_prefix` directly on the provider
   or under `access`, once only.
 - REST `access.methods`, `operations` and `paths` are exact allowlists.
+  These allowlists restrict the binding to Service calls.
   Paths are literal operation paths relative to the base URL. Use operation
-  and method restrictions for parameterized paths. REST and generic HTTP
+  and method restrictions for parameterized paths. Service and data requests
   accept `auth: {type: bearer, token: "${TOKEN}"}`.
 - `limits.max_concurrency` (1–4096) caps simultaneous calls per provider
   in a runtime snapshot. A model batch consumes one slot. A full provider
@@ -198,24 +211,110 @@ provider when State needs different credentials.
 
 ### Binding contract
 
-Declare `provider` explicitly on each external resource, including Service.
-EXPRESSION Features compute locally and reject this field. Each configured
-provider needs a `type` and a unique, nonblank string `id`. The top-level
-`provider` key takes a nonempty list in both YAML and JSON. Omit the key if
-there are no providers. Move each former `providers` map key into the item's
-`id`. The loader rejects legacy maps, missing IDs and duplicate IDs with
-`E_BINDING` before opening connectors. The optional `freshness` map remains
-keyed by Feature ID. Keep `access.operations` as a list of allowed IDs.
-Update policies and their bindings together. Replay uses the original
-declarations and recorded responses without opening providers.
+Use the same object for a YAML file and a database JSON document.
+
+| Key | Operator configuration |
+|---|---|
+| `provider` | List of connections with unique `id` and `type`. Omit when unused. |
+| `freshness` | Optional publication requirements keyed by dataset name. All reads from that dataset must supply evidence. |
+
+A provider publishes the assets it serves. Use a unique logical name across
+all kinds. Consult the [language rules](../../spec/0.1/overall.md#external-capabilities)
+for how policies select them. There is no implicit route by policy ID.
+
+| Provider field | Example | Catalog type |
+|---|---|---|
+| `datasets` | `[events, customers]` or a map of SQL dataset settings | `feature` |
+| `lists` | `[blocked]` or `{watch: {cache_ttl: 60}}` | `list` |
+| `graphs` | `[account_links]` | `graph` |
+| `models` | `[credit_risk]` | `model` |
+| `services` | `{checks: {assess: {method: GET, path: /score}}}` | `service` |
+| `stores` | `[counters]` | `state` |
+| `destinations` | `[manual_review]` | `action` |
+
+Only SQL and Redis query providers can publish `datasets`. An HTTP provider
+with `datasets`, `feature.lookup`, `feature.aggregate` or `feature.temporal`
+fails to load with `E_BINDING`. To migrate an existing Feature, move its
+dataset to SQL and keep the same `from`. For a lookup, use `lookup.by` with
+the SQL key columns, or keep `lookup.key` with Redis. To call an HTTP API
+from a Pipeline, bind a Service operation under `services`.
+
+Several output providers can subscribe to one destination. The dispatcher
+visits them in provider declaration order. See [Action delivery](../../docs/domains/actions/design.md).
+Service operations are nested directly under the asset name. Each
+entry is keyed by the local operation ID. Set `method` to `GET`, `POST`,
+`PUT`, `PATCH` or `DELETE` and specify a relative `path`. The runtime
+encodes `{param}` path segments and the listed `query_params`. For POST,
+PUT or PATCH, a `request_body` JSON template can insert typed values
+such as `{"id":${customer}}`. Use a positive `timeout_ms` per operation
+(default 10000). A policy requiring `read_only: true` must resolve to GET.
+
+Optional `mapping` maps each logical output key to a path in the decoded
+body, such as `risk.score` or `items[0].score`. When the policy declares
+`response.fields`, a supplied mapping must cover exactly those names.
+Without a mapping, use the response keys directly. Record logical parameters
+and projected replies for replay. See the [payment fixtures](../../examples/test/fraud/payment/online/fixtures.json).
+
+Only List routes accept `cache_ttl` and `reload_interval`, in seconds.
+All writes in one State commit must resolve to the same store. The runtime
+checks the complete batch before attempting any write.
+
+## Resource catalog
+
+`Bindings` is the public name for a decoded `RuntimeConfig`. Construct it from
+a YAML or JSON file with `Bindings::from_file`, from bytes with `from_yaml`
+or `from_json`, or from a database JSON object with `from_value`. Calling
+`bindings.catalog()` projects logical metadata without resolving secrets,
+opening connections or scanning databases. Apply any host restrictions first.
+After activation, `runtime.catalog()` projects the authorized assets.
+The snapshot contains `schema_version: 4`, a content hash in `revision` and
+a sorted `catalog` array. Each item has a logical `id`, a `type` and effective
+`capabilities`. Use `describe("profiles")` to retrieve one item by name.
+
+Version 4 renames the catalog type `dataset` to `feature`. Each name under
+`datasets` in the bindings identifies a source that one or more Features can
+select with [`from`](../../spec/0.1/overall.md#external-capabilities).
+The source ID and `feature.*` capabilities stay the same. Regenerate version
+3 snapshots from the original bindings with `bindings.catalog()` or
+[`codel catalog refresh`](../codel-cli/README.md#runtime-home-and-catalog).
+
+Where configured, the projection includes public descriptions, allowed
+dataset columns and types, Service operations and mapped result names,
+graph relation and target, and model input and output names. A missing
+signature means that metadata is unavailable. Avoid sensitive information
+in descriptions. Provider IDs, SQL tables, secrets, transport addresses,
+raw entries, graph data and physical subscribers stay private. One logical
+destination appears once even when it has several subscribers.
+
+`ResourceCatalog::from_json` checks the format and digest. The digest detects
+changes to the projected contract. It cannot establish trust or freshness.
+`Policy::check_catalog` checks required capabilities, asset IDs, operations,
+declared delivery targets, graph relations and available model signatures.
+Activation still checks connector-specific rules such as SQL mappings and
+HTTP paths. Live authorization applies to every call and delivery.
+
+| SDK | Supply an in-memory object | Read the active catalog |
+|---|---|---|
+| Rust | `Runtime::from_bindings(config, base)?` | `runtime.catalog()` |
+| Python | `Policy(root, bindings=document)` or `Engine(root, bindings=document)` | `policy.catalog()` |
+| TypeScript | `Policy.withBindings(root, document)` or `Engine.withBindings(root, document)` | `policy.catalog()` |
+| Java | `Policy.withDocument(root, jsonObject)` or `Engine.withDocument(root, jsonObject)` | `policy.catalog()` |
+| Go | `CompileWithDocument(root, doc)` or `OpenWithDocument(root, doc)` | `policy.Catalog()` |
+| C ABI | Pass a JSON object as `bindings` to `compile` or `open` | Request `catalog` with the handle |
+
+Use trusted documents. The C ABI resolves relative paths in a supplied
+object from the working directory captured when the handle opens. Prefer
+absolute paths for external assets. A live handle retains that object across
+policy reloads. To change the document, prepare a new handle or use a
+[Rust host loader](../codel-sdk-rust/README.md#database-backed-bindings).
+Catalog access requires a managed runtime.
 
 ## Trusted bindings
 
-A repository can contain `bindings.yaml` beside `registry.yaml` and
-`input-schema.yaml`. Use one mapping in Codel's restricted YAML syntax.
-Duplicate keys, aliases, anchors and tags are rejected. The CLI discovers
-the file for live execution. An explicit `--bindings` path overrides discovery
-and supports YAML or JSON. Keep production access decisions under
+Store `bindings.yaml` in a [runtime home](../codel-cli/README.md#runtime-home-and-catalog).
+Use one mapping in Codel's restricted YAML syntax. Duplicate keys, aliases,
+anchors and tags are rejected. An explicit `--bindings` path accepts YAML
+or JSON. Keep production access decisions under
 operator control. In configuration fields such as `url`, `status_url`, `token`
 and `path`, use a literal or a quoted whole-field reference like `"${DEMO_URL}"`.
 Use references for all secrets. Hosts authorize the original reference before
@@ -230,12 +329,13 @@ provider:
   - id: checks
     type: http
     url: '${DEMO_CHECKS_URL}'
+    services: {checks: {assess: {method: GET, path: /score}}}
 
   - id: quota
     type: sql
     driver: sqlite
-    protocol: state
     path: '${DEMO_QUOTA_FILE}'
+    stores: [quotas]
 ```
 
 Only execute repositories that you trust or have authorized.
@@ -290,7 +390,7 @@ timeout defaults to 3000 ms.
 Declare a connection once. The compiled policy supplies the query plan.
 An embedding host should authorize the physical tables and columns reported
 by `sql_access` before preparing any connector. Standalone policies are
-trusted. Per-Feature `resources` mappings are no longer accepted.
+trusted. Publish a dataset once for all Features that read it.
 
 ~~~yaml
 provider:
@@ -299,11 +399,12 @@ provider:
     driver: postgres
     url: "${TRANSACTIONS_URL}"
     default_schema: public
+    datasets: [transfers]
 ~~~
 
-**SELECT** derives the table from `lookup.from`, keys from `lookup.by`
+**SELECT** derives the table from the Feature’s `from`, keys from `lookup.by`
 and the value column from `lookup.field` or the Feature ID. Bindings can
-optionally override physical table names under `entities`. Declare non-text
+optionally override physical table names under `datasets`. Declare non-text
 ClickHouse keys in the entity's `columns` map.
 
 **Snapshots** use `field` to select a column holding a complete JSON row
@@ -326,10 +427,10 @@ Use a non-null integer Unix timestamp in UTC seconds and a complete event
 source where an empty match proves zero events.
 
 Multiple Features can aggregate `transfers` using just the connection above.
-For a physical alias or explicit types, add this optional map to the provider.
+For a physical alias or explicit types, use this map instead of the list to the provider.
 
 ~~~yaml
-entities:
+datasets:
   transfers:
     table: settled_transfers
     columns: {amount: integer, payee: text, status: text}
@@ -376,7 +477,7 @@ must agree with the mapping. Deletions and in-place edits invalidate the
 append-only guarantee. Freshness-protected resources still require snapshots.
 
 ~~~yaml
-entities:
+datasets:
   events:
     available_at: received
     append_only: true
@@ -404,7 +505,7 @@ The reader uses inclusive publication and exclusive expiry and rejects
 results above 10,000 entries. For live-only data omit `visible_at`.
 
 ~~~yaml
-entities:
+lists:
   watch:
     table: memberships
     field: account
@@ -428,12 +529,7 @@ A verified miss may use the configured fallback. A missing historical row
 alone cannot prove a miss. For example, a grouped view may omit users with
 zero events. Publish a row with `found=false` and valid evidence for each
 known absent user, or a row with a verified count of zero. Unknown history
-stops the decision. For a remote Provider the runtime sends
-`X-Corint-Require-Freshness: 1` and expects a response like this.
-
-```json
-{"data":{"found":true,"value":12},"freshness":{"visible_at":118,"watermark":115,"source_revision":"v1"}}
-```
+stops the decision.
 
 An entity without visibility or append-only metadata defaults to live-only reads. The requested cutoff must match the UTC
 second at evaluation or batch start. Work crossing a second boundary keeps
@@ -444,30 +540,96 @@ For unprotected SQL lookups the entity setting `cache_ttl_seconds` enables bound
 values, including null. Historical cache entries include the evaluation cutoff.
 No cache is enabled by default. Protected reads always recheck the source.
 
+### File locations
+
+The `file` driver describes the contents. Change only `path` to move a
+single JSON List or a model between storage systems. The host must approve
+the new location before loading it. `root` supports local directories only.
+
+The CLI, Decision and packaged native libraries enable `remote-files`.
+The OpenDAL 0.60 backends require Rust 1.95 or later to build.
+When embedding the Rust SDK or building the FFI directly, enable only the
+backends needed. Each file feature on `codel` also enables `runtime`.
+A disabled backend fails with `E_BINDING` during activation. To build a
+smaller CLI, use `--no-default-features --features file-s3`, for example.
+
+| Example `path` | Cargo feature | Host configuration |
+|---|---|---|
+| `watch.json`, `file:///srv/data/watch.json` | Base runtime | Relative paths start at the bindings directory. Absolute paths also work. |
+| `https://storage.example/keys.json` | Base runtime | Direct HTTPS GET with status 200. Redirects are disabled. |
+| `s3://bucket/risk.ubj` | `file-s3` | Set `AWS_REGION` or `AWS_DEFAULT_REGION`. Use the AWS credential chain and optionally `CODEL_FILE_S3_ENDPOINT` for a compatible store. |
+| `gs://bucket/keys.json` | `file-gcs` | Use Google application credentials or `CODEL_FILE_GCS_TOKEN`. Optionally set `CODEL_FILE_GCS_ENDPOINT`. |
+| `oss://bucket/keys.json` | `file-oss` | Set `CODEL_FILE_OSS_ENDPOINT` to the regional HTTPS endpoint. Use Alibaba Cloud credentials. Optional `CODEL_FILE_OSS_ADDRESSING_STYLE` accepts `virtual` (default), `path` or `cname`. |
+| `sftp://archive/watch.json` | `file-sftp` | Set `CODEL_FILE_SFTP_ARCHIVE_ENDPOINT` to `reader@host:22` and `CODEL_FILE_SFTP_ARCHIVE_KEY` to a private key path. Pin the host key in the service account's `known_hosts`. Paths start at the SFTP login directory. |
+| `hdfs://archive/data/watch.json` | `file-hdfs` | Set `CODEL_FILE_HDFS_ARCHIVE_ENDPOINT` to the NameNode URI, for example `hdfs://namenode:8020`. Optionally set `CODEL_FILE_HDFS_ARCHIVE_USER`. Paths start at the HDFS root. |
+
+[Apache OpenDAL](https://docs.rs/opendal/0.60.0/opendal/services/) handles
+the last five schemes in process. For SFTP and HDFS, the authority selects
+an alias (ASCII letters, digits and underscores), uppercased in the
+environment variable names. Deployments must provision endpoint settings
+and read-only credentials directly in the host environment. Remove former
+external storage helper configuration. Use HTTPS for object store endpoints.
+Only loopback endpoints may use plain HTTP for tests. Keep credentials,
+queries and fragments out of file URIs. Use literal object keys without
+percent escapes or empty, `.` or `..` segments.
+
+A model downloads once to a private temporary file retained for worker
+restarts. Lists stream into memory and refresh according to `reload_interval`.
+Each remote snapshot is limited to 256 MiB and 30 seconds. A shorter
+decision deadline applies to a List refresh. The optional `sha256` pins a
+single file to a lowercase hex digest. A failed refresh or digest mismatch
+rejects the read. The [file tests](../../tests/runtime/files.py) cover
+local paths and signed requests to loopback object stores. Run
+`bash tests/bindings/run.sh` to build the FFI and run the suite.
+
+### HTTP data requests
+
+For an ordinary HTTP endpoint the runtime POSTs JSON to `url`. Headers
+`X-Corint-Resource`, `X-Corint-Asset`, `X-Corint-Operation` and `X-Corint-As-Of` carry the
+policy ID, logical asset, operation and UTC Unix seconds. The body contains only the
+resolved operation inputs. Configure the endpoint to accept these shapes.
+
+| Operation | Request body | Successful response |
+|---|---|---|
+| `list` | `{"key":"acct-7"}` | Boolean or array of entries |
+| `graph` | `{"start":1,"relation":"shared","target":"blocked","hops":2}` | `{"complete":true,"count":2}` |
+| `model` | Model parameters. `X-Model-Revision` carries the declared revision. | Object matching the declared fields |
+| `state` | `{"state":"quota","key":"acct-7"}` | `found` with `value` and `revision` on a hit |
+| `commit` | `{"writes":[...]}` with each State ID, `from`, key, baseline and value | `{"committed":true}` after atomic commit, HTTP 409 on conflict |
+
+Commit uses `Idempotency-Key`. Recovery posts `{"transaction_id":"..."}` to
+`status_url`. Service uses the method, path and body from its operation binding. Action
+delivery uses its own host authorization and delivery payload. Use separate
+IDs for distinct credentials. A plain URL with optional `timeout_ms` can
+serve both evaluation and delivery. The runtime resolves environment
+references for that URL on the first evaluation check or live delivery.
+Restrict `capabilities` to the intended
+operations and authorize each logical destination explicitly.
+
 ### Other resources
 
-The following are independent binding examples. A file List uses the policy's
+The following are independent binding examples. A file List uses its binding’s
 `reload_interval` in seconds. A failed refresh fails the read. Graph counts
 distinct target nodes through the specified hop bound, excluding the start
-even on cycles. Use `protocol: codel-provider` for an external graph store. Use an HTTP REST
+even on cycles. Use `type: http` for an external graph store. Use an HTTP REST
 provider for [text inspection](../../spec/0.1/service.md#text-inspection).
 
 ```json
 {
   "provider": [
     {"id":"blocked","type":"memory","entries":["acct-7"]},
-    {"id":"watch","type":"file","driver":"local","path":"watch.json"},
+    {"id":"watch","type":"file","driver":"json","path":"watch.json"},
     {"id":"network","type":"memory","graph":{"relation":"shared","target":"blocked","edges":[[1,2],[2,3]],"targets":[3]}},
     {"id":"document_scanner","type":"http","url":"https://scanner.example.invalid"},
-    {"id":"local","type":"sql","driver":"sqlite","protocol":"state","path":"state.sqlite"},
-    {"id":"shared","type":"sql","driver":"postgres","protocol":"state","url":"${STATE_URL}","namespace":"payments"},
+    {"id":"local","type":"sql","driver":"sqlite","path":"state.sqlite"},
+    {"id":"shared","type":"sql","driver":"postgres","url":"${STATE_URL}","namespace":"payments"},
     {"id":"signals","type":"http","url":"https://signals.example.invalid","auth":{"type":"bearer","token":"${SIGNALS_TOKEN}"}},
-    {"id":"remote","type":"http","protocol":"codel-provider","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
+    {"id":"remote","type":"http","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
   ]
 }
 ```
 
-Use `type: kv`, `driver: redis` and `protocol: state` for Redis State. SQLite creates `codel_state` and
+Use `type: kv`, `driver: redis` and a dedicated `namespace` for Redis State. SQLite creates `codel_state` and
 `codel_receipt`. PostgreSQL creates `codel_kv`. Redis uses a hash scoped
 to namespace, binding and host identity. Migrate any existing State explicitly
 before switching storage formats. The runtime checks all observed revisions
@@ -504,11 +666,10 @@ and audit of their underlying physical connections.
 
 ### HTTP model service
 
-Use `type: http` and `protocol: codel-model` for the independent Decision
+Use `type: http` and a `model` object for the independent Decision
 `model-service`. The client needs only the published **model** object with
 `identity` and `profile`. Keep the artifact, publication credentials and
-Python dependencies on the service. The `codel-provider` protocol uses
-the Codel Call protocol and cannot be pointed at `/v1/predict`.
+Python dependencies on the service.
 
 An optional *activation_cases* array on an HTTP binding contains one to
 sixteen model-level examples. Each includes all named inputs and expected
@@ -533,9 +694,11 @@ import json
 from pathlib import Path
 
 model = json.loads(Path("test-config.json").read_text())["model"]
-binding = dict(type="http", protocol="codel-model", url="http://127.0.0.1:8380",
+binding = dict(type="http", url="http://127.0.0.1:8380",
                model=model, timeout_ms=1000, concurrency=8)
-Path("bindings.json").write_text(json.dumps({"provider": [{"id": "predictor", **binding}]}))
+Path("bindings.json").write_text(json.dumps({
+    "provider": [{"id": "predictor", "models": ["risk"], **binding}]
+}))
 ```
 
 For a policy that already uses other resources, merge this entry into its
@@ -544,7 +707,7 @@ bindings. For example, the corresponding policy can declare this model.
 ```yaml
 model:
   - id: risk
-    provider: predictor
+    from: risk
     revision: fixture-v1
     params: {age: facts.age, amount: facts.amount, count: facts.count}
     fields: {risk: NUMBER}
@@ -577,10 +740,27 @@ exposes `model.risk.risk` in this example.
 
 ### Local models
 
-For `type: inference`, configure `driver` (`xgboost` or `lightgbm`), `path`,
-`sha256`, `revision`, ordered `inputs` and one numeric `output`. The optional
+Both local and remote files use the same model configuration. For example,
+a host with read access to the `risk-models` bucket can load a single-output classifier.
+
+```yaml
+provider:
+  - id: predictor
+    type: file
+    driver: xgboost
+    path: s3://risk-models/risk.ubj
+    inputs: [age, amount, count]
+    output: probability
+```
+
+For `type: file`, configure `driver` (`xgboost` or `lightgbm`), `path`,
+ordered `inputs` and one numeric `output`. The optional
 `python` path selects an interpreter with NumPy and the corresponding
 inference library. Each model starts one private Python worker at load time.
+The Model declaration supplies `revision`. One file binding serves a single
+revision per runtime. The runtime computes the artifact SHA-256, compares
+any configured pin and records the actual digest and revision in model
+evidence. A computed digest alone cannot verify the publisher's identity.
 The worker checks the artifact digest, input width and output shape before
 activation. The configured inputs must match all declared parameters. For a multi-output
 model use the HTTP binding above. See [the executable model example](../../tests/runtime/models.py).

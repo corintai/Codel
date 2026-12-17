@@ -1,0 +1,9 @@
+{
+  "outcome": "REVIEW",
+  "reasons": [
+    {"code": "HIGH_UTILIZATION", "visibility": "INTERNAL"}
+  ],
+  "actions": [
+    {"action": "REVIEW_CONCENTRATION"}
+  ]
+}

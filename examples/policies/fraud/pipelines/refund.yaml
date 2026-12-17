@@ -1,0 +1,46 @@
+import:
+  actions: [actions/decisions.yaml]
+
+pipeline:
+  id: refund
+  name: "退款金额与退款去向核验"
+
+  when: exists(facts.refund)
+
+  decision:
+    - when:
+        not:
+          - facts.refund.order_id regex "^ORD-[0-9]{6}$"
+      results:
+        outcome: HOLD
+        actions:
+          - action: VERIFY_ORDER
+
+    - when: facts.refund.paid <= 0 || facts.refund.refunded < 0 || facts.refund.requested <= 0 || facts.refund.refunded > facts.refund.paid
+      results:
+        outcome: HOLD
+        actions:
+          - action: RECONCILE_ORDER
+
+    - when: facts.refund.requested > facts.refund.paid - facts.refund.refunded
+      results:
+        outcome: DECLINE
+        reasons: [{code: REFUND_EXCEEDS_BALANCE, visibility: PUBLIC}]
+        set:
+          available_cny: "${facts.refund.paid - facts.refund.refunded}"
+        actions:
+          - action: STOP_REFUND
+
+    - when: facts.refund.destination != "original"
+      results:
+        outcome: REVIEW
+        actions:
+          - action: VERIFY_DESTINATION
+
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          remaining_cny: "${facts.refund.paid - facts.refund.refunded - facts.refund.requested}"
+        actions:
+          - action: REFUND_TO_ORIGINAL

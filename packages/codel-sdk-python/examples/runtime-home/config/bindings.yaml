@@ -1,0 +1,8 @@
+provider:
+  - id: device_screening
+    description: Devices flagged for manual review
+    type: memory
+    entries: [device-7]
+    lists: [flagged_devices]
+    access:
+      resources: [flagged_devices]

@@ -1,0 +1,12 @@
+{
+  "outcome": "REVIEW",
+  "reasons": [
+    {
+      "code": "CHECK_UNAVAILABLE",
+      "visibility": "INTERNAL"
+    }
+  ],
+  "actions": [
+    {"action": "REQUEST_IDENTITY_REVIEW"}
+  ]
+}

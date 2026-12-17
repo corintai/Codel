@@ -6,14 +6,14 @@ within a bounded number of hops.
 ## Declaration
 
 Use a nonempty `graph` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind and a nonblank `provider` binding name.
+unique within this kind. The required [`from`](overall.md#external-capabilities) selects a `graph` asset.
 Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.graphs`](import.md#2-import-groups) in each referring file.
 
 ```yaml
 graph:
   - id: authors
-    provider: account_network
+    from: authors
     start: facts.author_id
     relation: shares_device
     target: blocked_account

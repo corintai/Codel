@@ -1,0 +1,21 @@
+import:
+  rules:
+    - rules/account-takeover.yaml
+
+ruleset:
+  id: takeover_risk
+  mode: ALL
+
+  rules:
+    - unfamiliar
+    - velocity
+
+  conclusion:
+    - when: total_score >= 40
+      signal: REVIEW
+
+    - when: total_score >= 30
+      signal: HOLD
+
+    - default: true
+      signal: APPROVE

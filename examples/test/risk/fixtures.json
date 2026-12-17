@@ -1,0 +1,12 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "lookup.credit_points": {
+      "found": true,
+      "value": 780
+    }
+  },
+  "calls": [
+    "lookup.credit_points"
+  ]
+}

@@ -24,19 +24,19 @@ rule:
       - model.first.risk > 0
 model:
   - id: final_score
-    provider: service2
+    from: final_score
     revision: v2
     params: {risk: model.first.risk, amount: facts.amount}
     fields: {risk: NUMBER}
 "#;
 const FIRST: &str = r#"feature:
   - id: count
+    from: count
     tags: [risk]
-    provider: db
-    lookup: {method: GET, key: sample}
+    lookup: {key: sample}
 model:
   - id: first
-    provider: service1
+    from: first
     revision: v1
     params: {count: feature.count}
     fields: {risk: NUMBER}

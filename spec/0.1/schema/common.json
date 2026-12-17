@@ -3,11 +3,11 @@
   "title": "Codel 0.1 shared definitions",
   "description": "Validate decoded YAML values. Codel enums use case-sensitive UPPER_SNAKE_CASE. Quote style does not select the result type.",
   "definitions": {
+    "asset": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*(?![\\s\\S])"},
     "identifier": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"},
     "id": {"allOf": [{"$ref": "#/definitions/identifier"}, {"not": {"const": "end"}}]},
     "text": {"type": "string", "pattern": "\\S"},
     "int32": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
-    "timeout": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
     "signal": {"enum": ["APPROVE", "DECLINE", "REVIEW", "HOLD", "PASS"]},
     "condition": {
       "oneOf": [
@@ -84,13 +84,13 @@
       ]
     },
     "lookupColumn": {
-      "description": "SQL column value. Text interpolation is forbidden.",
+      "description": "Lookup dimension value. Text interpolation is forbidden.",
       "oneOf": [
         {"type": ["number", "boolean"]},
         {"type": "string", "pattern": "^(?:(?:[^$]|\\$(?!\\{|\\$\\{)|\\$\\$\\{)*|\\$\\{\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\})(?![\\s\\S])"}
       ]
     },
-    "redisKey": {
+    "lookupKey": {
       "allOf": [
         {"$ref": "#/definitions/text"},
         {"$ref": "#/definitions/factString"}

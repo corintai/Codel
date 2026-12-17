@@ -1,0 +1,82 @@
+codel: "0.1"
+
+import:
+  pipelines:
+    - pipelines/underwrite.yaml
+    - pipelines/credit.yaml
+    - pipelines/pricing.yaml
+    - pipelines/monitor.yaml
+    - pipelines/bureau_check.yaml
+    - pipelines/credit-admission.yaml
+    - pipelines/credit-limit.yaml
+    - pipelines/credit-scoring.yaml
+    - pipelines/exposure-control.yaml
+    - pipelines/overdue-management.yaml
+    - pipelines/risk-pricing.yaml
+
+registry:
+  - pipeline: underwrite
+    when:
+      all:
+        - facts.operation == "credit.apply" && exists(facts.subject) && facts.subject != ""
+        - exists(facts.income) && facts.income > 0
+        - exists(facts.monthly_debt) && facts.monthly_debt >= 0
+        - exists(facts.installment) && facts.installment > 0
+
+  - pipeline: credit
+    when: facts.operation == "credit.quote" && exists(facts.subject) && facts.subject != "" && exists(facts.income) && facts.income >= 0
+
+  - pipeline: pricing
+    when: facts.operation == "credit.price" && exists(facts.subject) && facts.subject != "" && exists(facts.term_months) && facts.term_months in [6, 12, 24, 36] && exists(facts.autopay)
+
+  - pipeline: monitor
+    when: facts.operation == "loan.monitor" && exists(facts.subject) && facts.subject != ""
+
+  - pipeline: bureau_check
+    when: facts.operation == "bureau.check" && exists(facts.subject) && facts.subject != "" && exists(facts.application_id) && facts.application_id > 0
+
+  - pipeline: credit_admission
+    when:
+      all:
+        - facts.operation == "loan.apply"
+        - exists(facts.applicant_id)
+        - exists(facts.income_cents)
+        - exists(facts.debt_cents)
+
+  - pipeline: credit_limit
+    when:
+      all:
+        - facts.operation == "credit_limit_request"
+        - exists(facts.customer_id)
+        - exists(facts.requested_cents)
+
+  - pipeline: credit_scoring
+    when:
+      all:
+        - facts.operation == "credit.score"
+        - exists(facts.late_payments_12m)
+        - exists(facts.utilization_bps)
+        - exists(facts.history_months)
+
+  - pipeline: exposure_control
+    when:
+      all:
+        - facts.operation == "exposure.reserve"
+        - exists(facts.account_id)
+        - exists(facts.limit_cents)
+        - exists(facts.requested_cents)
+
+  - pipeline: overdue_management
+    when:
+      all:
+        - facts.operation == "arrears.route"
+        - exists(facts.days_past_due)
+        - exists(facts.disputed)
+        - exists(facts.contact_restricted)
+
+  - pipeline: risk_pricing
+    when:
+      all:
+        - facts.operation == "credit.rate"
+        - exists(facts.grade)
+        - exists(facts.term_months)

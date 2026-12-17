@@ -196,10 +196,7 @@ impl Snapshot {
         bindings: Option<&Path>,
     ) -> Result<Self> {
         let policy = Policy::load(root, Policy::entry_for_files(root, entry, input)?, input)?;
-        let runtime = match bindings {
-            Some(path) => Some(policy.runtime(path)?),
-            None => policy.repository_runtime(root)?,
-        };
+        let runtime = bindings.map(|path| policy.runtime(path)).transpose()?;
         Ok(Self { policy, runtime })
     }
 
@@ -368,8 +365,17 @@ impl<T, E: 'static> Core<T, E> {
 pub struct EngineBuilder {
     root: PathBuf,
     config: ReloadConfig,
+    #[cfg(feature = "runtime")]
+    home: Option<crate::RuntimeHome>,
 }
 impl EngineBuilder {
+    /// Explicit opt-in to a separate, operator-controlled bindings directory.
+    #[cfg(feature = "runtime")]
+    pub fn home(mut self, root: impl Into<PathBuf>) -> Self {
+        self.home = Some(crate::RuntimeHome::new(root));
+        self
+    }
+
     pub fn repository(mut self, root: impl Into<PathBuf>) -> Self {
         self.root = root.into();
         self
@@ -397,6 +403,16 @@ impl EngineBuilder {
     pub fn build(self) -> Result<Engine> {
         self.config.validate()?;
         let root = absolute(&self.root)?;
+        #[cfg(feature = "runtime")]
+        if let Some(home) = self.home {
+            return Engine::open_files(
+                &root,
+                "registry.yaml",
+                "input-schema.yaml",
+                Some(&home.bindings_path()),
+            )?
+            .with_reload(self.config, &root);
+        }
         Engine::open(&root)?.with_reload(self.config, &root)
     }
 }
@@ -421,6 +437,8 @@ impl Engine {
         EngineBuilder {
             root: PathBuf::from("."),
             config: ReloadConfig::default(),
+            #[cfg(feature = "runtime")]
+            home: None,
         }
     }
     pub fn reload_status(&self) -> ReloadStatus {
@@ -448,10 +466,7 @@ impl Engine {
             let runtime = match &bindings {
                 Some(path) => policy.runtime(path)?,
                 None => {
-                    let text = Repository::bindings(_root)?;
-                    let runtime = Runtime::from_repository(_root, text.as_deref(), |_, _| {
-                        Ok(RuntimeContext::default())
-                    })?;
+                    let runtime = Runtime::default();
                     policy.check_runtime(&runtime)?;
                     runtime
                 }
@@ -467,14 +482,33 @@ impl Engine {
     /// Use caller-supplied providers for every version, including after reload.
     pub fn open_for_provider(root: &Path, entry: &str, input: &str) -> Result<Self> {
         Self::open_using(root, entry, input, None, |_root, policy| {
-            #[cfg(feature = "runtime")]
-            if Repository::bindings(_root)?.is_some() {
-                return Err(crate::err("E_BINDING", "choose bindings or a callback"));
-            }
             Ok(Snapshot {
                 policy,
                 #[cfg(feature = "runtime")]
                 runtime: None,
+            })
+        })
+    }
+
+    /// Load policy files against an immutable, host-supplied JSON object.
+    /// Use with_loader when the host also wants to reread a database on reload.
+    #[cfg(feature = "runtime")]
+    pub fn open_document(
+        root: &Path,
+        entry: &str,
+        input: &str,
+        bindings: Value,
+        base: &Path,
+    ) -> Result<Self> {
+        let base = std::path::absolute(base)
+            .map_err(|_| crate::err("E_BINDING", "invalid bindings base"))?;
+        Self::open_using(root, entry, input, None, move |_, policy| {
+            let bindings = crate::Bindings::from_value(&bindings)?;
+            let runtime = Runtime::from_bindings(bindings, &base)?;
+            policy.check_runtime(&runtime)?;
+            Ok(Snapshot {
+                policy,
+                runtime: Some(runtime),
             })
         })
     }
@@ -491,12 +525,8 @@ impl Engine {
         let input = input.to_owned();
         Self::with_loader(move |cache| {
             let name = cache.entry(&root, &entry, &input)?;
-            if cfg!(feature = "runtime") {
-                cache.track_file(
-                    binding_source
-                        .as_deref()
-                        .unwrap_or(&root.join("bindings.yaml")),
-                );
+            if let Some(path) = binding_source.as_deref() {
+                cache.track_file(path);
             }
             prepare(&root, cache.load(&root, name, &input)?)
         })

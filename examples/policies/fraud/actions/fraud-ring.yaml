@@ -1,0 +1,4 @@
+action:
+  - id: BLOCK_PAYOUT
+
+  - id: REVIEW_NETWORK

@@ -26,9 +26,8 @@ with TemporaryDirectory() as temp:
 registry: [{when: "true", pipeline: risk}]
 feature_group:
   - id: user_events
-    provider: data
+    from: events
     source:
-      from: events
       by:
         user_id: ${facts.user_id}
     feature:
@@ -38,7 +37,7 @@ feature_group:
         fallback: -1
         temporal: {method: TIME_SINCE, unit: MINUTES}
 list:
-  - {id: watch, provider: data, match_type: PREFIX, cache_ttl: 60}
+  - {id: watch, from: watch, match_type: PREFIX}
 pipeline:
   id: risk
   name: Assess recent payments
@@ -54,9 +53,9 @@ pipeline:
                 visible_at="at", watermark="wm", source_revision="rev")
     rule = dict(max_lag_seconds=5, source_revision="v1")
     cfg = dict(type="sql", driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
-               entities=dict(events=rows, watch=dict(table="lists",
-                                                                   json=True, visible_at="at")))
-    binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(age=rule, payments=rule))))
+               datasets=dict(events=rows), lists=dict(watch=dict(table="lists",
+                   json=True, visible_at="at", cache_ttl=60)))
+    binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(events=rule))))
     facts = {"user_id": "alice"}
     with sqlite3.connect(folder / "data.sqlite") as db, Policy(folder, bindings=binding) as policy:
         db.executescript("""CREATE TABLE events(user_id TEXT, records TEXT, at INT, wm INT, rev TEXT);

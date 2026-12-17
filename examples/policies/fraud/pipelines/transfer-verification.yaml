@@ -1,0 +1,57 @@
+import:
+  models:
+    - models/transfer.yaml
+  services:
+    - services/identity.yaml
+  actions:
+    - actions/verification.yaml
+
+pipeline:
+  id: transfer_verification
+  name: "Verify the sender only in the intermediate risk band"
+
+  step:
+    - id: proof
+      service: identity.verify
+      output: vars.proof
+      when: model.transfer.probability >= 0.80 && model.transfer.probability < 0.95
+      params:
+        id: ${facts.transfer_id}
+        sender: ${facts.sender_id}
+        amount: ${facts.amount_cents}
+      next: end
+
+  decision:
+    - when: model.transfer.probability < 0 || model.transfer.probability >= 0.95
+      results:
+        outcome: DECLINE
+        reasons: [{code: TRANSFER_RISK_HIGH, visibility: INTERNAL}]
+
+    - when: model.transfer.probability < 0.80 || (vars.proof.status != null && vars.proof.status == "verified")
+      results:
+        outcome: APPROVE
+        reasons: [{code: TRANSFER_VERIFIED, visibility: INTERNAL}]
+
+    - when: vars.proof.status != null && vars.proof.status == "mismatch"
+      results:
+        outcome: DECLINE
+        reasons: [{code: IDENTITY_MISMATCH, visibility: INTERNAL}]
+
+    - when: vars.proof.status != null && vars.proof.status == "not_requested"
+      results:
+        outcome: HOLD
+        reasons: [{code: SENDER_VERIFICATION_REQUIRED, visibility: INTERNAL}]
+        actions:
+          - action: REQUEST_VERIFICATION
+            params:
+              operation: "${facts.operation}"
+
+    - default: true
+      results:
+        outcome: REVIEW
+        reasons: [{code: VERIFICATION_UNAVAILABLE, visibility: INTERNAL}]
+        actions:
+          - action: OPEN_MANUAL_REVIEW
+            params:
+              operation: "${facts.operation}"
+              probability: "${model.transfer.probability}"

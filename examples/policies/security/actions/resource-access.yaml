@@ -1,0 +1,4 @@
+action:
+  - id: READ_DOCUMENT
+
+  - id: BLOCK_READ

@@ -2,7 +2,10 @@
 
 The Python wheel and the matching npm platform package each contain the
 native runtime. Releases ship a self-contained CLI and no separate FFI archive.
-For source development, build with `cargo build --release --locked -p codel-ffi`.
+For a source build matching the packaged storage backends, run
+`cargo build --release --locked -p codel-ffi --features remote-files`.
+Omit `--features remote-files` for local and HTTPS files only, or enable
+individual [storage features](../codel-runtime/README.md#file-locations).
 Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
@@ -11,7 +14,10 @@ The request `{"op":"spec"}` needs no handle or provider. Its `ok` object
 maps paths relative to `spec/` to the UTF-8 content bundled with the library.
 
 A `compile` request with `bindings` loads the [standard runtime](../codel-runtime/README.md)
-before allocating a handle. Pass a null callback. On such handles `start` completes
+before allocating a handle. Pass a trusted path or an in-memory JSON object
+and a null callback. The ABI never searches the policy directory for bindings.
+An object stays fixed across reloads. Request `catalog` to inspect the active
+[logical contract](../codel-runtime/README.md#resource-catalog). On such handles `start` completes
 through the runtime and returns `result` directly. For cancellable calls,
 `reserve_run` allocates a token for the handle. Pass it as `run` to `start`,
 optionally with a shorter `timeout_ms`. Always release it with `interrupt_run`
@@ -30,7 +36,8 @@ This stops execution even when the Feature defines a fallback.
 | Operation | Input | Successful value |
 |---|---|---|
 | validate | source | Number of documents validated locally |
-| compile | root, optional entry and input filenames, optional trusted bindings path | handle and revision |
+| compile | root, optional entry and input filenames, optional trusted bindings path or JSON object | handle and revision |
+| catalog | managed handle | resource catalog and catalog revision |
 | open | Same inputs as compile, optional reload configuration | Reloadable engine handle and revision |
 | snapshot | handle | Independent fixed policy handle and revision |
 | revision | handle | Current policy revision string |
@@ -81,8 +88,8 @@ a worker. Closing the engine stops it. Query status with
 
 The `open`, `compile` and `snapshot` replies include `managed`, which is true
 when the handle uses the native runtime. For `open`, pass `host_provider: true`
-to use host callbacks instead of repository bindings. Native mode validates
-required bindings on each reload. Callback mode rejects a bindings file.
+to use host callbacks. Native mode validates required bindings on each
+reload. Callback mode rejects an explicit binding path or document.
 Both handle types support execution, recording and replay. Close each handle
 independently. A failed `reload` preserves the active snapshot. A concurrent
 reload returns `E_RELOAD_BUSY`. A reserved run pins the policy and runtime

@@ -144,3 +144,70 @@ pub fn start(
     });
     Continuation { task, exchange }.advance()
 }
+
+/// Drive the same suspended evaluator as `start` from a closed tape. An
+/// outer error stops *before* resumption, preserving the trace prefix and
+/// preventing policy fallback. Inner errors are real recorded replies.
+pub fn evaluate_tape(
+    p: &Program,
+    input: &Record,
+    trace: bool,
+    answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
+) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
+    evaluate_event(
+        p,
+        input.facts.clone(),
+        input.as_of,
+        input.limits.clone(),
+        trace,
+        answer,
+    )
+}
+
+/// Evaluate one independent request with a frozen clock and budget. The
+/// callback resolves an entire pending group before the policy resumes.
+pub fn evaluate_event(
+    p: &Program,
+    facts: V,
+    as_of: i64,
+    limits: ExecutionLimits,
+    trace: bool,
+    mut answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
+) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
+    let slot = Mutex::new(Exchange::default());
+    let mut run = new_run(
+        p,
+        Driver::Deferred(&slot),
+        facts,
+        as_of,
+        limits,
+        true,
+        trace,
+        None,
+    );
+    let result = {
+        let mut task = std::pin::pin!(run.decision());
+        let mut cx = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(result) = task.as_mut().poll(&mut cx) {
+                break Ok(result);
+            }
+            let mut x = slot.lock().unwrap();
+            let calls: Vec<_> = x
+                .request
+                .take()
+                .into_iter()
+                .chain(x.siblings.drain(..))
+                .collect();
+            match answer(&calls) {
+                Ok(replies) if replies.len() == calls.len() => x.replies = replies,
+                Ok(_) => break Err(err("E_SDK", "wrong number of tape replies")),
+                Err(error) => break Err(error),
+            }
+        }
+    };
+    match result {
+        Ok(decision) => Ok(run.finish(decision)),
+        Err(error) => Err((Box::new(error), run.record.trace)),
+    }
+}

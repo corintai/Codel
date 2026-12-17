@@ -27,12 +27,25 @@ With `executeAsync`, independent GETs in an explicit `parallel` group may overla
 Use a provider that supports concurrent calls. The engine consumes replies in
 declaration order. Synchronous ABI callbacks run serially.
 
+## In-memory bindings
+
+Pass a JSON object to `Policy.withBindings(root, document)` or
+`Engine.withBindings(root, document)`. Call `policy.catalog()` for provider metadata.
+Use a trusted document. Reloading policy files retains that document.
+To publish a new binding revision, prepare a new handle before switching
+requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+See the [catalog contract](../codel-runtime/README.md#resource-catalog).
+
 ## Snapshots and hot reload
+
+These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+Run from the checkout root. The engine validates every required resource at load time.
 
 ```ts
 import { Engine } from '@corint/codel'
 
-const engine = new Engine('examples/risk/risk-pricing')
+const engine = Engine.withBindings('packages/codel-sdk-python/examples/runtime-home/policy', 'packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml')
 try {
   const pinned = engine.snapshot()
   try {
@@ -64,7 +77,8 @@ Pass options as the second argument. The same object accepts `bindings` or
 ```ts
 import { Engine } from '@corint/codel'
 
-const engine = new Engine('examples/risk/risk-pricing', {
+const engine = new Engine('packages/codel-sdk-python/examples/runtime-home/policy', {
+  bindings: 'packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml',
   reload: 'watch', debounceMs: 500, pollIntervalMs: 5000
 })
 try {

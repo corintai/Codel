@@ -1,0 +1,543 @@
+{
+  "note": "所有请求均为合成数据。金额按字段单位填写，_cents 表示分，利率以基点计。需要外部数据库的用例仅限测试环境。输出动作只用于展示。",
+  "groups": [
+    {
+      "category": "信贷风控",
+      "title": "贷前审批",
+      "pipeline": "underwrite",
+      "hint": "月还款总额 = 已有月还款额 + 新增月供。调整月供，对比偿债比恰好 40%、超过 40% 和达到 60% 的结果。",
+      "examples": [
+        {
+          "name": "低负担",
+          "request": {
+            "operation": "credit.apply",
+            "subject": "gold",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 1000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "debt_pct": 30
+            }
+          }
+        },
+        {
+          "name": "恰好 40%",
+          "request": {
+            "operation": "credit.apply",
+            "subject": "gold",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 2000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "debt_pct": 40
+            }
+          }
+        },
+        {
+          "name": "超过 40%",
+          "request": {
+            "operation": "credit.apply",
+            "subject": "gold",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 2001
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "debt_pct": 40.01
+            }
+          }
+        },
+        {
+          "name": "达到 60%",
+          "request": {
+            "operation": "credit.apply",
+            "subject": "gold",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 4000
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "set": {
+              "debt_pct": 60
+            }
+          }
+        },
+        {
+          "name": "近期逾期",
+          "request": {
+            "operation": "credit.apply",
+            "subject": "overdue",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 1000
+          },
+          "expected": {
+            "outcome": "DECLINE"
+          }
+        },
+        {
+          "name": "征信缺失",
+          "request": {
+            "operation": "credit.apply",
+            "subject": "unknown",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 1000
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        },
+        {
+          "name": "低评分审批",
+          "testOnly": true,
+          "request": {
+            "operation": "credit.apply",
+            "subject": "basic",
+            "income": 10000,
+            "monthly_debt": 2000,
+            "installment": 1000
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        }
+      ]
+    },
+    {
+      "category": "信贷风控",
+      "title": "授信试算",
+      "pipeline": "credit",
+      "hint": "按账户查询征信分，结合月收入匹配额度表。缺少征信档案时跳过决策表。",
+      "examples": [
+        {
+          "name": "高额度",
+          "request": {
+            "operation": "credit.quote",
+            "subject": "gold",
+            "income": 18000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "limit_cny": 50000,
+              "points": 780
+            }
+          }
+        },
+        {
+          "name": "标准额度",
+          "request": {
+            "operation": "credit.quote",
+            "subject": "silver",
+            "income": 18000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "limit_cny": 12000,
+              "points": 705
+            }
+          }
+        },
+        {
+          "name": "低评分",
+          "request": {
+            "operation": "credit.quote",
+            "subject": "basic",
+            "income": 18000
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "缺少档案",
+          "request": {
+            "operation": "credit.quote",
+            "subject": "unknown",
+            "income": 18000
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "category": "信贷风控",
+      "title": "风险定价",
+      "pipeline": "pricing",
+      "hint": "决策表先确定基础年利率，再依次计算期限加价和自动还款优惠。100 个基点等于 1 个百分点。",
+      "examples": [
+        {
+          "name": "短期优享",
+          "request": {
+            "operation": "credit.price",
+            "subject": "gold",
+            "term_months": 12,
+            "autopay": false
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "rate_bps": 480
+            }
+          }
+        },
+        {
+          "name": "期限加价",
+          "request": {
+            "operation": "credit.price",
+            "subject": "silver",
+            "term_months": 24,
+            "autopay": false
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "rate_bps": 700
+            }
+          }
+        },
+        {
+          "name": "叠加优惠",
+          "request": {
+            "operation": "credit.price",
+            "subject": "silver",
+            "term_months": 24,
+            "autopay": true
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "rate_bps": 680
+            }
+          }
+        },
+        {
+          "name": "人工定价",
+          "request": {
+            "operation": "credit.price",
+            "subject": "basic",
+            "term_months": 12,
+            "autopay": false
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "暂停报价",
+          "request": {
+            "operation": "credit.price",
+            "subject": "unknown",
+            "term_months": 12,
+            "autopay": true
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "category": "信贷风控",
+      "title": "贷后预警",
+      "pipeline": "monitor",
+      "hint": "查询近 90 天最长逾期天数和逾期次数。按时还款样本含一笔 97 天前的逾期，可核对窗口过滤。",
+      "examples": [
+        {
+          "name": "按时还款",
+          "request": {
+            "operation": "loan.monitor",
+            "subject": "gold"
+          },
+          "expected": {
+            "outcome": "PASS",
+            "set": {
+              "late_count": 0,
+              "max_days_late": 0
+            }
+          }
+        },
+        {
+          "name": "偶发逾期",
+          "request": {
+            "operation": "loan.monitor",
+            "subject": "silver"
+          },
+          "expected": {
+            "outcome": "PASS",
+            "set": {
+              "late_count": 1,
+              "max_days_late": 3
+            }
+          }
+        },
+        {
+          "name": "反复逾期",
+          "request": {
+            "operation": "loan.monitor",
+            "subject": "repeat"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "late_count": 2
+            }
+          }
+        },
+        {
+          "name": "逾期30天",
+          "request": {
+            "operation": "loan.monitor",
+            "subject": "overdue"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "max_days_late": 30
+            }
+          }
+        },
+        {
+          "name": "无记录",
+          "request": {
+            "operation": "loan.monitor",
+            "subject": "unknown"
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "category": "信贷风控",
+      "title": "MySQL · 征信查询",
+      "pipeline": "bureau_check",
+      "requires_env": "CORINT_SCENARIO_MYSQL_URL",
+      "hint": "按申请编号读取近三个月查询次数，达到 5 次转人工复核。查无报告时暂停审批。",
+      "examples": [
+        {
+          "name": "常规查询",
+          "request": {
+            "operation": "bureau.check",
+            "subject": "demo-applicant",
+            "application_id": 1
+          },
+          "expected": {
+            "outcome": "PASS"
+          }
+        },
+        {
+          "name": "查询密集",
+          "request": {
+            "operation": "bureau.check",
+            "subject": "demo-applicant",
+            "application_id": 6
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "查无报告",
+          "request": {
+            "operation": "bureau.check",
+            "subject": "demo-applicant",
+            "application_id": 99999999
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "title": "授信准入",
+      "pipeline": "credit_admission",
+      "examples": [
+        {
+          "name": "授信准入 · APPROVE",
+          "request": {
+            "operation": "loan.apply",
+            "applicant_id": "borrower_7",
+            "income_cents": 1000000,
+            "debt_cents": 400000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "reasons": [
+              {
+                "code": "AFFORDABLE",
+                "visibility": "INTERNAL"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "信贷风控"
+    },
+    {
+      "title": "信用额度",
+      "pipeline": "credit_limit",
+      "examples": [
+        {
+          "name": "信用额度 · APPROVE",
+          "request": {
+            "operation": "credit_limit_request",
+            "customer_id": "app/42",
+            "requested_cents": 800000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "reasons": [
+              {
+                "code": "LIMIT_ASSIGNED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "CREATE_OFFER"
+              }
+            ],
+            "set": {
+              "limit_cents": 800000
+            }
+          }
+        }
+      ],
+      "category": "信贷风控"
+    },
+    {
+      "title": "信用评分",
+      "pipeline": "credit_scoring",
+      "examples": [
+        {
+          "name": "信用评分 · DECLINE",
+          "request": {
+            "operation": "credit.score",
+            "late_payments_12m": 2,
+            "utilization_bps": 8000,
+            "history_months": 24
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "NO_ELIGIBLE_RISK_BAND",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": []
+          }
+        }
+      ],
+      "category": "信贷风控"
+    },
+    {
+      "title": "敞口控制",
+      "pipeline": "exposure_control",
+      "examples": [
+        {
+          "name": "敞口控制 · REVIEW",
+          "request": {
+            "operation": "exposure.reserve",
+            "account_id": "acct_4",
+            "limit_cents": 1000000,
+            "requested_cents": 150000
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "HIGH_UTILIZATION",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REVIEW_CONCENTRATION"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "信贷风控"
+    },
+    {
+      "title": "逾期管理",
+      "pipeline": "overdue_management",
+      "examples": [
+        {
+          "name": "逾期管理 · REVIEW",
+          "request": {
+            "operation": "arrears.route",
+            "days_past_due": 30,
+            "disputed": false,
+            "contact_restricted": false
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "SPECIALIST_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "OPEN_SERVICING_REVIEW"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "信贷风控"
+    },
+    {
+      "title": "按评级报价",
+      "pipeline": "risk_pricing",
+      "examples": [
+        {
+          "name": "按评级报价 · APPROVE",
+          "request": {
+            "operation": "credit.rate",
+            "grade": "B",
+            "term_months": 24
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "reasons": [
+              {
+                "code": "QUOTE_AVAILABLE",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "PRESENT_QUOTE"
+              }
+            ],
+            "set": {
+              "rate_bps": 650
+            }
+          }
+        }
+      ],
+      "category": "信贷风控"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+feature:
+  - id: credit_points
+    from: profiles
+    lookup:
+      by:
+        subject: "${facts.subject}"

@@ -1,0 +1,106 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.vendors": ["stationery"],
+    "state.reserved": {"found": true, "revision": "r4", "value": 30000},
+    "commit": {"committed": true}
+  },
+  "calls": ["list.vendors", "state.reserved", "commit"],
+  "check_args": {"state.reserved": "project_8"},
+  "cases": [
+    {
+      "name": "outside delegated scope",
+      "facts": {"scope_valid": false},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "one cent over budget",
+      "facts": {"amount_cents": 150001},
+      "calls": ["list.vendors", "state.reserved"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "confirmation pending does not reserve",
+      "facts": {"confirmed": false},
+      "calls": ["list.vendors", "state.reserved"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {"code": "PURCHASE_CONFIRMATION_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REQUEST_USER_CONFIRMATION"}
+        ]
+      }
+    },
+    {
+      "name": "missing ledger",
+      "responses": {
+        "state.reserved": {"found": false}
+      },
+      "calls": ["list.vendors", "state.reserved"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "competing reservation invalidates approval",
+      "responses": {
+        "commit": {"error": "E_STATE_CONFLICT"}
+      },
+      "calls": ["list.vendors", "state.reserved", "commit"],
+      "error": "E_STATE_CONFLICT"
+    },
+    {
+      "name": "no confirmation needed at threshold",
+      "facts": {"amount_cents": 100000, "confirmed": false},
+      "calls": ["list.vendors", "state.reserved", "commit"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "FUNDS_RESERVED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "SUBMIT_PURCHASE"}
+        ],
+        "state_after": {"reserved": 130000}
+      }
+    },
+    {
+      "name": "zero purchase skips lookup",
+      "facts": {"amount_cents": 0},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "unapproved vendor",
+      "facts": {"vendor": "other"},
+      "calls": ["list.vendors"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    }
+  ]
+}

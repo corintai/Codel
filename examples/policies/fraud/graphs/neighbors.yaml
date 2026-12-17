@@ -1,0 +1,7 @@
+graph:
+  - id: neighbors
+    from: neighbors
+    start: facts.account_id
+    relation: shares_device
+    target: confirmed_fraud
+    hops: 2

@@ -1,0 +1,6 @@
+list:
+  - id: blocked_emails
+    from: blocked_emails
+
+  - id: trusted_customers
+    from: trusted_customers

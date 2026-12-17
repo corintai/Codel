@@ -1,7 +1,0 @@
-name: transfer_verification
-
-fields:
-  operation: {type: STRING, required: true}
-  transfer_id: {type: STRING, required: true}
-  sender_id: {type: STRING, required: true}
-  amount_cents: {type: INTEGER, required: true}

@@ -1,6 +1,0 @@
-name: "risk-pricing"
-
-fields:
-  operation: {type: STRING, required: true}
-  grade: {type: STRING, required: true}
-  term_months: {type: INTEGER, required: true}

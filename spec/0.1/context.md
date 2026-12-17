@@ -75,7 +75,7 @@ arrays and values outside the declared type or numeric range. Preserve
 order and duplicates. A present empty array satisfies `exists`.
 An optional array needs the same presence proof as any optional fact.
 
-Use arrays in [membership tests](expression.md#membership) such as
+Use arrays in [array functions](expression.md#array-functions), [membership tests](expression.md#membership) such as
 `facts.roles contains "admin"` and `facts.roles not contains "guest"`, [row filters](feature.md#row-filters-and-templates)
 or [Service parameters](service.md#operation-defaults) that accept JSON arrays.
 Read individual items with zero-based [indices](expression.md#array-indices). Iteration and array equality are unsupported. Rule assignments,
@@ -85,8 +85,9 @@ decision fields and State values remain scalar.
 
 Scalars are `BOOLEAN`, `STRING`, finite binary64 `NUMBER` and exact `INTEGER` in the inclusive range
 −9007199254740991 to 9007199254740991. Check every integer operation for
-overflow. Division produces a number. Narrowing a number to integer requires
-an explicit conversion outside Codel 0.1. No implicit parsing or rounding.
+overflow. Division produces a number. To produce an integer from a number, use
+[`ceil`, `floor`, `round` or `trunc`](expression.md#numeric-functions).
+No implicit parsing or rounding applies.
 
 The compiler checks numeric types. It cannot infer currencies from names
 or detect mixed units. A temporal Feature's `unit` selects the elapsed-time
@@ -105,7 +106,7 @@ Collect writer types across the entire policy, including Service outputs
 to `vars`, before checking any caller. A dynamic writer cannot erase a known
 type constraint. Declaration alone gives no guarantee of presence.
 Reject unknown variables, incompatible known writer types and traversal
-of a known scalar. For an object mapping, check the first field against
+of a known scalar. For a typed response, check the first field against
 its declared keys and use any [declared Service field types](service.md#typed-response-fields). For raw responses or unknown field types, check the
 actual type at consumption. Traversing a non-object raises `E_TYPE`.
 An absent result field raises `E_RESULT_UNAVAILABLE` on an ordinary read.
@@ -141,7 +142,9 @@ detected with `exists(results.check)`.
 At minimum, recognize direct presence and completion tests, non-null
 branches of direct variable comparisons, negation,
 short-circuit implications and repeated identical immutable guards across
-branches, including identical `all`, `any` and `not` groups. Drop a proof when a write can change its subject. A variable
+branches, including identical `all`, `any` and `not` groups.
+Calls over literals and immutable facts preserve guard immutability.
+A call that reads `vars` cannot establish an immutable guard. Drop a proof when a write can change its subject. A variable
 written on only one incoming path needs a fresh presence test unless
 the current guard excludes all other paths. Where proof is unavailable,
 report `E_INVALID_REF` at the read.
@@ -204,7 +207,7 @@ A decision row's `results` defines the response. Its `set` cannot update
 Declare [Models](model.md), [States](state.md) and [Graphs](graph.md)
 in nonempty `model`, `state` and `graph` sequences. Each element defines one resource.
 Use an [ID](overall.md#document-and-resource-constraints) unique within
-that kind and a nonblank `provider` naming a host binding. An optional
+that kind. An optional
 `description` has no effect. Use direct [imports](import.md#2-import-groups)
 for cross-file references.
 

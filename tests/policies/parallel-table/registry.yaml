@@ -10,26 +10,22 @@ registry:
 ---
 service:
   - id: signals
-    provider: signals
+    from: signals
 
     operation:
       - id: credit
-        method: GET
-        path: /credit
-        query_params: [amount]
+        read_only: true
         response:
-          mapping:
-            score: score
+          fields:
+            score: NUMBER
           fallback: {on: [TIMEOUT], value: {score: 0}}
 
       - id: income
-        method: GET
-        path: /income
+        read_only: true
         params: {months: 12}
-        query_params: [months]
         response:
-          mapping:
-            monthly: monthly
+          fields:
+            monthly: NUMBER
 
 ---
 pipeline:

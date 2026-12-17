@@ -1,7 +1,0 @@
-{
-  "operation": "context.ingest",
-  "source_permitted": true,
-  "scan_complete": true,
-  "instruction_override": false,
-  "injection_probability": 0.75
-}

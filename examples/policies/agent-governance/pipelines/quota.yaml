@@ -1,0 +1,64 @@
+import:
+  actions: [actions/decisions.yaml]
+  rules: [rules/quota.yaml]
+  states: [states/calls.yaml]
+
+pipeline:
+  id: quota
+  name: "每个任务最多预留两次调用"
+
+  step:
+    - id: exhausted
+      rule: quota_reached
+      next: remaining
+
+    - id: remaining
+      route:
+        - when: results.exhausted.matched
+          next: end
+
+        - when: state.calls.found
+          next: reserve
+
+        - default: true
+          next: first
+
+    - id: first
+      state: calls
+      operation: SET
+      value: 1
+      next: end
+
+    - id: reserve
+      state: calls
+      operation: INCREMENT
+      value: 1
+      next: end
+
+  decision:
+    - when: results.exhausted.matched
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_MORE_QUOTA
+            params:
+              task_id: "${facts.subject}"
+
+    - when: state.calls.found
+      results:
+        outcome: APPROVE
+        set:
+          reserved: "${state.calls.value}"
+        actions:
+          - action: RESERVE_CALL
+            params:
+              task_id: "${facts.subject}"
+              reserved: "${state.calls.value}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        actions:
+          - action: CHECK_QUOTA
+            params:
+              task_id: "${facts.subject}"

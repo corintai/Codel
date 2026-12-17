@@ -19,6 +19,13 @@ fn read_state(db: &Connection, binding: &str, id: &str, key: &Value) -> Value {
     .unwrap_or_else(|| json!({"found":false}))
 }
 
+fn store(id: &str) -> &str {
+    if id == "strikes" {
+        "moderation_store"
+    } else {
+        "case_store"
+    }
+}
 impl Db {
     pub fn new() -> Self {
         let db = Connection::open_in_memory().unwrap();
@@ -40,7 +47,7 @@ impl Db {
         for write in c.args.as_array().unwrap() {
             let id = write["id"].as_str().unwrap();
             let key = &write["key"];
-            let old = read_state(&tx, &c.binding, id, key);
+            let old = read_state(&tx, store(id), id, key);
             if old != write["baseline"] {
                 return Err(err("E_STATE_CONFLICT", "stale state baseline"));
             }
@@ -48,7 +55,7 @@ impl Db {
                 "INSERT INTO states VALUES (?1,?2,?3,?4,1)
                         ON CONFLICT(provider,resource,typed_key) DO UPDATE
                         SET value=excluded.value,revision=states.revision+1",
-                params![c.binding, id, key.to_string(), write["value"].to_string()],
+                params![store(id), id, key.to_string(), write["value"].to_string()],
             )
             .unwrap();
         }
@@ -63,8 +70,8 @@ impl Provider for Db {
         }
         let db = self.0.lock().unwrap();
         match (c.kind.as_str(), c.binding.as_str(), c.id.as_str()) {
-            ("state", binding, id) => Ok(read_state(&db, binding, id, &c.args)),
-            ("feature", "payment_history", "payment_count_1h" | "payment_amount_1h") => {
+            ("state", _, id) => Ok(read_state(&db, store(id), id, &c.args)),
+            ("feature", _, "payment_count_1h" | "payment_amount_1h") => {
                 assert_eq!(c.args["window_seconds"], 3600);
                 let mut stmt = db
                     .prepare(
@@ -85,7 +92,7 @@ impl Provider for Db {
                     .unwrap();
                 Ok(Value::Array(rows))
             }
-            ("feature", "payment_history", "account_age_days") => {
+            ("feature", _, "account_age_days") => {
                 let mut stmt = db
                     .prepare("SELECT customer_id,created_at FROM profiles ORDER BY customer_id")
                     .unwrap();
@@ -101,11 +108,11 @@ impl Provider for Db {
                     .unwrap();
                 Ok(Value::Array(rows))
             }
-            ("lookup", "customer_profiles", "customer_trust_score") => {
+            ("lookup", _, "customer_trust_score") => {
                 let score = db
                     .query_row(
                         "SELECT trust FROM profiles WHERE customer_id=?",
-                        [c.args["key"].as_str().unwrap()],
+                        [c.args["key"]["customer_id"].as_str().unwrap()],
                         |r| r.get::<_, Option<i64>>(0),
                     )
                     .optional()

@@ -1,9 +1,0 @@
-rule:
-  id: invalid_inspection
-  name: "Require an allowed source and a complete inspection"
-  when:
-    any:
-      - facts.source_permitted == false
-      - facts.scan_complete == false
-      - facts.injection_probability < 0
-      - facts.injection_probability > 1

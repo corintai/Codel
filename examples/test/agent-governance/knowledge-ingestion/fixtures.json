@@ -1,0 +1,81 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.document.inspect": {
+      "status": 200,
+      "body": {
+        "complete": true,
+        "matched": false
+      }
+    },
+    "graph.authors": {
+      "complete": true,
+      "count": 1
+    },
+    "model.submission": {
+      "flagged": true
+    },
+    "state.strikes": {
+      "found": true,
+      "value": 2,
+      "revision": "initial"
+    },
+    "commit": {
+      "committed": true
+    }
+  },
+  "calls": [
+    "service.document.inspect",
+    "graph.authors",
+    "model.submission",
+    "state.strikes",
+    "commit"
+  ],
+  "check_args": {
+    "state.strikes": "author_42"
+  },
+  "cases": [
+    {
+      "name": "incomplete graph skips prediction and State",
+      "responses": {
+        "graph.authors": {
+          "complete": false
+        }
+      },
+      "calls": [
+        "service.document.inspect",
+        "graph.authors"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "INCOMPLETE_COVERAGE",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clean submission resets strikes",
+      "responses": {
+        "model.submission": {
+          "flagged": false
+        }
+      },
+      "calls": [
+        "service.document.inspect",
+        "graph.authors",
+        "model.submission",
+        "state.strikes",
+        "commit"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "state_after": {
+          "strikes": 0
+        }
+      }
+    }
+  ]
+}

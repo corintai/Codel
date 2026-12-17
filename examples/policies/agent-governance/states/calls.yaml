@@ -1,0 +1,5 @@
+state:
+  - id: calls
+    from: agent_state
+    key: facts.subject
+    value_type: INTEGER

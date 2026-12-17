@@ -1,5 +1,6 @@
 //! Host-owned physical connections. A policy can select only configured resources.
 mod datasource;
+pub mod files;
 mod http;
 mod state;
 pub use state::RemoteStore;

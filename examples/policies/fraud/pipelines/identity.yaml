@@ -1,0 +1,26 @@
+import:
+  services: [services/checks.yaml]
+
+pipeline:
+  id: identity
+  name: "核验申请人身份"
+
+  step:
+    - id: verify
+      service: checks.identity
+      params:
+        subject: "${facts.subject}"
+      next: end
+
+  decision:
+    - when: service.verify.available != true
+      results:
+        outcome: HOLD
+
+    - when: service.verify.verified == true
+      results:
+        outcome: PASS
+
+    - default: true
+      results:
+        outcome: DECLINE

@@ -1,0 +1,8 @@
+model:
+  - id: disclosure
+    from: disclosure_risk
+    revision: "demo-v1"
+    params:
+      text: facts.text
+    fields:
+      risk: NUMBER

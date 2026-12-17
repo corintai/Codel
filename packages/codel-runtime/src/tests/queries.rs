@@ -3,6 +3,9 @@ use super::*;
 const DDL: &str = include_str!("../../../../tests/runtime/events.sql");
 
 fn program(method: &str, field: &str, condition: &str) -> Program {
+    named_program("metric", method, field, condition)
+}
+fn named_program(name: &str, method: &str, field: &str, condition: &str) -> Program {
     let doc = format!(
         r#"codel: "0.1"
 registry: [{{when: "true", pipeline: p}}]
@@ -16,17 +19,17 @@ pipeline:
       results: {{outcome: PASS, set: {{value: "${{feature.metric}}"}}}}
 feature:
   - id: metric
-    provider: source
+    from: attempts
     aggregate:
       method: {method}
       field: {field}
-      from: attempts
       by:
         uid: ${{facts.uid}}
       window: {{size: 1m, on: occurred}}
       where: {condition}
 "#
     );
+    let doc = doc.replace("metric", name);
     let input = "name: demo\nfields: {uid: {type: STRING, required: true}, status: {type: STRING, required: true}}";
     codel_compiler::compile(&["registry.yaml"], input, |_| Ok(doc.clone())).unwrap()
 }
@@ -44,7 +47,7 @@ fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
         json!({"provider":[{"id":"source","type":"sql",
             "driver":driver,"default_schema":schema,"url":format!("${{{env}}}"),
             "trace_parameters":show, "scope":{"region":"a"},
-            "entities":{"attempts":{"columns":{"status":"text","amount":"integer"}}}
+            "datasets":{"attempts":{"columns":{"status":"text","amount":"integer"}}}
         }]}),
     )
 }
@@ -192,7 +195,7 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     let rt = configured(
         dir.path(),
         json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_ADVANCED_QUERY}",
-        "entities":{
+        "datasets":{
             "attempts":{"append_only":true,"available_at":"received","columns":{"amount":"integer","status":"text"}},
             "block":{"table":"members","field":"entry","visible_at":"start","expires_at":"expires","cache_ttl_seconds":60}
         }}]}),
@@ -260,6 +263,7 @@ provider:
     driver: sqlite
     url: "${CODEL_TEST_AUTO_AGGREGATION}"
     default_schema: main
+    datasets: [attempts]
     scope: {region: a}
 "#;
     let distinct = program("DISTINCT", "status", "amount > 0");
@@ -278,9 +282,14 @@ provider:
         Ok(RuntimeContext::default())
     })
     .unwrap();
-    let sum = program("SUM", "amount", r#"status == "failed""#);
+    let sum = named_program("failed_amount", "SUM", "amount", r#"status == "failed""#);
     check(&rt, &distinct).unwrap();
-    check(&rt, &sum).unwrap();
+    let reads = BTreeMap::from([(("feature".into(), "failed_amount".into()), false)]);
+    let catalog = rt.catalog();
+    assert!(catalog.describe("attempts").is_some());
+    assert!(catalog.describe("failed_amount").is_none());
+    catalog.check(&sum, &reads).unwrap();
+    rt.check(&sum, &reads).unwrap();
     let trace = QueryTrace::default();
     let evaluation = rt.evaluation_with_trace(
         std::time::UNIX_EPOCH + Duration::from_secs(120),
@@ -305,7 +314,7 @@ provider:
         "lookup",
         "other",
         json!({"key":{"uid":"x"}}),
-        json!({"lookup":{"method":"SELECT","table":"attempts","field":"amount","query_key":{"uid":"x"}}}),
+        json!({"from":"unknown","lookup":{"field":"amount","by":{"uid":"x"}}}),
     );
     assert_eq!(rt.call(&unexpected).unwrap_err().code, "E_BINDING");
 }

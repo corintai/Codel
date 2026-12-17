@@ -6,10 +6,8 @@ registry:
 
 feature:
   - id: transaction_count_5m
-    provider: velocity
+    from: user_counts
     lookup:
-      method: SELECT
-      from: user_counts
       by:
         user_id: "${facts.user_id}"
     fallback: 0

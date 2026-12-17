@@ -1,0 +1,6 @@
+feature:
+  - id: inquiries_3m
+    from: credit_bureau_reports
+    lookup:
+      by:
+        application_id: "${facts.application_id}"

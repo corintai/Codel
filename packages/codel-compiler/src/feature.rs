@@ -64,7 +64,9 @@ fn predicates(value: &V) -> &[V] {
 
 fn event(out: &mut Object, op: &V, group: Option<&V>) {
     let source = group.map_or(op, |g| &g["source"]);
-    put(out, "entity", source.get("from"));
+    if let Some(g) = group {
+        put(out, "from", g.get("from"));
+    }
     put(out, "available_at_field", source.get("available_at"));
     put(out, "method", op.get("method"));
     put(out, "unit", op.get("unit"));
@@ -119,21 +121,13 @@ fn lower(feature: &mut V, group: Option<&V>) {
         return;
     }
     let out = feature.as_object_mut().expect("validated Feature");
-    if let Some(group) = group {
-        put(out, "provider", group.get("provider"));
-    }
     let kind = if let Some(aggregate) = out.remove("aggregate") {
         event(out, &aggregate, group);
         "AGGREGATION"
     } else if let Some(temporal) = out.remove("temporal") {
         event(out, &temporal, group);
         "TEMPORAL"
-    } else if let Some(query) = out.get_mut("lookup").and_then(V::as_object_mut) {
-        for (source, target) in [("from", "table"), ("by", "query_key"), ("key", "query_key")] {
-            if let Some(value) = query.remove(source) {
-                query.insert(target.into(), value);
-            }
-        }
+    } else if out.contains_key("lookup") {
         "LOOKUP"
     } else {
         "EXPRESSION"
@@ -173,7 +167,7 @@ pub(super) fn expand(doc: &mut V, expansion: &mut Expansion) -> Result<()> {
         let V::Array(members) = group["feature"].take() else {
             unreachable!("validated group")
         };
-        let size = group["source"].to_string().len() + text(&group["provider"]).len();
+        let size = group["source"].to_string().len() + text(&group["from"]).len();
         expansion.repeated_bytes = expansion
             .repeated_bytes
             .saturating_add(size.saturating_mul(members.len() - 1));

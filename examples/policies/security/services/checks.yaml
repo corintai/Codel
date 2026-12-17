@@ -1,0 +1,20 @@
+service:
+  - id: checks
+    from: verification
+
+    operation:
+      - id: clearance
+        read_only: true
+        response:
+          fields:
+            available: BOOLEAN
+            allowed: BOOLEAN
+          fallback: {available: false, allowed: false}
+
+      - id: device
+        read_only: true
+        response:
+          fields:
+            available: BOOLEAN
+            trusted: BOOLEAN
+          fallback: {available: false, trusted: false}

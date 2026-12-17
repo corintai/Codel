@@ -123,7 +123,7 @@ fields:
 registry: [{when: "true", pipeline: score}]
 model:
   - id: fraud
-    provider: predictor
+    from: fraud
     revision: r1
     params: {enabled: facts.enabled, label: facts.label, x: facts.x}
     fields: {risk: NUMBER, aux: NUMBER}
@@ -141,9 +141,9 @@ pipeline:
     path = root / "bindings.json"
 
     def load(**patch):
-        binding = dict(type="http", protocol="codel-model", url=url, model=model, timeout_ms=2000)
+        binding = dict(type="http", url=url, model=model, timeout_ms=2000)
         binding.update(patch)
-        path.write_text(json.dumps({"provider": [{"id": "predictor", **binding}]}))
+        path.write_text(json.dumps({"provider": [{"id": "predictor", "models": ["fraud"], **binding}]}))
         return Policy(root, bindings=path)
 
     mode = "normal"
@@ -159,14 +159,14 @@ pipeline:
     mode = "normal"
     row = dict(x=0.5, enabled=False, label="设备😀")
     os.environ["CODEL_TEST_MODEL_ENDPOINT"] = url
-    typed = dict(type="http", protocol="codel-model", url="${CODEL_TEST_MODEL_ENDPOINT}",
+    typed = dict(type="http", url="${CODEL_TEST_MODEL_ENDPOINT}",
                  model=model, timeout_ms=2000, capabilities=["model.predict"])
     events.clear()
-    path.write_text(json.dumps({"provider": [dict(typed, id="predictor", access=dict(resources=["other"]))]}))
+    path.write_text(json.dumps({"provider": [dict(typed, id="predictor", models=["fraud"], access=dict(resources=["other"]))]}))
     with fails("E_BINDING"):
         Policy(root, bindings=path)
     assert not events
-    path.write_text(json.dumps({"provider": [{"id": "predictor", **typed}]}))
+    path.write_text(json.dumps({"provider": [{"id": "predictor", "models": ["fraud"], **typed}]}))
     with Policy(root, bindings=path) as sdk:
         events.clear()
         assert sdk.execute_batch([row, row], 1)[1]["set"]["p"] == 0.5
@@ -221,17 +221,16 @@ pipeline:
                         .replace("x: facts.x", "x: model.first.risk"))
     (root / "first.yaml").write_text("""feature:
   - id: frequency
-    provider: data
+    from: events
     aggregate:
       method: COUNT
-      from: events
       by:
         label: ${facts.label}
       available_at: received
       window: 5m
 model:
   - id: first
-    provider: predictor
+    from: first
     revision: r1
     params: {enabled: facts.enabled, label: facts.label, x: feature.frequency}
     fields: {risk: NUMBER, aux: NUMBER}
@@ -246,10 +245,10 @@ model:
     mapping = dict(field="records",
                    visible_at="at", watermark="wm", source_revision="rev")
     source = dict(type="sql", driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
-                  entities=dict(events=mapping))
+                  datasets=dict(events=mapping))
     path.write_text(json.dumps(dict(
-        provider=[dict(source, id="data"), dict(typed, id="predictor")],
-        freshness=dict(frequency=dict(max_lag_seconds=5, source_revision="v1")))))
+        provider=[dict(source, id="data"), dict(typed, id="predictor", models=["first", "fraud"])],
+        freshness=dict(events=dict(max_lag_seconds=5, source_revision="v1")))))
     with Policy(root, bindings=path) as sdk:
         events.clear()
         assert sdk.execute(row, 120)["set"]["p"] == 1

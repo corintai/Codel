@@ -1,0 +1,7 @@
+feature:
+  - id: monthly_total
+    expression: facts.monthly_debt + facts.installment
+
+  - id: debt_percent
+    dependencies: [monthly_total]
+    expression: round(feature.monthly_total * 10000 / facts.income) / 100

@@ -39,7 +39,7 @@ splitting grouped Rules and Rulesets into one
 document per item. Keep `codel` only on the normalized Registry. Carry the
 effective language version in the resolution context without inserting
 fields into other resources. Keep `registry`, `feature`, `list`, `service`,
-`model`, `state` and `graph` as arrays.
+`model`, `state`, `graph` and `action` as arrays.
 Validate each document. Imports neither merge fields nor change execution order.
 
 ## 2. Import groups
@@ -52,6 +52,7 @@ Reject singular import groups and plural resource declarations.
 
 | Group | Required declaration in each target file |
 |---|---|
+| `import.actions` | An [`action`](action.md) sequence |
 | `import.rules` | At least one `rule` |
 | `import.tables` | At least one [`table`](table.md) |
 | `import.rulesets` | At least one `ruleset` |

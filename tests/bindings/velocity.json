@@ -6,7 +6,7 @@
       "driver": "risingwave",
       "default_schema": "public",
       "url": "${VELOCITY_DB}",
-      "entities": {
+      "datasets": {
         "user_counts": {
           "visible_at": "published_at",
           "watermark": "complete_through",
@@ -16,6 +16,6 @@
     }
   ],
   "freshness": {
-    "transaction_count_5m": {"source_revision": "v1", "max_lag_seconds": 5}
+    "user_counts": {"source_revision": "v1", "max_lag_seconds": 5}
   }
 }

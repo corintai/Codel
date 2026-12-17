@@ -2,7 +2,7 @@ use crate::support::{db::Db, *};
 use codel::{err, Call, ExecutionLimits, Provider};
 use serde_json::{json, Value};
 
-const DIR: &str = "../examples/agent-governance/knowledge-ingestion";
+const DIR: &str = "../examples/test/agent-governance/knowledge-ingestion";
 
 fn request() -> Value {
     read(&format!("{DIR}/request.json"))
@@ -28,18 +28,15 @@ impl Checks {
     fn call(&self, db: &Db, c: &Call) -> codel::Result<Value> {
         match c.kind.as_str() {
             "service" => {
-                assert_eq!(c.binding, "document_scanner");
+                assert_eq!(c.binding, c.declaration["from"]);
                 assert_eq!(c.args["operation"], "inspect");
-                assert_eq!(
-                    c.args["body"],
-                    json!({"text":request()["text"],"detector":"restricted_material"})
-                );
+                assert_eq!(c.args["params"], json!({"text":request()["text"]}));
                 Ok(
                     json!({"status":200,"body":{"complete":self.content.is_some(),"matched":self.content.unwrap_or(false)}}),
                 )
             }
             "graph" => {
-                assert_eq!(c.binding, "account_network");
+                assert_eq!(c.binding, c.declaration["from"]);
                 assert_eq!(c.declaration["hops"], 2);
                 assert_eq!(c.args, "author_42");
                 Ok(match self.graph {
@@ -48,13 +45,15 @@ impl Checks {
                 })
             }
             "model" => {
-                assert_eq!(c.binding, "submission_classifier");
+                assert_eq!(c.binding, c.declaration["from"]);
                 assert_eq!(c.declaration["revision"], "v3");
                 assert_eq!(c.args, json!({"text":request()["text"],"link_count":2}));
                 Ok(json!({"flagged":self.flagged}))
             }
             "state" | "commit" => {
-                assert_eq!(c.binding, "moderation_store");
+                if c.kind == "state" {
+                    assert_eq!(c.binding, "agent_state");
+                }
                 db.call(c)
             }
             _ => panic!("unexpected provider call {c:?}"),
@@ -63,7 +62,7 @@ impl Checks {
 }
 #[test]
 fn repeated_flags_escalate_then_a_clean_document_resets_the_counter() {
-    let p = policy(DIR);
+    let p = policy("../examples/policies/agent-governance");
     let db = Db::new();
     for (i, checks) in [
         Checks {
@@ -110,7 +109,7 @@ fn repeated_flags_escalate_then_a_clean_document_resets_the_counter() {
 
 #[test]
 fn incomplete_coverage_does_not_read_or_clear_state() {
-    let p = policy(DIR);
+    let p = policy("../examples/policies/agent-governance");
     let db = Db::new();
     let flagged = Checks {
         flagged: true,
@@ -143,7 +142,7 @@ fn incomplete_coverage_does_not_read_or_clear_state() {
 
 #[test]
 fn malformed_observations_and_lost_acknowledgements_are_errors() {
-    let p = policy(DIR);
+    let p = policy("../examples/policies/agent-governance");
     let db = Db::new();
     for (kind, response, code) in [
         (
@@ -198,7 +197,7 @@ fn malformed_observations_and_lost_acknowledgements_are_errors() {
 
 #[test]
 fn provider_call_budget_expires_before_commit() {
-    let p = policy(DIR);
+    let p = policy("../examples/policies/agent-governance");
     let db = Db::new();
     let provider = |c: &Call| Checks::complete().call(&db, c);
     let rec = p.record_with(
@@ -220,7 +219,7 @@ fn provider_call_budget_expires_before_commit() {
 
 #[test]
 fn overflow_cannot_reach_commit() {
-    let p = policy(DIR);
+    let p = policy("../examples/policies/agent-governance");
     let db = Db::new();
     db.sql(r#"INSERT INTO states VALUES ('moderation_store','strikes','"author_42"','9007199254740991',1)"#);
     let before = strikes(&db);

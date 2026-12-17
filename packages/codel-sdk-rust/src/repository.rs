@@ -8,6 +8,25 @@ pub struct Repository {
 }
 
 impl Repository {
+    /// Pair a compiled policy with a trusted database row or application object.
+    /// Return only after the host and the policy both accept this candidate.
+    pub fn from_bindings_with(
+        policy: Policy,
+        base: &Path,
+        document: Value,
+        validate: impl FnOnce(&Policy, &mut RuntimeConfig, &Value) -> Result<RuntimeContext>,
+    ) -> Result<Self> {
+        let runtime = Runtime::from_value_with(base, Some(document), |config, view| {
+            validate(
+                &policy,
+                config,
+                view.ok_or_else(|| super::err("E_BINDING", "missing bindings"))?,
+            )
+        })?;
+        policy.check_runtime(&runtime)?;
+        Ok(Self { policy, runtime })
+    }
+
     /// Open a trusted repository without application-specific restrictions.
     pub fn load(root: &Path) -> Result<Self> {
         Self::load_with(root, |_, _, _| Ok(RuntimeContext::default()))

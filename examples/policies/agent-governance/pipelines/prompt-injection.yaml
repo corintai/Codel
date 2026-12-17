@@ -1,0 +1,67 @@
+import:
+  lists:
+    - lists/sources.yaml
+  models:
+    - models/injection.yaml
+  services:
+    - services/instructions.yaml
+  actions:
+    - actions/prompt-injection.yaml
+
+pipeline:
+  id: prompt_injection
+  name: "Admit retrieved text only as untrusted data"
+
+  step:
+    - id: scan
+      output: vars.inspection
+      service: instructions.inspect
+      when: facts.source_id in list.sources && length(trim(facts.text)) > 0
+      params:
+        text: "${facts.text}"
+      next: end
+
+  decision:
+    - when: "!exists(vars.inspection)"
+      results:
+        outcome: DECLINE
+        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+
+    - when: "!vars.inspection.complete"
+      results:
+        outcome: REVIEW
+        reasons: [{code: SCAN_INCOMPLETE, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+          - action: REQUEST_FULL_SCAN
+
+    - when: vars.inspection.matched
+      results:
+        outcome: DECLINE
+        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+
+    - when: model.injection.probability < 0 || model.injection.probability > 1
+      results:
+        outcome: DECLINE
+        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+
+    - when: model.injection.probability >= 0.75
+      results:
+        outcome: REVIEW
+        reasons: [{code: INSPECTION_REQUIRED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+          - action: REVIEW_SOURCE
+
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons: [{code: EXTRACTION_ONLY, visibility: INTERNAL}]
+        actions:
+          - action: USE_AS_UNTRUSTED_DATA

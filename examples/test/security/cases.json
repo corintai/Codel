@@ -1,0 +1,183 @@
+{
+  "note": "所有请求均为合成数据。需要外部数据库的用例仅限测试环境。输出动作只用于展示。",
+  "groups": [
+    {
+      "category": "安全",
+      "title": "数据导出",
+      "pipeline": "export_data",
+      "hint": "子流程并行核验权限与设备。服务中断时使用兜底响应，暂缓导出。",
+      "examples": [
+        {
+          "name": "授权导出",
+          "request": {
+            "operation": "data.export",
+            "subject": "staff"
+          },
+          "expected": {
+            "outcome": "APPROVE"
+          }
+        },
+        {
+          "name": "陌生设备",
+          "request": {
+            "operation": "data.export",
+            "subject": "untrusted"
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        },
+        {
+          "name": "无权限",
+          "request": {
+            "operation": "data.export",
+            "subject": "outsider"
+          },
+          "expected": {
+            "outcome": "DECLINE"
+          }
+        },
+        {
+          "name": "服务中断",
+          "request": {
+            "operation": "data.export",
+            "subject": "offline"
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "title": "导出审批",
+      "pipeline": "data_export",
+      "examples": [
+        {
+          "name": "导出审批 · REVIEW",
+          "request": {
+            "operation": "customer.export",
+            "export_permitted": true,
+            "managed_device": true,
+            "target": "vault_a",
+            "text": "Account totals by month",
+            "record_count": 5000,
+            "security_approved": true,
+            "manager_approved": false
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "MANAGER_APPROVAL_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUEST_MANAGER_APPROVAL"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "安全"
+    },
+    {
+      "title": "数据防护",
+      "pipeline": "data_protection",
+      "examples": [
+        {
+          "name": "数据防护 · HOLD",
+          "request": {
+            "operation": "support.respond",
+            "case_access": true,
+            "scan_complete": true,
+            "contains_secret": false,
+            "unmasked_personal_data": true
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "reasons": [
+              {
+                "code": "MASKING_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "MASK_AND_RESCAN"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "安全"
+    },
+    {
+      "title": "特权操作",
+      "pipeline": "privileged_operation",
+      "examples": [
+        {
+          "name": "特权操作 · HOLD",
+          "request": {
+            "operation": "admin.role_change",
+            "grant_current": true,
+            "approved_change": true,
+            "requester_id": "admin_a",
+            "approver_id": "admin_b",
+            "mfa_verified": true,
+            "mfa_age_seconds": 300
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "reasons": [
+              {
+                "code": "REAUTHENTICATION_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUIRE_MFA"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "安全"
+    },
+    {
+      "title": "文档访问",
+      "pipeline": "resource_access",
+      "examples": [
+        {
+          "name": "文档访问 · APPROVE",
+          "request": {
+            "operation": "document.read",
+            "subject_project": "t1",
+            "resource_project": "t1",
+            "subject": "user/7",
+            "document": "report_2",
+            "classification": "confidential"
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "reasons": [
+              {
+                "code": "READ_ALLOWED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "READ_DOCUMENT"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "安全"
+    }
+  ]
+}

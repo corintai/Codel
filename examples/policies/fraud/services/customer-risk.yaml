@@ -1,0 +1,18 @@
+service:
+  - id: customer_risk
+    from: customer_risk
+
+    operation:
+      - id: assess
+        params:
+          channel: "web"
+        response:
+          fallback:
+            score: 0
+            available: false
+            reference: "unavailable"
+
+      - id: explain
+        response:
+          fields:
+            text: STRING

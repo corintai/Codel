@@ -1,0 +1,73 @@
+name: security
+description: 安全。subject 是主体或交易编号。
+
+fields:
+  operation:
+    type: STRING
+    required: true
+  subject:
+    type: STRING
+    required: false
+  export_permitted:
+    type: BOOLEAN
+    required: false
+  managed_device:
+    type: BOOLEAN
+    required: false
+  target:
+    type: STRING
+    required: false
+  text:
+    type: STRING
+    required: false
+  record_count:
+    type: INTEGER
+    required: false
+  security_approved:
+    type: BOOLEAN
+    required: false
+  manager_approved:
+    type: BOOLEAN
+    required: false
+  case_access:
+    type: BOOLEAN
+    required: false
+  scan_complete:
+    type: BOOLEAN
+    required: false
+  contains_secret:
+    type: BOOLEAN
+    required: false
+  unmasked_personal_data:
+    type: BOOLEAN
+    required: false
+  grant_current:
+    type: BOOLEAN
+    required: false
+  approved_change:
+    type: BOOLEAN
+    required: false
+  requester_id:
+    type: STRING
+    required: false
+  approver_id:
+    type: STRING
+    required: false
+  mfa_verified:
+    type: BOOLEAN
+    required: false
+  mfa_age_seconds:
+    type: INTEGER
+    required: false
+  subject_project:
+    type: STRING
+    required: false
+  resource_project:
+    type: STRING
+    required: false
+  document:
+    type: STRING
+    required: false
+  classification:
+    type: STRING
+    required: false

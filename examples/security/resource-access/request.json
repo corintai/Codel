@@ -1,8 +1,0 @@
-{
-  "action": "document.read",
-  "subject_project": "project_a",
-  "resource_project": "project_a",
-  "can_read": true,
-  "classification": "confidential",
-  "security_admin": false
-}

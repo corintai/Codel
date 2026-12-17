@@ -1,5 +1,0 @@
-rule:
-  id: connected_accounts
-  name: "At least two confirmed fraud accounts within two hops"
-  when: facts.linked_fraud_accounts_2hops >= 2
-  score: 40

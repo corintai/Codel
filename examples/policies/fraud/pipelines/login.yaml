@@ -1,0 +1,49 @@
+import:
+  actions: [actions/decisions.yaml]
+  lists: [lists/denied.yaml]
+  graphs: [graphs/devices.yaml]
+  features: [features/login.yaml]
+  rulesets: [rulesets/login.yaml]
+
+pipeline:
+  id: login
+  name: "登录名单、设备关联及短时行为筛查"
+
+  step:
+    - id: evaluate
+      ruleset: login_risk
+      when: facts.subject not in list.denied && graph.devices.complete
+      next: end
+
+  decision:
+    - when: facts.subject in list.denied
+      results:
+        outcome: DECLINE
+        reasons: [{code: ACCOUNT_RESTRICTED, visibility: PUBLIC}]
+        actions:
+          - action: BLOCK_LOGIN
+
+    - when: results.evaluate.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: VERIFY_DEVICE
+
+    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        actions:
+          - action: BLOCK_LOGIN
+        set:
+          failures: "${feature.failures}"
+          age_days: "${feature.account_days}"
+
+    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "PASS"
+      results:
+        outcome: PASS
+
+    - default: true
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REQUIRE_MFA

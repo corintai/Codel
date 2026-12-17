@@ -1,0 +1,11 @@
+{
+  "operation": "refund.check",
+  "subject": "regular",
+  "refund": {
+    "order_id": "ORD-123456",
+    "paid": 1000,
+    "refunded": 400,
+    "requested": 200,
+    "destination": "original"
+  }
+}

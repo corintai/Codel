@@ -1,0 +1,18 @@
+import:
+  lists: [lists/denied.yaml]
+
+rule:
+  - id: restricted_applicant
+    name: "申请人已被限制"
+    when: facts.subject in list.denied
+    set:
+      vars.veto: "RESTRICTED"
+
+  - id: impersonation
+    name: "证件挂失或同时命中换卡与人脸不符"
+    when:
+      any:
+        - facts.signals contains "stolen_id"
+        - subset(["sim_swap", "face_mismatch"], facts.signals)
+    set:
+      vars.veto: "IMPERSONATION"

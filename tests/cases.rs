@@ -27,7 +27,7 @@ fn escalation_reads_pending_writes_and_replay_has_no_side_effects() {
         let expected = if n == 3 {
             decision("REVIEW", "ESCALATE_CASE", &["NOTIFY_SUPERVISOR"])
         } else {
-            json!({"outcome":"APPROVE","actions":["QUEUE_REVIEW"]})
+            json!({"outcome":"APPROVE","actions":[{"action":"QUEUE_REVIEW"}]})
         };
         expect(id, &rec, &expected);
         check_state(&db, id, n, "normal");
@@ -169,20 +169,6 @@ fn incomplete_state_baselines_cannot_authorize_an_update() {
         });
         assert_eq!(calls(&rec), ["state"]);
         assert_eq!(rec.result.unwrap_err().code, "E_PROVIDER", "{baseline}");
-    }
-}
-
-#[test]
-fn writes_across_two_stores_fail_before_either_commit() {
-    let p = edited_policy("provider: case_store", "provider: other_store");
-    let db = Db::new();
-    let rec = run(&p, request("A"), &db);
-    assert_eq!(calls(&rec), ["state", "state"]);
-    let error = rec.result.unwrap_err();
-    assert_eq!(error.code, "E_STATE_COMMIT");
-    assert!(error.message.contains("not attempted"));
-    for (store, id) in [("other_store", "attempts"), ("case_store", "last_severity")] {
-        assert_eq!(db.state(store, id, &json!("A")), json!({"found":false}));
     }
 }
 

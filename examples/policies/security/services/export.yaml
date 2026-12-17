@@ -1,0 +1,10 @@
+service:
+  - id: export
+    from: export
+
+    operation:
+      - id: inspect
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN

@@ -1,7 +1,0 @@
-name: "credit-admission"
-
-fields:
-  operation: {type: STRING, required: true}
-  verified_income_cents: {type: INTEGER, required: true}
-  projected_debt_cents: {type: INTEGER, required: true}
-  active_default: {type: BOOLEAN, required: true}

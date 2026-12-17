@@ -6,20 +6,21 @@ registry:
 
 feature:
   - id: score
-    provider: profiles
+    from: scores
     lookup:
-      method: GET
       key: sample
     fallback: 7
 
   - id: later
-    provider: profiles
+    from: scores
     lookup:
-      method: GET
       key: later
 
   - id: total
     expression: "feature.score + feature.later"
+
+action:
+  - id: PUBLISH_SCORE
 
 pipeline:
   id: inspect
@@ -31,4 +32,5 @@ pipeline:
         outcome: PASS
         set:
           score: "${feature.total}"
-        actions: [PUBLISH_SCORE]
+        actions:
+          - action: PUBLISH_SCORE

@@ -1,0 +1,12 @@
+service:
+  - id: checks
+    from: verification
+
+    operation:
+      - id: identity
+        read_only: true
+        response:
+          fields:
+            available: BOOLEAN
+            verified: BOOLEAN
+          fallback: {available: false, verified: false}

@@ -6,14 +6,14 @@ model. The policy decides how to use the prediction.
 ## Declaration
 
 Use a nonempty `model` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind and a nonblank `provider` binding name.
+unique within this kind. The required [`from`](overall.md#external-capabilities) selects a `model` asset.
 Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.models`](import.md#2-import-groups) in each referring file.
 
 ```yaml
 model:
   - id: submission
-    provider: submission_classifier
+    from: submission
     revision: "v3"
     params:
       link_count: facts.link_count

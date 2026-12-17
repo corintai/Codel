@@ -7,26 +7,26 @@ decision by reading its YAML files. No SDK or CLI installation is needed.
 
 ## Feature Overview
 
-The [risk pricing example](../examples/risk/risk-pricing/) selects an
+The [risk pricing example](../examples/policies/risk/pipelines/risk-pricing.yaml) selects an
 illustrative annual rate from a credit grade and a loan term. Follow the
 request through the [0.1 specification](../spec/0.1/overall.md) using
 **Facts → Variables → Results**. The expected outcomes below can be checked
-by hand while the engine is under development.
+by hand or with the [local runner](examples.md#domain-policies).
 
 ## Steps
 
-1. Open the [Registry](../examples/risk/risk-pricing/registry.yaml). Use
-   `examples/risk/risk-pricing/` as the root for all imports in this policy.
+1. Open the [Registry](../examples/policies/risk/registry.yaml). Use
+   `examples/policies/risk/` as the root for all imports in this policy.
    Its `codel: "0.1"` declaration selects the language for every imported
-   resource. A request with `operation: credit.quote` selects `risk_pricing`.
-2. Follow the import to the [Pipeline](../examples/risk/risk-pricing/pipelines/risk-pricing.yaml).
+   resource. A request with `operation: credit.rate` selects `risk_pricing`.
+2. Follow the import to the [Pipeline](../examples/policies/risk/pipelines/risk-pricing.yaml).
    Its entry step calls the `price_offer` Ruleset.
-3. Read the [Ruleset](../examples/risk/risk-pricing/rulesets/price-offer.yaml)
+3. Read the [Ruleset](../examples/policies/risk/rulesets/price-offer.yaml)
    in order. In `ALL` mode, every Rule runs. For grade B and 24 months,
-   the [grade A Rule](../examples/risk/risk-pricing/rules/grade-a-rate.yaml)
-   misses and the [grade B Rule](../examples/risk/risk-pricing/rules/grade-b-rate.yaml)
+   the [grade A Rule](../examples/policies/risk/rules/grade-a-rate.yaml)
+   misses and the [grade B Rule](../examples/policies/risk/rules/grade-b-rate.yaml)
    writes 550 to `vars.rate_bps`.
-4. The [term premium Rule](../examples/risk/risk-pricing/rules/term-premium.yaml)
+4. The [term premium Rule](../examples/policies/risk/rules/term-premium.yaml)
    reads the old value in `${vars.rate_bps + 100}` and adds 100 for terms over 12 months. The Ruleset
    signals `APPROVE` because a rate now exists.
 5. Return to the Pipeline's `decision` rows. The first row checks the signal
@@ -35,17 +35,17 @@ by hand while the engine is under development.
 
 ## Inputs and Outputs
 
-The [input contract](../examples/risk/risk-pricing/input-schema.yaml)
-declares the fields of the [sample request](../examples/risk/risk-pricing/request.json).
+The [input contract](../examples/policies/risk/input-schema.yaml)
+declares the fields of the [sample request](../examples/test/risk/risk-pricing/request.json).
 The application sends them directly. The policy reads them through
-`facts.*`. The quotation policy requires `operation: credit.quote` for routing.
-[Document access](../examples/security/resource-access/request.json) uses
-`action`, and [tool authorization](../examples/agent-governance/tool-call/request.json)
-needs only the tool name and verified authorization facts. Compare the [expected response fields](../examples/risk/risk-pricing/expected.json)
+`facts.*`. The quotation policy requires `operation: credit.rate` for routing.
+[Document access](../examples/test/security/resource-access/request.json) uses
+`operation: document.read`, and [tool authorization](../examples/test/agent-governance/tool-call/request.json)
+uses `operation: tool.authorize` with the tool name and verified permissions. Compare the [expected response fields](../examples/test/risk/risk-pricing/expected.json)
 before changing the grade or term.
 
 ```json
-{"operation": "credit.quote", "grade": "B", "term_months": 24}
+{"operation": "credit.rate", "grade": "B", "term_months": 24}
 ```
 
 | Change from the sample | Outcome | Returned rate | Action intent |
@@ -60,8 +60,8 @@ before changing the grade or term.
 The premium Rule checks `vars.rate_bps != null` before reading it, so
 the Ruleset and Pipeline both select their defaults.
 
-**How do I check another policy?** Choose a [scenario](../examples/README.md)
-and follow its own Registry imports. The [schema index](../spec/0.1/overall.md#schemas)
+**How do I check another policy?** Choose a [scenario](examples.md)
+and follow the imports from its domain Registry. The [schema index](../spec/0.1/overall.md#schemas)
 lists structural checks. Execution requires a Codel 0.1 implementation.
 
 ## Revision History

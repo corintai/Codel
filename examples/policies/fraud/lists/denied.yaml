@@ -1,0 +1,4 @@
+list:
+  - id: denied
+    from: denied
+    match_type: EXACT

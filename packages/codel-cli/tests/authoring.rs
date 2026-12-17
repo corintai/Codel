@@ -63,37 +63,51 @@ fn compare_and_check_a_policy_edit() {
 
 #[test]
 fn same_outcome_different_output_counts_as_change() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/risk/risk-pricing");
-    let report = cli(&root, &["test", "--coverage"], true);
-    assert_eq!(report["coverage"]["rules"]["covered"], 3);
-    assert_eq!(
-        report["coverage"]["conclusion"]["missed"][0],
-        "row/price_offer/1"
-    );
-    let temp = tempfile::tempdir().unwrap();
-    let candidate = temp.path();
-    for name in [
-        "registry.yaml",
-        "input-schema.yaml",
-        "rules/grade-a-rate.yaml",
-        "rules/grade-b-rate.yaml",
-        "rules/term-premium.yaml",
-        "rulesets/price-offer.yaml",
-        "pipelines/risk-pricing.yaml",
-    ] {
-        let path = candidate.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            path,
-            fs::read_to_string(root.join(name))
-                .unwrap()
-                .replace("550", "560"),
-        )
-        .unwrap();
-    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/risk");
+    let data = "../../test/risk/risk-pricing";
+    let facts = format!("{data}/request.json");
+    let expected = format!("{data}/expected.json");
     let report = cli(
         &root,
-        &["diff", "--against", candidate.to_str().unwrap()],
+        &["test", "--coverage", "-f", &facts, "--expected", &expected],
+        true,
+    );
+    assert_eq!(report["coverage"]["rules"]["covered"], 3);
+    assert!(report["coverage"]["conclusion"]["missed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "row/price_offer/1"));
+    let temp = tempfile::tempdir().unwrap();
+    let candidate = temp.path();
+    fn copy(source: &Path, target: &Path) {
+        for file in fs::read_dir(source).unwrap() {
+            let file = file.unwrap();
+            let dest = target.join(file.file_name());
+            if file.path().is_dir() {
+                fs::create_dir(&dest).unwrap();
+                copy(&file.path(), &dest);
+            } else {
+                fs::copy(file.path(), dest).unwrap();
+            }
+        }
+    }
+    copy(&root, candidate);
+    let rule = candidate.join("rules/grade-b-rate.yaml");
+    fs::write(
+        &rule,
+        fs::read_to_string(&rule).unwrap().replace("550", "560"),
+    )
+    .unwrap();
+    let report = cli(
+        &root,
+        &[
+            "diff",
+            "-f",
+            &facts,
+            "--against",
+            candidate.to_str().unwrap(),
+        ],
         true,
     );
     assert_eq!(report["samples"][0]["fields"][0], "set");
@@ -200,7 +214,7 @@ fn historical_diff_verifies_baseline_and_preserves_report() {
     );
     cli(&candidate, &args[..5], false);
     let mut labelled = record;
-    labelled["feedback"] = serde_json::json!({"decision_id":"case-1","expected_outcome":"REVIEW"});
+    labelled["feedback"] = serde_json::json!({"request_id":"case-1","expected_outcome":"REVIEW"});
     fs::write(&tape, serde_json::to_vec(&labelled).unwrap()).unwrap();
     let info = cli(&baseline, &args[..5], true);
     assert_eq!(info["feedback"]["regressed"], 1);
@@ -279,7 +293,7 @@ fields:
         serde_json::json!({
             "outcome":"APPROVE","set":{"credit_limit":limit},
             "reasons":[{"code":"LIMIT_ASSIGNED","visibility":"PUBLIC"}],
-            "actions":["CREATE_OFFER"]
+            "actions":[{"action":"CREATE_OFFER"}]
         })
     };
     let expected = serde_json::json!([
@@ -458,9 +472,8 @@ fn format_imported_features_and_groups() {
     let history = root.join("history.yaml");
     let source = r#"feature_group:
   - id: repayment_history
-    provider: scenario_db
+    from: repayments
     source:
-      from: repayments
       by: {subject: "${facts.amount}", region: '${facts.amount}'} # 查询条件
       timestamp: occurred_at
     feature:
@@ -492,10 +505,9 @@ feature:
     );
     let expected = r#"feature_group:
   - id: repayment_history
-    provider: scenario_db
+    from: repayments
 
     source:
-      from: repayments
       by:  # 查询条件
         subject: "${facts.amount}"
         region: '${facts.amount}'
@@ -543,7 +555,7 @@ fn format_optional_bindings_without_resolving_providers() {
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
-    entities:
+    datasets:
       one: {table: a}
       two: {table: b}
   # Local fallback
@@ -555,18 +567,21 @@ fn format_optional_bindings_without_resolving_providers() {
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
     fs::write(&path, original).unwrap();
-    let check = cli(root, &["fmt", "--check"], false);
+    cli(root, &["fmt", "--check"], true);
+    cli(root, &["fmt"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let check = cli(root, &["fmt", "--include-bindings", "--check"], false);
     assert!(check.to_string().contains("bindings.yaml"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
-    let changed = cli(root, &["format"], true);
+    let changed = cli(root, &["format", "--include-bindings"], true);
     assert_eq!(changed["changed"], serde_json::json!(["bindings.yaml"]));
     let expected = r#"provider:
   - id: history
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
-    entities:
+    datasets:
       one: {table: a}
       two: {table: b}
 
@@ -580,7 +595,7 @@ fn format_optional_bindings_without_resolving_providers() {
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-    cli(root, &["fmt", "--check"], true);
+    cli(root, &["fmt", "--include-bindings", "--check"], true);
     assert_eq!(cli(root, &["fmt"], true)["changed"], serde_json::json!([]));
 }
 
@@ -595,7 +610,7 @@ fn malformed_bindings_stop_formatting_without_exposing_values() {
     let registry = root.join("registry.yaml");
     let unformatted = format!("{}\n", fs::read_to_string(&registry).unwrap());
     fs::write(&registry, &unformatted).unwrap();
-    let error = cli(root, &["fmt"], false).to_string();
+    let error = cli(root, &["fmt", "--include-bindings"], false).to_string();
     assert!(error.contains("bindings.yaml"));
     assert!(!error.contains("private_marker"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);

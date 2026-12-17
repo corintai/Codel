@@ -1,5 +1,0 @@
-{
-  "outcome": "REVIEW",
-  "reasons": [{"code": "INSPECTION_REQUIRED", "visibility": "INTERNAL"}],
-  "actions": ["ISOLATE_CONTENT", "REVIEW_SOURCE"]
-}

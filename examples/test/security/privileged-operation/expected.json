@@ -1,0 +1,12 @@
+{
+  "outcome": "HOLD",
+  "reasons": [
+    {
+      "code": "REAUTHENTICATION_REQUIRED",
+      "visibility": "INTERNAL"
+    }
+  ],
+  "actions": [
+    {"action": "REQUIRE_MFA"}
+  ]
+}

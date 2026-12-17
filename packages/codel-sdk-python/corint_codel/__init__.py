@@ -80,7 +80,7 @@ class Policy:
         if bindings is not None and provider is not None:
             raise ValueError("choose bindings or a callback")
         if bindings is not None:
-            options["bindings"] = os.fspath(bindings)
+            options["bindings"] = bindings if isinstance(bindings, dict) else os.fspath(bindings)
         result = _invoke(op, root=os.fspath(root), entry=entry, input=input_schema,
                          host_provider=provider is not None, **options)
         self._attach(result, provider)
@@ -97,6 +97,22 @@ class Policy:
 
     def execute(self, facts, as_of):
         return _invoke("execute", self.provider, handle=self._handle, facts=facts, as_of=as_of)
+
+    def catalog(self):
+        """Return logical metadata for the active managed runtime."""
+        return _invoke("catalog", handle=self._handle)
+
+    def dispatch(self, facts, as_of, request_id, journal):
+        return _invoke("dispatch", self.provider, handle=self._handle, facts=facts, as_of=as_of,
+                       request_id=request_id, journal=os.fspath(journal))
+
+    def recover_actions(self, request_id, journal):
+        return _invoke("recover_actions", self.provider, handle=self._handle,
+                       request_id=request_id, journal=os.fspath(journal))
+
+    def action_status(self, journal, request_id=None):
+        return _invoke("action_status", handle=self._handle, request_id=request_id,
+                       journal=os.fspath(journal))
 
     def execute_batch(self, requests, as_of):
         return _invoke("execute_batch", self.provider, handle=self._handle, facts=requests, as_of=as_of)

@@ -8,6 +8,68 @@ replay, embedded API and command-line tool. The design also describes release
 requirements and language bindings. The project
 uses the [Apache License, Version 2.0](../LICENSE).
 
+### Why use a declarative decision language?
+
+Consider a request to lower the risk score at which a transfer needs
+identity verification. A reviewer needs to know which transfers will now
+trigger a call, what happens if verification fails and which customers
+will be asked for proof. In the [transfer policy](../examples/policies/fraud/pipelines/transfer-verification.yaml),
+the call condition and the decision rows appear together. If the host
+decides when to call and the policy decides when proof is required, a
+change to one threshold can leave some transfers without the evidence
+the other check expects.
+
+Codel makes those decisions explicit. Authors declare conditions,
+dependencies, evaluation order and intended outcomes. An AI agent can
+propose a change against the input schema and existing declarations.
+Reviewers can see which conditions, calls and [Action intents](../spec/0.1/action.md)
+change together. The same policy supports three checks.
+
+- **Before execution**, the compiler follows imports and checks references,
+  types and [control flow](../spec/0.1/overall.md#static-checks). For example,
+  it can reject a rule that treats a partial [graph traversal](../spec/0.1/graph.md#traversal-and-coverage)
+  as a reliable count. This catches the mistake even if every test case
+  supplies a complete traversal.
+- **During testing**, the team can supply known inputs and provider replies
+  and check both the outcome and the calls made. The [login cases](../examples/test/fraud/account-takeover/fixtures.json)
+  check that a blocked device is declined without querying login history.
+  Checking the outcome alone would miss an unnecessary query.
+- **After execution**, a [trace](../packages/codel-engine/README.md#trace-and-replay)
+  shows which branch ran. Replay uses the original policy and recorded
+  observations to reproduce the decision without repeating external calls.
+
+The engine runs the compiled policy without an AI agent in the request
+path. The compiler can check that an Action receives the declared
+parameters. A business reviewer still needs to decide whether the policy
+should request that Action for a particular customer.
+
+### When are request facts enough?
+
+A dedicated language is useful when a team needs to review, test or
+release decision changes independently of application code. For a stable
+check that always changes with the application, keeping it in the host
+can be simpler. Even when a team adopts Codel, it can keep all data
+preparation in the host. An agent can change the [pricing tiers](guides/policy-authoring.md#3-add-a-pricing-tier)
+using just the supplied grade and term. No external resource is required.
+
+The key question is **who controls the definition and timing of each
+input?** If a shared feature store owns a metric and supplies it with the
+request, the policy can consume it as a fact. If the policy author needs
+to [change the time window](guides/policy-authoring.md#changing-a-threshold-or-a-window)
+or decide when to request verification, declaring that dependency makes
+it part of the same review. The host still controls [provider access](#provider-configuration).
+A declaration alone cannot grant access or supply missing data.
+
+Consider a transfer with a risk score of 0.75. The original policy
+approves it without calling the verification service. Lowering the
+threshold from 0.80 to 0.70 in both the call condition and the approval
+row sends that transfer for verification. With a simulated identity
+mismatch, the new policy declines it. This test checks the new branch.
+The original recording has no verification reply, so it cannot tell us
+whether that customer would actually have failed verification. The
+[backtesting design](domains/backtesting/design.md) explains how to
+report gaps in historical evidence.
+
 ## Goals
 
 Applications should be able to embed Codel, build a decision service or
@@ -107,8 +169,7 @@ On reload, the SDK checks the entry label, input contract and SHA-256
 fingerprints of every resolved source. Matching programs are reused.
 Native bindings are prepared and validated again even on a cache hit.
 When the application owns external calls, pass a provider when opening the
-engine (Rust uses `Engine::open_for_provider`). Keep callback repositories
-free of `bindings.yaml`. A policy revision identifies
+engine (Rust uses `Engine::open_for_provider`). Standard SDK engines use only explicitly supplied bindings. A policy revision identifies
 source and contract bytes. Changing a connector alone can change behavior
 without changing that revision. The cache is local to an engine and retains
 the programs of its current deployment. It stores no decision results.
@@ -194,6 +255,37 @@ across SDK and native boundaries, even when a tool combines stages.
 The [Codel CLI](../packages/codel-cli/) exposes validation, resolution,
 compilation, execution, testing and explanation through this API.
 
+### Built-in function design
+
+A [built-in function](../spec/0.1/expression.md#built-in-functions) expresses
+a decision over values already available to a policy. For example, the
+[credit offer](../examples/policies/risk/pipelines/credit-limit.yaml)
+uses `min` to cap the amount without a separate Rule and variable update.
+
+Apply these criteria before adding a function.
+
+1. Identify a recurring decision that is hard to express or review.
+   Keep one spelling for each operation. Existing operators such as
+   `starts_with` need no function aliases.
+2. Give each call a fixed signature, a predictable result type and bounded
+   work on its inputs. Preserve the compiler's checks for optional fields
+   and conditional writes. Keep user-defined code, recursion and iteration
+   outside the language.
+3. Keep the function pure. It cannot read clocks, randomness, process
+   settings, external systems or a machine locale. Argument expressions
+   may trigger ordinary resource reads. Record and replay those reads
+   in evaluation order. Test Unicode mappings when upgrading the engine.
+4. Keep missing inputs, explicit nulls and provider failures distinct.
+   A defaulting operation would need its own rules for presence proofs,
+   skipped arguments and replay. Avoid adding it as an eager helper.
+5. Leave input decoding, units, identity normalization and time-zone
+   choices to the host. Use Features for history and windows, Lists for
+   external membership and State or Actions for effects. A function such
+   as `subset` works on the supplied arrays without enumerating a List.
+6. Check the same boundary cases in compilation, execution and replay.
+   Include exact integer limits, empty arrays and strings, and malformed
+   provider data. Keep the CLI and language bindings on the shared engine.
+
 ## Resumable evaluation
 
 Inline and host-driven requests use the same evaluator. The Rust core
@@ -209,6 +301,11 @@ per round. Correlate replies by request order and then by member order. A single
 flow, with no speculative calls. [Recorded comparisons](../packages/codel-cli/README.md#compare-historical-records-offline)
 run against a closed set of observations, without accessing a live connector.
 
+The [backtesting design](domains/backtesting/design.md) extends this
+approach to datasets. It assigns execution and per-request comparisons
+to the SDK and file publication to the CLI. The caller prepares datasets,
+manages jobs and interprets the business impact.
+
 ## Providers and production services
 
 The standard runtime supports all six
@@ -220,7 +317,7 @@ network service. A policy that uses external data needs bindings for the
 operations it invokes.
 
 The [provider registry](../packages/codel-runtime/README.md#named-providers)
-resolves a binding name and required capability to a connector. The runtime
+resolves a logical asset name and required capability to a connector. The runtime
 builds it for each deployment snapshot. It checks the required operations
 before activation and authorizes live calls, including batch members and
 State writes. An application can inspect the original references and the
@@ -251,17 +348,84 @@ When you build your own service, you control connector credentials, policy
 deployment and rollback, authentication, resource isolation, request limits
 and audit storage. Corint Decision manages these functions for its users.
 In every deployment, the host decides how to act on returned intents.
-The engine never performs those actions on its own.
+The engine never performs those actions on its own. Hosts can opt into the
+[Runtime dispatcher](domains/actions/design.md) for reliable delivery.
+An [Action](../spec/0.1/action.md) declares an intent and its parameter types.
+The Action’s `to` selects one logical destination. Providers subscribe via
+`destinations` and receive the intent in configuration order when dispatch
+is enabled. Omitting `to` keeps the intent in the result without delivery.
+Output providers cannot supply data to the decision. This keeps the six
+external resource kinds independent of how applications deliver results.
+
+### Resource catalog
+
+The administrator decides which providers a deployment may use. Authors
+and agents need to know which logical IDs and operations are available.
+Give them a read-only catalog for that deployment and keep the binding
+document under operator control. Ordinary policy edits and formatting
+leave that document alone.
+
+A provider publishes logical assets through the [binding contract](../packages/codel-runtime/README.md#binding-contract).
+Runtime derives the catalog and a private routing index from the same
+configuration. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
+to select assets. Its declaration IDs remain local to the policy. For
+example, an agent can add a one-hour count alongside a five-minute count
+using `from: attempts`. Both counts use the same catalog entry with
+`id: attempts`, `type: feature` and the `feature.aggregate` capability.
+An operator publishes that source once under `datasets` in the bindings.
+Adding a second count requires no binding change.
+
+The [CLI](../packages/codel-cli/README.md#runtime-home-and-catalog) reads a
+file. An embedded host such as Decision can select a JSON object and its
+revision from its own database by tenant and environment. Both paths use
+the same typed bindings and generate the catalog in memory. Only an explicit
+CLI refresh or export writes a catalog to disk. The
+[database example](../packages/codel-sdk-python/examples/runtime-home/decision.py) uses one policy
+and two tenants whose device lists disagree.
+
+1. Select one trusted configuration revision. Apply the host's grants before
+   sharing the [catalog](../packages/codel-runtime/README.md#resource-catalog).
+   Keep each tenant's snapshot and permissions together.
+2. Compile independently. Optionally check the policy against a frozen
+   catalog. This catches a missing provider or a denied operation offline.
+   A catalog cannot grant access, prove data freshness or verify a live
+   connection. Activate the candidate with the actual bindings.
+3. Publish the policy, runtime, catalog and host revision together. On a
+   failed refresh keep serving the previous snapshot. A host with a database
+   can use `Engine::with_loader` and `reload` on configuration publication.
+   A file watcher cannot observe database updates.
+
+Track the policy revision, catalog revision and host's binding revision
+separately. A list update can change a decision while leaving the policy and
+catalog unchanged. Preserve the recorded observations for exact replay.
+Use a separate catalog for each distinct set of grants.
 
 ### Provider configuration
 
-The host binds logical provider IDs to data, connectors and credentials.
-In `bindings.yaml`, the top-level `provider` key declares a list. Each entry
-has a unique `id` and a `type`. In a policy, `provider: inventory_api` resolves
-one entry by ID. The host checks duplicates before installing any connector
-and indexes declarations by ID for authorization. Declaration order grants
-no precedence. Provider permissions such as `access.operations` remain lists
-of allowed IDs.
+The host supplies a `provider` list in `bindings.yaml`. Each entry
+defines a connection, its permissions and the assets it publishes.
+Service templates live under `services`, List refresh settings under
+`lists` and subscriptions under `destinations`. Optional `freshness`
+rules at the document root apply to every read of the named dataset.
+The same document can come from an application database. A change of
+endpoint or credentials requires a new runtime snapshot. The policy and
+its logical replay inputs can stay unchanged.
+
+A provider describes how to reach a backend. The resource or Action
+reference identifies the operation. The runtime matches it against the
+configured adapters and host grants before execution. For example, a
+PostgreSQL connection may support Feature queries and State transactions
+with independent authorization. HTTP uses the requested operation to shape
+the payload. Message brokers share `type: mq` and select a driver. A file
+driver interprets the bytes while its path chooses local or remote storage.
+The [file connector](../packages/codel-connectors/src/files.rs) uses the
+filesystem and HTTP client directly for local and HTTPS reads. It uses
+OpenDAL for object stores, SFTP and HDFS. Compile these backends separately
+to keep embedded builds small. The runtime owns deadlines, model snapshots
+and List refresh. The host controls credentials and grants before any
+remote operator is created. See [file locations](../packages/codel-runtime/README.md#file-locations).
+This keeps location changes out of policy expressions and preserves
+separate authorization for reads, writes and deliveries.
 
 The [naming guide](guides/policy-authoring.md#naming-declarations-and-collections)
 covers the same distinction for `operation`, `step`, `route` and `row`.
@@ -270,7 +434,7 @@ For the binding format and authorization callback, see the
 
 Keep HTTP authentication headers, connection settings and file parsing
 in those bindings. When moving a List between backends, preserve its
-[matching and refresh rules](../spec/0.1/list.md#matching).
+[matching rules](../spec/0.1/list.md#matching).
 
 For a policy [migrating a text scanner](guides/policy-authoring.md#inspecting-text-with-a-service-and-a-model),
 bind the scanner to an HTTP base URL with `service.invoke`. Remove the
@@ -284,9 +448,13 @@ before retrying a request.
 
 ### Feature queries and caching
 
-For [Feature lookups](../spec/0.1/feature.md#lookup), SQL providers such
-as PostgreSQL, SQLite and RisingWave support `SELECT`. Redis supports
-`GET` and `HGET`. Quote SQL table components separately, bind scalar
+The built-in runtime uses SQL for Feature aggregation, temporal queries
+and [column-based lookups](../spec/0.1/feature.md#lookup). Redis supports
+key lookups with `GET` and field lookups with `HGET`. HTTP providers cannot
+publish Feature datasets. For an HTTP API, declare a [Service](../spec/0.1/service.md)
+and bind its operations to the endpoint.
+
+Quote SQL table components separately, bind scalar
 parameters and apply the host's row scopes. When a database computes an
 aggregate, apply the same [evaluation cutoff](../spec/0.1/feature.md#evaluation-time)
 as the policy.
@@ -358,6 +526,17 @@ with valid bindings. Service integration tests are independent of this check.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-17 | Show how multiple Features share a catalog entry. |
+| 2026-12-17 | Clarify which providers support Feature queries. |
+| 2026-12-17 | Describe file and in-memory bindings, catalog visibility and snapshot publication. |
+| 2026-12-17 | Explain when declarative policies help reviewers and agents, and when request facts suffice. |
+| 2026-12-17 | Move remote file access into the Rust connectors and select OpenDAL backends at build time. |
+| 2026-12-17 | Separate provider connections and file locations from resource operations. |
+| 2026-12-17 | Explain the separation between Action references and host permissions. |
+| 2026-12-17 | Define design criteria for built-in decision functions. |
+| 2026-12-17 | Align the offline execution boundary with the final backtesting design. |
+| 2026-12-17 | Document typed Actions and reliable dispatch. |
+| 2026-12-16 | Link the proposed SDK and CLI design for offline backtesting. |
 | 2026-12-16 | Document provider IDs, list declarations and host authorization. |
 | 2026-12-16 | Collect provider setup, query caching and implementation conformance checks. |
 | 2026-12-16 | Document how Codel classifies external resources and when to add a new kind. |

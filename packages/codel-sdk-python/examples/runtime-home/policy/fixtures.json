@@ -1,0 +1,8 @@
+{
+  "as_of": 1767225600,
+  "responses": {"list.flagged_devices": ["device-7"]},
+  "calls": ["list.flagged_devices"],
+  "cases": [
+    {"name": "unlisted device", "facts": {"device": "device-8"}, "calls": ["list.flagged_devices"], "expected": {"outcome": "PASS"}}
+  ]
+}

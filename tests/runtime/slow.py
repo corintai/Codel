@@ -36,6 +36,10 @@ path = Path(sys.argv[1])
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     endpoint = {"id": "signals", "type": "http", "url": f"http://127.0.0.1:{server.server_port}", "timeout_ms": 20}
+    endpoint["services"] = {"signals": {
+            "credit": {"method": "GET", "path": "/credit", "query_params": ["amount"]},
+            "income": {"method": "GET", "path": "/income", "query_params": ["months"]},
+        }}
     settings = {"provider": [endpoint]}
     config = path.with_suffix(".tmp")
     config.write_text(json.dumps(settings))

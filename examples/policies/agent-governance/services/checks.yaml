@@ -1,0 +1,11 @@
+service:
+  - id: checks
+    from: verification
+
+    operation:
+      - id: grant
+        response:
+          fields:
+            available: BOOLEAN
+            authorized: BOOLEAN
+          fallback: {available: false, authorized: false}

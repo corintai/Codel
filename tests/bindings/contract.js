@@ -1,5 +1,15 @@
 const { Policy, Engine } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
+{
+  const bindings = { provider: [{ lists: ['flagged_devices'], id: 'device_screening', type: 'memory', entries: ['device-7'] }] }
+  for (const cls of [Policy, Engine]) {
+    const p = cls.withBindings('packages/codel-sdk-python/examples/runtime-home/policy', bindings)
+    try {
+      assert.equal(p.execute({ device: 'device-7' }, 0).outcome, 'REVIEW')
+      assert.deepEqual(p.catalog().catalog[0].capabilities, ['list.contains'])
+    } finally { p.close() }
+  }
+}
 if (process.env.CODEL_RELOAD) {
   const fs = require('node:fs')
   const source = process.env.CODEL_RELOAD + '/registry.cdl'
@@ -47,7 +57,7 @@ try {
   const record = policy.record(facts, 0)
   assert.deepEqual(policy.replay(record), result)
   assert(record.trace_enabled && record.trace.length > 0)
-  assert.deepEqual(result, { outcome: 'APPROVE', actions: ['QUEUE_REVIEW'] })
+  assert.deepEqual(result, { outcome: 'APPROVE', actions: [{ action: 'QUEUE_REVIEW' }] })
   assert.deepEqual(calls, ['state', 'state', 'commit', 'state', 'state', 'commit'])
   assert.deepEqual(policy.executeBatch([facts,facts],0), [result,result])
   assert.throws(() => policy.executeBatch([facts, {}, facts], 0),
@@ -104,6 +114,14 @@ async function checkAsync() {
       const input = {user_id: 'alice'}
       const expected = {outcome: 'DECLINE', set: {count: 12}}
       assert.deepEqual(bound.execute(input, 120), expected)
+      if (process.env.CODEL_TAPES) {
+        const journal = process.env.CODEL_TAPES + '/actions.sqlite'
+        const report = bound.dispatch(input, 120, 'rq_shared', journal)
+        assert.equal(report.request_id, 'rq_shared')
+        assert.deepEqual(report.decision, expected)
+        assert.deepEqual(bound.recoverActions('rq_shared', journal), report)
+        assert.deepEqual(bound.actionStatus(journal, 'rq_shared'), report)
+      }
       assert.deepEqual(await bound.executeAsync(input, 120), expected)
       assert.throws(() => bound.execute({user_id:'bob'}, 120), e => e.diagnostic.code === 'E_FEATURE_FRESHNESS')
     } finally { bound.close() }

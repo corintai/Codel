@@ -1,0 +1,7 @@
+graph:
+  - id: devices
+    from: devices
+    start: facts.subject
+    relation: shares_device
+    target: restricted_account
+    hops: 2

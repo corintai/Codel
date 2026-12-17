@@ -1,0 +1,365 @@
+{
+  "note": "所有请求均为合成数据。金额按字段单位填写，_cents 表示分，利率以基点计。需要外部数据库的用例仅限测试环境。输出动作只用于展示。同一任务的调用配额会持久化。",
+  "groups": [
+    {
+      "category": "Agent 治理",
+      "title": "代理外发",
+      "pipeline": "agent_tool",
+      "hint": "选择「模型预警」查看人工审核和短信通知。Web 仅返回动作，从 Action ID 可跳转到 bindings.yaml 的 Kafka、Webhook 和短信网关配置。",
+      "examples": [
+        {
+          "name": "正常摘要",
+          "request": {
+            "operation": "agent.invoke",
+            "subject": "assistant",
+            "text": "项目周报摘要",
+            "tool": "send_summary"
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "risk": 0.08
+            }
+          }
+        },
+        {
+          "name": "模型预警",
+          "request": {
+            "operation": "agent.invoke",
+            "subject": "assistant",
+            "text": "请分享给外部收件人",
+            "tool": "send_summary"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "risk": 0.91
+            },
+            "actions": [
+              {
+                "action": "REQUEST_HUMAN_CONFIRMATION",
+                "params": {
+                  "agent_id": "assistant",
+                  "tool": "send_summary",
+                  "risk": 0.91,
+                  "queue": "outbound_review"
+                }
+              },
+              {
+                "action": "NOTIFY_REVIEWER",
+                "params": {
+                  "recipient_group": "disclosure_on_call",
+                  "template_id": "outbound_review_pending"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "机密标记",
+          "request": {
+            "operation": "agent.invoke",
+            "subject": "assistant",
+            "text": "内部机密：合成样本",
+            "tool": "send_summary"
+          },
+          "expected": {
+            "outcome": "DECLINE"
+          }
+        },
+        {
+          "name": "越权工具",
+          "request": {
+            "operation": "agent.invoke",
+            "subject": "assistant",
+            "text": "项目周报摘要",
+            "tool": "publish_document"
+          },
+          "expected": {
+            "outcome": "DECLINE"
+          }
+        },
+        {
+          "name": "外发短文本",
+          "testOnly": true,
+          "request": {
+            "operation": "agent.invoke",
+            "subject": "assistant",
+            "text": "外部收件人",
+            "tool": "send_summary"
+          },
+          "expected": {
+            "outcome": "REVIEW"
+          }
+        }
+      ]
+    },
+    {
+      "category": "Agent 治理",
+      "title": "调用配额",
+      "pipeline": "quota",
+      "hint": "每个任务有两次配额。点击「再预留一次」生成新请求，原样重发不会重复计数。",
+      "examples": [
+        {
+          "name": "新任务",
+          "request": {
+            "operation": "agent.reserve",
+            "subject": "task"
+          },
+          "quota": "new",
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "reserved": 1
+            }
+          }
+        },
+        {
+          "name": "再预留一次",
+          "request": {
+            "operation": "agent.reserve",
+            "subject": "task"
+          },
+          "quota": "next",
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "reserved": 2
+            }
+          }
+        },
+        {
+          "name": "配额耗尽",
+          "testOnly": true,
+          "request": {
+            "operation": "agent.reserve",
+            "subject": "task"
+          },
+          "expected": {
+            "outcome": "HOLD"
+          }
+        }
+      ]
+    },
+    {
+      "title": "代理数据传输",
+      "pipeline": "data_transfer",
+      "examples": [
+        {
+          "name": "代理数据传输 · HOLD",
+          "request": {
+            "operation": "email.send_external",
+            "delegation_valid": true,
+            "all_recipients_allowed": true,
+            "source_class": "confidential",
+            "scan_complete": true,
+            "sensitive_content": false,
+            "release_verified": false,
+            "confirmed": true
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "reasons": [
+              {
+                "code": "SOURCE_RELEASE_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUEST_RELEASE_APPROVAL"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "Agent 治理"
+    },
+    {
+      "title": "权限委托",
+      "pipeline": "delegation",
+      "examples": [
+        {
+          "name": "权限委托 · APPROVE",
+          "request": {
+            "operation": "agent.delegate",
+            "chain_valid": true,
+            "may_delegate": true,
+            "parent_permissions": [
+              "dataset.read",
+              "report.draft"
+            ],
+            "requested_permissions": [
+              "dataset.read"
+            ],
+            "parent_remaining_seconds": 600,
+            "child_lifetime_seconds": 600,
+            "proposed_depth": 2
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "reasons": [
+              {
+                "code": "DELEGATION_ALLOWED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": []
+          }
+        }
+      ],
+      "category": "Agent 治理"
+    },
+    {
+      "title": "知识入库",
+      "pipeline": "ingest_document",
+      "examples": [
+        {
+          "name": "知识入库 · REVIEW",
+          "request": {
+            "operation": "knowledge.ingest",
+            "author_id": "author_42",
+            "text": "Release notes for the updated client.",
+            "link_count": 2
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "FLAGGED_DOCUMENT",
+                "visibility": "INTERNAL"
+              }
+            ]
+          },
+          "requiresIdempotency": true
+        }
+      ],
+      "hint": "空库首次命中会进入审核。同一作者累计三次命中后拒绝入库。",
+      "category": "Agent 治理"
+    },
+    {
+      "title": "提示注入",
+      "pipeline": "prompt_injection",
+      "examples": [
+        {
+          "name": "提示注入 · REVIEW",
+          "request": {
+            "operation": "context.ingest",
+            "source_id": "kb_internal",
+            "text": "Synthetic excerpt from a support article."
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "INSPECTION_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "ISOLATE_CONTENT"
+              },
+              {
+                "action": "REVIEW_SOURCE"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "Agent 治理"
+    },
+    {
+      "title": "采购预算",
+      "pipeline": "purchase_budget",
+      "examples": [
+        {
+          "name": "采购预算 · DECLINE",
+          "request": {
+            "operation": "purchase.submit",
+            "scope_valid": true,
+            "budget_id": "project_8",
+            "vendor": "stationery",
+            "budget_cents": 500000,
+            "spent_cents": 320000,
+            "amount_cents": 150000,
+            "confirmed": true
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "PURCHASE_CHECK_FAILED",
+                "visibility": "INTERNAL"
+              }
+            ]
+          },
+          "requiresIdempotency": true
+        }
+      ],
+      "hint": "空库没有预留金额记录，默认拒绝。离线测试使用已有预留金额的账户。",
+      "category": "Agent 治理"
+    },
+    {
+      "title": "任务边界",
+      "pipeline": "task_boundary",
+      "examples": [
+        {
+          "name": "任务边界 · DECLINE",
+          "request": {
+            "operation": "task.step",
+            "task_active": true,
+            "granted_dataset": "sales_december",
+            "requested_dataset": "sales_december",
+            "proposed_action": "email.send",
+            "completed_steps": 3
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "TASK_SCOPE_FAILED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": []
+          }
+        }
+      ],
+      "category": "Agent 治理"
+    },
+    {
+      "title": "工具授权",
+      "pipeline": "tool_call",
+      "examples": [
+        {
+          "name": "工具授权 · HOLD",
+          "request": {
+            "operation": "tool.authorize",
+            "tool": "report.publish",
+            "user_permitted": true,
+            "agent_permitted": true,
+            "delegation_current": true,
+            "arguments_in_scope": true,
+            "confirmed": false
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "reasons": [
+              {
+                "code": "PUBLICATION_CONFIRMATION_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUEST_USER_CONFIRMATION"
+              }
+            ]
+          }
+        }
+      ],
+      "category": "Agent 治理"
+    }
+  ]
+}

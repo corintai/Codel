@@ -20,10 +20,14 @@ export class CodelRecord {
 }
 export class Policy {
   constructor(root: string, provider?: Provider, entry?: string, input?: string)
-  static withBindings(root: string, bindings: string, entry?: string, input?: string): Policy
+  static withBindings(root: string, bindings: string | Data, entry?: string, input?: string): Policy
+  catalog(): Data
   readonly revision: string
   provider?: Provider
   execute(facts: Data, asOf: number): Data
+  dispatch(facts: Data, asOf: number, requestId: string, journal: string): Data
+  recoverActions(requestId: string, journal: string): Data
+  actionStatus(journal: string, requestId?: string): Data
   executeBatch(requests: Data[], asOf: number): Data[]
   executeAsync(facts: Data, asOf: number, signal?: AbortSignal): Promise<Data>
   record(facts: Data, asOf: number): CodelRecord
@@ -38,7 +42,7 @@ export interface ReloadOptions {
 }
 export interface EngineOptions extends ReloadOptions {
   provider?: Provider
-  bindings?: string
+  bindings?: string | Data
   entry?: string
   input?: string
 }
@@ -53,7 +57,7 @@ export interface ReloadStatus {
 }
 export class Engine extends Policy {
   constructor(root: string, options?: EngineOptions | Provider, entry?: string, input?: string)
-  static withBindings(root: string, bindings: string, entry?: string, input?: string, options?: ReloadOptions): Engine
+  static withBindings(root: string, bindings: string | Data, entry?: string, input?: string, options?: ReloadOptions): Engine
   reloadStatus(): ReloadStatus
   reload(): string
   snapshot(): Policy

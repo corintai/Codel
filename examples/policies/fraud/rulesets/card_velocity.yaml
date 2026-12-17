@@ -1,0 +1,16 @@
+import:
+  rules: [rules/card_velocity.yaml]
+
+ruleset:
+  id: card_velocity_risk
+  mode: ALL
+
+  rules:
+    - frequent_declines
+
+  conclusion:
+    - when: total_score >= 1
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

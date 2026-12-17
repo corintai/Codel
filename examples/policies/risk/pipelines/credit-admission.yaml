@@ -1,0 +1,34 @@
+import:
+  lists:
+    - lists/defaults.yaml
+  models:
+    - models/affordability.yaml
+  actions:
+    - actions/credit-admission.yaml
+
+pipeline:
+  id: credit_admission
+  name: "Check active defaults and debt before inference"
+
+  decision:
+    - when: facts.income_cents <= 0 || facts.debt_cents < 0 || facts.applicant_id in list.defaults
+      results:
+        outcome: DECLINE
+        reasons: [{code: ADMISSION_FAILED, visibility: INTERNAL}]
+
+    - when: facts.debt_cents * 2 > facts.income_cents
+      results:
+        outcome: DECLINE
+        reasons: [{code: DEBT_EXCESSIVE, visibility: INTERNAL}]
+
+    - when: facts.debt_cents * 10 > facts.income_cents * 4 || model.affordability.probability < 0 || model.affordability.probability >= 0.2
+      results:
+        outcome: REVIEW
+        reasons: [{code: CHECK_AFFORDABILITY, visibility: INTERNAL}]
+        actions:
+          - action: REVIEW_AFFORDABILITY
+
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons: [{code: AFFORDABLE, visibility: INTERNAL}]

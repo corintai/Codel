@@ -1,0 +1,92 @@
+import:
+  actions: [actions/decisions.yaml]
+  services: [services/checks.yaml, services/outbound.yaml]
+  models: [models/disclosure.yaml]
+
+pipeline:
+  id: agent_tool
+  name: "代理工具委托与外发内容审查"
+
+  when: exists(facts.tool) && exists(facts.text)
+
+  step:
+    - id: permission
+      service: checks.grant
+      params:
+        subject: "${facts.subject}"
+        tool: "${facts.tool}"
+      next: scan
+
+    - id: scan
+      output: vars.inspection
+      service: outbound.inspect
+      when: service.permission.available == true && service.permission.authorized == true
+      params:
+        text: "${facts.text}"
+      next: end
+
+  decision:
+    - when: service.permission.available != true
+      results:
+        outcome: HOLD
+        actions:
+          - action: RETRY_AUTHORIZATION
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: service.permission.authorized != true
+      results:
+        outcome: DECLINE
+        actions:
+          - action: DENY_TOOL_CALL
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: "!exists(vars.inspection) || !vars.inspection.complete"
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_INSPECTION
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: vars.inspection.matched
+      results:
+        outcome: DECLINE
+        actions:
+          - action: REDACT_CONTENT
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: model.disclosure.risk >= 0.7
+      results:
+        outcome: REVIEW
+        set:
+          risk: "${model.disclosure.risk}"
+        actions:
+          - action: REQUEST_HUMAN_CONFIRMATION
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+              risk: "${model.disclosure.risk}"
+              queue: outbound_review
+          - action: NOTIFY_REVIEWER
+            params:
+              recipient_group: disclosure_on_call
+              template_id: outbound_review_pending
+
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          risk: "${model.disclosure.risk}"
+        actions:
+          - action: LOG_TOOL_CALL
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+              risk: "${model.disclosure.risk}"

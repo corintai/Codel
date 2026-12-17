@@ -7,33 +7,7 @@ use yaml_rust2::{
 fn bad(m: impl Into<String>) -> Error {
     err("E_INVALID_STRUCTURE", m).stage("validate")
 }
-// Policy data uses safe integers. Only schema-defined durations allow all u64s.
-fn duration_field(stack: &[(V, Option<String>)]) -> bool {
-    let path: Vec<_> = stack.iter().map(|(_, key)| key.as_deref()).collect();
-    matches!(
-        path.as_slice(),
-        [Some("list"), None, Some("cache_ttl" | "reload_interval")]
-            | [Some("service"), None, Some("timeout_ms")]
-            | [
-                Some("service"),
-                None,
-                Some("operation"),
-                None,
-                Some("timeout_ms")
-            ]
-            | [Some("pipeline"), Some("step"), None, Some("timeout_ms")]
-            | [
-                Some("pipeline"),
-                Some("step"),
-                None,
-                Some("parallel"),
-                None,
-                Some("timeout_ms")
-            ]
-    )
-}
-
-fn scalar(s: String, style: TScalarStyle, stack: &[(V, Option<String>)]) -> Result<V> {
+fn scalar(s: String, style: TScalarStyle) -> Result<V> {
     if style != TScalarStyle::Plain {
         return Ok(V::String(s));
     }
@@ -53,9 +27,6 @@ fn scalar(s: String, style: TScalarStyle, stack: &[(V, Option<String>)]) -> Resu
     {
         let v: V = serde_json::from_str(&s).map_err(|_| bad("number out of range"))?;
         if !matches_type(&v, "INTEGER") && !s.contains(['.', 'e', 'E']) {
-            if v.is_u64() && duration_field(stack) {
-                return Ok(v);
-            }
             if s == "-0" {
                 return Ok(json!(0));
             }
@@ -120,7 +91,7 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
                 {
                     return Err(bad("empty YAML node"));
                 }
-                scalar(s, style, &stack)?
+                scalar(s, style)?
             }
             _ => return Err(bad("tags, aliases and anchors forbidden")),
         };
@@ -281,10 +252,6 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
             match kind.as_str() {
                 "rule" => integer_at(item, "score")?,
                 "graph" => integer_at(item, "hops")?,
-                "list" => {
-                    integer_at(item, "cache_ttl")?;
-                    integer_at(item, "reload_interval")?;
-                }
                 "feature" => {
                     integer_at(item, "percentile")?;
                     if item["type"] == "TEMPORAL" {
@@ -292,7 +259,6 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
                     }
                 }
                 "service" => {
-                    integer_at(item, "timeout_ms")?;
                     let service_id = text(&item["id"]).to_owned();
                     if let Some(ops) = item.get_mut("operation").and_then(V::as_array_mut) {
                         let mut ids = std::collections::BTreeSet::new();
@@ -305,35 +271,6 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
                                 )
                                 .stage("validate")
                                 .at("", &format!("/service/{index}/operation/{op_index}/id")));
-                            }
-                            integer_at(op, "timeout_ms")?;
-                            if let Some(response) = op.get_mut("response") {
-                                if response.get("mapping").is_none() {
-                                    if let Some(fields) =
-                                        response.get("fields").and_then(V::as_object)
-                                    {
-                                        response["mapping"] = V::Object(
-                                            fields
-                                                .keys()
-                                                .map(|k| (k.clone(), V::String(k.clone())))
-                                                .collect(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                "pipeline" => {
-                    if let Some(steps) = item.get_mut("step").and_then(V::as_array_mut) {
-                        for step in steps {
-                            integer_at(step, "timeout_ms")?;
-                            if let Some(members) =
-                                step.get_mut("parallel").and_then(V::as_array_mut)
-                            {
-                                for member in members {
-                                    integer_at(member, "timeout_ms")?;
-                                }
                             }
                         }
                     }

@@ -1,0 +1,205 @@
+//! Candidate-only evidence. No provider is installed during comparison.
+use super::{Plan, Row};
+use crate::{err, Call, Observation, Policy, Record, Result, Value};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Historical,
+    Mock,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Supplement {
+    pub source: Source,
+    pub source_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_at: Option<i64>,
+    pub observation: Observation,
+}
+
+/// A frozen response for preparation. The adapter supplies the exact Call.
+pub struct FrozenReply {
+    pub source: Source,
+    pub source_id: String,
+    pub available_at: Option<i64>,
+    pub response: Result<Value>,
+}
+
+pub struct SupplementedRow {
+    pub row: Row,
+    pub observations: Vec<Supplement>,
+}
+
+fn resource_kind(call: &Call) -> &str {
+    if call.kind == "lookup" {
+        "feature"
+    } else {
+        &call.kind
+    }
+}
+
+// Check the compiled resource, never a read_only bit provided by the file.
+pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
+    let Ok(d) = policy.0.get(resource_kind(call), &call.id) else {
+        return false;
+    };
+    if d["from"] != call.binding || *d != call.declaration {
+        return false;
+    }
+    let args = &call.args;
+    match call.kind.as_str() {
+        "lookup" => d["type"] == "LOOKUP" && args.get("key").is_some() && args["field"].is_string(),
+        "feature" => {
+            matches!(d["type"].as_str(), Some("AGGREGATION" | "TEMPORAL"))
+                && args.get("dimension").is_some()
+                && args["filters"].is_array()
+                && args.get("window_seconds").is_some()
+        }
+        "model" => args.is_object(),
+        "list" | "graph" => !args.is_object() && !args.is_array(),
+        "service" => args["operation"].as_str().is_some_and(|op| {
+            d["operations"][op]["read_only"] == true && args["params"].is_object()
+        }),
+        _ => false,
+    }
+}
+
+pub(super) fn valid_reply(observation: &Observation) -> bool {
+    let call = &observation.call;
+    let d = &call.declaration;
+    let v = match &observation.response {
+        Err(e) => return !e.code.trim().is_empty(),
+        Ok(v) => v,
+    };
+    match call.kind.as_str() {
+        "feature" => {
+            v.as_array()
+                .is_some_and(|rows| rows.iter().all(Value::is_object))
+                || (d["type"] == "AGGREGATION"
+                    && codel_engine::validate_aggregate_response(codel_lang::text(&d["method"]), v)
+                        .is_ok())
+        }
+        "lookup" => match v["found"].as_bool() {
+            Some(true) => v.get("value").is_some(),
+            Some(false) => v.get("value").is_none(),
+            None => false,
+        },
+        "service" => v["status"]
+            .as_u64()
+            .is_some_and(|n| (100..=599).contains(&n)),
+        "model" => codel_lang::pairs(&d["fields"])
+            .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t))),
+        "list" => {
+            v.is_boolean()
+                || v.as_array()
+                    .is_some_and(|a| crate::StaticList::new(a.clone()).is_ok())
+        }
+        "graph" => {
+            v["complete"] == false
+                || (v["complete"] == true
+                    && v["count"]
+                        .as_u64()
+                        .is_some_and(|n| n <= codel_lang::MAX_INT as u64))
+        }
+        _ => false,
+    }
+}
+
+impl Supplement {
+    /// Validate even unused entries before admitting a dataset for execution.
+    pub fn validate(&self, candidate: &Policy, as_of: i64, allow_mock: bool) -> Result<()> {
+        let call = &self.observation.call;
+        let permitted = match self.source {
+            Source::Historical => self.available_at.is_some_and(|t| t <= as_of),
+            Source::Mock => allow_mock && self.available_at.is_none(),
+        };
+        if !permitted
+            || self.source_id.trim().is_empty()
+            || call.as_of != as_of
+            || !eligible(candidate, call)
+            || !valid_reply(&self.observation)
+        {
+            return Err(err("E_DATASET", "invalid supplemental observation").stage("validate"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn classification(&self, base: &Policy, record: &Record) -> &'static str {
+        let call = &self.observation.call;
+        match base.0.get(resource_kind(call), &call.id) {
+            Err(_) => "added",
+            Ok(d)
+                if *d != call.declaration
+                    || record.observations.iter().any(|o| {
+                        o.call.kind == call.kind && o.call.id == call.id && o.call != *call
+                    }) =>
+            {
+                "substitution"
+            }
+            _ => "newly_reached",
+        }
+    }
+}
+
+/// Drive the candidate over an immutable snapshot during preparation only.
+/// Return None for unknown evidence. The adapter stops at the first gap and
+/// never requests an already recorded call, a write, or a State operation.
+/// The host is responsible for proving snapshot visibility and completeness.
+pub fn prepare_supplement(
+    plan: Plan<'_>,
+    record: &Record,
+    allow_mock: bool,
+    mut resolve: impl FnMut(&Call) -> Result<Option<FrozenReply>>,
+) -> Result<Vec<Supplement>> {
+    codel_engine::replay_traced(&plan.baseline.0, record, || false)?;
+    let mut extra = Vec::new();
+    if plan.baseline.revision() == plan.candidate.revision() {
+        return Ok(extra);
+    }
+    let mut cursor = super::tape::Cursor::default();
+    let mut gap = false;
+    let outcome = codel_engine::evaluate_tape(&plan.candidate.0, record, false, |calls| {
+        for call in calls {
+            if record.observations.iter().any(|o| o.call == *call) {
+                continue;
+            }
+            let reply = if eligible(plan.candidate, call) {
+                resolve(call)?
+            } else {
+                None
+            };
+            let Some(reply) = reply else {
+                // Retain earlier frozen replies so comparison can identify
+                // the actual gap. The group consumes no indices on failure.
+                gap = true;
+                return Err(err("E_INCOMPARABLE", "unavailable read"));
+            };
+            let item = Supplement {
+                source: reply.source,
+                source_id: reply.source_id,
+                available_at: reply.available_at,
+                observation: Observation {
+                    call: call.clone(),
+                    response: reply.response,
+                },
+            };
+            item.validate(plan.candidate, record.as_of, allow_mock)?;
+            extra.push(item);
+        }
+        cursor
+            .resolve(&record.observations, Some(&extra), calls)
+            .map_err(|d| {
+                gap = true;
+                err(d.code.as_str(), "unresolved observation")
+            })
+    });
+    if let Err((error, _)) = outcome {
+        if !gap {
+            return Err(*error);
+        }
+    }
+    Ok(extra)
+}

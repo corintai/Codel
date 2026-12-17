@@ -10,21 +10,41 @@ impl Runtime {
             .iter()
             .filter_map(|row| {
                 let c = &row.call;
+                let name = self.config.provider_for(&c.kind, logical(c));
                 let binding = match c.kind.as_str() {
-                    "model" => self.remote.get(&c.binding).map(|m| m.identity()),
+                    "model" => self
+                        .remote
+                        .get(name)
+                        .map(|m| m.identity())
+                        .or_else(|| self.models.get(name).map(|m| m.identity()))
+                        .or_else(|| {
+                            self.config
+                                .providers
+                                .get(name)
+                                .and_then(|e| e.address().ok())
+                                .map(|url| json!(url))
+                        }),
                     "feature" | "lookup" => Some(json!([
-                        self.sources.get(&c.binding).map(|s| s.binding_manifest(c)),
-                        self.config.providers.get(&c.binding).map(|e| &e.url),
-                        self.config.freshness.get(&c.id)
+                        self.sources.get(name).map(|s| s.binding_manifest(c)),
+                        self.config
+                            .providers
+                            .get(name)
+                            .and_then(|e| e.address().ok()),
+                        self.config.freshness.get(logical(c))
                     ])),
                     _ => return None,
                 };
-                Some(json!({
+                let mut evidence = json!({
                     "kind":c.kind,"id":c.id,"revision":record.revision,
-                    "binding_sha256":digest(&json!([c.binding,binding])),
+                    "binding_sha256":digest(&json!([name,binding])),
                     "plan_sha256":digest(&json!([record.revision,c.declaration])),
                     "observation_sha256":digest(&json!([row,proofs.get(&c.id)]))
-                }))
+                });
+                if let Some(model) = self.models.get(name).filter(|_| c.kind == "model") {
+                    evidence["artifact_sha256"] = model.identity()["sha256"].clone();
+                    evidence["model_revision"] = c.declaration["revision"].clone();
+                }
+                Some(evidence)
             })
             .collect()
     }
@@ -50,17 +70,18 @@ impl Runtime {
         let mut checked = std::collections::BTreeSet::new();
         for row in &record.observations {
             let c = &row.call;
+            let name = self.config.provider_for(&c.kind, logical(c));
             if !matches!(c.kind.as_str(), "lookup" | "feature") || row.response.is_err() {
                 continue;
             }
-            if let Some(rule) = self.config.freshness.get(&c.id) {
+            if let Some(rule) = self.config.freshness.get(logical(c)) {
                 let mut proof = saved
                     .feature_freshness
                     .get(&c.id)
                     .and_then(V::as_object)
                     .cloned()
                     .ok_or_else(stale)?;
-                if proof.remove("binding") != Some(json!(c.binding))
+                if proof.remove("binding") != Some(json!(name))
                     || proof.remove("max_lag_seconds")
                         != Some(json!(rule)["max_lag_seconds"].clone())
                 {
@@ -91,8 +112,9 @@ impl Runtime {
             .collect();
         for row in &rows {
             let c = &row.call;
+            let name = self.config.provider_for(&c.kind, logical(c));
             self.remote
-                .get(&c.binding)
+                .get(name)
                 .ok_or_else(invalid)?
                 .check(&c.declaration)?;
             let expected = row.response.as_ref().map_err(Clone::clone)?;
@@ -101,7 +123,8 @@ impl Runtime {
         let until = Instant::now() + Duration::from_secs(30);
         for row in &rows {
             let c = &row.call;
-            let actual = wait(until, self.remote[&c.binding].predict(&c.args, until))?;
+            let name = self.config.provider_for(&c.kind, logical(c));
+            let actual = wait(until, self.remote[name].predict(&c.args, until))?;
             codel_inference::verify_prediction(
                 row.response.as_ref().map_err(Clone::clone)?,
                 &actual,

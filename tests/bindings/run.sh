@@ -10,7 +10,7 @@ cleanup() {
   rm -rf "$out"
 }
 trap cleanup EXIT
-cargo build --locked -p codel-ffi -p codel-cli
+cargo build --locked -p codel-ffi -p codel-cli --features remote-files
 export CODEL_TAPES="$out"
 export CODEL_RELOAD="$out/reload"
 mkdir "$CODEL_RELOAD"
@@ -47,9 +47,13 @@ case "$(uname)" in
   Linux) ext=so ;;
 esac
 export CODEL_LIBRARY="$native/libcodel_ffi.$ext"
+PYTHONPATH=packages/codel-sdk-python python3 -B packages/codel-sdk-python/examples/runtime-home/decision.py
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/snapshots.py
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/model_http.py
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/state.py
+PYTHONPATH=packages/codel-sdk-python python3 -B tests/runtime/files.py
+PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/actions.py
+python3 -B examples/test/run.py test --codel "$native/codel"
 export CODEL_SLOW_BINDINGS="$out/slow.json"
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/slow.py "$CODEL_SLOW_BINDINGS" &
 server=$!

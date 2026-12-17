@@ -1,0 +1,40 @@
+provider:
+  - id: scenario_db
+    type: sql
+    driver: sqlite
+    url: ${CORINT_SCENARIO_DB}
+    default_schema: main
+    trace_parameters: true
+    datasets: [profiles, repayments, balances, reservations]
+
+  - id: bureau_mysql
+    type: sql
+    driver: mysql
+    url: ${CORINT_SCENARIO_MYSQL_URL}
+    optional: true
+    timeout_ms: 8000
+    datasets: [credit_bureau_reports]
+
+  - id: defaults
+    type: memory
+    entries: [borrower_2]
+    lists: [defaults]
+
+  - id: checks
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    services:
+      records:
+        credit:
+          method: GET
+          path: /credit/{id}
+        income:
+          method: GET
+          path: /income/{id}
+          query_params: [months]
+
+  - id: affordability_model
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    capabilities: [model.predict]
+    models: [affordability]

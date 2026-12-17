@@ -1,0 +1,158 @@
+provider:
+  - id: scenario_db
+    type: sql
+    driver: sqlite
+    url: ${CORINT_SCENARIO_DB}
+    default_schema: main
+    trace_parameters: true
+    datasets:
+      accounts:
+        table: account_activity
+        field: accounts
+      attempts: {}
+      transfers: {}
+      customers: {}
+      customer_scores: {}
+      logins: {}
+      user_login_events: {}
+      payments:
+        field: records
+    lists:
+      denied:
+        table: blocklist
+        json: true
+
+  - id: card_pg
+    type: sql
+    driver: postgres
+    url: ${CORINT_SCENARIO_POSTGRES_URL}
+    optional: true
+    default_schema: corint_scenarios
+    datasets: [card_attempts]
+
+  - id: payments_rw
+    type: sql
+    driver: risingwave
+    url: ${CORINT_SCENARIO_RISINGWAVE_URL}
+    optional: true
+    default_schema: corint_features
+    datasets:
+      city_history:
+        table: feature_fc_0RkMgAJ0yEy
+
+  - id: device_links
+    type: memory
+    graph:
+      relation: shares_device
+      target: restricted_account
+      edges:
+        - [linked, shared-tablet]
+        - [shared-tablet, bad-1]
+        - [shared-tablet, bad-2]
+      targets: [bad-1, bad-2]
+    graphs: [devices]
+
+  - id: checks
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    timeout_ms: 1500
+    services:
+      verification:
+        identity:
+          method: GET
+          path: /identity/{subject}
+          timeout_ms: 1200
+          mapping:
+            available: available
+            verified: identity.verified
+      customer_risk:
+        assess:
+          method: POST
+          path: /customers/{customer_id}/risk
+          request_body: '{"amount_cents": ${amount_cents}, "request_id": ${request_id}, "note": ${note}, "flow": ${flow},
+            "score_limit": ${score_limit}, "tags": ${tags}}'
+          query_params: [currency, channel]
+          timeout_ms: 1000
+          mapping:
+            available: available
+            reference: reference
+            score: risk.score
+        explain:
+          method: POST
+          path: /assessments/{reference}/explanation
+          request_body: '{"score": ${score}, "note": ${note}}'
+          timeout_ms: 5000
+          mapping:
+            text: explanation
+      identity:
+        verify:
+          method: POST
+          path: /transfers/{id}/verify
+          timeout_ms: 700
+          request_body: '{"sender": ${sender}, "amount_cents": ${amount}}'
+          mapping:
+            status: verification.status
+
+  - id: blocked_emails
+    type: memory
+    entries: [blocked@example.test]
+    lists: [blocked_emails]
+
+  - id: trusted_customers
+    type: memory
+    entries: [trusted/001]
+    lists: [trusted_customers]
+
+  - id: payout_instruments
+    type: memory
+    entries: [card_3]
+    lists: [payout_instruments]
+
+  - id: verified_links
+    type: memory
+    entries: []
+    lists: [verified_links]
+
+  - id: blocked_devices
+    type: memory
+    entries: [d3]
+    lists: [blocked_devices]
+
+  - id: review_queue
+    type: mq
+    driver: kafka
+    brokers: ['${CODEL_TRANSFER_KAFKA}']
+    topic: risk.manual_review
+    destinations: [open_manual_review]
+
+  - id: audit_log
+    type: http
+    url: ${CODEL_TRANSFER_AUDIT}
+    path: /review
+    fields: [operation]
+    destinations: [open_manual_review]
+
+  - id: verification_queue
+    type: mq
+    driver: kafka
+    brokers: ['${CODEL_TRANSFER_KAFKA}']
+    topic: risk.verify
+    destinations: [request_verification]
+
+  - id: transfer_model
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    capabilities: [model.predict]
+    models: [transfer]
+
+  - id: ring_links
+    type: memory
+    graph:
+      relation: shares_device
+      target: confirmed_fraud
+      edges:
+        - [a9, shared]
+        - [shared, bad-1]
+        - [shared, bad-2]
+      targets: [bad-1, bad-2]
+    graphs: [neighbors]

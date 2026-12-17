@@ -1,9 +1,0 @@
-{
-  "operation": "customer.export",
-  "export_permitted": true,
-  "managed_device": true,
-  "record_count": 5000,
-  "sensitive": true,
-  "security_approved": false,
-  "manager_approved": false
-}

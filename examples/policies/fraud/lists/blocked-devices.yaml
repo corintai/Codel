@@ -1,0 +1,3 @@
+list:
+  - id: blocked_devices
+    from: blocked_devices

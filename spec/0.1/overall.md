@@ -8,7 +8,8 @@ in [imports](import.md).
 [Writing strings](#writing-strings) · [Minimal policy](#minimal-policy) · [Resource roles](#resource-roles) · [Decision data model](#decision-data-model) · [External capabilities](#external-capabilities) · [Schemas](#schemas) · [Static checks](#static-checks) · [Worked example](#worked-example) · [Acceptance cases](#acceptance-cases)
 
 [Expression scope](context.md#expression-scope) determines which references
-are valid at each point in a policy.
+are valid at each point in a policy. See [built-in functions](expression.md#built-in-functions)
+for call signatures, argument types and results.
 
 ## Language version
 
@@ -133,6 +134,7 @@ shows the separate **normalized** documents after resolution.
 |---|---|
 | [Registry](registry.md) | Select the first matching entry Pipeline from validated facts. |
 | [Pipeline](pipeline.md) | Route calls and select a decision with an outcome, optional reasons, returned values and action intents. |
+| [Action](action.md) | Define a named output intent, its parameter types and arguments. |
 | [Decision Table](table.md) | Select the first matching row, write variables and return a local signal. |
 | [Ruleset](ruleset.md) | Evaluate every Rule in order and select a conclusion in `ALL`, or decline on the first hit and otherwise pass in `VETO`. |
 | [Rule](rule.md) | Test a condition and optionally assign variables or supply a fixed score on a match. |
@@ -142,14 +144,13 @@ shows the separate **normalized** documents after resolution.
 A resolved policy contains exactly one Registry and all referenced resources.
 Neither the [Registry](registry.md#registry-selection) nor its entries
 accept an `id`. Each entry's `pipeline` names the target Pipeline by ID.
-Every other resource requires an `id`. References, dependency checks and
-provider calls use this ID. Optional `name` is nonblank display text and optional
+Every other resource requires an `id`. References and dependency checks use this ID. Optional `name` is nonblank display text and optional
 `description` is a string. Display names may repeat. Neither field affects
 identity or supplies a missing ID.
 
 Rule, Ruleset, Table and Pipeline IDs share one namespace. Step IDs are local
-to their Pipeline. Feature, Feature Group, List, Service, Model, State and
-Graph each have their own namespace across all resolved files. Standalone
+to their Pipeline. Feature, Feature Group, List, Service, Model, State,
+Graph and Action each have their own namespace across all resolved files. Standalone
 Features and group members share the Feature namespace. Reject duplicate
 IDs in the same namespace with `E_DUPLICATE_ID`.
 
@@ -167,6 +168,7 @@ own schema and requires a name.
 | `rule`, `ruleset` | One object or a nonempty sequence of objects | `import.rules`, `import.rulesets` by file, calls by ID |
 | [`feature_group`](feature.md#feature-groups) | Nonempty sequence of shared sources and their members | `import.features`, then `feature.<id>` |
 | `feature`, `list` | Nonempty sequence of objects | Matching plural import group, then `feature.<id>` or `list.<id>` |
+| [`action`](action.md) | Nonempty sequence of typed output declarations | `import.actions`, then `action` by ID |
 | `service` | Nonempty sequence of named Services | `import.services`, then call by Service ID and operation ID |
 | `model`, `state`, `graph` | Nonempty sequence per key | [Plural import group](import.md#2-import-groups), then singular kind and ID |
 
@@ -180,7 +182,7 @@ Routes and table rows use their position and have no ID.
 
 Keep plural keys for file imports, ID references such as `ruleset.rules`
 and `dependencies`, and data collections such as `columns`, `conditions`,
-`params` and `fields`. A resource's `provider` is a single host binding ID.
+`params` and `fields`. Each external reference identifies a resource by kind and ID.
 The Service selector `service: catalog.stock` and State write
 `operation: INCREMENT` remain scalar values.
 
@@ -218,8 +220,8 @@ reject it as a [State increment](state.md#writes) while applying the explicit
 
 For integer configuration fields, accept integral numeric spellings
 such as `2`, `2.0` and `2e0` within the field's bounds. Normalize Rule
-`score`, Graph `hops`, List `cache_ttl` and `reload_interval`, aggregation
-`percentile`, Temporal `fallback` and every Service `timeout_ms` to
+`score`, Graph `hops`, aggregation
+`percentile` and Temporal `fallback` to
 integers. Reject fractions. This exception excludes State values, Service
 payloads and other policy data. [Request numbers](context.md#facts-and-results)
 are decoded separately.
@@ -271,17 +273,45 @@ apply regardless of which provider or storage backend the host binds.
 |---|---|---|
 | [Feature](feature.md) | A named value such as a login count for the past hour | Evaluate dependencies and apply the declared aggregation, elapsed-time, expression or lookup rules. |
 | [List](list.md) | Whether a value belongs to a named collection | Query only when the condition is evaluated. A failed lookup cannot establish a negative match. |
-| [Service](service.md) | The result of an operation with explicit parameters | Invoke the operation at its Pipeline step, apply the mapping, validate declared fields and store the response at `service.<step_id>` or the specified output path. |
+| [Service](service.md) | The result of an operation with explicit parameters | Invoke the operation at its Pipeline step, validate declared fields and store the response at `service.<step_id>` or the specified output path. |
 | [Model](model.md) | A prediction from a specific revision | Run inference on mapped facts, Features or upstream predictions and validate the declared result fields. |
 | [State](state.md) | A keyed value shared across requests | Read on demand. Stage `SET` and `INCREMENT` steps. Commit through one provider before returning the decision. |
 | [Graph](graph.md) | A count of connected entities | Traverse a named relation within the hop limit. Only complete coverage exposes the distinct count. |
 
 Every referenced resource requires a visible declaration, including Lists.
-Each external resource must name its host binding in `provider`. Members
-of a [Feature group](feature.md#feature-groups) inherit the group’s provider.
-An EXPRESSION Feature computes its value locally and rejects this field.
-Record the resolved declaration after [Feature normalization](feature.md#normalization)
-and use the provider name as the call binding.
+An external declaration has two independent names. Its `id` identifies the
+resource inside the policy. Its required `from` selects a logical asset in
+the deployment catalog. Several declarations may read the same asset.
+Use the following asset types.
+
+| Declaration | Field | Catalog type |
+|---|---|---|
+| Aggregate, temporal or lookup Feature, or Feature group | `from` | `feature` |
+| List | `from` | `list` |
+| Graph | `from` | `graph` |
+| Model | `from` | `model` |
+| Service | `from` | `service` |
+| State | `from` | `state` |
+| Action | optional `to` | `action` |
+
+Use a static [asset name](schema/common.json#/definitions/asset) comprising
+one or more case-sensitive identifiers separated by dots. Dynamic paths,
+templates and connector settings are invalid. Put `from` beside `id`.
+A [Feature group](feature.md#feature-groups) supplies it once to all
+members. Reject it on members and local expression Features. Resolve a
+Service operation within the asset selected by its Service declaration.
+An Action without `to` returns an intent only, even when its ID matches a
+destination. An intent cannot override its declaration's `to`.
+
+Check syntax and policy references independently of deployment. When a
+catalog is supplied, check the asset name, kind, required capabilities
+and available contracts. Reject a missing or incompatible asset with
+`E_BINDING`. Never infer an asset from a declaration ID. The host controls
+connections, authorization, caches, timeouts, wire formats and physical
+delivery. Reject `provider` and transport settings in policy source.
+Changes to the host configuration leave the policy revision unchanged.
+Record resolved declarations and logical arguments for offline replay.
+
 A binding must preserve the declared aggregation and matching semantics.
 It cannot introduce a new declaration. Pipelines reference visible
 resources directly without redeclaring them.
@@ -292,7 +322,7 @@ Evaluate steps and rows in control-flow order, operands left to right
 and computed map entries in ascending ASCII key order. Use this order
 for Rule assignments, selected response fields and effective Service
 parameters. Stop at the first unhandled error. Do not issue speculative
-calls or reorder observable operations. Only independent GETs in an explicit
+calls or reorder observable operations. Only independent reads in an explicit
 [parallel group](pipeline.md#25-parallel-reads) may overlap. Process the
 group's replies in declaration order. Apply [Feature dependency order](feature.md#identity-and-dependencies)
 on first use. A skipped
@@ -325,8 +355,8 @@ field, calling path and expected values where applicable.
 
 - Check every identifier, literal and type, even in unreachable operands.
   Enforce [numeric ranges](context.md#numeric-values), [request depth and field count](context.md#facts-and-results),
-  [Service paths](service.md#http-request-mapping), [fallback keys](service.md#output-scope)
-  and [effective SQL field names](feature.md#lookup).
+  [Service selectors](service.md#service-invocation-in-a-pipeline), [fallback keys](service.md#output-scope)
+  and [effective Lookup field names](feature.md#lookup).
   Validate [graph limits](pipeline.md#23-call-sites-and-graph-limits) independently of guards.
 - Prove optional inputs and variables available at each ordinary read.
   A direct [variable null comparison](expression.md#null-comparisons)
@@ -339,7 +369,7 @@ field, calling path and expected values where applicable.
 - Resolve Rule references before allowing `total_score` in a conclusion.
   Reject `results.<step_id>.score`, `results.<step_id>.total_score` and aliases everywhere.
   Declared facts such as `facts.total_score` remain ordinary data.
-- Resolve [external reads](context.md#external-reads) by kind and ID.
+- Resolve [external reads](context.md#external-reads) through the declaration’s `from`.
   Verify fact paths, model field names, coverage guards and State value
   types. Reject `INCREMENT` on non-integer State, even in skipped steps.
 - Require one final default in each `route`, `decision`, `table.row` and `conclusion` list.
@@ -397,13 +427,18 @@ pipeline:
         set:
           credit_limit: ${vars.limit_fen}
         actions:
-          - CREATE_OFFER
+          - action: CREATE_OFFER
     - default: true
       results:
         outcome: HOLD
         reasons:
           - code: CHECK_INCOMPLETE
             visibility: INTERNAL
+```
+
+```yaml
+action:
+  - id: CREATE_OFFER
 ```
 
 ```yaml
@@ -506,7 +541,7 @@ decision:
         credit_limit: ${vars.limit}
         annual_rate: ${vars.rate}
       actions:
-        - CREATE_OFFER
+        - action: CREATE_OFFER
 
   - default: true
     results:
@@ -560,7 +595,7 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A Rule writes two variables and one expression fails | Commit neither assignment. |
 | Compare `facts.amount_fen` with `100` | Compare the numeric values. The host supplies amounts in fen. |
 | Source contains `on`, `"012"` or plain `012` | The first two are strings. Reject the last before schema validation. |
-| A Rule ID, assignment target, import path, Feature window or HTTP method ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
+| A Rule ID, assignment target, import path, Feature window or operation ID ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
 | A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
 | A Service declares `response.fields` | Check field names and types at compilation and validate each mapped value before exposing the result. A missing or mistyped field triggers `INVALID_RESPONSE`. |
 | A Service maps `risk` only and supplies a fallback | Accept null or a fallback value with the single key `risk`, including the explicit `on` form. Reject scalars at schema validation and mismatched object keys at compilation. |
@@ -568,6 +603,7 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
 | A Router bypasses a call only when `facts.manual` is true | In the [routing example](pipeline.md#4-routing-and-guarded-calls), short-circuiting protects the read on the manual path. Reversing the operands is invalid. |
 | A zero divisor occurs in an evaluated expression | Return null in Feature arithmetic. Raise `E_DIVISION_BY_ZERO` in a Rule. |
+| Two providers subscribe to one Action destination. A second Action omits `to` | Return both selected intents in row order, once each, without provider metadata. |
 | A selected row returns `HOLD` with an action intent | Return the outcome and the declared intent without executing the action. |
 
 ### Evaluation conformance
@@ -577,6 +613,10 @@ and the external calls made during evaluation.
 
 | Case | Expected behavior |
 |---|---|
+| `round(5 / 2)` and `trunc(-2.9)` supply integer Action parameters | Return the integers `3` and `-2`. Reject a bare division as an integer parameter. |
+| `exists(facts.text) && length(trim(facts.text)) > 0` | An absent field skips the call. Empty or whitespace-only text fails the condition. |
+| `intersects(["read"], ["read", "write"])` and `subset(["read", "write"], ["read"])` | Return true and false, respectively. |
+| `max(1 / 0, 2)` | A Feature formula yields null. An ordinary expression raises `E_DIVISION_BY_ZERO`. |
 | Two assignments target `vars.z` (Model read) and `vars.a` (division by zero) | Evaluate `a` first regardless of source order. No Model call or partial write. |
 | A match both overflows the local score and has a failing assignment | Return `E_SCORE_OVERFLOW` before evaluating assignments. |
 | Two grouped Features share a source filter and only the first has a member filter | Apply both filters to the first and only the shared filter to the second. Query each member on demand. |
@@ -606,14 +646,14 @@ and the external calls made during evaluation.
 | A dependency redeclares `codel` or a Registry requests an unlisted version | Reject before evaluating any step or calling a connector. |
 | A policy imports a Rule and a child Pipeline and calls both directly | Both direct references resolve. The calls produce the specified result and action intents. |
 | A branch with any external operation is skipped | Evaluation performs no lookup or invocation for the skipped operation. |
-| A reached branch evaluates a Feature, a List and a Service | Evaluation applies the declared dependencies, membership rules, parameters and result mappings using the supplied bindings. |
+| A reached branch evaluates a Feature, a List and a Service | Evaluation applies the declared dependencies, membership rules, parameters and response contracts using the supplied bindings. |
 | A dynamic Service field used as a Boolean contains the string `"false"` | Raise `E_TYPE` when evaluating that condition. Never parse the string or select the default row. |
 | A null Feature result is compared with a number in a Rule | Raise `E_TYPE` on evaluation. A short-circuited comparison performs no read. |
 | A Lookup with a fallback finds no row, then a row containing SQL NULL | Return the fallback for the miss and null for the found value. |
 | Two Lookups select the same field and value using different providers or different key columns | Keep their cache entries separate. |
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
-| An HTTP Service times out | Only an explicit `TIMEOUT` fallback can recover. A plain fallback propagates the failure. |
+| A Service times out | Only an explicit `TIMEOUT` fallback can recover. A plain fallback propagates the failure. |
 | Two calls read different fields of the same Model | Invoke the pinned revision once. Reject any missing or mistyped declared field. |
 | Two paths reach the same target node, and a cycle returns to the start | Count the target once and exclude the start. |
 | Graph coverage is incomplete | Expose `complete: false`. Reject unguarded reads of `count`. |

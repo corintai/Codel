@@ -1,0 +1,79 @@
+import:
+  tables:
+    - tables/limit_cents_bands.yaml
+  services:
+    - services/records.yaml
+  actions:
+    - actions/credit-limit.yaml
+
+pipeline:
+  id: credit_limit
+  name: "Limit an offer using two independent reports"
+
+  step:
+    - id: fetch
+      parallel:
+        - id: bureau
+          service: records.credit
+          params:
+            id: "${facts.customer_id}"
+
+        - id: payroll
+          service: records.income
+          params:
+            id: "${facts.customer_id}"
+            months: 6
+      next: price
+
+    - id: price
+      table: limit_cents_bands
+      when:
+        all:
+          - service.bureau.overdue != null && service.bureau.overdue == false
+          - service.bureau.score != null
+          - service.payroll.monthly != null
+      next: end
+
+  decision:
+    - when: facts.requested_cents <= 0 || (service.bureau.overdue != null && service.bureau.overdue == true)
+      results:
+        outcome: DECLINE
+        reasons: [{code: INELIGIBLE, visibility: INTERNAL}]
+
+    - when: service.bureau.score != null && service.bureau.score < 600
+      results:
+        outcome: DECLINE
+        reasons: [{code: INELIGIBLE, visibility: INTERNAL}]
+
+    # A request above its score tier needs review. A lower income can
+    # still reduce a qualifying offer within that tier.
+    - when:
+        all:
+          - service.bureau.score != null
+          - facts.requested_cents > 800000 || (service.bureau.score < 700 && facts.requested_cents > 500000)
+      results:
+        outcome: REVIEW
+        reasons: [{code: LIMIT_REVIEW_REQUIRED, visibility: INTERNAL}]
+        actions:
+          - action: REVIEW_LIMIT
+
+    - when: results.price.status == "COMPLETED" && results.price.signal == "APPROVE" && vars.cap != null
+      results:
+        outcome: APPROVE
+        reasons: [{code: LIMIT_ASSIGNED, visibility: INTERNAL}]
+        set:
+          limit_cents: "${min(vars.cap, facts.requested_cents)}"
+        actions:
+          - action: CREATE_OFFER
+
+    - when: results.price.status == "COMPLETED"
+      results:
+        outcome: REVIEW
+        reasons: [{code: OUTSIDE_OFFER_BANDS, visibility: INTERNAL}]
+
+    - default: true
+      results:
+        outcome: REVIEW
+        reasons: [{code: RECORDS_INCOMPLETE, visibility: INTERNAL}]
+        actions:
+          - action: VERIFY_DOCUMENTS

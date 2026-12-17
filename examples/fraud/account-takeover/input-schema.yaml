@@ -1,7 +1,0 @@
-name: "account-takeover"
-
-fields:
-  operation: {type: STRING, required: true}
-  new_device: {type: BOOLEAN, required: true}
-  failures_10m: {type: INTEGER, required: true}
-  linked_to_fraud: {type: BOOLEAN, required: true}

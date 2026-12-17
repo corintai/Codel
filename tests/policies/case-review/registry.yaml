@@ -7,16 +7,22 @@ registry:
 ---
 state:
   - id: attempts
-    provider: case_store
+    from: case_state
     key: facts.case_id
     value_type: INTEGER
 
   - id: last_severity
-    provider: case_store
+    from: case_state
     key: facts.case_id
     value_type: STRING
 
 ---
+action:
+  - id: NOTIFY_SUPERVISOR
+    to: NOTIFY_SUPERVISOR
+  - id: QUEUE_REVIEW
+    to: QUEUE_REVIEW
+
 pipeline:
   id: review_case
   name: "Route case reviews and record accepted submissions"
@@ -55,9 +61,11 @@ pipeline:
       results:
         outcome: REVIEW
         reasons: [{code: ESCALATE_CASE, visibility: INTERNAL}]
-        actions: [NOTIFY_SUPERVISOR]
+        actions:
+          - action: NOTIFY_SUPERVISOR
 
     - default: true
       results:
         outcome: APPROVE
-        actions: [QUEUE_REVIEW]
+        actions:
+          - action: QUEUE_REVIEW

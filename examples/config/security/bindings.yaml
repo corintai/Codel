@@ -1,0 +1,41 @@
+provider:
+  - id: checks
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    timeout_ms: 1500
+    services:
+      verification:
+        clearance:
+          method: GET
+          path: /clearance/{subject}
+          timeout_ms: 1200
+          mapping:
+            available: available
+            allowed: clearance.allowed
+        device:
+          method: GET
+          path: /devices/{subject}
+          timeout_ms: 1200
+          mapping:
+            available: available
+            trusted: device.trusted
+      directory:
+        grant:
+          method: GET
+          path: /directory/{subject}
+          query_params: [document, project]
+      export:
+        inspect:
+          method: POST
+          path: /scan/export
+          request_body: '{"text": ${text}}'
+
+  - id: export_targets
+    type: memory
+    entries: [vault_a, vault_b]
+    lists: [export_targets]
+
+  - id: administrators
+    type: memory
+    entries: [user/7]
+    lists: [administrators]

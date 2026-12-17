@@ -48,8 +48,8 @@ fn first_match_and_ordered_parallel_replay() {
     });
     assert_eq!(r.result, Ok(expected()));
     assert_eq!(r.observations.len(), 2);
-    assert_eq!(r.observations[0].call.args["query"], "amount=10");
-    assert_eq!(r.observations[1].call.args["query"], "months=6");
+    assert_eq!(r.observations[0].call.args["params"]["amount"], 10);
+    assert_eq!(r.observations[1].call.args["params"]["months"], 6);
     assert!(r
         .observations
         .iter()
@@ -177,7 +177,7 @@ fn reject_unsafe_groups_and_malformed_tables() {
     compile(ENTRY, LIMITS).unwrap();
     for (entry, code, detail) in [
         (
-            ENTRY.replacen("method: GET", "method: POST", 1),
+            ENTRY.replacen("read_only: true", "read_only: false", 1),
             "E_INVALID_STRUCTURE",
             "/pipeline/step/parallel",
         ),
@@ -330,13 +330,16 @@ fn async_dispatch_and_read_batch() {
 fn fallback_only_recovers_selected_service_failures() {
     let all = ENTRY.replace(
         "[TIMEOUT]",
-        "[TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]",
+        "[TIMEOUT, UNAVAILABLE, SERVICE_ERROR, INVALID_RESPONSE]",
     );
     let policy = compile(&all.replace("score: 0", "score: 710"), LIMITS).unwrap();
     for (reply, reason) in [
         (Err(err("E_TIMEOUT", "slow")), "TIMEOUT"),
-        (Err(err("E_TRANSPORT", "reset")), "TRANSPORT_ERROR"),
-        (Ok(json!({"status":503,"body":{"score":800}})), "HTTP_ERROR"),
+        (Err(err("E_TRANSPORT", "reset")), "UNAVAILABLE"),
+        (
+            Ok(json!({"status":503,"body":{"score":800}})),
+            "SERVICE_ERROR",
+        ),
         (Ok(json!({"status":204})), "INVALID_RESPONSE"),
         (Ok(json!({"status":200,"body":[]})), "INVALID_RESPONSE"),
     ] {
@@ -367,7 +370,7 @@ fn fallback_only_recovers_selected_service_failures() {
 #[test]
 fn malformed_envelopes_and_unselected_errors_never_trigger_fallback() {
     let policy = compile(
-        &ENTRY.replace("[TIMEOUT]", "[TIMEOUT, HTTP_ERROR, INVALID_RESPONSE]"),
+        &ENTRY.replace("[TIMEOUT]", "[TIMEOUT, SERVICE_ERROR, INVALID_RESPONSE]"),
         LIMITS,
     )
     .unwrap();
@@ -447,7 +450,7 @@ fn shared_policy_keeps_concurrent_requests_and_records_separate() {
                             .wait_timeout_while(count, Duration::from_secs(5), |n| *n < 8)
                             .unwrap();
                         assert_eq!(*count, 8, "all requests must be in flight together");
-                        assert_eq!(call.args["query"], format!("amount={amount}"));
+                        assert_eq!(call.args["params"]["amount"], amount);
                         let score = if amount % 2 == 0 { 750 } else { 600 };
                         Ok(json!({"status":200,"body":{"score":score}}))
                     } else {
@@ -491,7 +494,7 @@ fn replay_rejects_reordered_extra_and_modified_observations() {
     wrong_time.observations[0].call.as_of += 1;
     assert_eq!(p.replay(&wrong_time).unwrap_err().code, "E_REPLAY");
     let mut wrong_args = record.clone();
-    wrong_args.observations[1].call.args["query"] = json!("months=12");
+    wrong_args.observations[1].call.args["params"]["months"] = json!(12);
     assert_eq!(p.replay(&wrong_args).unwrap_err().code, "E_REPLAY");
     assert_eq!(p.replay(&record).unwrap(), record);
 }
@@ -588,7 +591,7 @@ fn service_integer_comparison_never_silently_rounds() {
             };
             Ok(json!({"status":200,"body":body}))
         });
-        assert_eq!(rec.result.as_ref().unwrap_err().code, "E_TYPE");
+        assert_eq!(rec.result.as_ref().unwrap_err().code, "E_PROVIDER");
         assert_eq!(policy.replay(&rec).unwrap(), rec);
     }
 }

@@ -1,0 +1,17 @@
+import:
+  lists:
+    - lists/vendors.yaml
+  states:
+    - states/reserved.yaml
+
+rule:
+  id: eligible
+  name: "Require scope, a trusted vendor and capacity for the entire purchase"
+  when:
+    all:
+      - facts.scope_valid
+      - facts.amount_cents > 0 && facts.spent_cents >= 0
+      - facts.vendor in list.vendors
+      - state.reserved.found
+      - state.reserved.value >= 0
+      - facts.amount_cents <= facts.budget_cents - facts.spent_cents - state.reserved.value

@@ -26,10 +26,23 @@ With `ExecuteContext`, independent GETs in an explicit `parallel` group may over
 Use a provider that supports concurrent calls. The engine consumes replies in
 declaration order. Synchronous ABI callbacks run serially.
 
+## In-memory bindings
+
+Pass a `map[string]any` to `CompileWithDocument(root, doc)` or
+`OpenWithDocument(root, doc)`. Call `policy.Catalog()` for the JSON snapshot.
+Use a trusted document. Reloading policy files retains that document.
+To publish a new binding revision, prepare a new handle before switching
+requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+See the [catalog contract](../codel-runtime/README.md#resource-catalog).
+
 ## Snapshots and hot reload
 
+These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+Run from the checkout root. The engine validates every required resource at load time.
+
 ```go
-engine, err := codel.Open("examples/risk/risk-pricing", nil)
+engine, err := codel.OpenWithBindings("packages/codel-sdk-python/examples/runtime-home/policy", "packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml")
 if err != nil { return err }
 defer engine.Close()
 pinned, err := engine.Snapshot()
@@ -56,7 +69,7 @@ Pass an optional `ReloadConfig` to the Open functions. Zero-valued timing
 fields use the SDK defaults.
 
 ```go
-engine, err := codel.Open("examples/risk/risk-pricing", nil, codel.ReloadConfig{
+engine, err := codel.OpenWithBindings("packages/codel-sdk-python/examples/runtime-home/policy", "packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml", codel.ReloadConfig{
     Mode: "watch", DebounceMs: 500, PollIntervalMs: 5000,
 })
 if err != nil { return err }

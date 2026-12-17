@@ -84,6 +84,10 @@ public class Policy implements AutoCloseable {
     public static Policy withBindings(Path root, Path bindings) {
         return withBindings(root, bindings, "registry.yaml", "input-schema.yaml");
     }
+    public static Policy withDocument(Path root, JsonObject bindings) {
+        return new Policy(null, Map.of("op", "compile", "root", root.toString(), "bindings", bindings));
+    }
+    public JsonObject catalog() { return operation("catalog").getAsJsonObject(); }
     public static Policy withBindings(Path root, Path bindings, String entry, String input) {
         return new Policy(null, Map.of("op", "compile", "root", root.toString(),
             "bindings", bindings.toString(), "entry", entry, "input", input));
@@ -108,6 +112,18 @@ public class Policy implements AutoCloseable {
     public JsonObject execute(JsonObject facts, long asOf) {
         return request(Map.of("op", "execute", "handle", handle, "facts", facts, "as_of", asOf),
             provider).getAsJsonObject();
+    }
+    public JsonObject dispatch(JsonObject facts, long asOf, String requestId, String journal) {
+        return request(Map.of("op", "dispatch", "handle", handle, "facts", facts, "as_of", asOf,
+            "request_id", requestId, "journal", journal), provider).getAsJsonObject();
+    }
+    public JsonObject recoverActions(String requestId, String journal) {
+        return request(Map.of("op", "recover_actions", "handle", handle,
+            "request_id", requestId, "journal", journal), provider).getAsJsonObject();
+    }
+    public JsonObject actionStatus(String journal, String requestId) {
+        return request(Map.of("op", "action_status", "handle", handle,
+            "request_id", requestId, "journal", journal), null).getAsJsonObject();
     }
     public JsonArray executeBatch(JsonArray requests, long asOf) {
         return request(Map.of("op", "execute_batch", "handle", handle, "facts", requests, "as_of", asOf),

@@ -1,0 +1,59 @@
+import:
+  rulesets:
+    - rulesets/outreach-restrictions.yaml
+
+action:
+  - id: SUSPEND_OUTREACH
+
+  - id: OPEN_SERVICING_REVIEW
+
+  - id: QUEUE_REMINDER
+
+pipeline:
+  id: overdue_management
+  name: "Route an overdue account for servicing"
+
+  step:
+    - id: check
+      name: "Evaluate outreach restrictions"
+      ruleset: outreach_restrictions
+      next: end
+
+  decision:
+    - when: results.check.signal != "PASS"
+      results:
+        outcome: HOLD
+        reasons:
+          # Resolve the dispute or contact restriction first.
+          - code: OUTREACH_RESTRICTED
+            visibility: INTERNAL
+        actions:
+          - action: SUSPEND_OUTREACH
+
+    - when: facts.days_past_due >= 30
+      results:
+        outcome: REVIEW
+        reasons:
+          # A specialist must assess the overdue account.
+          - code: SPECIALIST_REQUIRED
+            visibility: INTERNAL
+        actions:
+          - action: OPEN_SERVICING_REVIEW
+
+    - when: facts.days_past_due > 0
+      results:
+        outcome: APPROVE
+        reasons:
+          # Eligible for a reminder under this example policy.
+          - code: REMINDER_ALLOWED
+            visibility: INTERNAL
+        actions:
+          - action: QUEUE_REMINDER
+
+    - default: true
+      results:
+        outcome: DECLINE
+        reasons:
+          # No overdue payment to follow up.
+          - code: NO_OVERDUE_PAYMENT
+            visibility: INTERNAL

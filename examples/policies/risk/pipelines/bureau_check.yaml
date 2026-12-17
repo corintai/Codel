@@ -1,0 +1,35 @@
+import:
+  actions: [actions/decisions.yaml]
+  features: [features/bureau_check.yaml]
+  rulesets: [rulesets/bureau_check.yaml]
+
+pipeline:
+  id: bureau_check
+  name: "MySQL · 征信查询"
+
+  step:
+    - id: evaluate
+      ruleset: bureau_check_risk
+      when: feature.inquiries_3m != null
+      next: end
+
+  decision:
+    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REVIEW_APPLICATION
+        set:
+          inquiries_3m: "${feature.inquiries_3m}"
+
+    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "PASS"
+      results:
+        outcome: PASS
+        set:
+          inquiries_3m: "${feature.inquiries_3m}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_DATA

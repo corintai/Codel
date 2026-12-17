@@ -1,0 +1,9 @@
+model:
+  - id: affordability
+    from: affordability
+    revision: "2026-01"
+    params:
+      monthly_income: facts.income_cents
+      projected_debt: facts.debt_cents
+    fields:
+      probability: NUMBER

@@ -1,0 +1,106 @@
+import:
+  rules:
+    - rules/blocked-email.yaml
+  rulesets:
+    - rulesets/payment-risk.yaml
+  pipelines:
+    - pipelines/identity-review.yaml
+
+action:
+  - id: BLOCK_PAYMENT
+
+  - id: REQUEST_IDENTITY_CHECK
+
+  - id: OPEN_REVIEW
+
+pipeline:
+  id: payment
+  name: "Payment fraud screening"
+  description: "Select one final payment decision from prepared facts."
+
+  when: facts.amount_cents > 0
+
+  step:
+    - id: blocklist_check
+      name: "Check blocked email"
+      rule: blocklisted_email
+      next: choose_provider
+
+    - id: choose_provider
+      route:
+        - when: facts.evidence.provider_required
+          next: identity_check
+
+        - default: true
+          next: risk_check
+
+    - id: identity_check
+      name: "Evaluate provider assessment"
+      pipeline: identity_review
+      when: "!results.blocklist_check.matched"
+      next: risk_check
+
+    - id: risk_check
+      name: "Evaluate payment risk"
+      ruleset: payment_risk
+      when: "!results.blocklist_check.matched"
+      next: end
+
+  decision:
+    - when: results.blocklist_check.matched
+      results:
+        outcome: DECLINE
+        reasons:
+          # The email is explicitly blocked.
+          - code: BLOCKLIST_HIT
+            visibility: INTERNAL
+        actions:
+          - action: BLOCK_PAYMENT
+
+    - when: facts.evidence.provider_required && results.identity_check.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        reasons:
+          # Required provider facts are unavailable.
+          - code: PROVIDER_UNAVAILABLE
+            visibility: INTERNAL
+        actions:
+          - action: REQUEST_IDENTITY_CHECK
+
+    - when: results.risk_check.status == "COMPLETED" && results.risk_check.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        reasons:
+          # Combined risk exceeds the decline threshold.
+          - code: PAYMENT_RISK_HIGH
+            visibility: INTERNAL
+        actions:
+          - action: BLOCK_PAYMENT
+
+    - when: facts.evidence.provider_required && results.identity_check.status == "COMPLETED" && results.identity_check.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        reasons:
+          # The provider assessment requires review.
+          - code: PROVIDER_REVIEW
+            visibility: INTERNAL
+        actions:
+          - action: OPEN_REVIEW
+
+    - when: results.risk_check.status == "COMPLETED" && results.risk_check.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        reasons:
+          # The payment pattern requires review.
+          - code: PAYMENT_PATTERN_REVIEW
+            visibility: INTERNAL
+        actions:
+          - action: OPEN_REVIEW
+
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons:
+          # No review or decline condition matched.
+          - code: PAYMENT_CLEARED
+            visibility: INTERNAL

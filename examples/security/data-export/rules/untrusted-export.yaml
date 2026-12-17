@@ -1,7 +1,0 @@
-rule:
-  id: untrusted_export
-  name: "Require export permission and a managed device"
-  when:
-    any:
-      - facts.export_permitted == false
-      - facts.managed_device == false

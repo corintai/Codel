@@ -1,0 +1,95 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.customer_risk.assess": {
+      "status": 200,
+      "body": {
+        "score": 20,
+        "available": true,
+        "reference": "assessment/001"
+      }
+    },
+    "service.customer_risk.explain": {
+      "status": 200,
+      "body": {
+        "text": "Synthetic provider explanation"
+      }
+    },
+    "list.blocked_emails": [
+      "blocked@example.test"
+    ],
+    "list.trusted_customers": [
+      "trusted/001"
+    ],
+    "feature.payment_count_1h": [
+      {
+        "customer_id": "customer/001",
+        "amount_cents": 60000,
+        "currency": "USD",
+        "status": "settled",
+        "occurred_at": "2025-12-31T23:50:00Z"
+      },
+      {
+        "customer_id": "customer/001",
+        "amount_cents": 80000,
+        "currency": "USD",
+        "status": "settled",
+        "occurred_at": "2025-12-31T23:50:00Z"
+      },
+      {
+        "customer_id": "customer/001",
+        "amount_cents": 100000,
+        "currency": "USD",
+        "status": "settled",
+        "occurred_at": "2025-12-31T23:50:00Z"
+      }
+    ],
+    "feature.payment_amount_1h": [
+      {
+        "customer_id": "customer/001",
+        "amount_cents": 60000,
+        "currency": "USD",
+        "status": "settled",
+        "occurred_at": "2025-12-31T23:50:00Z"
+      },
+      {
+        "customer_id": "customer/001",
+        "amount_cents": 80000,
+        "currency": "USD",
+        "status": "settled",
+        "occurred_at": "2025-12-31T23:50:00Z"
+      },
+      {
+        "customer_id": "customer/001",
+        "amount_cents": 100000,
+        "currency": "USD",
+        "status": "settled",
+        "occurred_at": "2025-12-31T23:50:00Z"
+      }
+    ]
+  },
+  "calls": [
+    "service.customer_risk.assess",
+    "service.customer_risk.explain",
+    "list.blocked_emails",
+    "list.blocked_emails",
+    "list.trusted_customers",
+    "feature.payment_count_1h",
+    "feature.payment_amount_1h"
+  ],
+  "check_args": {
+    "service.customer_risk.assess": {
+      "params": {
+        "customer_id": "customer/001",
+        "channel": "example",
+        "amount_cents": 150000,
+        "request_id": "payment-001",
+        "note": "Synthetic review context",
+        "flow": "payment",
+        "score_limit": 100,
+        "tags": ["payment", "synthetic"],
+        "currency": "USD"
+      }
+    }
+  }
+}

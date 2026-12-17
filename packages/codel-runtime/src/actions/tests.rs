@@ -1,0 +1,488 @@
+use super::*;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use tempfile::tempdir;
+
+const SOURCE: &str = r#"codel: "0.1"
+registry: [{when: "true", pipeline: review}]
+action: [{id: open_case, to: open_case, params: {count: INTEGER, internal: STRING}}]
+state: [{id: strikes, from: strikes, key: facts.id, value_type: INTEGER}]
+pipeline:
+  id: review
+  step: [{id: inc, state: strikes, operation: INCREMENT, value: 1, next: end}]
+  decision:
+    - default: true
+      results:
+        outcome: REVIEW
+        actions:
+          - action: open_case
+            params: {count: "${state.strikes.value}", internal: "private"}
+"#;
+
+fn program() -> Program {
+    compile(SOURCE)
+}
+fn compile(doc: &str) -> Program {
+    codel_compiler::compile(
+        &["registry.yaml"],
+        "name: demo\nfields: {id: {type: STRING, required: true}}",
+        |_| Ok(doc.into()),
+    )
+    .unwrap()
+}
+fn config(url: &str) -> V {
+    json!({"provider":[
+        {"type":"sql","driver":"sqlite","id":"store","stores":["strikes"],"path":"state.db"},
+        {"type":"http","id":"web","destinations":["open_case"],"url":url,"path":"/case"},
+        {"type":"http","id":"audit","destinations":["open_case"],"url":url,"path":"/audit","fields":["count"]}
+    ]})
+}
+fn runtime(path: &Path, cfg: &V) -> Runtime {
+    Runtime::from_json(cfg.to_string().as_bytes(), path).unwrap()
+}
+fn load_count(path: &Path) -> V {
+    let db = rusqlite::Connection::open(path.join("state.db")).unwrap();
+    let s: String = db
+        .query_row(
+            "select entry from codel_state where name='strikes'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str::<V>(&s).unwrap()["value"].clone()
+}
+
+fn receiver(responses: Vec<&'static str>) -> (String, std::thread::JoinHandle<Vec<(String, V)>>) {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    server.set_nonblocking(true).unwrap();
+    let worker = std::thread::spawn(move || {
+        let mut calls = vec![];
+        let until = Instant::now() + Duration::from_secs(10);
+        for reply in responses {
+            let mut socket = loop {
+                if let Ok((s, _)) = server.accept() {
+                    break s;
+                }
+                assert!(Instant::now() < until, "expected another request");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut lines = vec![];
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                lines.push(line.trim().to_lowercase());
+            }
+            let header = |key: &str| lines.iter().find_map(|l| l.strip_prefix(key)).unwrap();
+            let mut data = vec![0; header("content-length: ").parse().unwrap()];
+            reader.read_exact(&mut data).unwrap();
+            let body: V = serde_json::from_slice(&data).unwrap();
+            let key = header("idempotency-key: ");
+            assert_eq!(
+                key,
+                body.get("delivery_id")
+                    .unwrap_or(&body["properties"]["message_id"])
+            );
+            calls.push((lines[0].clone(), body));
+            if reply != "DROP" {
+                let code = if reply == "FAILED" {
+                    "400 Bad Request"
+                } else {
+                    "200 OK"
+                };
+                write!(
+                    socket,
+                    "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .unwrap();
+            }
+        }
+        calls
+    });
+    (url, worker)
+}
+
+#[test]
+fn recover_only_failed_provider_after_restart() {
+    let dir = tempdir().unwrap();
+    let path = dir.path();
+    let db = path.join("journal.db");
+    let p = program();
+    let (url, worker) = receiver(vec!["OK", "FAILED", "OK"]);
+    let mut cfg = config(&url);
+    let facts = json!({"id":"A"});
+    let first = runtime(path, &cfg)
+        .dispatch_actions(&p, facts.clone(), 10, "d1", &db)
+        .unwrap();
+    assert_eq!(first["complete"], false);
+    assert_eq!(first["dispatch_receipts"][0]["status"], "SUCCEEDED");
+    assert_eq!(first["dispatch_receipts"][1]["status"], "FAILED");
+    assert_eq!(
+        Runtime::action_status(&db, None).unwrap(),
+        json!({"pending":["d1"]})
+    );
+    let mut different_namespace = runtime(path, &cfg);
+    different_namespace.config.state_namespace = "other".into();
+    assert_eq!(
+        different_namespace
+            .recover_actions(&db, "d1")
+            .unwrap_err()
+            .code,
+        "E_BINDING"
+    );
+    let other = runtime(path, &config("http://127.0.0.1:1"));
+    assert_eq!(
+        other.recover_actions(&db, "d1").unwrap_err().code,
+        "E_BINDING"
+    );
+    let mut revoked = runtime(path, &cfg);
+    revoked.config.action_grants = Some(BTreeMap::new());
+    assert_eq!(
+        revoked.recover_actions(&db, "d1").unwrap_err().code,
+        "E_BINDING"
+    );
+    // Completed destinations are not resolved again during recovery.
+    cfg["provider"][1]["url"] = json!("${CODEL_TEST_UNUSED_WEB}");
+    cfg["provider"].as_array_mut().unwrap().reverse();
+    let mut rt = runtime(path, &cfg);
+    rt.config.action_grants = Some(BTreeMap::from([(
+        "open_case".into(),
+        BTreeSet::from(["audit".into()]),
+    )]));
+    let recovered = rt.recover_actions(&db, "d1").unwrap();
+    assert_eq!(recovered["complete"], true);
+    assert_eq!(recovered["dispatch_receipts"][1]["attempts"], 2);
+    assert_eq!(
+        Runtime::action_status(&db, None).unwrap(),
+        json!({"pending":[]})
+    );
+    assert_eq!(
+        rt.dispatch_actions(&p, facts, 10, "d1", &db).unwrap(),
+        recovered
+    );
+    assert_eq!(
+        rt.dispatch_actions(&p, json!({"id":"B"}), 10, "d1", &db)
+            .unwrap_err()
+            .code,
+        "E_REQUEST_ID"
+    );
+    assert_eq!(load_count(path), 1);
+    let calls = worker.join().unwrap();
+    assert_eq!(calls[0].0, "post /case http/1.1");
+    assert_eq!(calls[1].0, "post /audit http/1.1");
+    assert_ne!(calls[0].1["delivery_id"], calls[1].1["delivery_id"]);
+    assert_eq!(calls[1].1["params"], json!({"count":1}));
+    assert_eq!(calls[1], calls[2]);
+}
+
+#[test]
+fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
+    let dir = tempdir().unwrap();
+    let path = dir.path();
+    let db = path.join("journal.db");
+    let (url, worker) = receiver(vec!["DROP", "OK"]);
+    let mut cfg = config(&url);
+    cfg["provider"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("destinations");
+    let p = compile(SOURCE);
+    cfg["provider"][1]["max_attempts"] = json!(2);
+    {
+        let rt = runtime(path, &cfg);
+        let journal = Journal::open(&db, true).unwrap();
+        assert!(Journal::open(&db, true).is_err());
+        let (decision, commit) = codel_engine::prepare(&p, &rt, json!({"id":"A"}), 7).unwrap();
+        let call = rt.bind_commit(&commit.unwrap()).unwrap();
+        let tx = digest(&json!(["codel.actions", "d1", "frozen"]));
+        let receipts = rt.config.plan(&p, &decision, "d1").unwrap();
+        let entry = Entry {
+            request_id: "d1".into(),
+            namespace: String::new(),
+            request_hash: "frozen".into(),
+            decision,
+            commit: Some(call.clone()),
+            phase: Phase::Prepared,
+            state_destination: Some(rt.state_identity(&call).unwrap()),
+            failure: None,
+            receipts,
+        };
+        journal.save(&entry).unwrap();
+        assert!(Runtime::action_status(&db, Some("d1"))
+            .unwrap()
+            .get("decision")
+            .is_none());
+        // Simulate process death after the State server committed but before recording its reply.
+        rt.invoke(
+            &call,
+            Some(&tx),
+            Instant::now() + Duration::from_secs(5),
+            false,
+            None,
+        )
+        .unwrap();
+    }
+    let report = runtime(path, &cfg).recover_actions(&db, "d1").unwrap();
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["dispatch_receipts"][0]["attempts"], 2);
+    assert_eq!(load_count(path), 1);
+    let calls = worker.join().unwrap();
+    assert_eq!(calls[0], calls[1]);
+}
+
+#[test]
+fn confirmed_conflict_withholds_intents() {
+    let dir = tempdir().unwrap();
+    let path = dir.path();
+    let db = path.join("journal.db");
+    let rt = runtime(path, &config("http://127.0.0.1:1"));
+    let facts = json!({"id":"K"});
+    let p = program();
+    let (decision, commit) = codel_engine::prepare(&p, &rt, facts.clone(), 7).unwrap();
+    codel_engine::execute(&p, &rt, facts, 8, false)
+        .result
+        .unwrap();
+    let journal = Journal::open(&db, true).unwrap();
+    let commit = Some(rt.bind_commit(&commit.unwrap()).unwrap());
+    let receipts = rt.config.plan(&p, &decision, "d2").unwrap();
+    let mut entry = Entry {
+        request_id: "d2".into(),
+        namespace: String::new(),
+        request_hash: "hash".into(),
+        decision,
+        state_destination: Some(rt.state_identity(commit.as_ref().unwrap()).unwrap()),
+        commit,
+        phase: Phase::Prepared,
+        failure: None,
+        receipts,
+    };
+    journal.save(&entry).unwrap();
+    assert_eq!(
+        rt.resume(&journal, &mut entry).unwrap_err().code,
+        "E_STATE_CONFLICT"
+    );
+    let report = Runtime::action_status(&db, Some("d2")).unwrap();
+    assert_eq!(report["phase"], "REJECTED");
+    assert!(report.get("decision").is_none());
+    assert_eq!(load_count(path), 1);
+}
+
+#[test]
+fn rabbitmq_requires_positive_routing_ack() {
+    let dir = tempdir().unwrap();
+    let (url, worker) = receiver(vec![r#"{"routed":false}"#, r#"{"routed":true}"#]);
+    let mut cfg = config(&url);
+    cfg["provider"][1] = json!({"id":"web","destinations":["open_case"],"type":"mq","driver":"rabbitmq","url":url,"routing_key":"cases"});
+    cfg["provider"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("destinations");
+    let p = compile(SOURCE);
+    let rt = runtime(dir.path(), &cfg);
+    let path = dir.path().join("j.db");
+    let first = rt
+        .dispatch_actions(&p, json!({"id":"A"}), 1, "d", &path)
+        .unwrap();
+    assert_eq!(first["complete"], false);
+    assert_eq!(rt.recover_actions(&path, "d").unwrap()["complete"], true);
+    let calls = worker.join().unwrap();
+    assert_eq!(calls[0].1["routing_key"], "cases");
+    assert_eq!(calls[0], calls[1]);
+}
+#[test]
+fn only_bound_actions_create_receipts() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("j");
+    let (url, worker) = receiver(vec!["OK"]);
+    let mut cfg = config(&url);
+    cfg["provider"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("destinations");
+    cfg["provider"][2]["url"] = json!("${CODEL_TEST_UNUSED_AUDIT}");
+    let rt = Runtime::from_repository(dir.path(), Some(&cfg.to_string()), |_, _| {
+        Ok(RuntimeContext {
+            action_grants: BTreeMap::from([("open_case".into(), BTreeSet::from(["web".into()]))]),
+            ..Default::default()
+        })
+    })
+    .unwrap();
+    let mixed = SOURCE
+        .replace(
+            "action: [{id: open_case,",
+            "action: [{id: local}, {id: open_case,",
+        )
+        .replace(
+            "- action: open_case",
+            "- action: local
+          - action: open_case",
+        );
+    let report = rt
+        .dispatch_actions(&compile(&mixed), json!({"id":"A"}), 7, "d1", &db)
+        .unwrap();
+    assert_eq!(
+        report["decision"]["actions"],
+        json!([{"action":"local"}, {"action":"open_case","params":{"count":1,"internal":"private"}}])
+    );
+    assert_eq!(report["dispatch_receipts"].as_array().unwrap().len(), 1);
+    let key = digest(&json!(["d1", "open_case", "web"]));
+    assert_eq!(report["dispatch_receipts"][0]["delivery_id"], key);
+    assert_eq!(report["request_id"], "d1");
+    assert_eq!(
+        worker.join().unwrap()[0].1,
+        json!({
+            "request_id":"d1", "delivery_id":key, "action":"open_case",
+            "params":{"count":1,"internal":"private"}
+        })
+    );
+    let unbound = compile(&SOURCE.replace("to: open_case, ", ""));
+    let rt = Runtime::from_json(cfg.to_string().as_bytes(), dir.path()).unwrap();
+    let report = rt
+        .dispatch_actions(&unbound, json!({"id":"A"}), 7, "d2", &db)
+        .unwrap();
+    assert_eq!(report["complete"], true);
+    assert_eq!(report["dispatch_receipts"], json!([]));
+    assert_eq!(report["decision"]["actions"][0]["params"]["count"], 2);
+    assert_eq!(load_count(dir.path()), 2);
+}
+
+#[test]
+fn repository_authorization_and_projection_checked_before_evaluation() {
+    let dir = tempdir().unwrap();
+    let mut cfg = config("http://127.0.0.1:1");
+    let db = dir.path().join("j");
+    let rt = Runtime::from_repository(dir.path(), Some(&cfg.to_string()), |_, _| {
+        Ok(RuntimeContext::default())
+    })
+    .unwrap();
+    let err = rt
+        .dispatch_actions(&program(), json!({"id":"A"}), 7, "d", &db)
+        .unwrap_err();
+    assert!(err.message.contains("not authorized"));
+    cfg["provider"][2]["fields"] = json!(["missing"]);
+    let p = compile(&SOURCE.replace(
+        "    - default: true",
+        "    - when: 'true'
+      results: {outcome: PASS}
+    - default: true",
+    ));
+    let err = runtime(dir.path(), &cfg)
+        .dispatch_actions(&p, json!({"id":"A"}), 7, "d", &db)
+        .unwrap_err();
+    assert!(err.message.contains("projection"));
+    assert!(!dir.path().join("state.db").exists());
+    for field in ["fields", "unexpected"] {
+        let mut invalid = config("http://127.0.0.1:1");
+        invalid["provider"][2][field] = if field == "fields" {
+            V::Null
+        } else {
+            json!(true)
+        };
+        assert!(Runtime::from_json(invalid.to_string().as_bytes(), dir.path()).is_err());
+    }
+}
+
+#[test]
+fn missing_or_duplicate_providers_fail_before_evaluation() {
+    let dir = tempdir().unwrap();
+    let mut cfg = config("http://127.0.0.1:1");
+    cfg["provider"][2]["id"] = json!("web");
+    assert!(Runtime::from_json(cfg.to_string().as_bytes(), dir.path()).is_err());
+    cfg["provider"].as_array_mut().unwrap().pop();
+    cfg["provider"][1]["destinations"] = json!(["open_case", "open_case"]);
+    assert!(Runtime::from_json(cfg.to_string().as_bytes(), dir.path()).is_err());
+    assert!(!dir.path().join("state.db").exists());
+}
+
+#[test]
+fn interrupted_evaluation_never_reissues_calls_or_commits() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("j");
+    let rt = runtime(dir.path(), &config("http://127.0.0.1:1"));
+    Journal::open(&db, true)
+        .unwrap()
+        .save(&Entry {
+            request_id: "lost".into(),
+            namespace: String::new(),
+            request_hash: "original".into(),
+            phase: Phase::Evaluating,
+            decision: V::Null,
+            commit: None,
+            state_destination: None,
+            receipts: vec![],
+            failure: None,
+        })
+        .unwrap();
+    assert_eq!(
+        rt.recover_actions(&db, "lost").unwrap_err().code,
+        "E_ACTION_INTERRUPTED"
+    );
+    assert_eq!(
+        Runtime::action_status(&db, None).unwrap(),
+        json!({"pending":["lost"]})
+    );
+    assert!(!dir.path().join("state.db").exists());
+}
+
+#[test]
+fn action_secrets_resolve_only_after_host_validation() {
+    let dir = tempdir().unwrap();
+    let cfg = config("${CODEL_TEST_MISSING_ACTION_ADDRESS_61F2}");
+    let result = Runtime::from_repository(dir.path(), Some(&cfg.to_string()), |_, view| {
+        assert_eq!(
+            view.unwrap()["providers"]["web"]["url"],
+            cfg["provider"][1]["url"]
+        );
+        Err(err("E_HOST_DENIED", "denied by host"))
+    });
+    assert_eq!(result.err().unwrap().code, "E_HOST_DENIED");
+    let mut cfg = config("http://127.0.0.1:1");
+    cfg["provider"][1]["authorization"] = json!("invalid\nheader");
+    let rt = runtime(dir.path(), &cfg);
+    let db = dir.path().join("j");
+    assert_eq!(
+        rt.dispatch_actions(&program(), json!({"id":"A"}), 7, "d", &db)
+            .unwrap_err()
+            .code,
+        "E_BINDING"
+    );
+    assert!(!dir.path().join("state.db").exists());
+}
+
+#[test]
+fn delivery_addresses_are_required_only_for_live_dispatch() {
+    let dir = tempdir().unwrap();
+    let p = program();
+    let mut cfg = config("${CODEL_TEST_MISSING_ACTION_ADDRESS_61F2}");
+    // The bare URL and the dedicated destination must both defer secrets.
+    cfg["provider"][1].as_object_mut().unwrap().remove("path");
+    let path = dir.path().join("bindings.json");
+    std::fs::write(&path, cfg.to_string()).unwrap();
+    let rt = Runtime::load(&path).unwrap();
+    let facts = json!({"id":"A"});
+    let (decision, _) = codel_engine::prepare(&p, &rt, facts.clone(), 7).unwrap();
+    let plan = RuntimeConfig::simulate_actions(&path, &p, &decision).unwrap();
+    assert_eq!(plan["dispatch_plan"].as_array().unwrap().len(), 2);
+    assert!(rt.config.actions["web"].resolved.get().is_none());
+    assert!(rt.config.providers["web"].check("web").is_err());
+    let db = dir.path().join("journal.db");
+    let error = rt.dispatch_actions(&p, facts, 7, "d1", &db).unwrap_err();
+    assert_eq!(error.code, "E_BINDING");
+    assert_eq!(
+        Runtime::action_status(&db, None).unwrap(),
+        json!({"pending":[]})
+    );
+    assert!(Runtime::from_json(config("${bad-key}").to_string().as_bytes(), dir.path()).is_err());
+    assert!(
+        Runtime::from_json(config("file:///tmp/sms").to_string().as_bytes(), dir.path()).is_err()
+    );
+}

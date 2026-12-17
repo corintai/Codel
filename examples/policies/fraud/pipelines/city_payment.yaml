@@ -1,0 +1,35 @@
+import:
+  actions: [actions/decisions.yaml]
+  features: [features/city_payment.yaml]
+  rulesets: [rulesets/city_payment.yaml]
+
+pipeline:
+  id: city_payment
+  name: "RisingWave · 异地支付"
+
+  step:
+    - id: evaluate
+      ruleset: city_payment_risk
+      when: feature.city_payments_7d != null
+      next: end
+
+  decision:
+    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        actions:
+          - action: VERIFY_LOCATION
+        set:
+          city_payments_7d: "${feature.city_payments_7d}"
+
+    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "PASS"
+      results:
+        outcome: PASS
+        set:
+          city_payments_7d: "${feature.city_payments_7d}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_DATA

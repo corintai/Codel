@@ -1,0 +1,7 @@
+import:
+  states: [states/calls.yaml]
+
+rule:
+  id: quota_reached
+  name: "预留前判断任务配额是否耗尽"
+  when: state.calls.found && state.calls.value >= 2

@@ -1,0 +1,28 @@
+feature_group:
+  - id: settled_transfers
+    from: transfers
+
+    source:
+      by:
+        subject: "${facts.subject}"
+      timestamp: occurred_at
+      where: status == "settled"
+
+    feature:
+      - id: sent_hour
+        aggregate:
+          method: SUM
+          field: amount
+          window: 1h
+
+      - id: payees_hour
+        aggregate:
+          method: DISTINCT
+          field: payee
+          window: 1h
+
+      - id: mean_transfer
+        aggregate:
+          method: AVG
+          field: amount
+          window: 30d

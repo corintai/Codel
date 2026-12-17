@@ -86,6 +86,23 @@ func checkReload(root string) {
 }
 
 func main() {
+	{
+		root := "packages/codel-sdk-python/examples/runtime-home/policy"
+		document := map[string]any{"provider": []any{map[string]any{"lists": []string{"flagged_devices"}, "id": "device_screening", "type": "memory", "entries": []string{"device-7"}}}}
+		fixed, err := codel.CompileWithDocument(root, document)
+		check(err)
+		live, err := codel.OpenWithDocument(root, document)
+		check(err)
+		catalog, err := live.Catalog()
+		check(err)
+		decision, err := fixed.Execute(map[string]string{"device": "device-7"}, 0)
+		check(err)
+		if !strings.Contains(string(catalog), "list.contains") || !strings.Contains(string(decision), "REVIEW") {
+			panic("in-memory bindings")
+		}
+		check(fixed.Close())
+		check(live.Close())
+	}
 	spec, err := codel.Spec()
 	check(err)
 	for _, path := range []string{"versions.json", "0.1/overall.md", "0.1/schema/language.json"} {
@@ -139,6 +156,21 @@ func main() {
 		decision, err := bound.Execute(input, 120)
 		check(err)
 		assertDecision(decision, json.RawMessage(`{"outcome":"DECLINE","set":{"count":12}}`))
+		if folder := os.Getenv("CODEL_TAPES"); folder != "" {
+			journal := folder + "/actions.sqlite"
+			report, err := bound.Dispatch(input, 120, "rq_shared", journal)
+			check(err)
+			var data map[string]json.RawMessage
+			check(json.Unmarshal(report, &data))
+			assertDecision(data["request_id"], json.RawMessage(`"rq_shared"`))
+			assertDecision(data["decision"], decision)
+			recovered, err := bound.RecoverActions("rq_shared", journal)
+			check(err)
+			assertDecision(recovered, report)
+			status, err := bound.ActionStatus(journal, "rq_shared")
+			check(err)
+			assertDecision(status, report)
+		}
 		async := <-bound.ExecuteAsync(input, 120)
 		check(async.Err)
 		assertDecision(decision, async.Decision)
@@ -205,10 +237,10 @@ func main() {
 	check(json.Unmarshal(record, &tape))
 	var decision struct {
 		Outcome string
-		Actions []string
+		Actions []map[string]string
 	}
 	check(json.Unmarshal(result, &decision))
-	if len(tape.Trace) == 0 || string(result) != string(replayed) || decision.Outcome != "APPROVE" || !reflect.DeepEqual(decision.Actions, []string{"QUEUE_REVIEW"}) || !reflect.DeepEqual(calls, []string{"state", "state", "commit", "state", "state", "commit"}) {
+	if len(tape.Trace) == 0 || string(result) != string(replayed) || decision.Outcome != "APPROVE" || !reflect.DeepEqual(decision.Actions, []map[string]string{{"action": "QUEUE_REVIEW"}}) || !reflect.DeepEqual(calls, []string{"state", "state", "commit", "state", "state", "commit"}) {
 		panic("contract mismatch")
 	}
 	batch, e := p.ExecuteBatch([]any{json.RawMessage(data), json.RawMessage(data)}, 0)

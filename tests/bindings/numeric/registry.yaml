@@ -16,4 +16,7 @@ pipeline:
         set:
           half: ${facts.amount / 2}
           label: ${facts.label}
+          characters: ${length(facts.label)}
+          rounded: ${round(facts.amount / 4)}
+          matches: '${intersects([1, 2], [2.0, 3])}'
           limit: 9007199254740991

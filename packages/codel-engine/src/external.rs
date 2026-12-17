@@ -1,115 +1,11 @@
 use super::*;
-use eval::{equal, render, scalar};
-fn encode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-            out.push(b as char)
-        } else {
-            out.push_str(&format!("%{b:02X}"))
-        }
-    }
-    out
-}
-fn param(x: &V) -> Result<String> {
-    if x.is_null() {
-        Ok(String::new())
-    } else {
-        render(x)
-    }
-}
-fn path(s: &str, params: &V) -> Result<String> {
-    let mut result = String::new();
-    let mut input = s;
-    while let Some((prefix, rest)) = input.split_once('{') {
-        let Some((name, tail)) = rest.split_once('}') else {
-            return Err(failure("invalid placeholder"));
-        };
-        result.push_str(prefix);
-        result.push_str(&encode(&param(
-            params
-                .get(name)
-                .ok_or_else(|| failure("missing path value"))?,
-        )?));
-        input = tail;
-    }
-    result.push_str(input);
-    if result.contains('}')
-        || result.split('/').any(|s| {
-            matches!(
-                s.to_ascii_lowercase().replace("%2e", ".").as_str(),
-                "." | ".."
-            )
-        })
-    {
-        return Err(failure("invalid path segment"));
-    }
-    Ok(result)
-}
-/// Parse placeholders as complete JSON values. Escaped quotes and braces in
-/// user data never participate in template parsing.
-fn body(s: &str, params: &V) -> Result<V> {
-    let mut out = String::new();
-    let mut quote = false;
-    let mut esc = false;
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        if esc {
-            esc = false;
-            out.push(c);
-            continue;
-        }
-        if quote && c == '\\' {
-            esc = true;
-            out.push(c);
-            continue;
-        }
-        if c == '$' && it.peek() == Some(&'{') {
-            it.next();
-            let mut key = String::new();
-            loop {
-                match it.next() {
-                    None => return Err(failure("missing }")),
-                    Some('}') => break,
-                    Some(v) => key.push(v),
-                }
-            }
-            if quote {
-                if !out.ends_with('"') || it.next() != Some('"') {
-                    return Err(failure("partial JSON template"));
-                }
-                out.pop();
-                quote = false;
-            }
-            if !matches!(out.trim_end().chars().last(), None | Some(':' | '[' | ','))
-                || !matches!(
-                    it.clone().find(|x| !x.is_whitespace()),
-                    None | Some('}' | ']' | ',')
-                )
-            {
-                return Err(failure("placeholder must occupy one complete JSON value"));
-            }
-            let x = params
-                .get(&key)
-                .ok_or_else(|| failure("missing body parameter"))?;
-            out.push_str(&x.to_string());
-            continue;
-        }
-        if c == '"' {
-            quote = !quote
-        }
-        out.push(c)
-    }
-    serde_json::from_str(&out).map_err(|_| failure("invalid JSON template"))
-}
+use eval::{equal, scalar};
 impl Run<'_> {
     pub(super) async fn service_step(&mut self, s: &V) -> Result<()> {
         let (id, name) = service_target(s)?;
         let args = self.service_args(id, name, s).await?;
         let decl = self.p.get("service", id)?;
-        let response = self
-            .call("service", id, text(&decl["provider"]), decl, args)
-            .await;
+        let response = self.call("service", id, decl, args).await;
         self.apply_service(s, response)
     }
     pub(super) async fn parallel(&mut self, members: &[V]) -> Result<()> {
@@ -120,7 +16,7 @@ impl Run<'_> {
             calls.push(Call {
                 kind: "service".into(),
                 id: id.into(),
-                binding: text(&decl["provider"]).into(),
+                binding: text(&decl["from"]).into(),
                 declaration: decl.clone(),
                 args: self.service_args(id, name, member).await?,
                 as_of: self.record.as_of,
@@ -157,33 +53,19 @@ impl Run<'_> {
         for (k, v) in inputs {
             params[k] = self.value(v).await?
         }
-        let mut query = vec![];
-        for key in items(&op["query_params"]) {
-            if let Some(x) = params.get(text(key)) {
-                query.push(format!("{}={}", encode(text(key)), encode(&param(x)?)))
-            }
-        }
-        let timeout = [s, op, decl]
-            .into_iter()
-            .find_map(|x| x["timeout_ms"].as_u64())
-            .unwrap_or(10000);
-        let mut args = json!({"method":text(&op["method"]),"operation":name,"path":path(text(&op["path"]),&params)?,"query":query.join("&"),"timeout_ms":timeout});
-        if let Some(t) = op["request_body"].as_str() {
-            args["body"] = body(t, &params)?
-        }
-        Ok(args)
+        Ok(json!({"operation":name,"params":params}))
     }
     fn apply_service(&mut self, s: &V, response: Result<V>) -> Result<()> {
         let (id, name) = service_target(s)?;
         let decl = self.p.get("service", id)?;
         let op = &decl["operations"][name];
-        let mapping = &op["response"]["mapping"];
+        let mapping = &op["response"]["fields"];
         let fallback = &op["response"]["fallback"];
         let mapped = pairs(mapping).next().is_some();
         let result = match response {
             Err(e) => match e.code.as_str() {
                 "E_TIMEOUT" => Err(("TIMEOUT", e)),
-                "E_TRANSPORT" => Err(("TRANSPORT_ERROR", e)),
+                "E_TRANSPORT" => Err(("UNAVAILABLE", e)),
                 _ => return Err(e),
             },
             Ok(wire) => {
@@ -192,14 +74,11 @@ impl Run<'_> {
                     .filter(|s| (100..=599).contains(s))
                     .ok_or_else(|| provider_error("invalid HTTP status"))?;
                 if !(200..300).contains(&status) {
-                    Err(("HTTP_ERROR", provider_error("HTTP failure")))
+                    Err(("SERVICE_ERROR", provider_error("HTTP failure")))
                 } else if wire.get("body").is_none() || mapped && !wire["body"].is_object() {
                     Err(("INVALID_RESPONSE", provider_error("invalid response body")))
                 } else if mapped {
-                    let mut data = json!({});
-                    for (k, v) in pairs(mapping) {
-                        data[k] = mapping_value(&wire["body"], text(v))?.clone();
-                    }
+                    let data = &wire["body"];
                     if pairs(&op["response"]["fields"])
                         .any(|(k, t)| !matches_type(&data[k], text(t)))
                     {
@@ -208,7 +87,11 @@ impl Run<'_> {
                             provider_error("invalid Service response field"),
                         ))
                     } else {
-                        Ok(data)
+                        Ok(V::Object(
+                            pairs(mapping)
+                                .map(|(k, _)| (k.clone(), data[k].clone()))
+                                .collect(),
+                        ))
                     }
                 } else {
                     Ok(wire["body"].clone())
@@ -223,7 +106,9 @@ impl Run<'_> {
                         return Err(error);
                     }
                     &fallback["value"]
-                } else if !fallback.is_null() && matches!(kind, "HTTP_ERROR" | "INVALID_RESPONSE") {
+                } else if !fallback.is_null()
+                    && matches!(kind, "SERVICE_ERROR" | "INVALID_RESPONSE")
+                {
                     fallback
                 } else {
                     return Err(error);
@@ -249,9 +134,7 @@ impl Run<'_> {
         if matches!(mode, "REGEX" | "PREFIX") && !key.is_string() {
             return Err(failure("List requires string"));
         }
-        let result = self
-            .call("list", id, text(&d["provider"]), d, key.clone())
-            .await?;
+        let result = self.call("list", id, d, key.clone()).await?;
         if let Some(hit) = result.as_bool() {
             return Ok(hit);
         }
@@ -269,7 +152,6 @@ impl Run<'_> {
             return Ok(v);
         }
         let d = self.p.get(k, id)?;
-        let binding = text(&d["provider"]);
         if self.trace {
             self.event("observe", json!(key));
         }
@@ -298,9 +180,7 @@ impl Run<'_> {
                         scalar(&value)?;
                         params[param] = value;
                     }
-                    let v = self
-                        .call("model", name, text(&decl["provider"]), decl, params)
-                        .await?;
+                    let v = self.call("model", name, decl, params).await?;
                     let mut out = json!({});
                     for (field, t) in pairs(&decl["fields"]) {
                         if !matches_type(&v[field], text(t)) {
@@ -314,7 +194,7 @@ impl Run<'_> {
             }
             "graph" => {
                 let x = self.fact(text(&d["start"]))?;
-                let response = self.call(k, id, binding, d, x).await?;
+                let response = self.call(k, id, d, x).await?;
                 let complete = response["complete"]
                     .as_bool()
                     .ok_or_else(|| provider_error("invalid coverage"))?;
@@ -330,7 +210,7 @@ impl Run<'_> {
             }
             "state" => {
                 let input = self.fact(text(&d["key"]))?;
-                let raw = self.call(k, id, binding, d, input).await?;
+                let raw = self.call(k, id, d, input).await?;
                 let found = raw["found"]
                     .as_bool()
                     .ok_or_else(|| provider_error("missing State presence"))?;

@@ -1,0 +1,330 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.records.credit": {
+      "status": 200,
+      "body": {
+        "score": 700,
+        "overdue": false
+      }
+    },
+    "service.records.income": {
+      "status": 200,
+      "body": {
+        "monthly": 600000
+      }
+    }
+  },
+  "calls": [
+    "service.records.credit",
+    "service.records.income"
+  ],
+  "check_args": {
+    "service.records.credit": {
+      "params": {
+        "id": "app/42"
+      }
+    },
+    "service.records.income": {
+      "params": {
+        "id": "app/42",
+        "months": 6
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "lower income caps the offer",
+      "responses": {
+        "service.records.income": {
+          "status": 200,
+          "body": {
+            "monthly": 599999
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "LIMIT_ASSIGNED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "CREATE_OFFER"
+          }
+        ],
+        "set": {
+          "limit_cents": 300000
+        }
+      }
+    },
+    {
+      "name": "never exceed requested amount",
+      "facts": {
+        "requested_cents": 200000
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "LIMIT_ASSIGNED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "CREATE_OFFER"
+          }
+        ],
+        "set": {
+          "limit_cents": 200000
+        }
+      }
+    },
+    {
+      "name": "timeout is not zero income",
+      "responses": {
+        "service.records.income": {
+          "error": "E_TIMEOUT"
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "RECORDS_INCOMPLETE",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "VERIFY_DOCUMENTS"
+          }
+        ]
+      }
+    },
+    {
+      "name": "overdue takes priority over missing income",
+      "responses": {
+        "service.records.credit": {
+          "status": 200,
+          "body": {
+            "score": 740,
+            "overdue": true
+          }
+        },
+        "service.records.income": {
+          "status": 200,
+          "body": {
+            "monthly": null
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "INELIGIBLE",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "no qualifying band",
+      "responses": {
+        "service.records.income": {
+          "status": 200,
+          "body": {
+            "monthly": 299999
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "OUTSIDE_OFFER_BANDS",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing bureau report cannot clear overdue debt",
+      "responses": {
+        "service.records.credit": {
+          "error": "E_TRANSPORT"
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "RECORDS_INCOMPLETE",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "VERIFY_DOCUMENTS"
+          }
+        ]
+      }
+    },
+    {
+      "name": "below minimum score",
+      "responses": {
+        "service.records.credit": {
+          "status": 200,
+          "body": {
+            "score": 599,
+            "overdue": false
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "INELIGIBLE",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "minimum score at standard limit",
+      "facts": {
+        "requested_cents": 500000
+      },
+      "responses": {
+        "service.records.credit": {
+          "status": 200,
+          "body": {
+            "score": 600,
+            "overdue": false
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "LIMIT_ASSIGNED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "CREATE_OFFER"
+          }
+        ],
+        "set": {
+          "limit_cents": 500000
+        }
+      }
+    },
+    {
+      "name": "one cent over limit at score 699",
+      "facts": {
+        "requested_cents": 500001
+      },
+      "responses": {
+        "service.records.credit": {
+          "status": 200,
+          "body": {
+            "score": 699,
+            "overdue": false
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "LIMIT_REVIEW_REQUIRED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "REVIEW_LIMIT"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one cent over limit at score 700",
+      "facts": {
+        "requested_cents": 800001
+      },
+      "responses": {
+        "service.records.credit": {
+          "status": 200,
+          "body": {
+            "score": 700,
+            "overdue": false
+          }
+        }
+      },
+      "calls": [
+        "service.records.credit",
+        "service.records.income"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "LIMIT_REVIEW_REQUIRED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "REVIEW_LIMIT"
+          }
+        ]
+      }
+    }
+  ]
+}

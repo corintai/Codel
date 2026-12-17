@@ -1,0 +1,5 @@
+# Independent confirmed evidence for the same graph snapshot. A miss
+# cannot establish that an incomplete traversal found all the links.
+list:
+  - id: verified_links
+    from: verified_links

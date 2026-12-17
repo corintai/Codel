@@ -1,40 +1,20 @@
 {
-  "credit-admission": [
-    {"name":"zero_income","changes":{"verified_income_cents":0},"expected":{"outcome":"DECLINE","reasons":[{"code":"ADMISSION_DENIED","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"default_veto","changes":{"active_default":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"ADMISSION_DENIED","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"above_40_percent","changes":{"projected_debt_cents":400001},"expected":{"outcome":"REVIEW","reasons":[{"code":"DEBT_RATIO_HIGH","visibility":"INTERNAL"}],"actions":["REVIEW_AFFORDABILITY"]}},
-    {"name":"at_50_percent","changes":{"projected_debt_cents":500000},"expected":{"outcome":"REVIEW","reasons":[{"code":"DEBT_RATIO_HIGH","visibility":"INTERNAL"}],"actions":["REVIEW_AFFORDABILITY"]}},
-    {"name":"above_50_percent","changes":{"projected_debt_cents":500001},"expected":{"outcome":"DECLINE","reasons":[{"code":"ADMISSION_DENIED","visibility":"INTERNAL"}],"actions":[]}}
-  ],
-  "credit-limit": [
-    {"name":"overdue","changes":{"overdue":true},"expected":{"outcome":"DECLINE","reasons":[{"code":"CREDIT_INELIGIBLE","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"below_minimum","changes":{"credit_score":599},"expected":{"outcome":"DECLINE","reasons":[{"code":"CREDIT_INELIGIBLE","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"minimum_standard","changes":{"credit_score":600,"requested_cents":500000},"expected":{"outcome":"APPROVE","reasons":[{"code":"STANDARD_TIER_ELIGIBLE","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"above_standard","changes":{"credit_score":699,"requested_cents":500001},"expected":{"outcome":"REVIEW","reasons":[{"code":"LIMIT_REVIEW_REQUIRED","visibility":"INTERNAL"}],"actions":["REVIEW_LIMIT"]}},
-    {"name":"above_upper","changes":{"requested_cents":800001},"expected":{"outcome":"REVIEW","reasons":[{"code":"LIMIT_REVIEW_REQUIRED","visibility":"INTERNAL"}],"actions":["REVIEW_LIMIT"]}}
-  ],
   "credit-scoring": [
     {"name":"below_both","changes":{"late_payments_12m":1,"utilization_bps":7999},"expected":{"outcome":"APPROVE","reasons":[{"code":"REPAYMENT_RISK_LOW","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"at_35","changes":{"late_payments_12m":1},"expected":{"outcome":"REVIEW","reasons":[{"code":"REPAYMENT_RISK_INTERMEDIATE","visibility":"INTERNAL"}],"actions":["REVIEW_REPAYMENT_HISTORY"]}},
+    {"name":"at_35","changes":{"late_payments_12m":1},"expected":{"outcome":"REVIEW","reasons":[{"code":"REPAYMENT_RISK_INTERMEDIATE","visibility":"INTERNAL"}],"actions":[{"action": "REVIEW_REPAYMENT_HISTORY"}]}},
     {"name":"short_history_alone","changes":{"late_payments_12m":0,"utilization_bps":0,"history_months":5},"expected":{"outcome":"APPROVE","reasons":[{"code":"REPAYMENT_RISK_LOW","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"late_and_short","changes":{"history_months":5,"utilization_bps":7999},"expected":{"outcome":"REVIEW","reasons":[{"code":"REPAYMENT_RISK_INTERMEDIATE","visibility":"INTERNAL"}],"actions":["REVIEW_REPAYMENT_HISTORY"]}}
-  ],
-  "exposure-control": [
-    {"name":"one_cent_over","changes":{"requested_cents":150001},"expected":{"outcome":"DECLINE","reasons":[{"code":"EXPOSURE_CHECK_FAILED","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"at_concentration","changes":{"requested_cents":50000},"expected":{"outcome":"REVIEW","reasons":[{"code":"CONCENTRATION_REVIEW_REQUIRED","visibility":"INTERNAL"}],"actions":["REVIEW_CONCENTRATION"]}},
-    {"name":"below_concentration","changes":{"requested_cents":49999},"expected":{"outcome":"APPROVE","reasons":[{"code":"EXPOSURE_CLEARED","visibility":"INTERNAL"}],"actions":["RESERVE_EXPOSURE"]}},
-    {"name":"negative_pending","changes":{"pending_cents":-1},"expected":{"outcome":"DECLINE","reasons":[{"code":"EXPOSURE_CHECK_FAILED","visibility":"INTERNAL"}],"actions":[]}}
+    {"name":"late_and_short","changes":{"history_months":5,"utilization_bps":7999},"expected":{"outcome":"REVIEW","reasons":[{"code":"REPAYMENT_RISK_INTERMEDIATE","visibility":"INTERNAL"}],"actions":[{"action": "REVIEW_REPAYMENT_HISTORY"}]}}
   ],
   "overdue-management": [
     {"name":"no_arrears","changes":{"days_past_due":0},"expected":{"outcome":"DECLINE","reasons":[{"code":"NO_OVERDUE_PAYMENT","visibility":"INTERNAL"}],"actions":[]}},
-    {"name":"last_reminder","changes":{"days_past_due":29},"expected":{"outcome":"APPROVE","reasons":[{"code":"REMINDER_ALLOWED","visibility":"INTERNAL"}],"actions":["QUEUE_REMINDER"]}},
-    {"name":"restriction_overrides_age","changes":{"contact_restricted":true},"expected":{"outcome":"HOLD","reasons":[{"code":"OUTREACH_RESTRICTED","visibility":"INTERNAL"}],"actions":["SUSPEND_OUTREACH"]}},
-    {"name":"disputed","changes":{"disputed":true,"days_past_due":1},"expected":{"outcome":"HOLD","reasons":[{"code":"OUTREACH_RESTRICTED","visibility":"INTERNAL"}],"actions":["SUSPEND_OUTREACH"]}}
+    {"name":"last_reminder","changes":{"days_past_due":29},"expected":{"outcome":"APPROVE","reasons":[{"code":"REMINDER_ALLOWED","visibility":"INTERNAL"}],"actions":[{"action": "QUEUE_REMINDER"}]}},
+    {"name":"restriction_overrides_age","changes":{"contact_restricted":true},"expected":{"outcome":"HOLD","reasons":[{"code":"OUTREACH_RESTRICTED","visibility":"INTERNAL"}],"actions":[{"action": "SUSPEND_OUTREACH"}]}},
+    {"name":"disputed","changes":{"disputed":true,"days_past_due":1},"expected":{"outcome":"HOLD","reasons":[{"code":"OUTREACH_RESTRICTED","visibility":"INTERNAL"}],"actions":[{"action": "SUSPEND_OUTREACH"}]}}
   ],
   "risk-pricing": [
-    {"name":"short_a","changes":{"grade":"A","term_months":12},"expected":{"outcome":"APPROVE","reasons":[{"code":"QUOTE_AVAILABLE","visibility":"INTERNAL"}],"actions":["PRESENT_QUOTE"],"set":{"rate_bps":400}}},
-    {"name":"long_a","changes":{"grade":"A"},"expected":{"outcome":"APPROVE","reasons":[{"code":"QUOTE_AVAILABLE","visibility":"INTERNAL"}],"actions":["PRESENT_QUOTE"],"set":{"rate_bps":500}}},
-    {"name":"short_b","changes":{"term_months":6},"expected":{"outcome":"APPROVE","reasons":[{"code":"QUOTE_AVAILABLE","visibility":"INTERNAL"}],"actions":["PRESENT_QUOTE"],"set":{"rate_bps":550}}},
+    {"name":"short_a","changes":{"grade":"A","term_months":12},"expected":{"outcome":"APPROVE","reasons":[{"code":"QUOTE_AVAILABLE","visibility":"INTERNAL"}],"actions":[{"action": "PRESENT_QUOTE"}],"set":{"rate_bps":400}}},
+    {"name":"long_a","changes":{"grade":"A"},"expected":{"outcome":"APPROVE","reasons":[{"code":"QUOTE_AVAILABLE","visibility":"INTERNAL"}],"actions":[{"action": "PRESENT_QUOTE"}],"set":{"rate_bps":500}}},
+    {"name":"short_b","changes":{"term_months":6},"expected":{"outcome":"APPROVE","reasons":[{"code":"QUOTE_AVAILABLE","visibility":"INTERNAL"}],"actions":[{"action": "PRESENT_QUOTE"}],"set":{"rate_bps":550}}},
     {"name":"unknown_grade","changes":{"grade":"C"},"expected":{"outcome":"DECLINE","reasons":[{"code":"NO_PRICE","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"unsupported_term","changes":{"term_months":18},"expected":{"outcome":"DECLINE","reasons":[{"code":"NO_PRICE","visibility":"INTERNAL"}],"actions":[]}}
   ]

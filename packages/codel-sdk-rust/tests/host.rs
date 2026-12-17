@@ -5,17 +5,15 @@ const DOC: &str = r#"codel: "0.1"
 registry: [{pipeline: evaluate, when: "true"}]
 service:
   - id: scoring
-    provider: scoring
+    from: scoring
     operation:
       - id: lookup
         name: Check customer risk
         description: Retrieve a score for the customer
-        method: GET
-        path: /risk
+        read_only: true
         response:
-          mapping: {score: "items[0].scores[1]"}
           fallback:
-            on: [TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]
+            on: [TIMEOUT, UNAVAILABLE, SERVICE_ERROR, INVALID_RESPONSE]
             value: {score: null}
 pipeline:
   id: evaluate
@@ -41,25 +39,18 @@ fn input() -> Value {
     json!({"scores":[4,7]})
 }
 fn valid() -> Value {
-    json!({"status":200,"body":{"items":[{"scores":[3,7]}]}})
+    json!({"status":200,"body":{"score":7}})
 }
 
 #[test]
 fn typed_service_checks_output_mapping_and_fallback() {
     let doc = DOC
-        .replace(
-            "          mapping:",
-            "          fields: {score: INTEGER}\n          mapping:",
-        )
+        .replace("response:", "response:\n          fields: {score: INTEGER}")
         .replace("value: {score: null}", "value: {score: 0}");
     let policy = compile(&doc).unwrap();
     let good = policy.record(input(), 0, &|_: &Call| Ok(valid()));
     assert_eq!(good.result.unwrap()["outcome"], "APPROVE");
-    for body in [
-        json!({}),
-        json!({"items":[{"scores":[1,null]}]}),
-        json!({"items":[{"scores":[1,"7"]}]}),
-    ] {
+    for body in [json!({}), json!({"score":null}), json!({"score":"7"})] {
         let rec = policy.record(input(), 0, &|_: &Call| {
             Ok(json!({"status":200, "body":body}))
         });
@@ -89,10 +80,7 @@ fn typed_service_checks_output_mapping_and_fallback() {
 #[test]
 fn typed_service_identity_fields_follow_the_output_path() {
     let doc = DOC
-        .replace(
-            "mapping: {score: \"items[0].scores[1]\"}",
-            "fields: {score: INTEGER}",
-        )
+        .replace("response:", "response:\n          fields: {score: INTEGER}")
         .replace("value: {score: null}", "value: {score: 0}");
     for (selector, path) in [
         ("{id: lookup, service: scoring.lookup, next: end}", "service.lookup"),
@@ -116,11 +104,8 @@ fn scoped_errors_and_arrays() {
     let p = compile(DOC).unwrap();
     for (answer, reason) in [
         (Err(err("E_TIMEOUT", "timeout")), "TIMEOUT"),
-        (
-            Err(err("E_TRANSPORT", "lost connection")),
-            "TRANSPORT_ERROR",
-        ),
-        (Ok(json!({"status":503})), "HTTP_ERROR"),
+        (Err(err("E_TRANSPORT", "lost connection")), "UNAVAILABLE"),
+        (Ok(json!({"status":503})), "SERVICE_ERROR"),
         (Ok(json!({"status":200})), "INVALID_RESPONSE"),
     ] {
         let rec = p.record(input(), 0, &|_: &Call| answer.clone());
@@ -147,7 +132,7 @@ fn scoped_errors_and_arrays() {
         "E_TIMEOUT"
     );
     let missing = p.record(input(), 0, &|_: &Call| {
-        Ok(json!({"status":200,"body":{"items":[]}}))
+        Ok(json!({"status":200,"body":{"score":null}}))
     });
     assert_eq!(missing.result.unwrap()["outcome"], "REVIEW");
     assert!(!missing.trace.iter().any(|v| v["event"] == "fallback"));
@@ -157,17 +142,20 @@ fn scoped_errors_and_arrays() {
         "DECLINE"
     );
     for bad in ["[-1]", "[*]", "[x]", "[1.1]", "[0", "[01]"] {
-        assert!(compile(&DOC.replace("[0]", bad)).is_err(), "{bad}");
         assert!(compile(&DOC.replace("facts.scores[1]", &format!("facts.scores{bad}"))).is_err());
     }
     for bad in ["[TIMEOUT, TIMEOUT]", "[ERROR]", "[]"] {
         assert!(compile(&DOC.replace(
-            "[TIMEOUT, TRANSPORT_ERROR, HTTP_ERROR, INVALID_RESPONSE]",
+            "[TIMEOUT, UNAVAILABLE, SERVICE_ERROR, INVALID_RESPONSE]",
             bad
         ))
         .is_err());
     }
-    assert!(compile(&DOC.replace("value: {score:", "value: {wrong:")).is_err());
+    assert!(compile(
+        &DOC.replace("response:", "response:\n          fields: {score: INTEGER}")
+            .replace("value: {score:", "value: {wrong:")
+    )
+    .is_err());
 }
 #[test]
 fn continuation_and_offline_comparison() {
@@ -187,7 +175,7 @@ fn continuation_and_offline_comparison() {
         p.compare_record(&candidate, &rec).unwrap().result.unwrap()["outcome"],
         "HOLD"
     );
-    let changed = compile(&DOC.replace("/risk", "/new")).unwrap();
+    let changed = compile(&DOC.replace("read_only: true", "params: {id: new}")).unwrap();
     assert_eq!(
         p.compare_record(&changed, &rec).unwrap_err().code,
         "E_INCOMPARABLE"
@@ -234,7 +222,7 @@ fn read_batch_requires_ordered_replies_and_never_writes() {
         assert_eq!(mixed[0].as_ref().unwrap()["outcome"], "APPROVE");
         assert_eq!(mixed[1].as_ref().unwrap_err().code, "E_INPUT_SCHEMA");
         assert_eq!(mixed[2].as_ref().unwrap_err().code, "E_BINDING");
-        let post = compile(&DOC.replace("GET", "POST")).unwrap();
+        let post = compile(&DOC.replace("read_only: true", "read_only: false")).unwrap();
         let state = Policy::load(
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tests/policies/case-review"),
@@ -267,16 +255,19 @@ fn read_batch_requires_ordered_replies_and_never_writes() {
 #[test]
 fn service_and_request_deadlines_are_distinct() {
     use tokio::time::{Duration, Instant};
-    let p = compile(&DOC.replace("method: GET", "method: GET\n        timeout_ms: 2")).unwrap();
+    let p = compile(DOC).unwrap();
     tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap()
         .block_on(async {
             let result = p
-                .execute_until(input(), 0, Instant::now() + Duration::from_secs(1), |_| {
-                    std::future::pending()
-                })
+                .execute_until(
+                    input(),
+                    0,
+                    Instant::now() + Duration::from_secs(1),
+                    |_| async { Err(err("E_TIMEOUT", "host timeout")) },
+                )
                 .await
                 .unwrap();
             assert_eq!(result["outcome"], "REVIEW");
@@ -325,10 +316,8 @@ fn state_commits_are_matched_offline_and_never_issued_twice() {
 fn service_selector_and_parameter_overrides() {
     let doc = DOC
         .replace(
-            "path: /risk",
-            r#"path: "/risk/{id}"
-        params: {months: 12, currency: "USD"}
-        query_params: [months, currency]"#,
+            "read_only: true",
+            r#"params: {months: 12, currency: "USD"}"#,
         )
         .replace(
             "service: scoring.lookup",
@@ -340,8 +329,10 @@ fn service_selector_and_parameter_overrides() {
     assert_eq!(call.id, "scoring");
     assert_eq!(call.binding, "scoring");
     assert_eq!(call.args["operation"], "lookup");
-    assert_eq!(call.args["path"], "/risk/a%2Fb");
-    assert_eq!(call.args["query"], "months=7&currency=USD");
+    assert_eq!(
+        call.args["params"],
+        json!({"id":"a/b","months":7,"currency":"USD"})
+    );
     assert_eq!(policy.replay(&record).unwrap(), record);
     for invalid in [
         "scoring",
@@ -402,11 +393,10 @@ fn null_comparisons_distinguish_presence_without_masking_service_errors() {
 registry: [{pipeline: evaluate, when: "true"}]
 service:
   - id: scoring
-    provider: scoring
+    from: scoring
     operation:
       - id: lookup
-        method: GET
-        path: /risk
+        read_only: true
 pipeline:
   id: evaluate
   name: Check
@@ -433,7 +423,7 @@ pipeline:
             Ok(json!({"status":200,"body":body}))
         })
     };
-    for body in [json!({}), json!({"items":[]}), json!({"items":[{}]})] {
+    for body in [json!({}), json!({"score":null}), json!({"items":[{}]})] {
         assert_eq!(evaluate(body).unwrap(), missing);
     }
     assert_eq!(

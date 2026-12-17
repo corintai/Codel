@@ -38,7 +38,7 @@ pipeline:
       results: {{outcome: PASS, set: {{value: "${{feature.x}}"}}}}
 feature:
   - id: x
-    provider: db
+    from: orders
 {decl}
 "#
     ))
@@ -51,10 +51,9 @@ fn measure(policy: &Policy, response: Result<Value>) -> Result<Value> {
     Ok(rec.result?["set"]["value"].clone())
 }
 
-const TEMPORAL: &str =
-    "    temporal: {method: TIME_SINCE, from: orders, by: {id: 1}, unit: MINUTES}";
-const LOOKUP: &str = "    lookup: {method: GET, key: sample}";
-const AGG: &str = "    aggregate:\n      from: orders\n      by: {id: 1}";
+const TEMPORAL: &str = "    temporal: {method: TIME_SINCE, by: {id: 1}, unit: MINUTES}";
+const LOOKUP: &str = "    lookup: {key: sample}";
+const AGG: &str = "    aggregate:\n      by: {id: 1}";
 
 #[test]
 fn fallback_distinguishes_query_failure_from_missing_history() {
@@ -109,7 +108,7 @@ fn history_failure_stops_before_later_dependencies_or_actions() {
     assert_eq!(rec.observations[1].call.id, "later");
     let result = rec.result.unwrap();
     assert_eq!(result["set"]["score"], 8);
-    assert_eq!(result["actions"], json!(["PUBLISH_SCORE"]));
+    assert_eq!(result["actions"], json!([{"action":"PUBLISH_SCORE"}]));
 }
 
 #[test]
@@ -258,7 +257,7 @@ fn defaults_are_checked_even_when_overridden() {
         "  step:\n    - {id: fetch, service: db.get, params: {id: 3}, next: check}\n",
     );
     for entry in [BASE, src.as_str()] {
-        let doc=format!("{entry}service:\n  - id: db\n    provider: db\n    operation:\n      - id: get\n        method: GET\n        path: /data\n        params: {{id: \"${{EXPR}}\"}}\n");
+        let doc=format!("{entry}service:\n  - id: db\n    from: db\n    operation:\n      - id: get\n        params: {{id: \"${{EXPR}}\"}}\n");
         for expr in [
             "unknown_ns.foo",
             "results.check.matched",
@@ -276,7 +275,7 @@ fn defaults_are_checked_even_when_overridden() {
 
 #[test]
 fn explicit_mapped_fallback_shape_is_checked_before_compilation() {
-    let doc="service:\n  - id: db\n    provider: db\n    operation:\n      - id: get\n        method: GET\n        path: /data\n        response:\n          mapping: {risk: data.risk}\n          fallback: ";
+    let doc="service:\n  - id: db\n    from: db\n    operation:\n      - id: get\n        response:\n          fields: {risk: NUMBER}\n          fallback: ";
     for value in [
         "0",
         "{}",
@@ -399,7 +398,7 @@ pipeline:
     - {{id: {read}, rule: test, next: end}}
     - {{id: {write}, service: stock.get, output: vars.stock, next: end}}
   decision: [{{default: true, results: {{outcome: PASS}}}}]
-service: [{{id: stock, provider: stock, operation: [{{id: get, method: GET, path: /stock}}]}}]
+service: [{{id: stock, from: stock, operation: [{{id: get}}]}}]
 rule: {{id: test, name: Read, when: exists(vars.stock)}}
 "#
         );
@@ -410,18 +409,22 @@ rule: {{id: test, name: Read, when: exists(vars.stock)}}
 #[test]
 fn integer_configuration_does_not_relax_payload_limits() {
     for spelling in ["2", "2.0", "2e0", "18446744073709551615"] {
-        let list = format!("list: [{{id: names, provider: names, cache_ttl: {spelling}, reload_interval: {spelling}}}]");
-        let service = format!("service: [{{id: api, provider: api, timeout_ms: {spelling}, operation: [{{id: get, method: GET, path: /, timeout_ms: {spelling}}}]}}]");
-        validate(&list).unwrap();
-        validate(&service).unwrap();
+        let list =
+            format!("list: [{{id: names, from: names, cache_ttl: {spelling}, reload_interval: {spelling}}}]");
+        let service = format!("service: [{{id: api, from: api, timeout_ms: {spelling}, operation: [{{id: get, timeout_ms: {spelling}}}]}}]");
+        assert!(validate(&list).is_err());
+        assert!(validate(&service).is_err());
     }
     for spelling in ["2.1", "18446744073709551616"] {
         assert!(validate(&format!(
-            "list: [{{id: names, provider: names, cache_ttl: {spelling}}}]"
+            "list: [{{id: names, from: names, cache_ttl: {spelling}}}]"
         ))
         .is_err());
     }
-    assert!(validate("service: [{id: api, provider: api, operation: [{id: get, method: GET, path: /, params: {timeout_ms: 18446744073709551615}}]}]").is_err());
+    assert!(validate(
+        "service: [{id: api, from: api, operation: [{id: get, params: {timeout_ms: 18446744073709551615}}]}]"
+    )
+    .is_err());
 }
 
 #[test]

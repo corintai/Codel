@@ -71,10 +71,7 @@ is sufficient. A Boolean literal `true` and `"${true}"` both produce a
 Boolean in a value field. `"true"` is a string.
 
 Keep conditions bare. Quote `when: "!facts.disabled"` to avoid a YAML
-tag and `when: "true"` for a constant condition. The
-[Service request body](service.md#http-request-mapping) uses resolved
-parameter names in JSON slots. Escape literal substitutions in the parameter
-value before inserting it into the body.
+tag and `when: "true"` for a constant condition. [Service parameters](service.md#operation-defaults) use the same value rules.
 
 ## Array indices
 
@@ -83,14 +80,13 @@ In expressions, index an array after a named field of `facts`, `vars` or
 without leading zeros. Reject negative indices, computed indices and wildcards.
 Facts have scalar array elements. Dynamic Service data can contain nested
 arrays and objects, such as `service.lookup.items[0].score`. For optional
-Service fields use [response mapping](service.md#output-scope).
+Service fields see [output scope](service.md#output-scope).
 `exists(service.lookup.items[0])` is invalid.
 
 Guard optional elements with `exists(facts.scores[0])` or
 `vars.items[0] != null`. An out-of-range index makes both tests false.
 A direct read raises `E_MISSING_INPUT` for facts and `E_RESULT_UNAVAILABLE`
-for other outputs. Indexing a non-array raises `E_TYPE`. A [Service mapping](service.md#http-response-mapping)
-has its own missing-value rules. Bare binding paths retain their own grammar.
+for other outputs. Indexing a non-array raises `E_TYPE`. Bare binding paths retain their own grammar.
 
 ## Conditions
 
@@ -138,6 +134,8 @@ product    = unary { ("*" | "/" | "%") unary }
 unary      = ("!" | "-") unary | primary
 primary    = number | string | boolean | path | "(" expression ")"
            | "exists" "(" ("facts." | "vars.") path ")"
+           | function "(" argument ["," argument] ")"
+argument   = expression | array
 path       = identifier { "." identifier | "[" index "]" }
 index      = "0" | nonzero { digit }
 boolean    = "true" | "false"
@@ -165,6 +163,114 @@ The grammar also accepts single quotes. Both styles accept
 `\\`, `\"`, `\'`, `\/`, `\n`, `\r`, `\t`, `\b`, `\f` and `\uXXXX`
 (four hexadecimal digits, including surrogate pairs). Decode YAML before
 expression escapes. Operators inside a string are literal.
+
+## Built-in functions
+
+The 16 names below are case-sensitive. The `function` production above
+covers every row except `exists`, which has its own path production.
+Use calls in ordinary expressions, including a `when` or a single
+`${expression}` substitution. Nested calls are valid. An array literal is
+valid as an argument only where a signature accepts an array. A function
+does not expand the [scope](context.md#expression-scope) of a field or
+turn a path-only position into an expression. [Feature formulas](feature.md#expression)
+accept only the eight numeric functions.
+
+Check every call at compilation, including skipped branches. Report
+`E_INVALID_REF` for unknown names, invalid paths or unavailable references.
+Report `E_TYPE` for incorrect arity or known incompatible argument types.
+Check dynamic values at execution. Evaluate arguments once, left to right,
+before applying the function. A skipped call evaluates no arguments.
+A failed argument stops evaluation and propagates its error. Ordinary
+value arguments reject null with `E_TYPE`. No call catches a missing
+value, a provider failure or an arithmetic error.
+
+### Presence
+
+`exists(path) -> BOOLEAN` tests one declared `facts` or `vars` path.
+It inspects presence without requiring an ordinary read of the final
+value. An absent optional field, unassigned variable, absent child or
+out-of-range index gives false. Present values include zero, false,
+empty strings, empty arrays and an explicitly null variable. A wrong
+container type raises `E_TYPE`. Request values must still pass the
+[input contract](context.md). Expressions such as `exists(trim(facts.text))`
+and references such as `exists(feature.score)` are invalid.
+
+```yaml
+when: exists(facts.text) && length(trim(facts.text)) > 0
+```
+
+### Numeric functions
+
+Each argument must be an `INTEGER` or a finite `NUMBER`. For `min` and
+`max` both integer operands give an integer. Any `NUMBER` operand gives
+a `NUMBER`, even when the selected operand is an integer or the two
+values compare equal. The sign of floating zero is normalized to positive
+zero in numeric function results.
+
+| Call | Result type | Value | Example |
+|---|---|---|---|
+| `min(a, b)` | As above | Smaller value | `min(5, 2.0)` gives `2.0` |
+| `max(a, b)` | As above | Larger value | `max(-2, 0)` gives `0` |
+| `abs(x)` | Same as `x` | Absolute value | `abs(-2.5)` gives `2.5` |
+| `sqrt(x)` | `NUMBER` | Nonnegative square root | `sqrt(9)` gives `3.0` |
+| `ceil(x)` | `INTEGER` | Least integer at least `x` | `ceil(-2.8)` gives `-2` |
+| `floor(x)` | `INTEGER` | Greatest integer at most `x` | `floor(-2.2)` gives `-3` |
+| `round(x)` | `INTEGER` | Nearest integer, ties away from zero | `round(-2.5)` gives `-3` |
+| `trunc(x)` | `INTEGER` | Drop the fractional part toward zero | `trunc(-2.8)` gives `-2` |
+
+Apply rounding to the evaluated operand. `E_NUMBER_OVERFLOW` covers
+`sqrt` of a negative number and any integer result outside the
+[exact range](context.md#numeric-values). No saturation or wrapping
+is permitted. To set an integer value after division, choose a rounding
+rule explicitly.
+
+```yaml
+set:
+  vars.offer_cents: "${min(facts.requested_cents, floor(facts.income_cents * 35 / 100))}"
+```
+
+### Text functions
+
+Each call takes one `STRING`. Use Unicode default case conversion and
+the Unicode `White_Space` property, independent of the machine locale.
+Preserve the input's normalization form unless changed by the mapping
+itself. Case conversion can change the number of scalar values.
+
+| Call | Result type | Value | Example |
+|---|---|---|---|
+| `length(s)` | `INTEGER` | Count Unicode scalar values, including combining marks | `length("汉🦀")` gives `2` |
+| `trim(s)` | `STRING` | Remove leading and trailing whitespace | `trim("  a b  ")` gives `"a b"` |
+| `lower(s)` | `STRING` | Convert to lowercase | `lower("ABC")` gives `"abc"` |
+| `upper(s)` | `STRING` | Convert to uppercase | `upper("ß")` gives `"SS"` |
+
+`length("")` is zero. `length("e\u0301")` is two. The precomposed
+`length("é")` is one. String comparisons remain case-sensitive.
+
+### Array functions
+
+Accept scalar array literals, declared fact arrays and in-scope dynamic
+arrays. Use the [membership](#membership) element rules. Validate all
+elements, even after an early match or when the other array is empty.
+Both arrays must have compatible element types. A literal empty array
+has no element constraint. A typed empty array retains its declared type
+during static checking. Reject null elements, nested arrays, objects and
+incompatible types with `E_TYPE`. A named List is a lookup target and
+cannot be passed as an array.
+
+| Call | Result type | Value | Example |
+|---|---|---|---|
+| `size(a)` | `INTEGER` | Number of elements, including duplicates | `size([1, 1])` gives `2` |
+| `intersects(a, b)` | `BOOLEAN` | At least one common element | `intersects([1], [1.0, 2])` gives true |
+| `subset(a, b)` | `BOOLEAN` | Every element of `a` occurs in `b` | `subset(["r", "w"], ["r"])` gives false |
+
+Both predicates ignore order and repetition. An empty array intersects
+nothing. The empty array is a subset of every compatible array. Equal
+sets are subsets of each other. Require a separate size check if an empty
+request must fail.
+
+```yaml
+when: size(facts.requested_permissions) > 0 && subset(facts.requested_permissions, facts.parent_permissions)
+```
 
 ## Types and errors
 

@@ -1,0 +1,22 @@
+import:
+  features: [features/credit.yaml]
+
+table:
+  id: base_price
+  name: "按评分及期限确定基础年利率（基点）"
+
+  columns: [feature.credit_points, facts.term_months]
+
+  row:
+    - conditions: [">= 760", "<= 12"]
+      set:
+        vars.rate: 480
+        vars.grade: "A"
+
+    - conditions: [">= 680", "*"]
+      set:
+        vars.rate: 620
+        vars.grade: "B"
+
+    - default: true
+      signal: REVIEW

@@ -47,13 +47,13 @@ order. Reject missing targets, unreachable steps and cycles.
 | `rule: <rule_id>` | `next` | Returns status and, on completion, a Boolean match. |
 | `ruleset: <ruleset_id>` | `next` | Returns status and, on completion, a local signal. |
 | [`table: <table_id>`](table.md) | `next` | Applies the first matching row and returns status and a local signal. |
-| [`parallel`](#25-parallel-reads) | `next` | Groups independent GETs. Each member writes `service.<member_id>`. |
+| [`parallel`](#25-parallel-reads) | `next` | Groups independent reads. Each member writes `service.<member_id>`. |
 | `pipeline: <pipeline_id>` | `next` | Returns status and the completed child's outcome as a signal. |
 | [`service: <service_id>.<operation_id>`](service.md#service-invocation-in-a-pipeline) | `next` | Validates [typed response fields](service.md#typed-response-fields) when declared and stores data at `service.<step_id>` or the explicit output path. |
 | [`state: <state_id>`](state.md#writes) | `operation`, `value`, `next` | Stage a typed write. Subsequent steps read the updated value through `state.<id>`. |
 | `route` (ordered list ending in one default row) | None | Selects one successor without creating a call result. |
 
-Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service steps and parallel members accept `params` and `timeout_ms`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
+Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service steps and parallel members accept `params`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
 [Service](service.md#call-example) and [State](state.md#writes)
 examples for their exact step forms.
 
@@ -118,21 +118,19 @@ step:
   - {id: price, table: limits, next: end}
 ```
 
-Declare 2–8 independent, read-only [Service](service.md) GETs. Each
-member requires `id` and `service: <service_id>.<operation_id>`. Only `params` and
-`timeout_ms` are optional. Member IDs are unique across steps and
-groups in this Pipeline. They cannot be edge targets. Use a
-[response mapping](service.md#output-scope) for optional nested fields.
+Declare 2–8 independent, [Service](service.md) operations with `read_only: true`. Each
+member requires `id` and `service: <service_id>.<operation_id>`. Only `params` is optional. Member IDs are unique across steps and
+groups in this Pipeline. They cannot be edge targets. See [output scope](service.md#output-scope) for optional nested fields.
 Reserve each `service.<member_id>` for its member, including against
 explicit outputs.
 
 1. Evaluate the group guard once. A skipped group produces no outputs.
 2. Prepare requests in declaration order using only data available before
    the group. Evaluate parameter dependencies normally. If preparation or
-   the provider budget check fails, dispatch none of the group's GETs.
-3. The host may overlap the GETs. Wait for the group before following
+   the provider budget check fails, dispatch none of the group's reads.
+3. The host may overlap the reads. Wait for the group before following
    `next`. Record replies in declaration order and apply each operation's
-   mapping and fallback in that order. The first unhandled error in that
+   field validation and fallback in that order. The first unhandled error in that
    order aborts execution, independent of completion order.
 4. On success expose all member outputs together. Neither group nor members
    create `results` entries. Put dependent work in a subsequent step.
@@ -167,7 +165,8 @@ Prove completion before reading a signal or match. For example, use
 when the call has a guard. For `==`, `!=` and literal array membership, reject
 unknown statuses and signals outside the called resource's possible outcomes.
 String operators such as `contains` and `regex` take substrings or patterns. A parent cannot inspect child
-internals or implicitly forward child reasons, response fields or actions.
+internals or implicitly forward child reasons or response fields. Reject a call
+to a Pipeline that declares nonempty `actions`.
 Calls share [request variables](context.md#request-variables). Each Pipeline
 invocation has a separate [Service output scope](service.md#output-scope).
 
@@ -187,7 +186,7 @@ See the [credit decision fragment](overall.md#decision-results).
 | `outcome` | Required. One of the [five outcomes](overall.md#signals-and-outcomes). |
 | `reasons` | Optional nonempty ordered list. Each reason has a code matching `^[A-Z][A-Z0-9_]*$` and `PUBLIC` or `INTERNAL` visibility. Reject duplicates and conflicting visibility. The first code is primary. Only public codes may leave the trusted boundary. |
 | `set` | Optional nonempty map from plain [identifiers](expression.md#operator-precedence) to [scalar values](expression.md#value-expressions-and-interpolation). Never writes to `vars`. |
-| `actions` | Optional ordered list of unique, nonblank strings. |
+| `actions` | Optional ordered list of [typed intents](action.md). Each Action ID occurs at most once per row. |
 
 Evaluate the selected row’s values in ascending ASCII field order against one snapshot.
 A whole `${...}` preserves its scalar type. Interpolated text returns a string.

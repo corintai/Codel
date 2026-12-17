@@ -8,6 +8,7 @@
   "oneOf": [
     {"required": ["registry"]},
     {"required": ["pipeline"]},
+    {"required": ["action"]},
     {"required": ["table"]},
     {"required": ["ruleset"]},
     {"required": ["rule"]},
@@ -32,6 +33,11 @@
       "items": {"$ref": "#/definitions/registryEntry"}
     },
     "pipeline": {"$ref": "#/definitions/pipeline"},
+    "action": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/definitions/action"}
+    },
     "feature": {
       "type": "array",
       "minItems": 1,
@@ -165,6 +171,35 @@
         "visibility": {"enum": ["INTERNAL", "PUBLIC"]}
       }
     },
+    "action": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "to": {"$ref": "common.json#/definitions/asset"},
+        "id": {"$ref": "common.json#/definitions/id"},
+        "name": {"$ref": "common.json#/definitions/text"},
+        "description": {"type": "string"},
+        "params": {
+          "type": "object",
+          "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+          "additionalProperties": {"$ref": "common.json#/definitions/scalarType"}
+        }
+      }
+    },
+    "actionIntent": {
+      "type": "object",
+      "required": ["action"],
+      "additionalProperties": false,
+      "properties": {
+        "action": {"$ref": "common.json#/definitions/id"},
+        "params": {
+          "type": "object",
+          "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+          "additionalProperties": {"$ref": "common.json#/definitions/value"}
+        }
+      }
+    },
     "decisionResults": {
       "type": "object",
       "required": ["outcome"],
@@ -187,7 +222,7 @@
         "actions": {
           "type": "array",
           "uniqueItems": true,
-          "items": {"$ref": "common.json#/definitions/text"}
+          "items": {"$ref": "#/definitions/actionIntent"}
         }
       }
     },
@@ -263,8 +298,7 @@
                 "properties": {
                   "id": {"$ref": "common.json#/definitions/id"},
                   "service": {"$ref": "#/definitions/serviceTarget"},
-                  "params": {"$ref": "common.json#/definitions/params"},
-                  "timeout_ms": {"$ref": "common.json#/definitions/timeout"}
+                  "params": {"$ref": "common.json#/definitions/params"}
                 }
               }
             }
@@ -307,7 +341,6 @@
             "next": {"$ref": "common.json#/definitions/identifier"},
             "params": {"$ref": "common.json#/definitions/params"},
             "output": {"type": "string", "pattern": "^(service|vars)\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"},
-            "timeout_ms": {"$ref": "common.json#/definitions/timeout"},
             "when": {"$ref": "common.json#/definitions/condition"}
           }
         },

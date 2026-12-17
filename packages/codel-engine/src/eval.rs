@@ -138,6 +138,107 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
         _ => Err(failure("invalid operator")),
     }
 }
+// The entire array must be valid even when a comparison has an early hit.
+// Compare numbers by their exact binary64 value, including INTEGER and ±0.
+fn array<'a>(v: &'a V, kind: &mut Option<&'static str>) -> Result<&'a [V]> {
+    let items = v
+        .as_array()
+        .ok_or_else(|| failure("expected scalar array"))?;
+    for x in items {
+        scalar(x)?;
+        let t = if x.is_number() {
+            "NUMBER"
+        } else {
+            scalar_type(x)
+        };
+        if *kind.get_or_insert(t) != t {
+            return Err(failure("incompatible array elements"));
+        }
+    }
+    Ok(items)
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum Key<'a> {
+    Bool(bool),
+    Text(&'a str),
+    Number(u64),
+}
+fn key(v: &V) -> Key<'_> {
+    match v {
+        V::Bool(x) => Key::Bool(*x),
+        V::String(s) => Key::Text(s),
+        _ => {
+            let n = v.as_f64().expect("validated scalar array");
+            Key::Number(if n == 0.0 { 0 } else { n.to_bits() })
+        }
+    }
+}
+
+fn builtin(function: Builtin, a: &V, b: Option<&V>, formula: bool) -> Result<V> {
+    use Builtin::*;
+    if formula && (a.is_null() || b.is_some_and(V::is_null)) {
+        return Ok(V::Null);
+    }
+    let second = || b.expect("arity checked by resolver");
+    let floating = |n: f64| number(if n == 0.0 { 0.0 } else { n });
+    match function {
+        Exists => unreachable!("exists uses path lookup"),
+        Min | Max => {
+            let b = second();
+            let (x, y) = (num(a)?, num(b)?);
+            let n = if function == Min { x.min(y) } else { x.max(y) };
+            if a.is_i64() && b.is_i64() {
+                integer(n as i128)
+            } else {
+                floating(n)
+            }
+        }
+        Abs => {
+            let n = num(a)?.abs();
+            if a.is_i64() {
+                integer(n as i128)
+            } else {
+                floating(n)
+            }
+        }
+        Sqrt => floating(num(a)?.sqrt()),
+        Ceil | Floor | Round | Trunc => {
+            let n = num(a)?;
+            let rounded = match function {
+                Ceil => n.ceil(),
+                Floor => n.floor(),
+                Round => n.round(),
+                _ => n.trunc(),
+            };
+            // A finite f64 beyond i128 saturates on cast and fails the exact-range check.
+            integer(rounded as i128)
+        }
+        Length | Trim | Lower | Upper => {
+            let s = a.as_str().ok_or_else(|| failure("expected string"))?;
+            match function {
+                Length => integer(s.chars().count() as i128),
+                Trim => Ok(V::String(s.trim().to_owned())),
+                Lower => Ok(V::String(s.to_lowercase())),
+                _ => Ok(V::String(s.to_uppercase())),
+            }
+        }
+        Size => integer(array(a, &mut None)?.len() as i128),
+        Intersects | Subset => {
+            let mut kind = None;
+            let left = array(a, &mut kind)?;
+            let right = array(second(), &mut kind)?;
+            let keys: std::collections::HashSet<_> = right.iter().map(key).collect();
+            let contains = |v: &V| keys.contains(&key(v));
+            Ok(V::Bool(if function == Subset {
+                left.iter().all(contains)
+            } else {
+                left.iter().any(contains)
+            }))
+        }
+    }
+}
+
 impl Run<'_> {
     pub(super) fn fact(&self, path: &str) -> Result<V> {
         let mut v = &self.record.facts;
@@ -262,32 +363,14 @@ impl Run<'_> {
                 .is_some()))
             }
             E::Call(name, args) => {
-                let mut xs = Vec::with_capacity(args.len());
-                for x in args {
-                    xs.push(Box::pin(self.eval(x)).await?);
-                }
-                if xs.iter().any(V::is_null) {
-                    return Ok(V::Null);
-                }
-                let n = num(&xs[0])?;
-                match name.as_str() {
-                    "min" | "max" => {
-                        let m = num(&xs[1])?;
-                        Ok(xs[usize::from(if name == "min" { m < n } else { m > n })].clone())
-                    }
-                    "sqrt" => number(n.sqrt()),
-                    "floor" => number(n.floor()),
-                    "ceil" => number(n.ceil()),
-                    "round" => number(n.round()),
-                    "abs" => {
-                        if let Some(x) = xs[0].as_i64() {
-                            integer((x as i128).abs())
-                        } else {
-                            number(n.abs())
-                        }
-                    }
-                    _ => Err(failure("invalid function")),
-                }
+                let function = Builtin::resolve(name, args.len())?;
+                let first = Box::pin(self.eval(&args[0])).await?;
+                let second = if let Some(arg) = args.get(1) {
+                    Some(Box::pin(self.eval(arg)).await?)
+                } else {
+                    None
+                };
+                builtin(function, &first, second.as_ref(), self.formula)
             }
             E::Unary(op, x) => {
                 let v = Box::pin(self.eval(x)).await?;

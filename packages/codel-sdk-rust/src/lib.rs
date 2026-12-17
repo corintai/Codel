@@ -1,5 +1,9 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
+pub mod backtest;
 mod catalog;
+pub mod coverage;
+mod fixtures;
+pub use fixtures::Fixtures;
 mod engine;
 /// Offline language specification bundled with this SDK release.
 pub mod spec {
@@ -53,8 +57,8 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, Capability, ManagedList, Proofs, QueryTrace, Runtime,
-    RuntimeConfig, RuntimeContext, RuntimeRecord,
+    config_env_key, resolve_config_value, Bindings, Capability, ManagedList, Proofs, QueryTrace,
+    ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome, RuntimeRecord,
 };
 
 #[cfg(feature = "runtime")]
@@ -79,6 +83,41 @@ impl Policy {
     #[cfg(feature = "runtime")]
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
         runtime.check(&self.0, &self.requirements())
+    }
+    /// Offline logical compatibility check, independent of live activation.
+    #[cfg(feature = "runtime")]
+    pub fn check_catalog(&self, catalog: &ResourceCatalog) -> Result<()> {
+        catalog.check(&self.0, &self.requirements())
+    }
+
+    /// Whether evaluation (excluding optional Action delivery) requires providers.
+    pub fn needs_bindings(&self) -> bool {
+        self.requirements().keys().any(|(kind, id)| {
+            kind != "feature"
+                || self
+                    .0
+                    .get(kind, id)
+                    .is_ok_and(|d| d["enabled"] != false && d["type"] != "EXPRESSION")
+        })
+    }
+    /// Evaluate once and deliver via a durable runtime journal. Inspect `complete`
+    /// and the individual dispatch receipts even on a successful decision.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch(
+        &self,
+        facts: Value,
+        as_of: i64,
+        runtime: &Runtime,
+        request_id: &str,
+        journal: &Path,
+    ) -> Result<Value> {
+        self.check_runtime(runtime)?;
+        runtime.dispatch_actions(&self.0, facts, as_of, request_id, journal)
+    }
+    /// Plan routes for an offline result. No provider is opened or invoked.
+    #[cfg(feature = "runtime")]
+    pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
+        RuntimeConfig::simulate_actions(bindings, &self.0, decision)
     }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
@@ -356,26 +395,17 @@ impl Policy {
             }
             let calls = std::iter::once(call).chain(next.siblings());
             let waits = calls.map(|call| {
-                let end = call.args["timeout_ms"]
-                    .as_u64()
-                    .filter(|_| call.kind == "service")
-                    .and_then(|ms| now.checked_add(std::time::Duration::from_millis(ms)))
-                    .unwrap_or(deadline)
-                    .min(deadline);
                 let commit = call.kind == "commit";
                 let fut = provider(call);
                 async move {
-                    match timeout_at(end, fut).await {
+                    match timeout_at(deadline, fut).await {
                         Ok(reply) => Ok(reply),
                         Err(_) if commit => Err(err(
                             "E_STATE_COMMIT",
                             "deadline exceeded, commit outcome unknown",
                         )
                         .stage("execute")),
-                        Err(_) if end == deadline => Err(expired()),
-                        Err(_) => Ok(Err(
-                            err("E_TIMEOUT", "Service deadline exceeded").stage("execute")
-                        )),
+                        Err(_) => Err(expired()),
                     }
                 }
             });
@@ -403,14 +433,14 @@ impl Policy {
             for step in items(&pipeline["step"]) {
                 let writes = if step.get("service").is_some() {
                     let (name, operation) = service_target(step)?;
-                    self.0.get("service", name)?["operations"][operation]["method"] != "GET"
+                    self.0.get("service", name)?["operations"][operation]["read_only"] != true
                 } else {
                     step.get("state").is_some()
                 };
                 if writes {
                     return Err(err(
                         "E_SDK",
-                        "read batch excludes State writes and non-GET operations",
+                        "read batch excludes State writes and operations without read_only",
                     ));
                 }
             }
@@ -724,12 +754,12 @@ pub fn check_sources(
 #[test]
 fn async_and_batch_share_the_compiled_policy() {
     let p = Policy::load(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/risk/risk-pricing"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/risk"),
         "registry.yaml",
         "input-schema.yaml",
     )
     .unwrap();
-    let facts = json!({"operation":"credit.quote","grade":"B","term_months":24});
+    let facts = json!({"operation":"credit.rate","grade":"B","term_months":24});
     let results = p
         .execute_batch(vec![facts.clone(), facts.clone()], 0, &Unbound)
         .unwrap();

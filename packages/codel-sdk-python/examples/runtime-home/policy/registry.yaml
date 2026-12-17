@@ -1,0 +1,21 @@
+codel: "0.1"
+
+registry:
+  - when: "true"
+    pipeline: screen
+
+list:
+  - id: flagged_devices
+    from: flagged_devices
+
+pipeline:
+  id: screen
+
+  decision:
+    - when: facts.device in list.flagged_devices
+      results:
+        outcome: REVIEW
+
+    - default: true
+      results:
+        outcome: PASS

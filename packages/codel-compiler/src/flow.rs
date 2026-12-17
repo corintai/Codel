@@ -28,7 +28,7 @@ fn immutable(e: &E) -> bool {
     match e {
         E::Literal(_) => true,
         E::FieldAccess(a) => a[0] == "facts",
-        E::Call(n, args) => n == "exists" && args.iter().all(immutable),
+        E::Call(_, args) => args.iter().all(immutable),
         E::Unary(_, x) => immutable(x),
         E::Binary(l, _, r) => immutable(l) && immutable(r),
     }
@@ -107,6 +107,14 @@ fn scalar(t: &str) -> Result<()> {
         return Err(ty("scalar required"));
     }
     Ok(())
+}
+fn array_item(t: &str) -> Result<&str> {
+    match t {
+        "?" => Ok("?"),
+        _ => t
+            .strip_prefix("ARRAY:")
+            .ok_or_else(|| ty("expected scalar array")),
+    }
 }
 fn compatible(a: &str, b: &str) -> Result<()> {
     if a == "NUMBER" && b == "INTEGER" {
@@ -413,7 +421,7 @@ impl Check<'_> {
         for d in &p.dependencies[id] {
             self.feature_facts(d, b, seen)?
         }
-        let q = &v["lookup"]["query_key"];
+        let q = v["lookup"].get("key").unwrap_or(&v["lookup"]["by"]);
         for val in [&v["dimension_value"], q]
             .into_iter()
             .chain(pairs(q).map(|x| x.1))
@@ -481,15 +489,57 @@ impl Check<'_> {
             }
             E::Literal(x) => scalar_type(x).into(),
             E::FieldAccess(a) => self.path(a, b, false)?,
-            E::Call(n, args) => {
-                if n != "exists" {
-                    return Err(invalid("unknown function"));
+            E::Call(name, args) => {
+                let function = Builtin::resolve(name, args.len())?;
+                if function == Builtin::Exists {
+                    let E::FieldAccess(a) = &args[0] else {
+                        return Err(invalid("expected path"));
+                    };
+                    self.path(a, b, true)?;
+                    return Ok("BOOLEAN".into());
                 }
-                let E::FieldAccess(a) = &args[0] else {
-                    return Err(invalid("expected path"));
-                };
-                self.path(a, b, true)?;
-                "BOOLEAN".into()
+                let first = self.expression(&args[0], b)?;
+                let second = || self.expression(&args[1], b);
+                use Builtin::*;
+                match function {
+                    Exists => unreachable!(),
+                    Min | Max => {
+                        require(&first, "NUMBER")?;
+                        let other = second()?;
+                        require(&other, "NUMBER")?;
+                        match (first.as_str(), other.as_str()) {
+                            ("INTEGER", "INTEGER") => "INTEGER",
+                            ("NUMBER", _) | (_, "NUMBER") => "NUMBER",
+                            _ => "?",
+                        }
+                        .into()
+                    }
+                    Abs | Sqrt | Ceil | Floor | Round | Trunc => {
+                        require(&first, "NUMBER")?;
+                        match function {
+                            Abs => first,
+                            Sqrt => "NUMBER".into(),
+                            _ => "INTEGER".into(),
+                        }
+                    }
+                    Length | Lower | Upper | Trim => {
+                        require(&first, "STRING")?;
+                        if function == Length {
+                            "INTEGER"
+                        } else {
+                            "STRING"
+                        }
+                        .into()
+                    }
+                    Size => {
+                        array_item(&first)?;
+                        "INTEGER".into()
+                    }
+                    Intersects | Subset => {
+                        compatible(array_item(&first)?, array_item(&second()?)?)?;
+                        "BOOLEAN".into()
+                    }
+                }
             }
             E::Unary(op, x) => {
                 let t = self.expression(x, b)?;
@@ -707,7 +757,7 @@ impl Check<'_> {
                 let key = text(&step["output"]);
                 if key.starts_with("vars.") {
                     let (id, op) = service_target(step)?;
-                    let mapping = &p.get("service", id)?["operations"][op]["response"]["mapping"];
+                    let mapping = &p.get("service", id)?["operations"][op]["response"]["fields"];
                     let t = if pairs(mapping).next().is_some() {
                         "OBJECT"
                     } else {
@@ -931,7 +981,7 @@ impl Check<'_> {
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| format!("service.{}", text(&s["id"])));
-                        let m = &op["response"]["mapping"];
+                        let m = &op["response"]["fields"];
                         let mapped = pairs(m).next().is_some();
                         self.writer(&key, if mapped { "OBJECT" } else { "?" }.into())?;
                         env.retain(|x| !x.starts_with(&format!("{key}.")));
@@ -1020,6 +1070,12 @@ impl Check<'_> {
             self.refine(&mut selected, &row["when"], true);
             for (_, x) in pairs(&row["results"]["set"]) {
                 scalar(&self.value(x, &selected)?)?
+            }
+            for intent in items(&row["results"]["actions"]) {
+                let decl = p.get("action", text(&intent["action"]))?;
+                for (key, x) in pairs(&intent["params"]) {
+                    require(&self.value(x, &selected)?, text(&decl["params"][key]))?;
+                }
             }
             self.refine(&mut env, &row["when"], false)
         }

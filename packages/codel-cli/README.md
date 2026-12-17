@@ -140,13 +140,14 @@ the bundled pricing example to exercise the same [SDK](../codel-sdk-rust/README.
 as an embedded application.
 
 ```sh
-policy=examples/risk/risk-pricing
+policy=examples/policies/risk
+data="$PWD/examples/test/risk/risk-pricing"
 target/debug/codel validate --policy "$policy"
 target/debug/codel resolve --policy "$policy"
 target/debug/codel compile --policy "$policy"
-target/debug/codel execute --policy "$policy" --facts request.json
-target/debug/codel test --policy "$policy" --expected expected.json
-target/debug/codel explain --policy "$policy" --as-of 1767225600 --record /tmp/codel-record.json
+target/debug/codel execute --policy "$policy" -f "$data/request.json" --fixture examples/test/empty.json
+target/debug/codel test --policy "$policy" -f "$data/request.json" --expected "$data/expected.json"
+target/debug/codel explain --policy "$policy" -f "$data/request.json" --fixture examples/test/empty.json --as-of 1767225600 --record /tmp/codel-record.json
 target/debug/codel replay --policy "$policy" --record /tmp/codel-record.json
 ```
 
@@ -159,8 +160,8 @@ Use `--entry` to select a specific Registry file.
 selected directory. These commands run the same request from a checkout.
 
 ```sh
-target/debug/codel execute -p examples/risk/risk-pricing -f request.json
-(cd examples/risk/risk-pricing && ../../../target/debug/codel execute)
+target/debug/codel execute -p examples/policies/risk -f ../../test/risk/risk-pricing/request.json --fixture examples/test/empty.json
+(cd examples/policies/risk && ../../../target/debug/codel execute -f ../../test/risk/risk-pricing/request.json --fixture ../../test/empty.json)
 ```
 
 Validation checks the selected Registry alone.
@@ -170,14 +171,53 @@ JSON files default to `request.json` and `expected.json` under the root.
 Record paths resolve from the working directory. Restrict access to records
 and explanation output, which can include sensitive inputs and internal reasons.
 
-`codel execute --policy ./policy` and `codel explain --policy ./policy` load
-[bindings.yaml](../codel-runtime/README.md#trusted-bindings) from the policy
-root if present. Run these commands only on trusted repositories. An explicit
-`--bindings` file takes precedence and resolves from the working directory.
-Without either file execution uses `Unbound`. Fixture simulations, compilation
-and replay do not open live connections.
-Replay works from the recorded observations.
 Successful policy operations write JSON to stdout. Errors produce a nonzero exit status.
+
+## Runtime home and catalog
+
+For live `execute` and `explain`, an explicit `--bindings FILE` wins. Otherwise
+policies with external reads or State use `bindings.yaml` from the first
+applicable root in this order.
+
+1. `--home DIR`
+2. `CODEL_HOME` (an absolute path)
+3. `~/.corint/codel/`
+
+An invalid or missing selected file fails the request. The CLI no longer
+discovers a policy's sibling `bindings.yaml`. To migrate, pass its path with
+`--bindings` or move it and any relative assets to a trusted runtime home.
+Use only policies authorized to use that home's providers. Facts-only
+execution skips ambient bindings. Action simulation, dispatch and recovery
+still require explicit binding paths. Fixtures, compilation and replay
+never open live connections.
+
+The operator runs `codel catalog init` once to create an empty bindings file
+without overwriting an existing one. This is independent of `codel init`,
+which creates a policy. After configuring providers, run `codel catalog refresh`.
+It decodes bindings and atomically replaces `catalog.json` in the runtime home.
+Use `--bindings FILE` on refresh to select another source for this export.
+The live execution configuration remains unchanged. When upgrading from
+catalog version 3, refresh and re-export any saved snapshots. Version 4
+uses `type: feature` for entries published under `datasets` in the bindings.
+
+For the device example, create a temporary catalog from the supplied bindings.
+
+```sh
+home=$(mktemp -d)
+codel catalog refresh --home "$home" --bindings packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml
+codel catalog list --home "$home"
+codel catalog search "device" --home "$home"
+codel catalog describe flagged_devices --home "$home"
+codel catalog export --home "$home" --output "$home/snapshot.json"
+codel compile -p packages/codel-sdk-python/examples/runtime-home/policy --catalog "$home/snapshot.json"
+codel test -p packages/codel-sdk-python/examples/runtime-home/policy --catalog "$home/snapshot.json"
+```
+
+After refresh, inspection and export only need the catalog. Export prints JSON
+if you omit `--output` and refuses to overwrite files. See the
+[complete example](../../docs/examples.md#one-policy-with-file-and-database-bindings)
+and [catalog checks](../codel-runtime/README.md#resource-catalog).
+Without `--catalog`, compilation and fixture tests work without a runtime home.
 
 ## Start a policy
 
@@ -192,21 +232,53 @@ for the build ID and `codel version --json` for metadata including the changelog
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 
+## Run an offline provider example
+
+`test` checks the baseline and named cases in `fixtures.json` next to the
+selected Registry, including provider order, argument checks, decision
+fields, expected errors and committed State values. Use `test --fixture <path>`
+to select another suite. With no suite, `test` accepts a single request
+or aligned arrays of requests and expectations.
+
+```sh
+p=examples/policies/fraud
+data="$PWD/examples/test/fraud/transfer-verification"
+codel test -p "$p" -f "$data/request.json" --expected "$data/expected.json" --fixture "$data/fixtures.json" --coverage
+codel execute -p "$p" -f "$data/request.json" --fixture "$data/fixtures.json" --fixture-case "manual review"
+codel explain -p "$p" -f "$data/request.json" --fixture "$data/fixtures.json" --record example-record.json
+codel replay -p "$p" --record example-record.json
+```
+
+For `execute` and `explain`, select synthetic replies explicitly. Omitting
+`--fixture-case` runs the baseline. A missing reply or an unknown case
+fails the command. See the [fixture format](../../docs/examples.md#run-the-examples-locally).
+An execution without `--fixture` follows normal runtime binding rules.
+
+## Preview Action delivery
+
+Use `execute --action-mode SIMULATE` with the trusted delivery bindings to
+inspect an offline plan. The default `RETURN_ONLY` can still commit State.
+See [Action delivery and recovery](../../docs/domains/actions/design.md#cli-and-sdk)
+for `DISPATCH`, `action-status` and `recover-actions`.
+
 ## Review policy changes
 
 Run these commands from a Codel checkout with a compiled CLI on PATH.
 
 ```sh
-policy=examples/risk/risk-pricing
+policy=examples/policies/risk
+data="$PWD/examples/test/risk/risk-pricing"
 codel fmt --policy "$policy" --check
 codel lint --policy "$policy"
-codel test --policy "$policy" --coverage
+codel test --policy "$policy" -f "$data/request.json" --expected "$data/expected.json" --coverage
 codel diff --policy "$policy" --against ./candidate --facts requests.json
-codel bench --policy "$policy" --iterations 10000
+codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 ```
 
 - `codel format --policy "$policy"` (also `codel fmt`) updates the linked
-  sources, input contract and the policy root's `bindings.yaml` when present.
+  sources and input contract. Operators can add `--include-bindings` to format
+  a legacy `bindings.yaml` at the policy root explicitly. The formatter never
+  follows the runtime home.
   Write the `provider` list in `bindings.yaml` with `- id:` entries. Migrate
   old keys before formatting. See the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections)
   for `operation`, `step`, `route` and `row`.
@@ -222,7 +294,7 @@ codel bench --policy "$policy" --iterations 10000
   The formatter puts one blank line between declarations of the same kind.
   It expands `ruleset.rules` to one ID per line in evaluation order without
   inserting blank lines between IDs. Import lists retain their original style.
-  Inline declarations and mappings such as `by`, `window`, `response.fields`, `response.mapping`, `results`
+  Inline declarations and mappings such as `by`, `window`, `response.fields`, `results`
   and `set` expand while other short scalar lists stay inline. Layout changes
   preserve parsed YAML values. For single-line conditions, the formatter
   also rewrites `"admin" in facts.roles` as `facts.roles contains "admin"`
@@ -249,6 +321,100 @@ codel bench --policy "$policy" --iterations 10000
   repeated executions of a single request. Compilation, input cloning and
   result comparison are outside the timer. Use a release binary.
 
+## Backtest independent Records
+
+Use `backtest` for a complete per-request comparison. Point `--baseline`
+at the original policy and `--policy` at the candidate. Each JSONL line
+requires `schema_version: 1`, `kind: "record"`, a unique nonblank string
+`id` and the complete original Codel `record`. Preserve numeric types.
+Split datasets by original policy revision.
+
+Run this example from a checkout with a freshly built CLI. It uses one
+fixture and compares the policy with itself. Expect one unchanged decision.
+
+```sh
+p=examples/policies/fraud
+data="$PWD/examples/test/fraud/transfer-verification"
+work=$(mktemp -d)
+target/debug/codel explain -p "$p" -f "$data/request.json" --fixture "$data/fixtures.json" \
+  --fixture-case "manual review" --record "$work/record.json" >/dev/null
+python3 - "$work/record.json" > "$work/records.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1]) as saved:
+    print(json.dumps(dict(schema_version=1, kind="record", id="tx-1", record=json.load(saved))))
+PY
+target/debug/codel backtest --policy "$p" --baseline "$p" \
+  --dataset "$work/records.jsonl" --mode independent \
+  --output "$work/results" --progress jsonl
+cat "$work/results/summary.json"
+```
+
+Use a new output directory under an existing parent. The command validates
+and spools the dataset privately, verifies each baseline by strict replay,
+then compares the candidate on that request's frozen inputs. It never
+loads bindings, dispatches Actions or writes production State. A missing
+call or ambiguous reply excludes the pair even if the policy has a fallback.
+Replay alone cannot prove that a Record came from production.
+
+On exit 0, read the manifest path from stdout. Verify the five file hashes
+in `manifest.json` and check `summary.json` for exclusions before using
+`decisions.jsonl`, `errors.jsonl`, `transitions.json` and `coverage.json`.
+Protect the files as sensitive data. Optional progress and failure events
+go to stderr. Exit 1 reports a run failure, 2 invalid arguments and 130
+cancellation. Failures before publication leave the destination untouched.
+See the [result contract](../../docs/domains/backtesting/design.md#result-files).
+
+### Supplement candidate reads
+
+If a new branch needs data absent from a Record, prepare a separate
+[version 1 supplement](../../docs/domains/backtesting/design.md#p2-a-supplemented-records)
+with the [SDK adapter](../codel-sdk-rust/README.md#supplemented-records).
+Freeze the evidence first, then run the comparison offline.
+
+```sh
+codel backtest --baseline ./original --policy ./candidate \
+  --dataset ./records.jsonl --supplement ./supplement.jsonl \
+  --workers 4 --output ./results --progress jsonl
+```
+
+Match rows by exact request ID. A sparse file may omit IDs and use any
+row order. Keep observations within a row in call order. The original
+Record has priority, including observed failures. Only the candidate can
+consume extra read-only replies. A missing read excludes a pair only if
+execution reaches it. Never patch request facts, State or commits.
+
+Use `--workers` from 1 to 64 (default 1). Output follows Record order.
+Mocks require `--allow-mock`. Any supplied mock marks the entire run
+`synthetic_mixed`, even when unused. Inspect `summary.json` under
+`supplement_usage` for actual usage and `candidate.evidence_used` in
+`decisions.jsonl` for the ordered sources of each candidate decision.
+
+## Backtest independent Events
+
+Use an Event when you have the original request or a reconstruction of
+it. Supply one JSON object per line with a unique ID, Unix time in seconds,
+facts and frozen observations. Run this example from the workspace root
+with a fresh output path.
+
+```sh
+work=$(mktemp -d)
+printf '%s\n' '{"schema_version":1,"kind":"event","id":"q24","as_of":1767225600,"facts":{"operation":"credit.rate","grade":"B","term_months":24},"observations":[]}' > "$work/events.jsonl"
+target/debug/codel backtest --policy examples/policies/risk \
+  --dataset "$work/events.jsonl" --workers 4 --output "$work/results" --progress jsonl
+```
+
+Add `--baseline DIR` to simulate both policies on each request. Omit it
+for candidate decisions and coverage alone. Each side starts fresh at
+the row time. The default input check is strict. Use `--project-facts` to
+select each policy's declared fields before validation. Missing required
+fields still cause a per-side error.
+
+Prepare [frozen observations](../codel-sdk-rust/README.md#independent-events)
+for external calls, State reads and commits. A reached gap gives `missing`.
+The runner never calls live providers or carries writes to another row.
+Mocks require `--allow-mock`. Inspect each side's `input_fields` and
+`evidence_used` in [the results](../../docs/domains/backtesting/design.md#p2-b-event-results).
+
 ## Compare historical records offline
 
 ```sh
@@ -271,7 +437,7 @@ changed indices. A successful command can include incomparable rows. An
 invalid baseline stops the command. Protect reports like internal records.
 Use a new report path outside the history directory. The CLI refuses overwrites.
 
-For `execute` and `explain`, `--fixture` reads the JSON `observations` array
+For `execute` and `explain`, `--fixture` also accepts the JSON `observations` array
 from a trusted record. Supply its exact `--as-of` time. Paths for fixtures,
 records and reports are relative to the working directory. To detect shadowed
 numeric thresholds, use `lint`. It compares simple bounds on the same field
@@ -292,14 +458,19 @@ Replay stays offline. Reverification requires the evidence from a runtime
 record and makes live predictions using recorded inputs. Both `--atol` and
 `--rtol` default to zero.
 
+For [Action delivery](../../docs/domains/actions/design.md#request-identity),
+supply `--request-id` to `execute --action-mode DISPATCH` and reuse the value
+with `action-status` and `recover-actions`. Omitting it on `action-status`
+lists all pending requests. A new ID starts a distinct execution.
+
 For a historical diff, optionally add a top-level feedback object to each
 journal record. Keep the original record in the trusted journal.
 
 ```json
-{"feedback":{"decision_id":"purchase-17","expected_outcome":"REVIEW"}}
+{"feedback":{"request_id":"purchase-17","expected_outcome":"REVIEW"}}
 ```
 
-Each supplied ID must be unique across the run. The report separates
+Use the original request ID from the journal. Each supplied ID must be unique across the run. The report separates
 unlabelled and incomparable records from directly comparable feedback.
 The compatibility section flags changes to the input schema and required
 resources for review. Use `--target-bindings` for actual candidate binding

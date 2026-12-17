@@ -9,6 +9,12 @@ description = "Embedded SDK for compiling and executing Codel policies"
 exclude = ["tests/", "spec/**/.*"]
 
 [features]
+remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
+file-s3 = ["runtime", "codel-runtime/file-s3"]
+file-gcs = ["runtime", "codel-runtime/file-gcs"]
+file-oss = ["runtime", "codel-runtime/file-oss"]
+file-sftp = ["runtime", "codel-runtime/file-sftp"]
+file-hdfs = ["runtime", "codel-runtime/file-hdfs"]
 runtime = ["dep:codel-runtime"]
 
 [dependencies]

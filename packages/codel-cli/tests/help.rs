@@ -23,7 +23,9 @@ fn no_arguments_show_help_and_succeed() {
         help.lines().next(),
         Some(concat!("Codel CLI ", env!("CARGO_PKG_VERSION")))
     );
-    assert!(help.contains("Usage: codel <COMMAND>"));
+    assert!(help.contains("Usage: codel [OPTIONS] <COMMAND>"));
+    assert!(help.contains("--home <DIR>"));
+    assert!(stdout(&["catalog", "--help"]).contains("refresh"));
     for command in ["init", "test", "execute"] {
         assert!(help.contains(&format!("codel {command} --policy demo")));
     }

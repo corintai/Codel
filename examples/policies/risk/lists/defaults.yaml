@@ -1,0 +1,3 @@
+list:
+  - id: defaults
+    from: defaults

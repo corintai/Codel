@@ -20,8 +20,8 @@ with TemporaryDirectory() as directory:
                 continue
             store = dict(url="${" + key + "}", namespace=uuid4().hex)
         typed = dict(store, type="kv" if driver == "redis" else "sql", driver=driver,
-                     protocol="state", capabilities=["state.read", "state.write"])
-        config.write_text(json.dumps({"provider": [{"id": "case_store", **typed}]}))
+                     capabilities=["state.read", "state.write"])
+        config.write_text(json.dumps({"provider": [{"id": "case_store", "stores": ["case_state"], **typed}]}))
         with Policy("tests/policies/case-review", bindings=config) as policy:
             tape = policy.record(facts, 120)
             assert policy.replay(tape)["outcome"] == "APPROVE"

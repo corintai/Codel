@@ -1,0 +1,16 @@
+import:
+  rules: [rules/bureau_check.yaml]
+
+ruleset:
+  id: bureau_check_risk
+  mode: ALL
+
+  rules:
+    - frequent_inquiries
+
+  conclusion:
+    - when: total_score >= 1
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

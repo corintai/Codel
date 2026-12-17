@@ -39,7 +39,7 @@ fn normative_example_and_presence() {
         let out = run(score, Some(json!(false))).unwrap();
         assert_eq!(out["outcome"], "APPROVE");
         assert_eq!(out["set"]["credit_limit"], limit);
-        assert_eq!(out["actions"], json!(["CREATE_OFFER"]));
+        assert_eq!(out["actions"], json!([{"action":"CREATE_OFFER"}]));
     }
     assert_eq!(
         run(720, Some(json!(true))).unwrap()["reasons"][0]["code"],
@@ -300,22 +300,22 @@ fn service_defaults_and_integer_timeouts() {
     let doc = DOC.to_owned()
         + r#"service:
   - id: catalog
-    provider: catalog
+    from: catalog
     timeout_ms: 1500.0
     operation:
       - id: lookup
-        method: GET
-        path: /items/{id}
+        read_only: true
         params: {id: "${facts.type}"}
 "#;
-    let validated = codel::validate(&doc).unwrap();
-    assert_eq!(
-        validated[0]["service"][0]["timeout_ms"].as_u64(),
-        Some(1500)
-    );
+    assert!(codel::validate(&doc).is_err());
+    let doc = doc.replace("    timeout_ms: 1500.0\n", "");
     compile(&doc, CONTRACT).unwrap();
     assert!(compile(&doc.replace("facts.type", "facts.unknown"), CONTRACT).is_err());
-    assert!(compile(&doc.replace("/items/{id}", "/items/{}"), CONTRACT).is_err());
+    assert!(compile(
+        &doc.replace("read_only: true", "path: /items/{id}"),
+        CONTRACT
+    )
+    .is_err());
 }
 
 #[test]
@@ -486,16 +486,14 @@ fn conditional_service_replacement_only_guarantees_shared_fields() {
 registry: [{pipeline: verify, when: "true"}]
 service:
   - id: lookup
-    provider: lookup
+    from: lookup
     operation:
       - id: initial
-        method: GET
-        path: /initial
-        response: {mapping: {original: value, common: value}}
+        read_only: true
+        response: {fields: {original: INTEGER, common: INTEGER}}
       - id: refresh
-        method: GET
-        path: /refresh
-        response: {mapping: {updated: value, common: value}}
+        read_only: true
+        response: {fields: {updated: INTEGER, common: INTEGER}}
 pipeline:
   id: verify
   name: Verify

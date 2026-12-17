@@ -1,0 +1,27 @@
+import:
+  features:
+    - features/devices.yaml
+  graphs:
+    - graphs/neighbors.yaml
+  lists:
+    - lists/payout-instruments.yaml
+    - lists/verified-links.yaml
+
+rule:
+  - id: ring_linked_accounts
+    name: "Two confirmed neighbors by traversal or verified membership"
+    when:
+      any:
+        - graph.neighbors.complete && graph.neighbors.count >= 2
+        - "!graph.neighbors.complete && facts.account_id in list.verified_links"
+    score: 40
+
+  - id: shared
+    name: "Known payout instrument"
+    when: facts.instrument in list.payout_instruments
+    score: 50
+
+  - id: rotating
+    name: "Three distinct devices"
+    when: feature.devices >= 3
+    score: 20

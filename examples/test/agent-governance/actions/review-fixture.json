@@ -1,0 +1,27 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.checks.grant": {
+      "status": 200,
+      "body": {
+        "available": true,
+        "authorized": true
+      }
+    },
+    "service.outbound.inspect": {
+      "status": 200,
+      "body": {
+        "complete": true,
+        "matched": false
+      }
+    },
+    "model.disclosure": {
+      "risk": 0.91
+    }
+  },
+  "calls": [
+    "service.checks.grant",
+    "service.outbound.inspect",
+    "model.disclosure"
+  ]
+}

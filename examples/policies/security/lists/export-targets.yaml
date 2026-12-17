@@ -1,0 +1,3 @@
+list:
+  - id: export_targets
+    from: export_targets

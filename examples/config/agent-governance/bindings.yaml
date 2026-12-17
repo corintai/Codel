@@ -1,0 +1,117 @@
+provider:
+  - id: quota_store
+    type: sql
+    driver: sqlite
+    path: ${CORINT_SCENARIO_QUOTA}
+    stores: [agent_state]
+
+  - id: checks
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    timeout_ms: 1500
+    services:
+      verification:
+        grant:
+          method: POST
+          path: /grants
+          request_body: '{"agent": ${subject}, "tool": ${tool}}'
+          timeout_ms: 1200
+          mapping:
+            available: available
+            authorized: grant.authorized
+      document:
+        inspect:
+          method: POST
+          path: /scan/document
+          request_body: '{"text": ${text}}'
+      instructions:
+        inspect:
+          method: POST
+          path: /scan/instructions
+          request_body: '{"text": ${text}}'
+      outbound:
+        inspect:
+          method: POST
+          path: /inspect
+          request_body: '{"text": ${text}, "detector": "confidential_marker"}'
+
+  - id: mock_classifier
+    type: http
+    url: ${CORINT_SCENARIO_CLASSIFIER}
+    capabilities: [model.predict]
+    models: [disclosure_risk]
+
+  - id: review_event
+    type: mq
+    driver: kafka
+    brokers: ['${CODEL_AGENT_KAFKA}']
+    topic: agent.disclosure.review
+    partition: 0
+    fields: [agent_id, tool, risk]
+    timeout_ms: 10000
+    destinations: [request_human_confirmation]
+
+  - id: review_webhook
+    type: http
+    url: ${CODEL_AGENT_WEBHOOK}
+    method: POST
+    path: /webhooks/review
+    fields: [agent_id, tool, queue]
+    timeout_ms: 2000
+    destinations: [request_human_confirmation]
+
+  - id: sms_gateway
+    type: http
+    url: ${CODEL_AGENT_SMS}
+    method: POST
+    path: /v1/sms
+    fields: [recipient_group, template_id]
+    timeout_ms: 2000
+    max_attempts: 1
+    destinations: [notify_reviewer]
+
+  - id: tool_events
+    type: mq
+    driver: kafka
+    brokers: ['${CODEL_AGENT_KAFKA}']
+    topic: agent.tool.events
+    destinations: [deny_tool_call, log_tool_call, redact_content, request_inspection, retry_authorization]
+
+  - id: quota_events
+    type: mq
+    driver: kafka
+    brokers: ['${CODEL_AGENT_KAFKA}']
+    topic: agent.quota.events
+    destinations: [check_quota, request_more_quota, reserve_call]
+
+  - id: vendors
+    type: memory
+    entries: [stationery]
+    lists: [vendors]
+
+  - id: sources
+    type: memory
+    entries: [kb_internal]
+    lists: [sources]
+
+  - id: submission_model
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    capabilities: [model.predict]
+    models: [submission]
+
+  - id: injection_model
+    type: http
+    url: ${CORINT_SCENARIO_CHECKS}
+    capabilities: [model.predict]
+    models: [injection]
+
+  - id: author_links
+    type: memory
+    graph:
+      relation: shares_device
+      target: blocked_account
+      edges:
+        - [author_42, blocked]
+      targets: [blocked]
+    graphs: [author_network]

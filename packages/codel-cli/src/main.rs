@@ -1,4 +1,6 @@
+mod backtest;
 mod bundle;
+mod catalog;
 mod format;
 mod history;
 mod tools;
@@ -23,12 +25,26 @@ type Report = Result<Value, Box<dyn std::error::Error>>;
     after_help = "Getting started:\n  codel init --policy demo\n  codel test --policy demo\n  codel execute --policy demo\n\nRun 'codel <COMMAND> --help' for command options."
 )]
 struct Cli {
+    /// Runtime directory for catalog and live execution (defaults to CODEL_HOME or ~/.corint/codel).
+    #[arg(long, global = true, value_name = "DIR")]
+    home: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
+enum ActionMode {
+    ReturnOnly,
+    Simulate,
+    Dispatch,
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Build, inspect or export a read-only resource catalog.
+    #[command(subcommand)]
+    Catalog(catalog::Command),
     /// Read the bundled language index, locate the full spec or export a copy.
     Spec(bundle::Spec),
     /// Read, locate, export or explicitly link the bundled codel-toolkit skill.
@@ -44,17 +60,50 @@ enum Command {
     /// Resolve the registry and its imports.
     Resolve(Source),
     /// Compile a policy and print its revision.
-    Compile(PolicyArgs),
+    Compile {
+        #[command(flatten)]
+        policy: PolicyArgs,
+        /// Check a frozen catalog without loading bindings or opening connections.
+        #[arg(long, value_name = "FILE")]
+        catalog: Option<PathBuf>,
+    },
     /// Run a policy on a request and print the decision.
     Execute {
         #[command(flatten)]
         evaluation: Evaluation,
-        /// Read offline provider observations from a JSON array.
+        /// Read a synthetic fixture suite or an exact observation array.
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Select a named case in a fixture suite (defaults to its baseline).
+        #[arg(long, requires = "fixture")]
+        fixture_case: Option<String>,
         /// Load trusted runtime bindings from a YAML or JSON file.
-        #[arg(long, conflicts_with = "fixture")]
+        #[arg(long)]
         bindings: Option<PathBuf>,
+        /// DISPATCH requires explicit bindings, request ID and journal. SIMULATE never opens providers.
+        #[arg(long, value_enum, default_value = "RETURN_ONLY")]
+        action_mode: ActionMode,
+        /// Stable ID for one logical request. Reuse it on every DISPATCH retry.
+        #[arg(long)]
+        request_id: Option<String>,
+        #[arg(long)]
+        journal: Option<PathBuf>,
+    },
+    /// Inspect a request or list pending request IDs. No network calls.
+    ActionStatus {
+        #[arg(long)]
+        journal: PathBuf,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Reconcile State and retry unconfirmed deliveries for the original request.
+    RecoverActions {
+        #[arg(long)]
+        journal: PathBuf,
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        bindings: PathBuf,
     },
     /// Compare decisions with expected results.
     Test {
@@ -63,9 +112,15 @@ enum Command {
         /// Expected decision or array of decisions, relative to the policy root.
         #[arg(long, default_value = "expected.json")]
         expected: PathBuf,
+        /// Offline suite file (defaults to fixtures.json beside the registry if present).
+        #[arg(long)]
+        fixture: Option<PathBuf>,
         /// Include rule and branch coverage in the report.
         #[arg(long)]
         coverage: bool,
+        /// Check logical dependencies against a frozen catalog before running cases.
+        #[arg(long, value_name = "FILE")]
+        catalog: Option<PathBuf>,
     },
     /// Explain a decision and optionally save a replay record.
     Explain {
@@ -77,9 +132,12 @@ enum Command {
         /// Write the record to this path, relative to the working directory.
         #[arg(long)]
         record: Option<PathBuf>,
-        /// Read offline provider observations from a JSON array.
+        /// Read a synthetic fixture suite or an exact observation array.
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Select a named case in a fixture suite (defaults to its baseline).
+        #[arg(long, requires = "fixture")]
+        fixture_case: Option<String>,
         /// Load trusted runtime bindings from a YAML or JSON file.
         #[arg(long, conflicts_with = "fixture")]
         bindings: Option<PathBuf>,
@@ -105,7 +163,7 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         rtol: f64,
     },
-    /// Format policy files, the input schema and optional bindings.yaml.
+    /// Format policy files and the input schema.
     ///
     /// Separate policy sections and entries with blank lines, expand inline
     /// declarations and verify that parsed values stay the same. Separate
@@ -114,12 +172,17 @@ enum Command {
     Fmt {
         #[command(flatten)]
         policy: PolicyArgs,
+        /// Also format a legacy bindings.yaml beside the Registry.
+        #[arg(long)]
+        include_bindings: bool,
         /// Fail if formatting would change files, without writing them.
         #[arg(long)]
         check: bool,
     },
     /// Report unused rules and unreachable conditions.
     Lint(PolicyArgs),
+    /// Backtest a policy offline on historical Records or independent Events.
+    Backtest(backtest::Options),
     /// Compare two policies on the same requests.
     Diff {
         #[command(flatten)]
@@ -213,6 +276,7 @@ struct Evaluation {
 struct RequestTime {
     started: SystemTime,
     as_of: i64,
+    cutoff: Option<i64>,
 }
 
 impl RequestTime {
@@ -223,7 +287,11 @@ impl RequestTime {
                 .unwrap_or_default()
                 .as_secs() as i64
         });
-        Self { started, as_of }
+        Self {
+            started,
+            as_of,
+            cutoff,
+        }
     }
 }
 
@@ -241,11 +309,17 @@ impl Evaluation {
         &self,
         policy: &Policy,
         bindings: Option<PathBuf>,
+        home: Option<PathBuf>,
     ) -> Result<Option<codel::Runtime>, Box<dyn std::error::Error>> {
-        Ok(match bindings {
-            Some(path) => Some(policy.runtime(&path)?),
-            None => policy.repository_runtime(&self.policy.source.root)?,
-        })
+        if let Some(path) = bindings {
+            return Ok(Some(policy.runtime(&path)?));
+        }
+        // Do not prepare unrelated connectors for a facts-only request.
+        if !policy.needs_bindings() {
+            return Ok(None);
+        }
+        let path = codel::RuntimeHome::resolve(home)?.bindings_path();
+        Ok(Some(policy.runtime(&path)?))
     }
 }
 
@@ -255,27 +329,38 @@ fn main() -> std::io::Result<()> {
         upgrade::notify();
         return Ok(());
     }
-    let command = Cli::try_parse()
-        .unwrap_or_else(|e| {
-            let json_output = std::env::args_os().any(|a| a == "--json");
-            if json_output
-                && e.use_stderr()
-                && std::env::args_os().nth(1).is_some_and(|a| a == "upgrade")
-            {
-                eprintln!("{}", json!({"error": e.to_string()}));
-                std::process::exit(e.exit_code());
-            }
-            if !json_output
-                && matches!(
-                    e.kind(),
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                )
-            {
-                upgrade::notify();
+    let Cli { command, home } = Cli::try_parse().unwrap_or_else(|e| {
+        if std::env::args_os().nth(1).is_some_and(|a| a == "backtest") {
+            if e.use_stderr() {
+                backtest::fail(codel::err("E_USAGE", "invalid arguments").stage("arguments"));
             }
             e.exit()
-        })
-        .command;
+        }
+        let json_output = std::env::args_os().any(|a| a == "--json");
+        if json_output
+            && e.use_stderr()
+            && std::env::args_os().nth(1).is_some_and(|a| a == "upgrade")
+        {
+            eprintln!("{}", json!({"error": e.to_string()}));
+            std::process::exit(e.exit_code());
+        }
+        if !json_output
+            && matches!(
+                e.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            )
+        {
+            upgrade::notify();
+        }
+        e.exit()
+    });
+    if let Command::Backtest(options) = command {
+        match backtest::execute(options) {
+            Ok(report) => println!("{report}"),
+            Err(error) => backtest::fail(error),
+        }
+        return Ok(());
+    }
     let bundled = match &command {
         Command::Spec(options) => Some(bundle::spec(options)),
         Command::Skill(options) => Some(bundle::skill(options)),
@@ -309,7 +394,7 @@ fn main() -> std::io::Result<()> {
         upgrade::notify();
         return Ok(());
     }
-    match run(command) {
+    match run(command, home) {
         Ok(v) => println!("{v}"),
         Err(e) => {
             if let Some(d) = e.downcast_ref::<codel::Error>() {
@@ -323,12 +408,14 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-fn run(command: Command) -> Report {
+fn run(command: Command, home: Option<PathBuf>) -> Report {
     match command {
         Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
+        Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
         Command::Init { root } => init(root),
+        Command::Catalog(command) => catalog::run(command, home),
         Command::Validate(source) => {
             let src = codel::read_source(&source.root, source.entry_in(&source.root)?)?;
             Ok(json!({"documents":codel::validate(&src)?.len()}))
@@ -337,17 +424,69 @@ fn run(command: Command) -> Report {
             &source.root,
             source.entry_in(&source.root)?,
         )?),
-        Command::Compile(policy) => Ok(json!({"revision":policy.load()?.revision()})),
+        Command::Compile { policy, catalog } => {
+            let policy = policy.load()?;
+            let mut result = json!({"revision":policy.revision()});
+            if let Some(path) = catalog {
+                let catalog = codel::ResourceCatalog::from_json(&fs::read(path)?)?;
+                policy.check_catalog(&catalog)?;
+                result["catalog_revision"] = json!(catalog.revision());
+            }
+            Ok(result)
+        }
+        Command::ActionStatus {
+            journal,
+            request_id,
+        } => Ok(codel::Runtime::action_status(
+            &journal,
+            request_id.as_deref(),
+        )?),
+        Command::RecoverActions {
+            journal,
+            request_id,
+            bindings,
+        } => Ok(codel::Runtime::load(&bindings)?.recover_actions(&journal, &request_id)?),
         Command::Execute {
             evaluation,
             fixture,
+            fixture_case,
             bindings,
+            action_mode,
+            request_id,
+            journal,
         } => {
             let (policy, facts, time) = evaluation.load()?;
-            if let Some(path) = fixture {
-                return Ok(history::simulate(&policy, facts, time.as_of, &path)?.result?);
+            if matches!(action_mode, ActionMode::Dispatch) {
+                if fixture.is_some() {
+                    return Err("fixtures cannot dispatch".into());
+                }
+                let request_id = request_id.ok_or("DISPATCH requires --request-id")?;
+                let journal = journal.ok_or("DISPATCH requires --journal")?;
+                let runtime =
+                    codel::Runtime::load(&bindings.ok_or("DISPATCH requires --bindings")?)?;
+                return Ok(policy.dispatch(facts, time.as_of, &runtime, &request_id, &journal)?);
             }
-            if let Some(runtime) = evaluation.runtime(&policy, bindings)? {
+            if request_id.is_some() || journal.is_some() {
+                return Err("--request-id and --journal require DISPATCH".into());
+            }
+            let simulate = matches!(action_mode, ActionMode::Simulate);
+            if fixture.is_some() || simulate {
+                if !simulate && bindings.is_some() {
+                    return Err("--fixture with --bindings requires SIMULATE".into());
+                }
+                let decision = if let Some(path) = fixture {
+                    history::simulate(&policy, facts, &time, &path, fixture_case.as_deref())?
+                        .result?
+                } else {
+                    policy.execute(facts, time.as_of, &Unbound)?
+                };
+                if simulate {
+                    let path = bindings.ok_or("SIMULATE requires --bindings")?;
+                    return Ok(policy.simulate_actions(&path, &decision)?);
+                }
+                return Ok(decision);
+            }
+            if let Some(runtime) = evaluation.runtime(&policy, bindings, home)? {
                 let until = Instant::now() + Duration::from_secs(30);
                 let request = runtime.evaluation(time.started, until, None);
                 return Ok(policy.execute(facts, time.as_of, &request)?);
@@ -357,26 +496,40 @@ fn run(command: Command) -> Report {
         Command::Test {
             evaluation,
             expected,
+            fixture,
             coverage,
+            catalog,
         } => {
             let (policy, facts, time) = evaluation.load()?;
+            if let Some(path) = catalog {
+                policy.check_catalog(&codel::ResourceCatalog::from_json(&fs::read(path)?)?)?;
+            }
             let path = evaluation.policy.source.root.join(expected);
             let expected = serde_json::from_slice(&fs::read(path)?)?;
+            let root = &evaluation.policy.source.root;
+            let registry = root.join(evaluation.policy.source.entry_in(root)?);
+            let default = registry.with_file_name("fixtures.json");
+            if let Some(file) = fixture.or_else(|| default.is_file().then_some(default)) {
+                let suite = codel::Fixtures::parse(&fs::read(file)?)?;
+                let records = suite.verify(&policy, &facts, &expected, evaluation.as_of)?;
+                return tools::fixture_report(&policy, &records, coverage);
+            }
             tools::test(&policy, facts, time.as_of, expected, coverage)
         }
         Command::Explain {
             evaluation,
             record,
             fixture,
+            fixture_case,
             bindings,
             profile,
         } => {
             let (policy, facts, time) = evaluation.load()?;
             let mut diagnostics = None;
             let rec: codel::RuntimeRecord = if let Some(path) = fixture {
-                history::simulate(&policy, facts, time.as_of, &path)?.into()
+                history::simulate(&policy, facts, &time, &path, fixture_case.as_deref())?.into()
             } else {
-                let runtime = evaluation.runtime(&policy, bindings)?;
+                let runtime = evaluation.runtime(&policy, bindings, home)?;
                 if profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
                     let proofs = codel::Proofs::default();
@@ -431,7 +584,11 @@ fn run(command: Command) -> Report {
             }
             Ok(json!({"verified":n,"revision":policy.revision()}))
         }
-        Command::Fmt { policy, check } => tools::format_sources(&policy, check),
+        Command::Fmt {
+            policy,
+            check,
+            include_bindings,
+        } => tools::format_sources(&policy, check, include_bindings),
         Command::Lint(policy) => Ok(tools::lint(&policy.load()?)),
         Command::Diff {
             evaluation,

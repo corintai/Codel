@@ -23,7 +23,7 @@ search for an ordinary condition on a known input.
   not establish equivalence.
 - Distinguish the entity being aggregated from the key used to retrieve an
   observation. Map that key to a declared fact path of the right type.
-  Preserve confirmed provider names, field mappings and revisions.
+  Preserve confirmed asset names, field mappings and revisions.
 - For a precomputed value, check the lookup contract. Keep calculation
   filters and windows in the computation that produces it. Distinguish
   missing rows, stored null, zero, incomplete coverage and provider failure.
@@ -39,19 +39,11 @@ Keep the logical Feature `id` stable when changing providers. Confirm the
 [lookup mapping](../../../spec/0.1/feature.md#lookup-keys-and-fields) against
 the storage contract. Never infer a Redis key or SQL predicate from `id`.
 
-- GET requires `key` and returns the whole value. Omit `field`.
-- HGET requires `key` for the Hash. Select the member with `field`.
-- SELECT requires `from` and a nonempty `by` mapping. Use source column names
-  on the left and literal values or whole fact bindings on the right.
-  Select the returned column with `field`.
-- For HGET and SELECT, an omitted `field` means the Feature `id`. Prefer an
-  explicit `field` for externally named data. On an ID rename, preserve the
-  previous effective `field` unless the stored member or column also changed.
-- Keep `key` and `by` mutually exclusive. Include a configured Redis
-  `key_prefix` only in the provider. Verify the result type before comparing
-  numbers. Redis returns strings by default. Use `json: true` for JSON-encoded
-  numbers in the Codel runtime. Check one concrete request against the
-  expected key and member or row and column. See [worked examples](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
+- Use `key` to read the whole value. Add `field` to select a named member.
+- Set `from` on the Feature for both selectors. Use a nonempty `lookup.by` to select a row by dimensions. Use a literal
+  or whole fact binding for each value. Here `field` defaults to the Feature ID.
+- Keep connection settings and prefixes in bindings. Check one concrete
+  request against the [expected result](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
 
 ## Choose a policy form
 
@@ -121,27 +113,21 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Keep opaque upstream identifiers in external metadata. For a Service or
   Feature group, move the former identifying `name` to `id`. Check [ID
   scopes](../../../spec/0.1/overall.md#document-and-resource-constraints)
-  across imports. Preserve provider aliases and operation IDs.
+  across imports. Preserve logical asset names and operation IDs.
 - Keep [import groups](../../../spec/0.1/import.md#2-import-groups) plural.
   Use `features` for both Features and groups, then `lists`, `models`,
   `services`, `graphs` or `states` for the other external resources.
   Pipeline selectors such as `service: catalog.stock` and `state: attempts`
   stay scalar.
-- For [bindings](../../../packages/codel-runtime/README.md#binding-contract),
-  move every provider map key to a unique, nonblank string `id` in a
-  top-level `provider` list. Keep `type`, permissions and environment
-  references on the same item. Keep `freshness` keyed by Feature ID.
-  A policy's scalar `provider` refers to a declared ID. Verify references
-  and test with the intended host before activation.
+- Verify `from` on external declarations and optional `to` on Actions against the host’s catalog. Keep providers, transport
+  details and physical delivery endpoints in operator-managed [bindings](../../../packages/codel-runtime/README.md#binding-contract).
 - Write [Service operations](../../../spec/0.1/service.md#operation-fields)
   as a nonempty `operation` list, even for a single operation. Move the old
   map key to `id`, such as `- id: stock`. Require unique IDs per Service.
   Use `name` and `description` only for optional display text. Leave
-  `service: catalog.stock` unchanged. Keep `response.mapping` and
-  `response.fields` as maps and `access.operations` as a list of IDs.
+  `service: catalog.stock` unchanged. Mark operations used in parallel reads with `read_only: true`.
 - Use `response.fields` for required scalar results. List output names with
-  `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. Omit `mapping` for same-name
-  fields. Otherwise map exactly those output names. Match fallback keys and
+  `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. Match fallback keys and
   types. Test missing, null and mistyped values as `INVALID_RESPONSE`.
 - For [text inspection](../../../spec/0.1/service.md#text-inspection), use
   `import.services` and an explicit HTTP Service step. Remove legacy `content`
@@ -149,15 +135,14 @@ and [expression grammar](../../../spec/0.1/expression.md).
   before sending text. Handle incomplete scans explicitly in the policy.
   For a conditional step use `output: vars.inspection` and check
   `exists(vars.inspection)` before reading fields.
-- Declare the Service `provider` and put its operations under `operation`. Use `service: catalog.stock`
+- Put Service operations under `operation`. Use `service: catalog.stock`
   on a step or parallel member. Put `params` beside `service` to override
   operation defaults by name. Use scalar `operation: SET` or `operation: INCREMENT`
   only on State write steps. Read the response via `service.<step_id>` or the member ID.
-  With a nonempty response mapping, match every output key
+  With typed fields, match every output key
   exactly in the fallback value. Use `fallback.on` only for intended error
   categories and `fallback.value` for the literal result. Test a covered
   failure, an uncovered failure and a missing mapped field separately.
-  Use zero-based literal indices in mappings such as `items[0].score`.
   For scalar facts, guard reads with `exists(facts.scores[0])`.
 - Keep bare paths in Model parameters, Graph start and
   State key. Use `${facts.id}` to preserve a fact's type in `by`.
@@ -166,20 +151,19 @@ and [expression grammar](../../../spec/0.1/expression.md).
 - [Service parameters](../../../spec/0.1/service.md#operation-defaults)
   evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
   nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
-  in `params` and use `{"payload":{"id":${id}}}` in the JSON body template.
+  in `params` and let the host construct the body.
 - Preserve expression-string escapes. In a regex string double
   backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
 - Choose exactly one [Feature operator](../../../spec/0.1/feature.md#field-selection)
-  per new item. Put `provider` beside `aggregate`, `temporal` or `lookup`.
-  Omit it for `expression`. Use `from` and `by` for history queries and SQL
+  per new item. Use `from` and `by` for history queries and SQL
   lookups. Give a timed aggregate a `window` with `size` and `on` fields.
   Write `by` and other Feature mappings as indented blocks. Separate Features,
   groups and the group's `source` and `feature` sections with a blank line.
 - Share an event source through [Feature groups](../../../spec/0.1/feature.md#feature-groups).
-  Put `provider` on the group, `from`, `by` and `timestamp` in `source`, and
+  Put `from`, `by` and `timestamp` in `source`, and
   durations like `window: 10m` on member aggregates. Reference members as
   `feature.<id>` via `import.features`. Keep expressions outside the group.
-- Declare Lists with `id` and `provider`. Directly import every
+- Declare Lists with `id`. Directly import every
   cross-file reference, including defaults declared by a Service.
   Host configuration supplies connections, storage and credentials.
 - Write a whole variable or local Service output, never a subfield.
@@ -203,6 +187,11 @@ and [expression grammar](../../../spec/0.1/expression.md).
   independent read-only GETs. Give each member a unique ID and a
   `service: <service_id>.<operation_id>` selector. Put `when` and `next` on the group. Read `service.<member_id>`
   after the group. Test skipped branches, timeouts and reversed reply order.
+- Declare typed outputs under `action`. Import through `import.actions`
+  across files. Use `results.actions` on entry decisions only, with one
+  `{action: ID, params: {...}}` per ID. Omit `params` for no arguments.
+  Keep routes and credentials in trusted runtime bindings. Use `SIMULATE`
+  for offline route checks.
 - End each `route`, `decision` and `conclusion` list with one `default: true` row.
   Each route needs `next`, including the default. A Router has no step-level
   `next` or `default`. Check for shadowed rows.
@@ -212,6 +201,13 @@ and [expression grammar](../../../spec/0.1/expression.md).
   reachability before status, then completion before signal or match.
 
 ## Organize and connect the change
+
+Maintain one decision policy per example. Declare external providers through
+the appropriate typed resources and import them directly from the files
+that use them. Keep request data in `facts`. Put synthetic provider replies,
+ordered calls and named boundary cases in an adjacent `fixtures.json`.
+Use the same policy and input schema with live bindings. Keep examples
+that only require request data free of unnecessary provider declarations.
 
 Follow the existing layout. For a new multi-file policy, a useful convention
 is `registry.yaml` at the policy root and files under `pipelines/`,
@@ -262,7 +258,7 @@ Resolve schema references relative to the containing file. Normalize imports
 and grouped declarations before applying the individual resource schema.
 
 For repository scenarios, keep `input-schema.yaml`, the sample request
-and `expected.json` aligned. Follow the [fixture conventions](../../../examples/README.md#checking-a-scenario)
+and `expected.json` aligned. Follow the [fixture conventions](../../../docs/examples.md#checking-a-scenario)
 for payment, fraud ring and knowledge ingestion. Compare ordered reasons
 and visibility before public filtering, intents and all returned fields.
 Check `state_after` against committed test storage separately.

@@ -52,12 +52,13 @@ For language-dependent work, follow the [version manifest](../../spec/README.md)
 
 Read the relevant sections of `spec/<version>/overall.md` and the topic
 files in that same directory. Use the specification for semantics, its
-schemas for document shapes and [examples](../../examples/README.md) for
+schemas for document shapes and [examples](../../docs/examples.md) for
 illustrations. Select topics by the requested change.
 
 | Topic | Files |
 |---|---|
 | Entries, calls, routes, decisions | `registry.md`, `pipeline.md` |
+| Typed Action intents | `action.md`, `pipeline.md` |
 | First-match matrices and independent GETs | `table.md`, `pipeline.md`, `service.md` |
 | Conditions, assignments, scoring, conclusions | `rule.md`, `ruleset.md` |
 | Expressions, type checks, visibility | `expression.md`, `context.md` |
@@ -79,8 +80,9 @@ Use `id` for standalone Features, group IDs and member IDs. Reject
 `feature_key`. Keep the request schema's own required `name`.
 
 For a [Feature lookup](references/policy-authoring.md#map-lookup-inputs-and-results),
-choose Redis `key` or SQL `from` and `by` explicitly. Only HGET and SELECT
-default `field` to `id`. GET forbids `field`.
+select a catalog entry with `type: feature` and `feature.lookup`. Put its ID in
+`from` beside the local `id`. With `lookup.key`, a key returns the whole value
+unless `field` selects a member. With `lookup.by`, `field` defaults to the Feature ID.
 
 Use singular declaration keys. Write `feature`, `feature_group`, `list`,
 `model`, `service`, `graph` and `state` as nonempty lists, including singletons.
@@ -88,9 +90,13 @@ Use `feature` for group members. Keep file import keys plural, including
 `import.features` for groups and `import.services` for Services.
 Use `pipeline.step`, `step.route` and `table.row` for lists of steps,
 branches and table rows. Keep `ruleset.rules`, `columns` and `conditions`
-plural. In `bindings.yaml`, declare a `provider` list with a unique `id`
-and `type` per item. In a resource, `provider` is a scalar reference to that
-ID. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
+plural. Look up logical assets with `codel catalog list` and
+`codel catalog describe <asset>`. Put `from` beside `id` on each external
+declaration or Feature group. Omit it on group members and expression Features.
+Use `to` on an Action only for a published destination. Omit `provider` and transport fields.
+Leave bindings and catalog
+publication to the operator during ordinary policy authoring. Report
+missing resources and required capabilities. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
 
 Give each Service a nonempty `operation` list. Each item requires an `id`
 unique within the Service. `name` and `description` are optional. Call it
@@ -98,7 +104,7 @@ with `service: <service_id>.<operation_id>`. Write `ruleset.rules` as a block
 list in evaluation order. Keep each Model, Graph and operation compact
 with one blank line between declarations.
 
-Read resources through singular paths such as `model.risk.score`. Use an HTTP
+Read resources through singular paths such as `model.risk.score`. Use a
 `service` operation with [typed response fields](../../spec/0.1/service.md#typed-response-fields)
 for text inspection. See [authoring guidance](references/policy-authoring.md).
 

@@ -1,0 +1,23 @@
+table:
+  id: limit_cents_bands
+
+  columns: [service.bureau.score, service.payroll.monthly]
+
+  row:
+    - conditions: [">= 700", ">= 600000"]
+      signal: APPROVE
+      set:
+        vars.cap: 800000
+
+    - conditions: [">= 600", ">= 600000"]
+      signal: APPROVE
+      set:
+        vars.cap: 500000
+
+    - conditions: [">= 600", ">= 300000"]
+      signal: APPROVE
+      set:
+        vars.cap: 300000
+
+    - default: true
+      signal: REVIEW

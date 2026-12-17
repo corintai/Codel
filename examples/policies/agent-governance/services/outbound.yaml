@@ -1,0 +1,10 @@
+service:
+  - id: outbound
+    from: outbound
+
+    operation:
+      - id: inspect
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN

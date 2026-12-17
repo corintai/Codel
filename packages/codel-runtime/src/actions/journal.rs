@@ -1,0 +1,175 @@
+//! Persist the tentative decision *and* original CAS batch before any State
+//! mutation. The State provider owns the commit receipt, SQLite owns delivery.
+use super::*;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::fs::File;
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(super) enum Phase {
+    Evaluating,
+    Prepared,
+    Rejected,
+    Committed,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Entry {
+    pub request_id: String,
+    pub request_hash: String,
+    pub namespace: String,
+    pub phase: Phase,
+    pub decision: V,
+    pub commit: Option<Call>,
+    pub state_destination: Option<String>,
+    pub receipts: Vec<Receipt>,
+    pub failure: Option<Error>,
+}
+
+impl Entry {
+    pub fn done(&self) -> bool {
+        self.phase == Phase::Committed
+            && self.receipts.iter().all(|r| r.status == Status::Succeeded)
+    }
+    pub fn report(&self) -> V {
+        let mut report =
+            json!({"request_id":self.request_id,"phase":self.phase,"complete":self.done()});
+        if self.phase == Phase::Committed {
+            report["state_committed"] = json!(self.commit.is_some());
+            report["decision"] = self.decision.clone();
+            report["dispatch_receipts"] = json!(self.receipts);
+        }
+        if let Some(failure) = &self.failure {
+            report["failure"] = json!(failure);
+        }
+        report
+    }
+}
+
+fn unavailable(_: impl std::fmt::Display) -> Error {
+    err(
+        "E_ACTION_JOURNAL",
+        "cannot read or persist delivery journal",
+    )
+}
+
+pub(super) struct Journal {
+    db: Connection,
+    // Interprocess exclusion throughout evaluation, commit, delivery and recovery.
+    // A process crash releases the lock. The durable phase drives the next attempt.
+    _lock: Option<File>,
+}
+
+impl Journal {
+    pub fn open(path: &Path, write: bool) -> Result<Self> {
+        if path.as_os_str().is_empty()
+            || path == Path::new(":memory:")
+            || path.to_string_lossy().starts_with("file:")
+        {
+            return Err(invalid());
+        }
+        let lock = if write {
+            let mut lock_path = path.as_os_str().to_owned();
+            lock_path.push(".lock");
+            let f = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(lock_path)
+                .map_err(unavailable)?;
+            f.try_lock()
+                .map_err(|_| err("E_ACTION_BUSY", "delivery journal already in use"))?;
+            Some(f)
+        } else {
+            None
+        };
+        let db = if write {
+            let mut options = File::options();
+            options.create(true).append(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options.open(path).map_err(unavailable)?;
+            let mut db = Connection::open(path).map_err(unavailable)?;
+            db.execute_batch(
+                "PRAGMA synchronous=FULL;
+                CREATE TABLE IF NOT EXISTS codel_dispatch (
+                  request_id TEXT PRIMARY KEY, pending INTEGER NOT NULL, data TEXT NOT NULL
+                )",
+            )
+            .map_err(unavailable)?;
+            // Upgrade the private storage key in place. Never re-key a prepared
+            // batch or receipt, even if a caller changes its ID convention.
+            if db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('codel_dispatch') WHERE name='id')",
+                [], |row| row.get::<_, bool>(0),
+            ).map_err(unavailable)? {
+                let tx = db.transaction().map_err(unavailable)?;
+                let invalid_rows: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM codel_dispatch
+                       WHERE json_extract(data,'$.id') IS NOT id
+                          OR json_type(data,'$.request_id') IS NOT NULL)",
+                    [],
+                    |row| row.get(0),
+                ).map_err(unavailable)?;
+                if invalid_rows {
+                    return Err(unavailable("inconsistent journal identity"));
+                }
+                tx.execute_batch(
+                    "ALTER TABLE codel_dispatch RENAME COLUMN id TO request_id;
+                     UPDATE codel_dispatch SET data=json_set(json_remove(data,'$.id'),'$.request_id',request_id);",
+                ).map_err(unavailable)?;
+                tx.commit().map_err(unavailable)?;
+            }
+            db
+        } else {
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(unavailable)?
+        };
+        Ok(Self { db, _lock: lock })
+    }
+    pub fn save(&self, entry: &Entry) -> Result<()> {
+        let data = serde_json::to_string(entry).map_err(unavailable)?;
+        self.db
+            .execute(
+                "INSERT INTO codel_dispatch VALUES (?1,?2,?3)
+           ON CONFLICT(request_id) DO UPDATE SET pending=excluded.pending,data=excluded.data",
+                params![
+                    entry.request_id,
+                    !entry.done() && entry.phase != Phase::Rejected,
+                    data
+                ],
+            )
+            .map_err(unavailable)?;
+        Ok(())
+    }
+    pub fn get(&self, request_id: &str) -> Result<Option<Entry>> {
+        let raw: Option<String> = self
+            .db
+            .query_row(
+                "SELECT data FROM codel_dispatch WHERE request_id=?",
+                [request_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(unavailable)?;
+        raw.map(|s| {
+            let entry: Entry = serde_json::from_str(&s).map_err(unavailable)?;
+            if entry.request_id != request_id {
+                return Err(unavailable("inconsistent journal identity"));
+            }
+            Ok(entry)
+        })
+        .transpose()
+    }
+    pub fn pending(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT request_id FROM codel_dispatch WHERE pending=1 ORDER BY request_id")
+            .map_err(unavailable)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(unavailable)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(unavailable)
+    }
+}

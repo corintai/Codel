@@ -20,8 +20,10 @@ Registry and input schema. Use `--entry` and `--input` for nondefault paths.
 Select a single directory containing the Registry with `--policy` or `-p`.
 The current directory is the default. Relative `--facts` or `-f` paths resolve
 inside the selected directory. Run `test` with separate request and expectation
-files. `execute` and `explain` can use the selected policy's `bindings.yaml`.
-Use only trusted bindings for live evaluations. A replay uses only its recorded observations.
+files. With a frozen snapshot add `--catalog FILE` to `compile` and `test`.
+Live `execute` and `explain` can use the operator's runtime home or explicit
+`--bindings FILE`. Only run trusted policies against authorized bindings.
+A replay uses only its recorded observations.
 
 ## Format policy files
 
@@ -34,16 +36,13 @@ cargo run --locked -p codel-cli -- fmt --policy "$POLICY_DIR"
 ```
 
 Use the same root, `--entry` and `--input` as compilation. The formatter
-follows imports and includes the input schema and the policy root's
-`bindings.yaml` when present. Keep one blank line between providers and between
-resource list items. Keep `id` and any optional `name` and `description` together.
-Before running `fmt`, migrate `operations`, `steps`, `routes` and `rows`
-to `operation`, `step`, `route` and `row`. In `bindings.yaml`, move each
-`providers` map key to an `id` under the `provider` sequence. Leave
-`access.operations` intact. Formatting preserves the parsed document.
+follows imports and includes the input schema. Leave `bindings.yaml` alone
+for policy edits. Before running `fmt`, migrate `operations`, `steps`,
+`routes` and `rows` to `operation`, `step`, `route` and `row`.
+Formatting preserves the parsed document.
 Keep fields together in each Model, Graph and Service operation. Separate
 adjacent declarations with a blank line. Expand Service `response.fields`
-and `response.mapping` into blocks. Format `ruleset.rules` vertically with
+into blocks. Format `ruleset.rules` vertically with
 one ID per line in evaluation order and no blank lines between IDs.
 Preserve plural path lists under `import`.
 For a declared array, `fmt` can rewrite literal membership in a one-line
@@ -103,10 +102,20 @@ policies with shared inputs. Review changes to set fields, actions and reasons
 even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
 for sampling limits and benchmark scope.
 
-For historical analysis use `codel diff --policy <baseline> --against <candidate>
+For all per-request results use [independent Record backtesting](../../../packages/codel-cli/README.md#backtest-independent-records).
+Run `codel backtest --policy <candidate> --baseline <baseline> --dataset <records.jsonl>
+--output <new-directory> --progress jsonl`. Verify the completed manifest
+and report exclusions, including ambiguous observations. Only Record inputs
+and independent mode are supported.
+
+For a sampled report use `codel diff --policy <baseline> --against <candidate>
 --records <history> --report <new-file>`. Verify the baseline revision before
 comparing. Report missing observations, errors and incomparable counts next
 to the comparable denominator. Do not substitute live data for a missing
 call or report a clean comparison based only on zero changed rows.
-For one offline example, provide `--fixture observations.json` and the
-recorded `--as-of` to `execute` or `explain`. Keep recordings private.
+For a synthetic suite, `test` automatically checks `fixtures.json` beside
+the selected Registry. Use `execute` or `explain` with `--fixture <path>`
+and optionally `--fixture-case <name>` to run one case offline. Use
+`--action-mode SIMULATE` with trusted output bindings to inspect delivery.
+For recorded observations, pass the exact observation array and original
+`--as-of`. Keep recordings private. Never dispatch from a fixture.

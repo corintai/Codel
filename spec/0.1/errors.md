@@ -21,8 +21,8 @@ publish partial results or release intents because of an error.
 | `E_INVALID_EXPRESSION` | Malformed expression, invalid substitution or unknown escape. |
 | `E_EXPRESSION_LIMIT` | Token, AST depth or literal array limit exceeded. |
 | `E_INVALID_REGEX` | Invalid or over-limit pattern. |
-| `E_INVALID_REF` | Invalid namespace, field, scope or access without proof of availability. |
-| `E_TYPE` | Invalid operand, assignment or element type. Also applies to dynamic type failures during evaluation. |
+| `E_INVALID_REF` | Unknown function, invalid namespace, field, scope or access without proof of availability. |
+| `E_TYPE` | Wrong argument count or invalid operand, assignment or element type. Also applies to dynamic type failures during evaluation. |
 | `E_INVALID_GRAPH` | Invalid control flow, recursive calls or exceeded static graph limits. |
 
 Use the [import diagnostic table](import.md#import-diagnostics) for paths,
@@ -53,7 +53,7 @@ source and normalized policies. The operation identifies the stage.
 
 Apply the resource's explicit fallback rules before reporting an unhandled
 provider failure. For [Lookup and Temporal](feature.md#query-failures),
-a historical visibility failure always stops execution. A successful [Service mapping](service.md#http-response-mapping)
+a historical visibility failure always stops execution. A successful [Service call](service.md#output-scope)
 that yields null is a value. Using it as a Boolean raises `E_TYPE`.
 An unhandled timeout still fails even inside `service.lookup.score == null` because
 the call must have completed before the expression can run.

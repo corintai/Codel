@@ -120,7 +120,10 @@ impl Graph {
                     .unwrap_or_else(|| std::slice::from_ref(raw));
                 for (index, obj) in coll.iter().enumerate() {
                     let id = text(&obj["id"]);
-                    if matches!(kind, "model" | "graph" | "state" | "service" | "list") {
+                    if matches!(
+                        kind,
+                        "model" | "graph" | "state" | "service" | "list" | "action"
+                    ) {
                         self.expansion.record_item(kind, id, index);
                     }
                     let conflict = matches!(kind, "pipeline" | "rule" | "ruleset" | "table")

@@ -1,0 +1,15 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "state.calls": {
+      "found": false
+    },
+    "commit": {
+      "committed": true
+    }
+  },
+  "calls": [
+    "state.calls",
+    "commit"
+  ]
+}

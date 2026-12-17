@@ -160,17 +160,7 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
         }
     }
     if include_coverage {
-        let coverage = coverage(p, &hits);
-        let missed = coverage
-            .as_object()
-            .unwrap()
-            .values()
-            .any(|group| group["covered"] != group["total"]);
-        let mut report = json!({"cases":inputs.len(),"coverage":coverage});
-        if missed {
-            report["missed_reachability"] = json!("uncertain");
-        }
-        return Ok(report);
+        return coverage_report(p, inputs.len(), &hits);
     }
     if facts.is_array() {
         return Ok(json!({"cases":inputs.len()}));
@@ -178,85 +168,40 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
     Ok(last)
 }
 
-// The engine records a chosen router row immediately before its edge.
-// A default edge has no preceding row, including a skipped router guard.
-fn collect(trace: &[Value], hits: &mut BTreeSet<String>) {
-    let mut step = "";
-    for (index, event) in trace.iter().enumerate() {
-        let path = rows(&event["path"]).last().map(text).unwrap_or("");
-        let data = &event["data"];
-        match text(&event["event"]) {
-            "step" | "skipped" => {
-                step = text(data);
-                if event["event"] == "step" {
-                    hits.insert(format!("step/{path}/{step}"));
-                }
-            }
-            "rule" => {
-                hits.insert(format!("rule/{}", text(&data["id"])));
-            }
-            "row"
-                if trace
-                    .get(index + 1)
-                    .is_some_and(|next| next["event"] == "edge") =>
-            {
-                hits.insert(format!("route/{path}/{step}/{data}"));
-            }
-            "edge" if index == 0 || trace[index - 1]["event"] != "row" => {
-                hits.insert(format!("route/{path}/{step}/default"));
-            }
-            "row" if path.is_empty() => {
-                hits.insert(format!("registry/{data}"));
-            }
-            "row" => {
-                hits.insert(format!("row/{path}/{data}"));
-            }
-            _ => {}
-        }
+pub fn fixture_report(p: &Policy, records: &[codel::Record], include_coverage: bool) -> Report {
+    if !include_coverage {
+        return Ok(json!({"cases":records.len()}));
     }
+    let mut hits = BTreeSet::new();
+    for rec in records {
+        collect(&rec.trace, &mut hits);
+    }
+    coverage_report(p, records.len(), &hits)
+}
+
+fn coverage_report(p: &Policy, count: usize, hits: &BTreeSet<String>) -> Report {
+    let coverage = coverage(p, hits);
+    let missed = coverage
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|group| group["covered"] != group["total"]);
+    let mut report = json!({"cases":count,"coverage":coverage});
+    if missed {
+        report["missed_reachability"] = json!("uncertain");
+    }
+    Ok(report)
+}
+
+fn collect(trace: &[Value], hits: &mut BTreeSet<String>) {
+    hits.extend(
+        codel::coverage::path(trace)
+            .into_iter()
+            .filter(|id| !id.starts_with("skipped/")),
+    );
 }
 fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
-    let mut targets: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for i in 0..p.registry().len() {
-        targets
-            .entry("registry")
-            .or_default()
-            .push(format!("registry/{i}"));
-    }
-    for (id, _) in p.resources("rule") {
-        targets
-            .entry("rules")
-            .or_default()
-            .push(format!("rule/{id}"));
-    }
-    for (kind, field) in [
-        ("pipeline", "decision"),
-        ("ruleset", "conclusion"),
-        ("table", "row"),
-    ] {
-        for (id, obj) in p.resources(kind) {
-            for i in 0..rows(&obj[field]).len() {
-                targets
-                    .entry(if kind == "table" { "rows" } else { field })
-                    .or_default()
-                    .push(format!("row/{id}/{i}"));
-            }
-            for s in rows(&obj["step"]) {
-                let name = text(&s["id"]);
-                targets
-                    .entry("steps")
-                    .or_default()
-                    .push(format!("step/{id}/{name}"));
-                if s.get("route").is_some() {
-                    let routes = targets.entry("routes").or_default();
-                    for i in 0..rows(&s["route"]).len().saturating_sub(1) {
-                        routes.push(format!("route/{id}/{name}/{i}"));
-                    }
-                    routes.push(format!("route/{id}/{name}/default"));
-                }
-            }
-        }
-    }
+    let targets = codel::coverage::targets(p);
     let mut result = json!({});
     for (kind, all) in targets {
         let missed: Vec<_> = all.iter().filter(|k| !hits.contains(*k)).collect();
@@ -265,7 +210,7 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     result
 }
 
-pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
+pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) -> Report {
     let a = &policy.source;
     let graph = codel::resolve(&a.root, a.entry_in(&a.root)?)?;
     let mut names: BTreeSet<&str> = graph["files"]
@@ -278,11 +223,13 @@ pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
     const BINDINGS: &str = "bindings.yaml";
     // Local bindings are optional and outside the Registry's import graph.
     // Read them as source only, without preparing any runtime connectors.
-    match a.root.join(BINDINGS).symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-        Ok(_) => {
-            names.insert(BINDINGS);
+    if include_bindings {
+        match a.root.join(BINDINGS).symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                names.insert(BINDINGS);
+            }
         }
     }
     let input_source = codel::read_source(&a.root, &policy.input)?;

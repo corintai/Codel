@@ -1,0 +1,10 @@
+service:
+  - id: instructions
+    from: instructions
+
+    operation:
+      - id: inspect
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN

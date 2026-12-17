@@ -1,0 +1,12 @@
+{
+  "outcome": "HOLD",
+  "reasons": [
+    {
+      "code": "MASKING_REQUIRED",
+      "visibility": "INTERNAL"
+    }
+  ],
+  "actions": [
+    {"action": "MASK_AND_RESCAN"}
+  ]
+}

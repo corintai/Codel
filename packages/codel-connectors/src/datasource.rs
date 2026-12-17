@@ -94,12 +94,50 @@ struct Mapping {
     json: bool,
 }
 impl Config {
+    /// Only logical aliases and declared input types. Apply the same physical
+    /// table/column grants used by the query planner, without connecting.
+    pub fn catalog_datasets(&self) -> BTreeMap<String, BTreeMap<String, String>> {
+        let mut datasets = BTreeMap::new();
+        if self.driver == "redis" {
+            return datasets;
+        }
+        for (alias, entity) in &self.entities {
+            let mut mapping = Mapping {
+                table: Some(entity.table.as_ref().unwrap_or(alias).clone()),
+                ..Mapping::default()
+            };
+            let allowed = |m: &Mapping| {
+                self.access
+                    .as_ref()
+                    .is_none_or(|a| a.check(self, m).is_ok())
+            };
+            if !allowed(&mapping) {
+                continue;
+            }
+            let mut fields = BTreeMap::new();
+            for (name, ty) in &entity.columns {
+                mapping.field = Some(name.clone());
+                if !self.scope.contains_key(name) && allowed(&mapping) {
+                    let kind = match ty {
+                        sql::Type::Text => "STRING",
+                        sql::Type::Integer => "INTEGER",
+                        sql::Type::Number => "NUMBER",
+                        sql::Type::Boolean => "BOOLEAN",
+                    };
+                    fields.insert(name.clone(), kind.to_owned());
+                }
+            }
+            datasets.insert(alias.clone(), fields);
+        }
+        datasets
+    }
+
     // The host and the executor lower the same immutable policy declarations.
     // No connection, environment access or schema probe is needed for authorization.
     fn mapping(&self, kind: &str, id: &str, d: &V, plan: Option<&FeatureQuery>) -> Result<Mapping> {
         let lookup = &d["lookup"];
         if self.driver == "redis" {
-            if kind != "lookup" || !matches!(lookup["method"].as_str(), Some("GET" | "HGET")) {
+            if kind != "lookup" || !lookup["key"].is_string() {
                 return Err(invalid());
             }
             return Ok(Mapping {
@@ -109,11 +147,9 @@ impl Config {
             });
         }
         let logical = match kind {
-            "lookup" if lookup["method"] == "SELECT" => {
-                lookup["table"].as_str().ok_or_else(invalid)?
-            }
-            "feature" => d["entity"].as_str().ok_or_else(invalid)?,
-            "list" => id,
+            "lookup" if lookup["by"].is_object() => d["from"].as_str().ok_or_else(invalid)?,
+            "feature" => d["from"].as_str().ok_or_else(invalid)?,
+            "list" => d["from"].as_str().unwrap_or(id),
             _ => return Err(invalid()),
         };
         let defaults = Entity::default();
@@ -137,7 +173,7 @@ impl Config {
                 }
                 let field = lookup["field"].as_str().unwrap_or(id);
                 m.field = Some(field.into());
-                m.keys = lookup["query_key"]
+                m.keys = lookup["by"]
                     .as_object()
                     .ok_or_else(invalid)?
                     .keys()
@@ -334,11 +370,7 @@ impl Source {
     /// Excludes the database URL and connection credentials.
     pub fn binding_manifest(&self, call: &Call) -> V {
         let cfg = &self.config;
-        let logical = if call.kind == "lookup" {
-            &call.declaration["lookup"]["table"]
-        } else {
-            &call.declaration["entity"]
-        };
+        let logical = &call.declaration["from"];
         json!([
             cfg.driver,
             config_env_key(&cfg.url)
@@ -678,7 +710,7 @@ impl Source {
                 self.config.key_prefix.as_deref().ok_or_else(invalid)?
             );
             let mut cmd = redis::cmd("GET");
-            if c.declaration["lookup"]["method"] == "HGET" {
+            if c.declaration["lookup"]["field"].is_string() {
                 cmd = redis::cmd("HGET");
                 cmd.arg(key)
                     .arg(c.args["field"].as_str().ok_or_else(invalid)?);
@@ -1006,7 +1038,7 @@ mod tests {
         for driver in ["mysql", "postgres", "risingwave"] {
             let mut config = missing_url(driver, true);
             config.default_schema = None;
-            let d = json!({"lookup":{"method":"SELECT","table":"reports","query_key":{"id":1}}});
+            let d = json!({"from":"reports","lookup":{"by":{"id":1}}});
             assert_eq!(
                 config.sql_access("lookup", "score", &d, None).is_ok(),
                 driver == "mysql"

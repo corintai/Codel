@@ -44,10 +44,11 @@ enum Auth {
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
     #[serde(default)]
-    pub url: String,
+    url: String,
+    #[serde(skip)]
+    resolved: OnceLock<String>,
     status_url: Option<String>,
     auth: Option<Auth>,
-    model_revision: Option<String>,
     timeout_ms: Option<u64>,
     concurrency: Option<usize>,
     #[serde(default)]
@@ -62,40 +63,51 @@ pub struct Endpoint {
 pub struct Request<'a> {
     pub call: &'a Call,
     pub headers: &'a BTreeMap<String, String>,
-    pub strict: bool,
     pub transaction: Option<&'a str>,
     pub status: bool,
     pub deadline: Instant,
 }
 impl Endpoint {
-    pub fn prepare(&mut self) -> Result<()> {
-        self.url = resolve_config_value(&self.url)?;
+    fn validate_address(s: &str) -> Result<()> {
+        let url = Url::parse(s).map_err(|_| invalid())?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host().is_none()
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    pub fn address(&self) -> Result<&str> {
+        if self.resolved.get().is_none() {
+            let url = resolve_config_value(&self.url)?;
+            Self::validate_address(&url)?;
+            let _ = self.resolved.set(url);
+        }
+        self.resolved.get().map(String::as_str).ok_or_else(invalid)
+    }
+    pub fn prepare(&mut self, shared: bool) -> Result<()> {
+        // A shared URL can be used solely for delivery. Validate its syntax
+        // here and resolve evaluation addresses when the policy needs them.
+        if !shared || config_env_key(&self.url)?.is_none() {
+            self.address()?;
+        }
         if let Some(url) = &mut self.status_url {
             *url = resolve_config_value(url)?;
+            Self::validate_address(url)?;
         }
-        self.validate()
-    }
-    pub fn validate(&self) -> Result<()> {
         if !matches!(self.concurrency, None | Some(1..=4096))
             || self.read_retries > 2
             || self.timeout_ms == Some(0)
         {
             return Err(invalid());
         }
-        for s in std::iter::once(&self.url).chain(self.status_url.iter()) {
-            let url = Url::parse(s).map_err(|_| invalid())?;
-            if !matches!(url.scheme(), "http" | "https")
-                || url.host().is_none()
-                || url.fragment().is_some()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
-                return Err(invalid());
-            }
-        }
         Ok(())
     }
-    pub fn check(&self, op: &str, d: &V, name: &str) -> Result<()> {
+    pub fn check(&self, name: &str) -> Result<()> {
+        self.address()?;
         if let Some(Auth::Bearer { token: key }) = &self.auth {
             if !resolve_config_value(key).is_ok_and(|s| s.bytes().all(|b| b.is_ascii_graphic())) {
                 return Err(err(
@@ -103,14 +115,6 @@ impl Endpoint {
                     format!("missing or invalid provider token for {name}"),
                 ));
             }
-        }
-        if op == "model"
-            && self
-                .model_revision
-                .as_ref()
-                .is_some_and(|v| d["revision"] != *v)
-        {
-            return Err(err("E_BINDING", "model revision mismatch"));
         }
         Ok(())
     }
@@ -120,9 +124,9 @@ impl Endpoint {
             let _ = CLIENT.set(client()?);
         }
         let target = if r.status {
-            self.status_url.as_ref().ok_or_else(invalid)?
+            self.status_url.as_deref().ok_or_else(invalid)?
         } else {
-            &self.url
+            self.address()?
         };
         let mut url = Url::parse(target).map_err(|_| invalid())?;
         let c = r.call;
@@ -155,16 +159,36 @@ impl Endpoint {
         if let Some(Auth::Bearer { token: name }) = &self.auth {
             req = req.bearer_auth(resolve_config_value(name)?);
         }
-        if r.strict {
-            req = req.header("X-Corint-Require-Freshness", "1");
-        }
         if let Some(tx) = r.transaction {
             req = req.header("Idempotency-Key", tx);
         }
         if r.status {
             req = req.json(&json!({"transaction_id":r.transaction}));
         } else if c.kind != "service" {
-            req = req.json(c);
+            // REST endpoints receive business inputs only. Do not send the
+            // internal Call, binding ID or policy declaration over the wire.
+            req = req
+                .header("X-Corint-Resource", &c.id)
+                .header(
+                    "X-Corint-Asset",
+                    c.declaration["from"].as_str().unwrap_or(&c.id),
+                )
+                .header("X-Corint-Operation", &c.kind)
+                .header("X-Corint-As-Of", c.as_of);
+            req = match c.kind.as_str() {
+                "model" => req
+                    .header(
+                        "X-Model-Revision",
+                        c.declaration["revision"].as_str().ok_or_else(invalid)?,
+                    )
+                    .json(args),
+                "state" => req.json(&json!({"state": c.id, "key": args})),
+                "commit" => req.json(&json!({"writes":args})),
+                "list" => req.json(&json!({"key":args})),
+                "graph" => req.json(&json!({"start":args,"relation":c.declaration["relation"],
+                    "target":c.declaration["target"],"hops":c.declaration["hops"]})),
+                _ => return Err(invalid()),
+            };
         } else if let Some(data) = args.get("body") {
             req = req.json(data);
         }
@@ -195,12 +219,8 @@ impl Endpoint {
         let c = r.call;
         let service = c.kind == "service";
         let commit = c.kind == "commit";
-        let feature = matches!(c.kind.as_str(), "feature" | "lookup");
         let req = self.build(&r)?;
-        let attempts = if matches!(
-            c.kind.as_str(),
-            "lookup" | "feature" | "state" | "graph" | "list"
-        ) {
+        let attempts = if matches!(c.kind.as_str(), "state" | "graph" | "list") {
             self.read_retries
         } else {
             0
@@ -235,13 +255,6 @@ impl Endpoint {
                 Ok::<_, Error>((res.status(), body(res).await?))
             }
             .await;
-            if let (true, Ok((_, bytes))) = (feature, &result) {
-                if bytes.trim_ascii_start().first() == Some(&b'{') {
-                    if let Ok(v) = serde_json::from_slice::<V>(bytes) {
-                        terminal(&v)?;
-                    }
-                }
-            }
             let failed = match &result {
                 Ok((status, _)) => status.is_server_error(),
                 Err(e) => matches!(e.code.as_str(), "E_TIMEOUT" | "E_TRANSPORT"),

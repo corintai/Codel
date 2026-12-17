@@ -32,6 +32,11 @@ fn canonical(expr: &mut E, schema: &V) {
             canonical(r, schema);
         }
         E::Unary(_, x) => canonical(x, schema),
+        E::Call(_, args) => {
+            for arg in args {
+                canonical(arg, schema);
+            }
+        }
         _ => {}
     }
 }

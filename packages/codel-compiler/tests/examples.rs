@@ -6,21 +6,10 @@ fn check(path: &Path) -> usize {
         if f.is_dir() {
             count += check(&f)
         } else if f.file_name().unwrap() == "registry.yaml" {
-            let folder = f.parent().unwrap();
-            let root = if folder.ends_with("online") {
-                folder.parent().unwrap()
-            } else {
-                folder
-            };
-            let name = f
-                .strip_prefix(root)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .replace('\\', "/");
+            let root = f.parent().unwrap();
             codel_compiler::compile(
-                &[&name],
-                &std::fs::read_to_string(folder.join("input-schema.yaml")).unwrap(),
+                &["registry.yaml"],
+                &std::fs::read_to_string(root.join("input-schema.yaml")).unwrap(),
                 |path| codel_compiler::read(root, path),
             )
             .unwrap_or_else(|e| panic!("{f:?} {e}"));
@@ -34,9 +23,9 @@ fn all_examples_compile() {
     assert_eq!(
         check(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples")
+                .join("../../examples/policies")
                 .as_path()
         ),
-        34
+        4
     )
 }

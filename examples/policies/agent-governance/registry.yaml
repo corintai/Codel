@@ -1,0 +1,92 @@
+codel: "0.1"
+
+import:
+  pipelines:
+    - pipelines/agent.yaml
+    - pipelines/quota.yaml
+    - pipelines/data-transfer.yaml
+    - pipelines/delegation.yaml
+    - pipelines/ingest.yaml
+    - pipelines/prompt-injection.yaml
+    - pipelines/purchase-budget.yaml
+    - pipelines/task-boundary.yaml
+    - pipelines/tool-call.yaml
+
+registry:
+  - pipeline: agent_tool
+    when: facts.operation == "agent.invoke" && exists(facts.subject) && facts.subject != "" && exists(facts.tool) && exists(facts.text)
+
+  - pipeline: quota
+    when: facts.operation == "agent.reserve" && exists(facts.subject) && facts.subject != ""
+
+  - pipeline: data_transfer
+    when:
+      all:
+        - facts.operation == "email.send_external"
+        - exists(facts.delegation_valid)
+        - exists(facts.all_recipients_allowed)
+        - exists(facts.source_class)
+        - exists(facts.scan_complete)
+        - exists(facts.sensitive_content)
+        - exists(facts.release_verified)
+        - exists(facts.confirmed)
+
+  - pipeline: delegation
+    when:
+      all:
+        - facts.operation == "agent.delegate"
+        - exists(facts.chain_valid)
+        - exists(facts.may_delegate)
+        - exists(facts.parent_permissions)
+        - exists(facts.requested_permissions)
+        - exists(facts.parent_remaining_seconds)
+        - exists(facts.child_lifetime_seconds)
+        - exists(facts.proposed_depth)
+
+  - pipeline: ingest_document
+    when:
+      all:
+        - facts.operation == "knowledge.ingest"
+        - exists(facts.author_id)
+        - exists(facts.text)
+        - exists(facts.link_count)
+
+  - pipeline: prompt_injection
+    when:
+      all:
+        - facts.operation == "context.ingest"
+        - exists(facts.source_id)
+        - exists(facts.text)
+
+  - pipeline: purchase_budget
+    when:
+      all:
+        - facts.operation == "purchase.submit"
+        - exists(facts.scope_valid)
+        - exists(facts.budget_id)
+        - exists(facts.vendor)
+        - exists(facts.budget_cents)
+        - exists(facts.spent_cents)
+        - exists(facts.amount_cents)
+        - exists(facts.confirmed)
+
+  - pipeline: task_boundary
+    when:
+      all:
+        - facts.operation == "task.step"
+        - exists(facts.task_active)
+        - exists(facts.granted_dataset)
+        - exists(facts.requested_dataset)
+        - exists(facts.proposed_action)
+        - exists(facts.completed_steps)
+
+  - pipeline: tool_call
+    when:
+      all:
+        - facts.operation == "tool.authorize"
+        - exists(facts.tool)
+        - exists(facts.user_permitted)
+        - exists(facts.agent_permitted)
+        - exists(facts.delegation_current)
+        - exists(facts.arguments_in_scope)
+        - exists(facts.confirmed)

@@ -6,14 +6,14 @@ value and stage changes for later requests.
 ## Declaration
 
 Use a nonempty `state` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind and a nonblank `provider` binding name.
+unique within this kind. The required [`from`](overall.md#external-capabilities) selects a `state` asset.
 Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.states`](import.md#2-import-groups) in each referring file.
 
 ```yaml
 state:
   - id: strikes
-    provider: moderation_store
+    from: strikes
     key: facts.author_id
     value_type: INTEGER
 ```

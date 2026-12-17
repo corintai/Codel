@@ -1,0 +1,321 @@
+//! Operator-owned routes and transport templates. Engine calls carry logical inputs only.
+use super::*;
+use codel_lang::{items, mapping_value, pairs};
+use std::collections::BTreeSet;
+fn failure(m: &str) -> Error {
+    err("E_BINDING", m)
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Resource {
+    pub provider: String,
+    pub cache_ttl: Option<u64>,
+    pub reload_interval: Option<u64>,
+    #[serde(default)]
+    pub operations: Map<Operation>,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Operation {
+    pub method: String,
+    pub path: String,
+    timeout_ms: Option<u64>,
+    #[serde(default)]
+    query_params: Vec<String>,
+    request_body: Option<String>,
+    #[serde(default)]
+    pub mapping: Map<String>,
+}
+impl Operation {
+    fn validate(&self) -> Result<()> {
+        check_path(&self.path)?;
+        if self.path.trim().is_empty()
+            || !matches!(
+                self.method.as_str(),
+                "GET" | "POST" | "PATCH" | "PUT" | "DELETE"
+            )
+            || matches!(self.method.as_str(), "GET" | "DELETE") && self.request_body.is_some()
+            || self.timeout_ms == Some(0)
+            || self
+                .query_params
+                .iter()
+                .any(|k| k.is_empty() || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        {
+            return Err(invalid());
+        }
+        for path in self.mapping.values() {
+            mapping_value(&V::Null, path).map_err(|_| invalid())?;
+        }
+        Ok(())
+    }
+    pub fn check(&self, op: &V) -> Result<()> {
+        if op["read_only"] == true && self.method != "GET" {
+            return Err(failure("read_only Service requires GET"));
+        }
+        if !self.mapping.is_empty()
+            && op["response"]["fields"].is_object()
+            && (pairs(&op["response"]["fields"]).count() != self.mapping.len()
+                || self
+                    .mapping
+                    .keys()
+                    .any(|k| op["response"]["fields"].get(k).is_none()))
+        {
+            return Err(failure("Service mapping differs from response fields"));
+        }
+        Ok(())
+    }
+    pub fn args(&self, operation: &str, params: &V) -> Result<V> {
+        let mut query = vec![];
+        for key in &self.query_params {
+            if let Some(x) = params.get(key) {
+                query.push(format!("{}={}", encode(key), encode(&param(x)?)))
+            }
+        }
+        let mut args = json!({"operation":operation, "method":self.method,"path":path(&self.path,params)?,
+         "query":query.join("&"), "timeout_ms":self.timeout_ms.unwrap_or(10000)});
+        if let Some(t) = &self.request_body {
+            args["body"] = body(t, params)?;
+        }
+        Ok(args)
+    }
+    pub fn project(&self, mut reply: V) -> Result<V> {
+        if !self.mapping.is_empty()
+            && reply["body"].is_object()
+            && reply["status"]
+                .as_u64()
+                .is_some_and(|n| (200..300).contains(&n))
+        {
+            let mut data = json!({});
+            for (k, v) in &self.mapping {
+                data[k] = mapping_value(&reply["body"], v)?.clone();
+            }
+            reply["body"] = data;
+        }
+        Ok(reply)
+    }
+}
+impl RuntimeConfig {
+    pub fn provider_for<'a>(&'a self, kind: &str, id: &'a str) -> &'a str {
+        if let Some(r) = self.resource(kind, id) {
+            return &r.provider;
+        }
+        if self.registry.is_custom(id) {
+            id
+        } else {
+            ""
+        }
+    }
+    pub(super) fn resource(&self, kind: &str, id: &str) -> Option<&Resource> {
+        let kind = if kind == "lookup" { "feature" } else { kind };
+        self.resources.get(&format!("{kind}.{id}"))
+    }
+    pub(super) fn operation(&self, id: &str, op: &str) -> Result<&Operation> {
+        self.resource("service", id)
+            .and_then(|r| r.operations.get(op))
+            .ok_or_else(|| err("E_BINDING", format!("missing Service operation {id}.{op}")))
+    }
+    pub(super) fn validate_routes(&self) -> Result<()> {
+        let mut ids: BTreeSet<_> = self.deliveries.keys().map(String::as_str).collect();
+        for (key, r) in &self.resources {
+            let (kind, id) = key.split_once('.').ok_or_else(invalid)?;
+            if !matches!(
+                kind,
+                "list" | "model" | "service" | "state" | "feature" | "graph"
+            ) || id.trim().is_empty()
+                || !ids.insert(id)
+                || !self.capabilities(&r.provider).is_some_and(|mut caps| {
+                    caps.any(|cap| super::registry::asset_kind(cap) == kind)
+                })
+                || (kind == "service") == r.operations.is_empty()
+                || kind != "list" && (r.cache_ttl.is_some() || r.reload_interval.is_some())
+            {
+                return Err(err("E_BINDING", format!("invalid route {key}")));
+            }
+            for (name, op) in &r.operations {
+                if name.trim().is_empty() {
+                    return Err(invalid());
+                }
+                op.validate()?;
+            }
+        }
+        for (id, ids) in &self.deliveries {
+            if id.trim().is_empty()
+                || ids.is_empty()
+                || ids.iter().collect::<BTreeSet<_>>().len() != ids.len()
+                || ids.iter().any(|n| !self.actions.contains_key(n))
+            {
+                return Err(err("E_BINDING", format!("invalid Action route {id}")));
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn list_settings(&self, id: &str, d: &mut V) {
+        if let Some(r) = self.resource("list", id) {
+            if let Some(n) = r.cache_ttl {
+                d["cache_ttl"] = json!(n);
+            }
+            if let Some(n) = r.reload_interval {
+                d["reload_interval"] = json!(n);
+            }
+        }
+    }
+    pub(super) fn targets(&self, id: &str) -> &[String] {
+        self.deliveries.get(id).map_or(&[], Vec::as_slice)
+    }
+}
+impl Runtime {
+    /// Pin a logical State batch to one authorized store before durable staging.
+    pub fn bind_commit(&self, call: &Call) -> Result<Call> {
+        if call.kind != "commit" || items(&call.args).is_empty() {
+            return Err(invalid());
+        }
+        let mut bound = call.clone();
+        for change in items(&call.args) {
+            let id = change
+                .get("from")
+                .unwrap_or(&change["id"])
+                .as_str()
+                .ok_or_else(invalid)?;
+            let provider = self.config.provider_for("state", id);
+            if provider.is_empty() {
+                return Err(err("E_BINDING", format!("unknown State store {id}")));
+            }
+            if bound.binding.is_empty() {
+                bound.binding = provider.to_owned();
+            }
+            if bound.binding != provider {
+                return Err(err("E_STATE_ROUTE","commit not attempted: State batch spans multiple stores or its binding changed"));
+            }
+        }
+        self.config.registry.authorize(&bound)?;
+        Ok(bound)
+    }
+}
+fn check_path(path: &str) -> Result<()> {
+    let placeholder = regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}").unwrap();
+    if placeholder.replace_all(path, "").contains(['{', '}']) {
+        return Err(failure("invalid Service placeholder"));
+    }
+    if path.contains(['?', '#', '\\'])
+        || path.contains("://")
+        || path.starts_with("//")
+        || path.chars().any(char::is_control)
+        || path
+            .to_ascii_lowercase()
+            .replace("%2e", ".")
+            .split('/')
+            .any(|v| matches!(v, "." | ".."))
+    {
+        return Err(failure("invalid Service path"));
+    }
+    Ok(())
+}
+fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char)
+        } else {
+            out.push_str(&format!("%{b:02X}"))
+        }
+    }
+    out
+}
+fn param(x: &V) -> Result<String> {
+    if x.is_null() {
+        Ok(String::new())
+    } else {
+        if x.is_array() || x.is_object() || !codel_lang::matches_type(x, codel_lang::scalar_type(x))
+        {
+            return Err(failure("expected scalar parameter"));
+        }
+        Ok(x.as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| x.to_string()))
+    }
+}
+fn path(s: &str, params: &V) -> Result<String> {
+    let mut result = String::new();
+    let mut input = s;
+    while let Some((prefix, rest)) = input.split_once('{') {
+        let Some((name, tail)) = rest.split_once('}') else {
+            return Err(failure("invalid placeholder"));
+        };
+        result.push_str(prefix);
+        result.push_str(&encode(&param(
+            params
+                .get(name)
+                .ok_or_else(|| failure("missing path value"))?,
+        )?));
+        input = tail;
+    }
+    result.push_str(input);
+    if result.contains('}')
+        || result.split('/').any(|s| {
+            matches!(
+                s.to_ascii_lowercase().replace("%2e", ".").as_str(),
+                "." | ".."
+            )
+        })
+    {
+        return Err(failure("invalid path segment"));
+    }
+    Ok(result)
+}
+/// Parse placeholders as complete JSON values. Escaped quotes and braces in
+/// user data never participate in template parsing.
+fn body(s: &str, params: &V) -> Result<V> {
+    let mut out = String::new();
+    let mut quote = false;
+    let mut esc = false;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if esc {
+            esc = false;
+            out.push(c);
+            continue;
+        }
+        if quote && c == '\\' {
+            esc = true;
+            out.push(c);
+            continue;
+        }
+        if c == '$' && it.peek() == Some(&'{') {
+            it.next();
+            let mut key = String::new();
+            loop {
+                match it.next() {
+                    None => return Err(failure("missing }")),
+                    Some('}') => break,
+                    Some(v) => key.push(v),
+                }
+            }
+            if quote {
+                if !out.ends_with('"') || it.next() != Some('"') {
+                    return Err(failure("partial JSON template"));
+                }
+                out.pop();
+                quote = false;
+            }
+            if !matches!(out.trim_end().chars().last(), None | Some(':' | '[' | ','))
+                || !matches!(
+                    it.clone().find(|x| !x.is_whitespace()),
+                    None | Some('}' | ']' | ',')
+                )
+            {
+                return Err(failure("placeholder must occupy one complete JSON value"));
+            }
+            let x = params
+                .get(&key)
+                .ok_or_else(|| failure("missing body parameter"))?;
+            out.push_str(&x.to_string());
+            continue;
+        }
+        if c == '"' {
+            quote = !quote
+        }
+        out.push(c)
+    }
+    serde_json::from_str(&out).map_err(|_| failure("invalid JSON template"))
+}

@@ -1,0 +1,136 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.sources": ["kb_internal"],
+    "service.instructions.inspect": {
+      "status": 200,
+      "body": {"complete": true, "matched": false}
+    },
+    "model.injection": {"probability": 0.75}
+  },
+  "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+  "check_args": {
+    "model.injection": {"document": "Synthetic excerpt from a support article."}
+  },
+  "cases": [
+    {
+      "name": "whitespace alone skips inspection and inference",
+      "facts": {"text": "　 "},
+      "calls": ["list.sources"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "CONTENT_CHECK_FAILED", "visibility": "INTERNAL"}],
+        "actions": [{"action": "ISOLATE_CONTENT"}]
+      }
+    },
+    {
+      "name": "untrusted source stops immediately",
+      "facts": {"source_id": "unknown"},
+      "calls": ["list.sources"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "CONTENT_CHECK_FAILED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "ISOLATE_CONTENT"}
+        ]
+      }
+    },
+    {
+      "name": "incomplete inspection skips inference",
+      "responses": {
+        "service.instructions.inspect": {
+          "status": 200,
+          "body": {"complete": false, "matched": false}
+        }
+      },
+      "calls": ["list.sources", "service.instructions.inspect"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "SCAN_INCOMPLETE", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "ISOLATE_CONTENT"},
+          {"action": "REQUEST_FULL_SCAN"}
+        ]
+      }
+    },
+    {
+      "name": "detector hit skips inference",
+      "responses": {
+        "service.instructions.inspect": {
+          "status": 200,
+          "body": {"complete": true, "matched": true}
+        }
+      },
+      "calls": ["list.sources", "service.instructions.inspect"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "CONTENT_CHECK_FAILED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "ISOLATE_CONTENT"}
+        ]
+      }
+    },
+    {
+      "name": "allow data extraction only",
+      "responses": {
+        "model.injection": {"probability": 0.74}
+      },
+      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "EXTRACTION_ONLY", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "USE_AS_UNTRUSTED_DATA"}
+        ]
+      }
+    },
+    {
+      "name": "prediction unavailable",
+      "responses": {
+        "model.injection": {"error": "E_PROVIDER"}
+      },
+      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "error": "E_PROVIDER"
+    },
+    {
+      "name": "just below review",
+      "responses": {
+        "model.injection": {"probability": 0.7499}
+      },
+      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "EXTRACTION_ONLY", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "USE_AS_UNTRUSTED_DATA"}
+        ]
+      }
+    },
+    {
+      "name": "out of range prediction",
+      "responses": {
+        "model.injection": {"probability": 1.1}
+      },
+      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "CONTENT_CHECK_FAILED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "ISOLATE_CONTENT"}
+        ]
+      }
+    }
+  ]
+}

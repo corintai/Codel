@@ -1,0 +1,8 @@
+import:
+  features: [features/city_payment.yaml]
+
+rule:
+  - id: unfamiliar_city
+    name: "近七天在该城市无成功支付"
+    when: feature.city_payments_7d == 0
+    score: 1

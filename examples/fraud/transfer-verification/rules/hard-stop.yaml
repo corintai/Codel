@@ -1,7 +1,0 @@
-rule:
-  id: hard_stop
-  name: "Decline a mismatch or extreme fraud risk"
-  when:
-    any:
-      - facts.verification == "mismatch"
-      - facts.fraud_probability >= 0.95

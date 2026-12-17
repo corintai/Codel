@@ -1,0 +1,42 @@
+action:
+  - id: VERIFY_FIRST_TRANSFER
+
+  - id: BLOCK_TRANSFER
+
+  - id: ALLOW_TRANSFER
+
+  - id: VERIFY_PAYEE
+
+  - id: STOP_APPLICATION
+
+  - id: RETRY_IDENTITY
+
+  - id: REJECT_IDENTITY
+
+  - id: RECHECK_LINKS
+
+  - id: REVIEW_LINKED_APPLICATIONS
+
+  - id: CONTINUE_APPLICATION
+
+  - id: VERIFY_ORDER
+
+  - id: RECONCILE_ORDER
+
+  - id: STOP_REFUND
+
+  - id: VERIFY_DESTINATION
+
+  - id: REFUND_TO_ORIGINAL
+
+  - id: BLOCK_LOGIN
+
+  - id: VERIFY_DEVICE
+
+  - id: REQUIRE_MFA
+
+  - id: VERIFY_CARD
+
+  - id: REQUEST_DATA
+
+  - id: VERIFY_LOCATION

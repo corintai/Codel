@@ -1,0 +1,12 @@
+rule:
+  - id: term_premium
+    name: "超过十二期加收八十个基点"
+    when: exists(vars.rate) && facts.term_months > 12
+    set:
+      vars.rate: "${vars.rate + 80}"
+
+  - id: autopay_discount
+    name: "自动还款在期限调整后减二十个基点"
+    when: exists(vars.rate) && facts.autopay
+    set:
+      vars.rate: "${vars.rate - 20}"
