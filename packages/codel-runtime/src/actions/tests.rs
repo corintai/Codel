@@ -392,6 +392,12 @@ fn repository_authorization_and_projection_checked_before_evaluation() {
         Ok(RuntimeContext::default())
     })
     .unwrap();
+    let required = BTreeMap::from([(("state".into(), "strikes".into()), true)]);
+    assert!(rt.catalog().describe("open_case").is_none());
+    assert!(rt.catalog().check(&program(), &required).is_err());
+    rt.check(&program(), &required).unwrap();
+    let invalid = compile(&SOURCE.replace("internal: \"private\"", "internal: 1"));
+    assert_eq!(rt.check(&invalid, &required).unwrap_err().code, "E_BINDING");
     let err = rt
         .dispatch_actions(&program(), json!({"id":"A"}), 7, "d", &db)
         .unwrap_err();

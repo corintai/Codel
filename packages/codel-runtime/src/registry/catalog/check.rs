@@ -80,10 +80,13 @@ impl ResourceCatalog {
             for row in items(&pipeline["decision"]) {
                 for intent in items(&row["results"]["actions"]) {
                     if let Some(to) = intent["to"].as_str() {
-                        if live.is_some_and(|cfg| !cfg.contracts.contains_key(to)) {
-                            continue;
-                        }
-                        let asset = self.find(to, Deliver)?;
+                        // A host may evaluate intents without enabling dispatch.
+                        // Validate the private signature without publishing a grant.
+                        let asset = match live {
+                            Some(cfg) if !cfg.contracts.contains_key(to) => continue,
+                            Some(cfg) if cfg.deliveries.contains_key(to) => &cfg.contracts[to],
+                            _ => self.find(to, Deliver)?,
+                        };
                         check_names(
                             to,
                             &asset["params"],

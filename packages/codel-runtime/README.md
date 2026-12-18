@@ -267,6 +267,11 @@ from a Pipeline, bind a Service operation under `services`.
 
 Several output providers can subscribe to one destination. The dispatcher
 visits them in provider declaration order. See [Action delivery](../../docs/domains/actions/design.md).
+
+A host can evaluate intents with an empty `RuntimeContext.action_grants`.
+During activation the runtime checks parameters against bound destination
+signatures. The effective Catalog omits destinations without delivery grants.
+Dispatch still requires authorization for every subscriber.
 Declare Service operations under `services.<id>.operations`. Each
 entry is keyed by the local operation ID. Set `method` to `GET`, `POST`,
 `PUT`, `PATCH` or `DELETE` and specify a relative `path`. The runtime
