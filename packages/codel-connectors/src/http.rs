@@ -62,6 +62,7 @@ pub struct Endpoint {
 }
 pub struct Request<'a> {
     pub call: &'a Call,
+    pub model_path: Option<&'a str>,
     pub headers: &'a BTreeMap<String, String>,
     pub transaction: Option<&'a str>,
     pub status: bool,
@@ -152,6 +153,10 @@ impl Endpoint {
                 url.set_query(Some(&joined));
             }
         }
+        if c.kind == "model" {
+            let path = r.model_path.ok_or_else(invalid)?;
+            url.set_path(&format!("{}{}", url.path().trim_end_matches('/'), path));
+        }
         let mut req = CLIENT.get().ok_or_else(invalid)?.request(method, url);
         for (key, val) in r.headers {
             req = req.header(key, val);
@@ -176,12 +181,7 @@ impl Endpoint {
                 .header("X-Corint-Operation", &c.kind)
                 .header("X-Corint-As-Of", c.as_of);
             req = match c.kind.as_str() {
-                "model" => req
-                    .header(
-                        "X-Model-Revision",
-                        c.declaration["revision"].as_str().ok_or_else(invalid)?,
-                    )
-                    .json(args),
+                "model" => req.json(args),
                 "state" => req.json(&json!({"state": c.id, "key": args})),
                 "commit" => req.json(&json!({"writes":args})),
                 "list" => req.json(&json!({"key":args})),

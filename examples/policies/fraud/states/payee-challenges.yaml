@@ -1,0 +1,5 @@
+state:
+  - id: payee_challenges
+    from: fraud_counters
+    key: facts.subject
+    value_type: INTEGER

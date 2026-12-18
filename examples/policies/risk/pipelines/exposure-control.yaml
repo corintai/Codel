@@ -21,12 +21,19 @@ pipeline:
       next: end
 
   decision:
-    - when: feature.outstanding == null || feature.outstanding < 0 || vars.pending < 0
+    - when:
+        any:
+          - feature.outstanding == null
+          - feature.outstanding < 0
+          - vars.pending < 0
       results:
         outcome: HOLD
         reasons: [{code: BALANCE_UNKNOWN, visibility: INTERNAL}]
 
-    - when: facts.requested_cents <= 0 || facts.requested_cents + vars.pending + feature.outstanding > facts.limit_cents
+    - when:
+        any:
+          - facts.requested_cents <= 0
+          - ((facts.requested_cents + vars.pending) + feature.outstanding) > facts.limit_cents
       results:
         outcome: DECLINE
         reasons: [{code: CEILING_EXCEEDED, visibility: INTERNAL}]

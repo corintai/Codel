@@ -97,7 +97,7 @@
       "if": {
         "required": ["type"]
       },
-      "then": {"$ref": "external.json#/definitions/feature"},
+      "then": {"$ref": "external.json#/definitions/expressionFeature"},
       "else": {
         "if": {"required": ["expression"]},
         "then": {"properties": {"from": false}},
@@ -107,10 +107,10 @@
         ],
         "properties": {
           "aggregate": {
-            "required": ["by"]
+            "required": ["where"]
           },
           "temporal": {
-            "required": ["by"]
+            "required": ["where"]
           }
         }
       }
@@ -172,21 +172,6 @@
         }
       }
     },
-    "dimensions": {
-      "type": "object",
-      "minProperties": 1,
-      "propertyNames": {"$ref": "common.json#/definitions/identifier"},
-      "if": {"minProperties": 2},
-      "then": {
-        "additionalProperties": {
-          "type": "string",
-          "pattern": "^\\$\\{\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\}(?![\\s\\S])"
-        }
-      },
-      "else": {
-        "additionalProperties": {"$ref": "common.json#/definitions/boundScalar"}
-      }
-    },
     "aggregate": {
       "type": "object",
       "additionalProperties": false,
@@ -195,7 +180,6 @@
         "method": {"$ref": "external.json#/definitions/aggregationFeature/properties/method"},
         "field": {"$ref": "common.json#/definitions/text"},
         "percentile": {"$ref": "external.json#/definitions/aggregationFeature/properties/percentile"},
-        "by": {"$ref": "#/definitions/dimensions"},
         "where": {"$ref": "external.json#/definitions/rowFilter"},
         "available_at": {"$ref": "common.json#/definitions/identifier"},
         "window": {
@@ -212,14 +196,6 @@
             }
           ]
         }
-      },
-      "if": {
-        "properties": {
-          "method": {"const": "COUNT"}
-        }
-      },
-      "else": {
-        "required": ["field"]
       }
     },
     "temporal": {
@@ -229,13 +205,20 @@
       "properties": {
         "method": {"const": "TIME_SINCE"},
         "unit": {"$ref": "external.json#/definitions/temporalFeature/properties/unit"},
-        "by": {"$ref": "#/definitions/dimensions"},
         "where": {"$ref": "external.json#/definitions/rowFilter"},
         "available_at": {"$ref": "common.json#/definitions/identifier"},
         "on": {"$ref": "common.json#/definitions/text"}
       }
     },
-    "lookup": {"$ref": "external.json#/definitions/lookupQuery"},
+    "lookup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "where": {"$ref": "external.json#/definitions/rowFilter"},
+        "field": {"$ref": "common.json#/definitions/identifier"}
+      },
+      "required": ["where"]
+    },
     "featureGroup": {
       "type": "object",
       "additionalProperties": false,
@@ -248,9 +231,8 @@
         "source": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["by"],
+          "required": ["where"],
           "properties": {
-            "by": {"$ref": "#/definitions/dimensions"},
             "timestamp": {"$ref": "common.json#/definitions/text"},
             "available_at": {"$ref": "common.json#/definitions/identifier"},
             "where": {"$ref": "external.json#/definitions/rowFilter"}
@@ -269,13 +251,12 @@
               "expression": false,
               "aggregate": {
                 "properties": {
-                  "by": false,
                   "available_at": false,
                   "window": {"type": "string"}
                 }
               },
               "temporal": {
-                "properties": {"by": false, "available_at": false, "on": false}
+                "properties": {"available_at": false, "on": false}
               }
             }
           }

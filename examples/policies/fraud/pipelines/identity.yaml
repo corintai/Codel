@@ -1,5 +1,5 @@
 import:
-  services: [services/checks.yaml]
+  services: [services/applicant-verification.yaml]
 
 pipeline:
   id: identity
@@ -7,7 +7,7 @@ pipeline:
 
   step:
     - id: verify
-      service: checks.identity
+      service: applicant_verification.identity
       params:
         subject: "${facts.subject}"
       next: end

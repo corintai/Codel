@@ -25,7 +25,7 @@ def providers(directory):
         try:
             yield dict(os.environ, CORINT_SCENARIO_DB="sqlite://" + str(directory / "scenario.sqlite"),
                        CORINT_SCENARIO_QUOTA=str(directory / "quota.sqlite"),
-                       CORINT_SCENARIO_CHECKS=url, CORINT_SCENARIO_CLASSIFIER=url + "/classify")
+                       CORINT_SCENARIO_CHECKS=url)
         finally:
             server.shutdown()
             thread.join()

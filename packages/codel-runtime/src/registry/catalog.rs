@@ -4,39 +4,38 @@ use super::*;
 use codel_lang::{items, service_target, text};
 use serde::Serialize;
 
-const VERSION: u32 = 4;
+mod check;
+mod contracts;
+const VERSION: u32 = 10;
+
+// Shared by binding extraction, publication and offline resolution.
+pub(super) const GROUPS: [(&str, &str); 7] = [
+    ("feature_sources", "feature"),
+    ("lists", "list"),
+    ("services", "service"),
+    ("models", "model"),
+    ("graphs", "graph"),
+    ("state_stores", "state"),
+    ("destinations", "action"),
+];
+
+fn group_for(kind: &str) -> &'static str {
+    GROUPS
+        .iter()
+        .find(|(_, k)| *k == kind)
+        .expect("validated resource kind")
+        .0
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "V")]
 pub struct ResourceCatalog {
     schema_version: u32,
     revision: String,
-    catalog: Vec<Asset>,
+    #[serde(flatten)]
+    groups: Map<Map<V>>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Asset {
-    id: String,
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
-    capabilities: BTreeSet<Capability>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    columns: Map<String>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    operations: Map<ServiceInfo>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    graph: Option<GraphContract>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<ModelContract>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ServiceInfo {
-    read_only: bool,
-    fields: BTreeSet<String>,
-}
+
 pub(super) fn kind_of(cap: Capability) -> &'static str {
     match cap {
         Lookup | Aggregate | Temporal => "feature",
@@ -48,18 +47,9 @@ pub(super) fn kind_of(cap: Capability) -> &'static str {
         Deliver => "action",
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GraphContract {
-    relation: String,
-    target: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ModelContract {
-    revision: Option<String>,
     inputs: BTreeSet<String>,
+    input_types: Map<String>,
     outputs: BTreeSet<String>,
 }
 
@@ -74,18 +64,20 @@ impl ModelContract {
         if let Some(model) = binding.get("model") {
             let io = &model["profile"]["io"];
             Some(Self {
-                revision: model["identity"]["revision"].as_str().map(String::from),
                 inputs: names(&io["inputs"]),
-                outputs: names(&io["outputs"]),
-            })
-        } else if binding["type"] == "file" && binding["inputs"].is_array() {
-            Some(Self {
-                revision: None,
-                inputs: items(&binding["inputs"])
+                input_types: items(&io["inputs"])
                     .iter()
-                    .map(|v| text(v).to_owned())
+                    .filter_map(|v| {
+                        let kind = match text(&v["kind"]) {
+                            "number" => "NUMBER",
+                            "boolean" => "BOOLEAN",
+                            "string" => "STRING",
+                            _ => return None,
+                        };
+                        Some((v["name"].as_str()?.to_owned(), kind.to_owned()))
+                    })
                     .collect(),
-                outputs: BTreeSet::from([text(&binding["output"]).to_owned()]),
+                outputs: names(&io["outputs"]),
             })
         } else {
             None
@@ -94,73 +86,72 @@ impl ModelContract {
 }
 
 impl RuntimeConfig {
-    /// Only logical contracts cross the publication boundary. Provider IDs,
-    /// credentials, SQL mappings and physical subscribers stay private.
+    /// Publish only the authorized logical signature. Connections, physical
+    /// mappings and the number of destination subscribers stay private.
     pub fn catalog(&self) -> ResourceCatalog {
-        let mut catalog = Vec::new();
+        let mut groups: Map<Map<V>> = Map::new();
         for (key, r) in &self.resources {
             let (kind, id) = key.split_once('.').expect("validated asset");
             let entry = &self.registry.0[&r.provider];
-            if !accepts(&entry.access.resources, id) {
+            if !accepts(&entry.access.resources, id)
+                || !entry.routes.keys().any(|cap| kind_of(*cap) == kind)
+            {
                 continue;
             }
-            let capabilities: BTreeSet<_> = entry
-                .routes
-                .keys()
-                .filter(|c| kind_of(**c) == kind)
-                .copied()
-                .collect();
-            if capabilities.is_empty() {
-                continue;
-            }
-            let operations: Map<_> = r
-                .operations
-                .iter()
-                .filter(|(op, v)| entry.permits_service(op, &v.method, &v.path))
-                .map(|(op, v)| {
-                    (
-                        op.clone(),
-                        ServiceInfo {
-                            read_only: v.method == "GET",
-                            fields: v.mapping.keys().cloned().collect(),
-                        },
-                    )
-                })
-                .collect();
-            if kind == "service" && operations.is_empty() {
-                continue;
-            }
+            let mut data = self.contracts[id].clone();
+            data.as_object_mut().unwrap().remove("type");
             if matches!(kind, "feature" | "list")
-                && self
-                    .sources
-                    .get(&r.provider)
-                    .is_some_and(|s| s.driver != "redis")
+                && entry.routes.values().any(|route| *route == Route::Sql)
                 && !entry.datasets.contains_key(id)
             {
                 continue;
             }
-            let graph = if kind == "graph" {
-                self.graphs.get(&r.provider).map(|g| GraphContract {
-                    relation: g.relation.clone(),
-                    target: g.target.clone(),
-                })
-            } else {
-                None
-            };
-            catalog.push(Asset {
-                id: id.to_owned(),
-                kind: kind.to_owned(),
-                capabilities,
-                description: entry.description.clone(),
-                columns: if kind == "feature" {
-                    entry.datasets.get(id).cloned().unwrap_or_default()
-                } else {
-                    Map::new()
-                },
-                operations,
-                graph,
-                model: entry.model.clone().filter(|_| kind == "model"),
-            });
+            match kind {
+                "feature" => {
+                    let mut output = r.output.clone();
+                    if let Some(allowed) = entry.datasets.get(id) {
+                        output.fields.retain(|name, _| allowed.contains_key(name));
+                    }
+                    if !contracts::project_feature(&mut data, &output, |cap| {
+                        entry.routes.contains_key(&cap)
+                    }) {
+                        continue;
+                    }
+                    if let V::Object(fields) = json!(output) {
+                        data.as_object_mut().unwrap().extend(fields);
+                    }
+                    if let Some(description) = r.description.as_ref().or(entry.description.as_ref())
+                    {
+                        data["description"] = json!(description);
+                    }
+                }
+                "service" => {
+                    let operations = data["operations"].as_object_mut().unwrap();
+                    operations.retain(|op, signature| {
+                        let binding = &r.operations[op];
+                        signature["read_only"] = json!(binding.method == "GET");
+                        entry.permits_service(op, &binding.method, &binding.path)
+                    });
+                    if operations.is_empty() {
+                        continue;
+                    }
+                }
+                "state" => {
+                    if !entry.routes.contains_key(&Read) {
+                        continue;
+                    }
+                    data["capabilities"] = if entry.routes.contains_key(&Write) {
+                        json!(["read", "write"])
+                    } else {
+                        json!(["read"])
+                    };
+                }
+                _ => {}
+            }
+            groups
+                .entry(group_for(kind).into())
+                .or_default()
+                .insert(id.into(), data);
         }
         for (id, targets) in &self.deliveries {
             if targets.iter().all(|provider| {
@@ -170,188 +161,126 @@ impl RuntimeConfig {
                         .as_ref()
                         .is_none_or(|g| g.get(id).is_some_and(|allowed| allowed.contains(provider)))
             }) {
-                catalog.push(Asset {
-                    id: id.clone(),
-                    kind: "action".into(),
-                    capabilities: BTreeSet::from([Deliver]),
-                    description: None,
-                    columns: Map::new(),
-                    operations: Map::new(),
-                    graph: None,
-                    model: None,
-                });
+                let mut data = self.contracts[id].clone();
+                data.as_object_mut().unwrap().remove("type");
+                groups
+                    .entry(group_for("action").into())
+                    .or_default()
+                    .insert(id.clone(), data);
             }
         }
-        catalog.sort_by(|a, b| a.id.cmp(&b.id));
         let mut snapshot = ResourceCatalog {
             schema_version: VERSION,
             revision: String::new(),
-            catalog,
+            groups,
         };
         snapshot.revision = snapshot.fingerprint();
         snapshot
     }
 }
+
+fn supports(data: &V, cap: Capability) -> bool {
+    match cap {
+        Lookup => data.get("lookup").is_some(),
+        Aggregate => data.get("aggregate").is_some(),
+        Temporal => data.get("temporal").is_some(),
+        Read | Write => items(&data["capabilities"])
+            .iter()
+            .any(|a| a == if cap == Read { "read" } else { "write" }),
+        List | Graph | Service | Model | Deliver => true,
+    }
+}
+
 impl ResourceCatalog {
     fn fingerprint(&self) -> String {
-        let bytes = serde_json::to_vec(&(VERSION, &self.catalog)).expect("serializable catalog");
+        let bytes = serde_json::to_vec(&(VERSION, &self.groups)).expect("serializable catalog");
         format!("{:x}", Sha256::digest(bytes))
     }
     pub fn revision(&self) -> &str {
         &self.revision
     }
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
-        let catalog: Self = serde_json::from_slice(bytes)
-            .map_err(|_| err("E_BINDING", "invalid resource catalog"))?;
-        if catalog.schema_version != VERSION {
+        let data: V = serde_json::from_slice(bytes).map_err(|_| invalid_catalog())?;
+        Self::try_from(data)
+    }
+    fn find(&self, id: &str, cap: Capability) -> Result<&V> {
+        self.groups
+            .get(group_for(kind_of(cap)))
+            .and_then(|group| group.get(id))
+            .filter(|data| supports(data, cap))
+            .ok_or_else(|| {
+                err(
+                    "E_BINDING",
+                    format!("catalog lacks {} for asset {id}", json!(cap)),
+                )
+            })
+    }
+    pub fn describe(&self, id: &str) -> Option<V> {
+        self.groups
+            .values()
+            .find_map(|group| group.get(id))
+            .cloned()
+    }
+    pub fn search(&self, query: &str) -> Vec<&str> {
+        let q = query.to_lowercase();
+        let mut ids = vec![];
+        for (group, kind) in GROUPS {
+            let Some(entries) = self.groups.get(group) else {
+                continue;
+            };
+            for (id, data) in entries {
+                if group.contains(&q)
+                    || id.to_lowercase().contains(&q)
+                    || data.to_string().to_lowercase().contains(&q)
+                    || [
+                        Lookup, Aggregate, Temporal, List, Graph, Service, Model, Read, Write,
+                        Deliver,
+                    ]
+                    .into_iter()
+                    .any(|cap| {
+                        kind_of(cap) == kind
+                            && supports(data, cap)
+                            && text(&json!(cap)).contains(&q)
+                    })
+                {
+                    ids.push(id.as_str());
+                }
+            }
+        }
+        ids.sort_unstable();
+        ids
+    }
+}
+
+fn invalid_catalog() -> Error {
+    err(
+        "E_BINDING",
+        "invalid resource catalog, regenerate from bindings",
+    )
+}
+
+impl TryFrom<V> for ResourceCatalog {
+    type Error = Error;
+    fn try_from(mut data: V) -> Result<Self> {
+        if data["schema_version"] != VERSION {
             return Err(err(
                 "E_BINDING",
                 format!("expected catalog version {VERSION}, regenerate from bindings"),
             ));
         }
-        if catalog.revision != catalog.fingerprint()
-            || catalog.catalog.windows(2).any(|p| p[0].id >= p[1].id)
-        {
-            return Err(err("E_BINDING", "invalid catalog order or revision"));
+        contracts::validate_catalog(&data)?;
+        let map = data.as_object_mut().ok_or_else(invalid_catalog)?;
+        map.remove("schema_version");
+        let revision = text(&map.remove("revision").ok_or_else(invalid_catalog)?).to_owned();
+        let groups = serde_json::from_value(data).map_err(|_| invalid_catalog())?;
+        let catalog = Self {
+            schema_version: VERSION,
+            revision,
+            groups,
+        };
+        if catalog.revision != catalog.fingerprint() {
+            return Err(err("E_BINDING", "invalid catalog revision"));
         }
         Ok(catalog)
-    }
-    fn get(&self, id: &str) -> Option<&Asset> {
-        self.catalog
-            .binary_search_by(|a| a.id.as_str().cmp(id))
-            .ok()
-            .map(|i| &self.catalog[i])
-    }
-    pub fn describe(&self, id: &str) -> Option<V> {
-        self.get(id).map(|a| json!(a))
-    }
-    pub fn search(&self, query: &str) -> Vec<&str> {
-        let q = query.to_lowercase();
-        self.catalog
-            .iter()
-            .filter(|a| json!(a).to_string().to_lowercase().contains(&q))
-            .map(|a| a.id.as_str())
-            .collect()
-    }
-    pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
-        let find = |id: &str, cap: Capability| {
-            self.get(id)
-                .filter(|a| a.kind == kind_of(cap) && a.capabilities.contains(&cap))
-                .ok_or_else(|| {
-                    err(
-                        "E_BINDING",
-                        format!("catalog lacks {} for asset {id}", json!(cap)),
-                    )
-                })
-        };
-        for ((kind, id), write) in required {
-            let d = p.get(kind, id)?;
-            let op = match kind.as_str() {
-                "feature" if d["enabled"] == false || d["type"] == "EXPRESSION" => continue,
-                "feature" if d["type"] == "LOOKUP" => "lookup",
-                other => other,
-            };
-            let source = text(&d["from"]);
-            let info = find(source, Capability::required(op, d)?)?;
-            if *write {
-                find(source, Write)?;
-            }
-            if !info.columns.is_empty() {
-                let column = |field: &str| {
-                    if info.columns.contains_key(field) {
-                        Ok(())
-                    } else {
-                        Err(err("E_BINDING", format!("unknown column {source}.{field}")))
-                    }
-                };
-                if let Some(q) = p.queries.get(id).filter(|_| op == "feature") {
-                    column(&q.dimension)?;
-                    if q.window_seconds.is_some() || d["type"] == "TEMPORAL" {
-                        column(&q.timestamp)?;
-                    }
-                    if let Some(field) = q.field.as_ref().filter(|_| d["method"] != "COUNT") {
-                        column(field)?;
-                    }
-                    for predicate in &q.predicates {
-                        column(&predicate.path[0])?;
-                    }
-                    if let Some(field) = d["available_at_field"].as_str() {
-                        column(field)?;
-                    }
-                } else if op == "lookup" && d["lookup"]["by"].is_object() {
-                    for (key, _) in codel_lang::pairs(&d["lookup"]["by"]) {
-                        column(key)?;
-                    }
-                    column(d["lookup"]["field"].as_str().unwrap_or(id))?;
-                }
-            }
-            if let Some(graph) = info.graph.as_ref().filter(|_| op == "graph") {
-                if graph.target != d["target"] || graph.relation != d["relation"] {
-                    return Err(err(
-                        "E_BINDING",
-                        format!("graph contract mismatch for {id}"),
-                    ));
-                }
-            }
-            if let Some(model) = info.model.as_ref().filter(|_| op == "model") {
-                let names = |value: &V| {
-                    codel_lang::pairs(value)
-                        .map(|(k, _)| k.clone())
-                        .collect::<BTreeSet<_>>()
-                };
-                if model.revision.as_ref().is_some_and(|r| d["revision"] != *r)
-                    || names(&d["params"]) != model.inputs
-                    || names(&d["fields"]) != model.outputs
-                {
-                    return Err(err(
-                        "E_BINDING",
-                        format!("model contract mismatch for {id}"),
-                    ));
-                }
-                if codel_lang::pairs(&d["fields"]).any(|(_, ty)| ty != "NUMBER") {
-                    return Err(err(
-                        "E_BINDING",
-                        format!("expected numeric outputs for model {id}"),
-                    ));
-                }
-            }
-        }
-        for (_, pipeline) in p.all("pipeline") {
-            for step in items(&pipeline["step"])
-                .iter()
-                .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
-            {
-                if step.get("service").is_some() {
-                    let (id, op) = service_target(step)?;
-                    let service = p.get("service", id)?;
-                    let info = find(text(&service["from"]), Service)?;
-                    let operation = info.operations.get(op).ok_or_else(|| {
-                        err("E_BINDING", format!("catalog lacks operation {id}.{op}"))
-                    })?;
-                    let decl = &service["operations"][op];
-                    let fields = &decl["response"]["fields"];
-                    if decl["read_only"] == true && !operation.read_only
-                        || fields.is_object()
-                            && !operation.fields.is_empty()
-                            && (operation.fields.len() != codel_lang::pairs(fields).count()
-                                || operation.fields.iter().any(|k| fields.get(k).is_none()))
-                    {
-                        return Err(err(
-                            "E_BINDING",
-                            format!("catalog operation mismatch {id}.{op}"),
-                        ));
-                    }
-                }
-            }
-            for row in items(&pipeline["decision"]) {
-                for intent in items(&row["results"]["actions"]) {
-                    let id = text(&intent["action"]);
-                    if let Some(to) = p.get("action", id)?["to"].as_str() {
-                        find(to, Deliver)?;
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }

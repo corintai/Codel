@@ -27,6 +27,8 @@ pipeline:
         outcome: REVIEW
         set:
           late_count: "${feature.late_count}"
+          min_days_late: "${feature.min_days_late}"
+          median_days_late: "${feature.median_days_late}"
         actions:
           - action: REASSESS_LIMIT
 

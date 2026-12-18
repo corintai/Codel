@@ -23,7 +23,11 @@ pipeline:
         actions:
           - action: REQUEST_PROFILE
 
-    - when: results.offer.status == "COMPLETED" && results.offer.signal == "APPROVE" && exists(vars.limit)
+    - when:
+        all:
+          - results.offer.status == "COMPLETED"
+          - results.offer.signal == "APPROVE"
+          - exists(vars.limit)
       results:
         outcome: APPROVE
         set:

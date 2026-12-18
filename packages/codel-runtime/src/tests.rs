@@ -73,7 +73,16 @@ fn atomic_state_keeps_typed_keys_receipts_and_scope_after_reopen() {
     let path = dir.path().join("state.yaml");
     fs::write(
         &path,
-        "provider: [{id: source, stores: [n], type: sql, driver: sqlite, path: state.db}]",
+        r#"provider:
+  - id: source
+    state_stores:
+      n:
+        description: "Counters"
+        key_types: [INTEGER, STRING]
+        value_types: [INTEGER]
+    type: sql
+    driver: sqlite
+    path: state.db"#,
     )
     .unwrap();
     let open = |namespace: &str| {
@@ -132,16 +141,34 @@ fn scoped_sql_with_history_rejects_ambiguous_rows_and_invalid_identifiers() {
     );
     let rt = configured(
         dir.path(),
-        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main",
-        "url":"${CODEL_TEST_SCOPED_SQL}","scope":{"region":"a"},
-        "datasets":{"samples":{"visible_at":"at","watermark":"wm","source_revision":"rev"}}}],
-        "freshness":{"samples":{"max_lag_seconds":5,"source_revision":"v1"}}}),
+        json!({
+            "provider": [
+                {
+                    "id": "source",
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "default_schema": "main",
+                    "url": "${CODEL_TEST_SCOPED_SQL}",
+                    "scope": {"region":"a"},
+                    "feature_sources": {
+                        "samples": {
+                            "fields": {"uid":"STRING","cost":"INTEGER"},
+                            "visible_at": "at",
+                            "watermark": "wm",
+                            "source_revision": "rev",
+                            "lookup": {"keys":["uid"]}
+                        }
+                    }
+                }
+            ],
+            "freshness": {"samples":{"max_lag_seconds":5,"source_revision":"v1"}}
+        }),
     );
     let mut c = call(
         "lookup",
         "score",
         json!({"key":{"uid":"x"}}),
-        json!({"from":"samples","lookup":{"field":"cost","by":{"uid":"x"}}}),
+        json!({"from":"samples","lookup":{"field":"cost","equals":{"uid":"x"}}}),
     );
     assert_eq!(rt.call(&c).unwrap(), json!({"found":true,"value":42}));
     db.execute_batch("UPDATE samples SET rev='v2'").unwrap();
@@ -167,14 +194,31 @@ fn lookup_cache_separates_cutoffs_and_does_not_store_missing_history() {
     std::env::set_var("CODEL_CACHE_DB", format!("sqlite://{}", path.display()));
     let rt = configured(
         dir.path(),
-        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main",
-        "url":"${CODEL_CACHE_DB}","datasets":{"profiles":{"visible_at":"at","cache_ttl_seconds":60}}}]}),
+        json!({
+            "provider": [
+                {
+                    "id": "source",
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "default_schema": "main",
+                    "url": "${CODEL_CACHE_DB}",
+                    "feature_sources": {
+                        "profiles": {
+                            "visible_at": "at",
+                            "cache_ttl_seconds": 60,
+                            "fields": {"k":"STRING","value":"INTEGER"},
+                            "lookup": {"keys":["k"]}
+                        }
+                    }
+                }
+            ]
+        }),
     );
     let mut c = call(
         "lookup",
         "value",
         json!({"key":{"k":"alice"}}),
-        json!({"from":"profiles","lookup":{"by":{"k":"alice"}}}),
+        json!({"from":"profiles","lookup":{"equals":{"k":"alice"}}}),
     );
     assert_eq!(rt.call(&c).unwrap_err().code, "E_AS_OF_UNAVAILABLE");
     db.execute_batch("INSERT INTO profiles VALUES('alice',NULL,110);")
@@ -199,10 +243,28 @@ fn http_service_forwards_query() {
     let rt = configured(
         Path::new("."),
         json!({
-            "provider": [{
-                "id": "source", "type": "http", "url": url,
-                "services": {"score": {"fetch": {"method": "GET", "path": "/score", "query_params": ["id"]}}}
-            }]
+            "provider": [
+                {
+                    "id": "source",
+                    "type": "http",
+                    "url": url,
+                    "services": {
+                        "score": {
+                            "description": "Scoring",
+                            "operations": {
+                                "fetch": {
+                                    "method": "GET",
+                                    "path": "/score",
+                                    "query_params": ["id"],
+                                    "description": "Get score",
+                                    "params": {"id":{"type":"INTEGER","description":"id"}},
+                                    "response": {"score":{"type":"INTEGER","description":"score"}}
+                                }
+                            }
+                        }
+                    }
+                }
+            ]
         }),
     );
     let server = std::thread::spawn(move || {
@@ -249,14 +311,26 @@ fn live_reads_use_request_start_and_reject_historical_instants() {
     std::env::set_var("CODEL_LIVE_DB", format!("sqlite://{}", path.display()));
     let rt = configured(
         dir.path(),
-        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main",
-        "datasets":["profiles"],"url":"${CODEL_LIVE_DB}"}]}),
+        json!({
+            "provider": [
+                {
+                    "id": "source",
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "default_schema": "main",
+                    "feature_sources": {
+                        "profiles": {"fields":{"k":"STRING","score":"INTEGER"},"lookup":{"keys":["k"]}}
+                    },
+                    "url": "${CODEL_LIVE_DB}"
+                }
+            ]
+        }),
     );
     let mut c = call(
         "lookup",
         "score",
         json!({"key":{"k":"a"}}),
-        json!({"from":"profiles","lookup":{"by":{"k":"a"}}}),
+        json!({"from":"profiles","lookup":{"equals":{"k":"a"}}}),
     );
     let request = rt.evaluation(
         std::time::UNIX_EPOCH + Duration::from_secs(120),

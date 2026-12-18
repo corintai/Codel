@@ -3,10 +3,12 @@
 A Graph counts distinct matching nodes reachable from a starting node
 within a bounded number of hops.
 
+Check the [external contract](contracts.md#list-graph-and-state) when a catalog is supplied.
+
 ## Declaration
 
 Use a nonempty `graph` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind. The required [`from`](overall.md#external-capabilities) selects a `graph` asset.
+unique within this kind. The required [`from`](overall.md#external-capabilities) selects an entry in `graphs`.
 Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.graphs`](import.md#2-import-groups) in each referring file.
 
@@ -52,7 +54,10 @@ Incomplete coverage goes to review.
 
 ```yaml
 decision:
-  - when: graph.authors.complete && graph.authors.count < 2
+  - when:
+      all:
+        - graph.authors.complete
+        - graph.authors.count < 2
     results: {outcome: PASS}
   - default: true
     results: {outcome: REVIEW}

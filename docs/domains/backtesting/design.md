@@ -621,7 +621,7 @@ before comparison with `E_DATASET`, file and line, exit 1 and no publication.
   optional `matching` and source-dependent `available_at`. Validate
   `call.as_of == event.as_of`, typed arguments and response shape.
   Accept a declaration valid for **either** compiled policy, including
-  a baseline-only resource or two revisions of one Model. In single mode
+  a baseline-only resource or two distinct assets selected by the same local Model ID. In single mode
   validate against the candidate. Reject unknown resources and operations.
   P2-A's candidate-only supplement validator cannot perform this check.
   A valid observation with different arguments remains unused. Only
@@ -653,7 +653,7 @@ The optional entry field `matching` selects one of two rules.
 | Value | Eligibility and behavior |
 |---|---|
 | `ordered` (default) | Use the forward cursor and [repeated-call rules](#repeated-calls) over ordered entries. Required for State, commits, mocks, invocation-dependent replies and repeated Service invocations. |
-| `snapshot` | Allow explicitly deterministic historical reads of Feature, Lookup, List, Graph, pinned Model or a [read-only Service](../../../spec/0.1/service.md#operation-fields) with a fixed answer. Index by exact Call independently of the forward cursor. Read-only metadata alone does not establish determinism. |
+| `snapshot` | Allow explicitly deterministic historical reads of Feature, Lookup, List, Graph, Model with a fixed recorded response or a [read-only Service](../../../spec/0.1/service.md#operation-fields) with a fixed answer. Index by exact Call independently of the forward cursor. Read-only metadata alone does not establish determinism. |
 
 Reject unknown modes, ineligible snapshot entries and mixing both modes
 for one exact Call during preflight. For a snapshot, consider all unused
@@ -883,7 +883,7 @@ Services. Within each group pair identical reads one for one by full Call,
 source kind, source ID and typed reply, regardless of order. Set the flag
 if a group still has unmatched reads on **both** sides. Additions or
 skips alone do not set it. Compare sensitive fields in memory only. For
-example, switching `model.m` from v1 to v2 sets both flags. Reversing
+example, changing `model.m` from `from: m` to `from: alternate` sets both flags. Reversing
 two distinct unchanged snapshots sets only `observations_changed`.
 Neither flag by itself changes the decision or proves a business cause.
 
@@ -1126,7 +1126,7 @@ dispatches.
 | E4 | Exercise a veto, an evaluated miss, a repeated Rule match and a guarded skip. Fail input validation on the peer. | Only the successful side contributes coverage. A miss counts only as evaluated. A repeated match yields two hits in the row and one request in coverage. Skipped and unreached targets stay uncovered. The pair has no diff or transition. |
 | E5 | Give two identical parallel calls two different ordered replies, then add a third distinct reply. Also try a uniquely matched first member followed by an ambiguous second member at indices 1 and 2. | The first run consumes 0 and 1 in member order. The other runs report `missing/ambiguous_observation` with `candidate_indices` respectively `[0,1]` and `[1,2]` in both diagnostics. Neither failing group advances any cursor. |
 | E6 | Supply an unused mock without and with `--allow-mock`. Try Event plus `--supplement` or `--initial-state`, Record without baseline and plain P1 with `--workers` or `--allow-mock`. | Unauthorized mock gives exit 1 and `E_DATASET` with file and line. Authorized mock gives exit 0, `allow_mock=true` and `synthetic_mixed` with no index consumed. Invalid combinations give exit 2 and `E_USAGE`. Every preflight failure starts zero evaluations and publishes nothing. |
-| E7 | Supply `[baseline-only List, model.m v1, model.m v2]`. Baseline reads the List and v1. Candidate reads only v2. Return identical decisions. Remove v2, then separately compare the same policy twice with an unused eligible entry. | First pair is comparable with indices `[0,1]` and `[2]` and correct source IDs. Both evidence flags are true and `changed=false`. Removing v2 leaves baseline visible and candidate missing. Self-comparison reports actual consumption only. |
+| E7 | Supply `[baseline-only List, model.m from m, model.m from alternate]`. Baseline reads the List and `m`. Candidate reads only `alternate`. Return identical decisions. Remove the `alternate` response, then separately compare the same policy twice with an unused eligible entry. | First pair is comparable with indices `[0,1]` and `[2]` and correct source IDs. Both evidence flags are true and `changed=false`. Removing v2 leaves baseline visible and candidate missing. Self-comparison reports actual consumption only. |
 | E8 | Run candidate-only with a success, a schema error and an unrecorded read with fallback. Repeat with `--workers 1` and `--workers 4`. | Ordered statuses `ok,error,missing`. Two candidate diagnostics. `total=3`, `error=1`, `missing=1`, `blocked=0`. Verify all [single-policy fields](#counting-and-exclusions), concrete limits, candidate coverage and five identical data hashes. |
 | E9 | Process two events for one user at different times, each with its own initial State read and matching commit. Remove the second commit. Separately pass `x=1` to INTEGER and NUMBER contracts. | Each call uses its row time. Both evaluations see their supplied initial State. Missing commit excludes only the second row with `E_INCOMPARABLE`. No external write occurs. The two engines receive independently normalized `1` and `1.0` and the source Event remains unchanged. |
 | E10 | Run the [device example](#event-input-projection) in strict mode and with `--project-facts`. Repeat with nested extra fields, a missing required device ID and an invalid declared type. | Strict gives baseline `error/E_INPUT_SCHEMA` and candidate DECLINE. Projection gives APPROVE → DECLINE with `input_fields` of `["/amount"]` and `["/amount","/device_id"]`. Nested projection follows each schema. Missing and invalid required inputs still fail only the affected side. |
@@ -1172,6 +1172,7 @@ without State observations.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Distinguish Model deployments by logical asset in the paired example. |
 | 2026-12-17 | Implement independent Event runs in the SDK and CLI. Link the frozen-input tests and document resolver positions. |
 | 2026-12-17 | Specify P2-B Event preparation, input projection, exact snapshot matching, source reporting and E1–E11 release checks. |
 | 2026-12-17 | Implement P2-A preparation, supplemented Record comparison, CLI preflight and ordered publication. Link the acceptance suites. |

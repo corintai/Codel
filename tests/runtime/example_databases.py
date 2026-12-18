@@ -1,10 +1,13 @@
 """Check all four domain policies against disposable databases and local providers."""
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
+import runpy
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -51,10 +54,24 @@ def main():
             INSERT INTO payments VALUES ('sim_pay_000001', 4), ('sim_pay_000067', 0);
             FLUSH;
         """)
-        subprocess.run([sys.executable, "-B", "examples/test/run.py", "test", "--external"], check=True,
-                       env=dict(os.environ, CORINT_SCENARIO_POSTGRES_URL=pg_url,
-                                CORINT_SCENARIO_MYSQL_URL=f"mysql://root:{secret}@{my}/bureau",
-                                CORINT_SCENARIO_RISINGWAVE_URL=rw_url))
+        env = dict(os.environ, CORINT_SCENARIO_POSTGRES_URL=pg_url,
+                   CORINT_SCENARIO_MYSQL_URL=f"mysql://root:{secret}@{my}/bureau",
+                   CORINT_SCENARIO_RISINGWAVE_URL=rw_url)
+        # Exercise the live schema command separately from normal application startup.
+        local = Path("target/debug/codel").resolve()
+        cli = os.environ.get("CODEL_BIN") or (str(local) if local.is_file() else "codel")
+        with tempfile.TemporaryDirectory() as tmp:
+            runpy.run_path("examples/test/mock.py")["seed"](Path(tmp))
+            for domain, expected in (("risk", ["bureau_mysql", "scenario_sqlite"]),
+                                     ("fraud", ["card_postgres", "payments_risingwave", "scenario_sqlite"]),
+                                     ("security", ["scenario_sqlite"]),
+                                     ("agent-governance", ["scenario_sqlite"])):
+                report = json.loads(subprocess.check_output(
+                    [cli, "catalog", "check", "--bindings", f"examples/config/{domain}/bindings.yaml"],
+                    env=dict(env, CORINT_SCENARIO_DB=f"sqlite://{tmp}/scenario.sqlite")))
+                assert report["checked"] == expected, report
+        subprocess.run([sys.executable, "-B", "examples/test/run.py", "test", "--external"],
+                       check=True, env=env)
 
 
 if __name__ == "__main__":

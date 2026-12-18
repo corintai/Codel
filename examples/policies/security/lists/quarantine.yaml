@@ -1,0 +1,4 @@
+list:
+  - id: blocked_networks
+    from: blocked_networks
+    match_type: PREFIX

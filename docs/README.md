@@ -8,7 +8,9 @@
 | Use an agent for the Codel language, SDK or CLI | [Codel Toolkit skill](../skills/codel-toolkit/SKILL.md) |
 | Decide what the policy and its host should verify | [Domain modeling](domain-modeling.md) |
 | Configure Action delivery and recover a pending decision | [Action design](domains/actions/design.md) |
+| Reuse compiled policies across agent shell calls | [Local CLI daemon](architecture.md#local-cli-daemon) |
 | Understand how the SDK, CLI, compiler and engine fit together | [Architecture](architecture.md) |
+| Generate a policy from an input schema and a catalog | [Authoring steps](guides/policy-authoring.md#generate-from-a-catalog) · [Contract rules](../spec/0.1/contracts.md) |
 | Supply bindings from a runtime home or a database and publish a catalog | [Resource catalog](architecture.md#resource-catalog) · [Working example](examples.md#one-policy-with-file-and-database-bindings) |
 | Implement and verify offline backtesting | [Backtesting design](domains/backtesting/design.md) · [Acceptance criteria](domains/backtesting/design.md#acceptance-criteria) |
 | Review the alternatives behind the backtesting design | [Architect and Reviewer proposals (中文)](domains/backtesting/implementation-options.md) |
@@ -23,6 +25,7 @@
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Index policy generation from required external contracts. |
 | 2026-12-17 | Link the payment walkthrough. |
 | 2026-12-17 | Index runtime configuration and catalog generation. |
 | 2026-12-17 | Link the rationale for declarative policies and host-supplied facts. |

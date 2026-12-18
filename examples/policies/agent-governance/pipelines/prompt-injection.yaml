@@ -1,10 +1,10 @@
 import:
   lists:
-    - lists/sources.yaml
+    - lists/trusted-sources.yaml
   models:
-    - models/injection.yaml
+    - models/prompt-injection-risk.yaml
   services:
-    - services/instructions.yaml
+    - services/instruction-scan.yaml
   actions:
     - actions/prompt-injection.yaml
 
@@ -15,21 +15,28 @@ pipeline:
   step:
     - id: scan
       output: vars.inspection
-      service: instructions.inspect
-      when: facts.source_id in list.sources && length(trim(facts.text)) > 0
+      service: instruction_scan.inspect
+      when:
+        all:
+          - facts.source_id in list.trusted_sources
+          - length(trim(facts.text)) > 0
       params:
         text: "${facts.text}"
       next: end
 
   decision:
-    - when: "!exists(vars.inspection)"
+    - when:
+        not:
+          - exists(vars.inspection)
       results:
         outcome: DECLINE
         reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
         actions:
           - action: ISOLATE_CONTENT
 
-    - when: "!vars.inspection.complete"
+    - when:
+        not:
+          - vars.inspection.complete
       results:
         outcome: REVIEW
         reasons: [{code: SCAN_INCOMPLETE, visibility: INTERNAL}]
@@ -44,14 +51,17 @@ pipeline:
         actions:
           - action: ISOLATE_CONTENT
 
-    - when: model.injection.probability < 0 || model.injection.probability > 1
+    - when:
+        any:
+          - model.prompt_injection_risk.probability < 0
+          - model.prompt_injection_risk.probability > 1
       results:
         outcome: DECLINE
         reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
         actions:
           - action: ISOLATE_CONTENT
 
-    - when: model.injection.probability >= 0.75
+    - when: model.prompt_injection_risk.probability >= 0.75
       results:
         outcome: REVIEW
         reasons: [{code: INSPECTION_REQUIRED, visibility: INTERNAL}]

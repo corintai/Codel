@@ -1,0 +1,4 @@
+name: account_check
+fields:
+  tenant_id: {type: STRING, required: true}
+  account_id: {type: STRING, required: true}

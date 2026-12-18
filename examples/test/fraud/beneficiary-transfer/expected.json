@@ -1,0 +1,11 @@
+{
+  "outcome": "HOLD",
+  "actions": [
+    {
+      "action": "VERIFY_PAYEE"
+    }
+  ],
+  "state_after": {
+    "payee_challenges": 1
+  }
+}

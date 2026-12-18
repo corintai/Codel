@@ -127,7 +127,7 @@ pub(crate) fn format_guards(src: String, schema: &V) -> String {
         let rendered = if plain {
             new
         } else {
-            format!("'{}'", new.replace('\'', "''"))
+            V::String(new).to_string()
         };
         if rendered == old {
             continue;

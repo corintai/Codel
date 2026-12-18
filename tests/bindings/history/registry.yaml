@@ -8,13 +8,13 @@ feature:
   - id: score
     from: scores
     lookup:
-      key: sample
+      where: id == 'sample'
     fallback: 7
 
   - id: later
     from: scores
     lookup:
-      key: later
+      where: id == 'later'
 
   - id: total
     expression: "feature.score + feature.later"

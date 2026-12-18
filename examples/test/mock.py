@@ -12,6 +12,43 @@ def seed(directory):
     # Relative timestamps keep the one-hour window stable even after a long idle period.
     with sqlite3.connect(directory / "scenario.sqlite") as db:
         db.executescript("""
+        CREATE VIEW IF NOT EXISTS payroll_deposits AS
+          WITH pay(age_days, income_cents) AS (VALUES (120,500000), (60,600000), (10,700000))
+          SELECT 'gold' AS subject, income_cents, 'employer' AS payer,
+                 CAST(strftime('%s','now') AS INTEGER) - age_days * 86400 AS occurred_at,
+                 CAST(strftime('%s','now') AS INTEGER) - age_days * 86400 + 30 AS posted_at FROM pay;
+        CREATE VIEW IF NOT EXISTS download_log AS
+          WITH files(age_hours, size_mb, device) AS (
+            VALUES (1080,50,'a'), (3,100,'a'), (2,200,'a'), (1,300,'b'))
+          SELECT 'staff' AS subject, size_mb, device,
+                 CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 AS occurred_at,
+                 CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 + 30 AS posted_at FROM files;
+        CREATE VIEW IF NOT EXISTS download_log_limits AS
+          SELECT 'staff' AS subject, 1200 AS daily_mb;
+        CREATE VIEW IF NOT EXISTS inference_usage AS
+          WITH calls(age_hours, tokens, model_id) AS (
+            VALUES (1080,500,'text-small'), (24,1000,'text-small'),
+                   (12,2000,'text-large'), (1,3000,'text-small'))
+          SELECT 'assistant' AS subject, tokens, model_id,
+                 CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 AS occurred_at,
+                 CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 + 30 AS posted_at FROM calls;
+        CREATE VIEW IF NOT EXISTS inference_usage_limits AS
+          SELECT 'assistant' AS subject, 10000 AS weekly_tokens;
+        CREATE VIEW IF NOT EXISTS payroll_deposits_history AS
+          SELECT subject, json_group_array(json_object('subject', subject,
+            'occurred_at', datetime(occurred_at, 'unixepoch'),
+            'posted_at', datetime(posted_at, 'unixepoch'))) AS records
+          FROM payroll_deposits GROUP BY subject;
+        CREATE VIEW IF NOT EXISTS download_log_history AS
+          SELECT subject, json_group_array(json_object('subject', subject,
+            'occurred_at', datetime(occurred_at, 'unixepoch'),
+            'posted_at', datetime(posted_at, 'unixepoch'))) AS records
+          FROM download_log GROUP BY subject;
+        CREATE VIEW IF NOT EXISTS inference_usage_history AS
+          SELECT subject, json_group_array(json_object('subject', subject,
+            'occurred_at', datetime(occurred_at, 'unixepoch'),
+            'posted_at', datetime(posted_at, 'unixepoch'))) AS records
+          FROM inference_usage GROUP BY subject;
         CREATE TABLE IF NOT EXISTS profiles (
           subject TEXT, credit_points INTEGER, PRIMARY KEY(subject));
         CREATE TABLE IF NOT EXISTS balances (
@@ -60,9 +97,11 @@ def seed(directory):
           payee TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(subject, age_seconds)) STRICT;
         CREATE VIEW IF NOT EXISTS transfers AS
           SELECT subject, amount, payee, status,
-                 CAST(strftime('%s','now') AS INTEGER) - age_seconds AS occurred_at
+                 CAST(strftime('%s','now') AS INTEGER) - age_seconds AS occurred_at,
+                 CAST(strftime('%s','now') AS INTEGER) - age_seconds + 60 AS recorded_at
           FROM transfer_events;
         INSERT OR REPLACE INTO transfer_events VALUES
+          ('regular',30,95000,'z','settled'), -- not yet visible
           ('regular',300,400,'a','settled'), ('regular',600,600,'a','settled'),
           ('regular',900,90000,'b','failed'), ('regular',7200,500,'c','settled'),
           ('split',120,3200,'a','settled'), ('split',240,3400,'b','settled'),
@@ -120,11 +159,15 @@ class Mock(BaseHTTPRequestHandler):
             return self.reply(200, {"monthly": 600000})
         if endpoint == "directory":
             return self.reply(200, {"allowed": subject == "user%2F7"})
+        if endpoint == "healthcheck":
+            return self.reply(200, {"online": subject in ("text-small", "text-large")})
+        if endpoint == "capacity":
+            return self.reply(200, {"free": 8000 if subject == "text-small" else 4000})
         if endpoint == "identity":
             if subject == "offline":
                 return self.reply(503, {"error": "simulated_outage"})
             return self.reply(200, {"available": True, "identity": {
-                "verified": subject in ("normal", "linked", "blocked"),
+                "verified": subject in ("normal", "linked", "blocked", "regular", "frozen-7"),
             }})
         if endpoint == "clearance":
             if subject == "offline":
@@ -135,11 +178,13 @@ class Mock(BaseHTTPRequestHandler):
         self.reply(404, {})
 
     def model(self, resource, payload):
+        if resource == "download_risk":
+            return self.reply(200, {"probability": 0.85 if payload["size_mb"] >= 400 else 0.1})
         replies = {
-            "affordability": {"probability": 0.12},
-            "transfer": {"probability": 0.8},
-            "injection": {"probability": 0.75},
-            "submission": {"flagged": payload.get("link_count", 0) > 0},
+            "affordability_risk": {"probability": 0.12},
+            "transfer_fraud_risk": {"probability": 0.8},
+            "prompt_injection_risk": {"probability": 0.75},
+            "submission_moderation": {"flagged": payload.get("link_count", 0) > 0},
         }
         if resource in replies:
             return self.reply(200, replies[resource])
@@ -153,8 +198,27 @@ class Mock(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 return self.reply(400, {})
-            if self.path == "/":
-                return self.model(self.headers.get("X-Corint-Asset"), payload)
+            signals = {
+                "/metrics/renewal-review": "COUNT_RENEWAL_REVIEW",
+                "/metrics/isolated-download": "COUNT_ISOLATED_DOWNLOAD",
+                "/probes/identity": "PROBE_IDENTITY_SERVICE",
+                "/probes/inference-pool": "PROBE_INFERENCE_POOL",
+            }
+            if self.path in signals:
+                if payload.get("action") != signals[self.path] or payload.get("params") != {}:
+                    return self.reply(400, {"error": "expected fixed action without arguments"})
+                return self.reply(202, {"accepted": True})
+            if self.path in ("/reviews/affordability", "/reviews/download"):
+                return self.reply(202, {"accepted": True})
+            if self.path.startswith("/models/"):
+                routes = {
+                    "/models/download_risk/v1/predict": "download_risk",
+                    "/models/affordability_risk/2026-01/predict": "affordability_risk",
+                    "/models/transfer_fraud_risk/v3/predict": "transfer_fraud_risk",
+                    "/models/prompt_injection_risk/v2/predict": "prompt_injection_risk",
+                    "/models/submission_moderation/v3/predict": "submission_moderation",
+                }
+                return self.model(routes.get(self.path), payload)
             if self.path.startswith("/scan/"):
                 return self.reply(200, {"complete": True, "matched": "CONFIDENTIAL" in payload["text"]})
             if self.path.startswith("/transfers/"):
@@ -172,7 +236,7 @@ class Mock(BaseHTTPRequestHandler):
                 allowed = payload["agent"] == "assistant" and payload["tool"] == "send_summary"
                 return self.reply(200, {"available": True, "grant": {"authorized": allowed}})
             if self.path == "/classify":
-                if self.headers.get("X-Model-Revision") != "demo-v1" or set(payload) != {"text"}:
+                if set(payload) != {"text"}:
                     return self.reply(400, {})
                 text = payload["text"]
                 if not isinstance(text, str):

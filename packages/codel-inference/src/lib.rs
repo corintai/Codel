@@ -1,4 +1,4 @@
-//! Revision-bound inference with local workers or an independent model service.
+//! Inference with local workers or an independent model service.
 mod contract;
 mod http;
 use codel_lang::{err, json, Error, Result, V};
@@ -20,8 +20,6 @@ use tokio::{
 #[serde(deny_unknown_fields)]
 pub struct Model {
     driver: String,
-    #[serde(skip)]
-    revision: std::sync::OnceLock<String>,
     #[serde(rename = "path")]
     pub artifact: PathBuf,
     sha256: Option<String>,
@@ -64,15 +62,10 @@ impl Model {
         json!({"driver":self.driver, "sha256":self.sha256, "inputs":self.inputs, "output":self.output})
     }
     pub fn check(&self, d: &V) -> Result<()> {
-        let revision = d["revision"]
-            .as_str()
-            .filter(|v| !v.trim().is_empty())
-            .ok_or_else(bad)?;
         if d["params"].as_object().map(|p| p.len()) != Some(self.inputs.len())
             || !self.inputs.iter().all(|k| d["params"].get(k).is_some())
             || d["fields"][&self.output] != "NUMBER"
             || d["fields"].as_object().map(|o| o.len()) != Some(1)
-            || self.revision.get_or_init(|| revision.to_owned()) != revision
         {
             return Err(bad());
         }

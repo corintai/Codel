@@ -25,7 +25,6 @@ rule:
 model:
   - id: final_score
     from: final_score
-    revision: v2
     params: {risk: model.first.risk, amount: facts.amount}
     fields: {risk: NUMBER}
 "#;
@@ -33,11 +32,10 @@ const FIRST: &str = r#"feature:
   - id: count
     from: count
     tags: [risk]
-    lookup: {key: sample}
+    lookup: {where: id == 'sample'}
 model:
   - id: first
     from: first
-    revision: v1
     params: {count: feature.count}
     fields: {risk: NUMBER}
 "#;
@@ -115,7 +113,7 @@ fn catalog_and_skip_reason() {
         p.model_plan("final_score").unwrap(),
         ["first", "final_score"]
     );
-    let other = policy(&FIRST.replace("v1", "v2")).unwrap();
+    let other = policy(&FIRST.replace("from: first", "from: second")).unwrap();
     assert_eq!(p.compatibility(&other)["requires_review"], true);
     let (r, events) = p.profile(
         json!({"amount":3}),

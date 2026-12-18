@@ -34,6 +34,12 @@ Pass a JSON object to `Policy.withBindings(root, document)` or
 Use a trusted document. Reloading policy files retains that document.
 To publish a new binding revision, prepare a new handle before switching
 requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+
+To [check SQL schemas](../codel-runtime/README.md#check-sql-schemas)
+before loading a policy, call `checkSqlSchema(path)` for all SQL sources
+or `checkSqlSchema(path, "scenario_sqlite")` for one provider. Pass a trusted
+bindings file path or object. This check runs only when requested.
+
 See the [catalog contract](../codel-runtime/README.md#resource-catalog).
 
 ## Snapshots and hot reload

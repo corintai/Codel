@@ -1,41 +1,178 @@
 provider:
-  - id: checks
+  - id: scenario_http
     type: http
-    url: ${CORINT_SCENARIO_CHECKS}
-    timeout_ms: 1500
+    url: '${CORINT_SCENARIO_CHECKS}'
     services:
-      verification:
-        clearance:
-          method: GET
-          path: /clearance/{subject}
-          timeout_ms: 1200
-          mapping:
-            available: available
-            allowed: clearance.allowed
-        device:
-          method: GET
-          path: /devices/{subject}
-          timeout_ms: 1200
-          mapping:
-            available: available
-            trusted: device.trusted
-      directory:
-        grant:
-          method: GET
-          path: /directory/{subject}
-          query_params: [document, project]
-      export:
-        inspect:
-          method: POST
-          path: /scan/export
-          request_body: '{"text": ${text}}'
+      access_checks:
+        description: "主体权限与身份检查"
+        operations:
+          clearance:
+            method: GET
+            path: /clearance/{subject}
+            mapping:
+              available: available
+              allowed: clearance.allowed
+            description: "检查访问许可"
+            params:
+              subject: {type: STRING, description: "请求主体编号"}
+            response:
+              available: {type: BOOLEAN, description: "检查结果是否可用"}
+              allowed: {type: BOOLEAN, description: "是否允许访问"}
+          device:
+            method: GET
+            path: /devices/{subject}
+            mapping:
+              available: available
+              trusted: device.trusted
+            description: "检查设备可信度"
+            params:
+              subject: {type: STRING, description: "请求主体编号"}
+            response:
+              available: {type: BOOLEAN, description: "检查结果是否可用"}
+              trusted: {type: BOOLEAN, description: "设备是否可信"}
+      document_access:
+        description: "项目文档访问权限"
+        operations:
+          grant:
+            method: GET
+            path: /directory/{subject}
+            query_params: [document, project]
+            description: "查询文档访问许可"
+            params:
+              subject: {type: STRING, description: "请求主体编号"}
+              document: {type: STRING, description: "文档编号"}
+              project: {type: STRING, description: "项目编号"}
+            response:
+              allowed: {type: BOOLEAN, description: "是否允许访问"}
+      export_scan:
+        description: "数据导出检查"
+        operations:
+          inspect:
+            method: POST
+            path: /scan/export
+            request_body: "{\"text\": ${text}}"
+            description: "检查文本"
+            params:
+              text: {type: STRING, description: "待检查文本"}
+            response:
+              complete: {type: BOOLEAN, description: "检查是否完成"}
+              matched: {type: BOOLEAN, description: "是否命中检测规则"}
 
-  - id: export_targets
+  - id: export_targets_memory
     type: memory
-    entries: [vault_a, vault_b]
-    lists: [export_targets]
+    entries: ["^vault_[ab]$"]
+    lists:
+      allowed_export_targets:
+        description: "获准导出的目标"
+        key: {type: STRING, description: "目标编号"}
+        match_types: [REGEX]
 
-  - id: administrators
+  - id: administrators_memory
     type: memory
     entries: [user/7]
-    lists: [administrators]
+    lists:
+      system_administrators:
+        description: "系统管理员"
+        key: {type: STRING, description: "用户编号"}
+        match_types: [EXACT]
+
+  - id: scenario_sqlite
+    type: sql
+    driver: sqlite
+    url: '${CORINT_SCENARIO_DB}'
+    default_schema: main
+    feature_sources:
+      download_log:
+        description: "下载量（MB）"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          size_mb: {type: INTEGER, description: "单笔下载量（MB）"}
+          device: {type: STRING, description: "下载设备编号"}
+          occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
+          posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+        aggregate:
+          dimensions: [subject]
+          timestamp: occurred_at
+          methods: [COUNT, DISTINCT, SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE, STDDEV]
+      download_log_history:
+        description: "按主体分组的下载时间记录"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          occurred_at: {type: STRING, description: "下载时间，UTC"}
+          posted_at: {type: STRING, description: "记录可见时间，UTC"}
+        temporal:
+          dimensions: [subject]
+          timestamp: occurred_at
+      download_log_limits:
+        description: "滚动 24 小时下载上限（MB）"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          daily_mb: {type: INTEGER, description: "滚动 24 小时下载上限（MB）"}
+        lookup:
+          keys: [subject]
+
+  - id: security_state_sqlite
+    type: sql
+    driver: sqlite
+    path: '${CORINT_SCENARIO_QUOTA}'
+    state_stores:
+      security_counters:
+        description: "连续异常下载次数"
+        key_types: [STRING]
+        value_types: [INTEGER]
+
+  - id: session_links_memory
+    type: memory
+    graph:
+      relation: shares_device
+      target: compromised
+      edges: [[linked, bad_node]]
+      targets: [bad_node]
+    graphs:
+      session_links:
+        description: "共用设备关联的失陷账号"
+        start: {type: STRING, description: "主体编号"}
+        relation: shares_device
+        target: compromised
+        max_hops: 2
+
+  - id: blocked_networks_memory
+    type: memory
+    entries: ["quarantine/"]
+    lists:
+      blocked_networks:
+        description: "隔离网络前缀"
+        key: {type: STRING, description: "隔离网络前缀的匹配键"}
+        match_types: [PREFIX]
+
+  - id: download_model_http
+    type: http
+    url: '${CORINT_SCENARIO_CHECKS}'
+    models:
+      download_risk:
+        path: /models/download_risk/v1/predict
+        description: "下载风险预测"
+        inputs:
+          size_mb: {type: INTEGER, description: "请求下载量（MB）"}
+        outputs:
+          probability: {type: NUMBER, description: "异常概率"}
+
+  - id: download_review_http
+    type: http
+    url: '${CORINT_SCENARIO_CHECKS}'
+    path: /reviews/download
+    destinations:
+      download_review:
+        description: "安全团队下载复核队列"
+        params:
+          subject: {type: STRING, description: "下载账号"}
+          size_mb: {type: INTEGER, description: "请求下载量（MB）"}
+
+  - id: isolated_download_counter_http
+    type: http
+    url: '${CORINT_SCENARIO_CHECKS}'
+    path: /metrics/isolated-download
+    destinations:
+      isolated_download_counter:
+        description: "统计因会话隔离被阻止的下载，不发送主体或设备信息。"
+        params: {}

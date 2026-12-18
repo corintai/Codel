@@ -249,18 +249,16 @@ fn all_nine_aggregates_and_their_empty_sets() {
         ("STDDEV", (800000000.0_f64 / 3.0).sqrt()),
     ] {
         let source = r#"codel: "0.1"
-registry: [{when: "exists(facts.customer) && exists(facts.settled_statuses) && exists(facts.currency)", pipeline: measure}]
+registry: [{when: {all: [exists(facts.customer), exists(facts.settled_statuses), exists(facts.currency)]}, pipeline: measure}]
 feature:
   - id: payment_amount_1h
     from: payments
     aggregate:
       method: METHOD
       field: amount_cents
-      by:
-        customer_id: ${facts.customer.id}
       window: {size: 1h, on: occurred_at}
       where:
-        all: [status in facts.settled_statuses, currency == facts.currency]
+        all: [customer_id == facts.customer.id, status in facts.settled_statuses, currency == facts.currency]
 pipeline:
   id: measure
   name: "Measure recent payments"

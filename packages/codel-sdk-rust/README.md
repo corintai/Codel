@@ -25,6 +25,8 @@ can check editor files in memory and compile a Registry with an input contract.
 Check the returned `linked` flag and `policy` separately. `Policy::from_sources`
 accepts a closed map of source labels and text. Missing imports fail without a
 filesystem fallback. `Policy::revision` identifies the source and contract bytes.
+After compilation, `policy.warnings()` returns the [authoring suggestions](../../docs/guides/policy-authoring.md#advisory-checks)
+for that revision. A clean policy returns an empty slice.
 
 ## Database-backed bindings
 
@@ -32,6 +34,10 @@ With the `runtime` feature, an application can pass an already decoded JSON
 object to `Bindings::from_value(&document)?`. Use `config.catalog()` for a
 static view and `Runtime::from_bindings(config, base)?` for trusted input.
 Call `policy.check_runtime(&runtime)?` before serving requests.
+
+For an optional [live SQL schema check](../codel-runtime/README.md#check-sql-schemas)
+before activation, call `config.check_sql_schema(None)?` for all SQL sources
+or `config.check_sql_schema(Some("scenario_sqlite"))?` for one provider.
 
 For multi-tenant hosts, use `Repository::from_bindings_with` to review the
 compiled policy and restrict grants before connector initialization.
@@ -43,7 +49,7 @@ tenant's `RuntimeContext`. Its default grants no Action deliveries.
 let repo = codel::Repository::from_bindings_with(
     policy, base, document,
     |_, config, _| {
-        config.restrict_capabilities("device_screening", &[codel::Capability::List])?;
+        config.restrict_capabilities("device_screening_memory", &[codel::Capability::List])?;
         Ok(codel::RuntimeContext::default())
     },
 )?;

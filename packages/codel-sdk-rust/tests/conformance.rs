@@ -51,9 +51,34 @@ fn measure(policy: &Policy, response: Result<Value>) -> Result<Value> {
     Ok(rec.result?["set"]["value"].clone())
 }
 
-const TEMPORAL: &str = "    temporal: {method: TIME_SINCE, by: {id: 1}, unit: MINUTES}";
-const LOOKUP: &str = "    lookup: {key: sample}";
-const AGG: &str = "    aggregate:\n      by: {id: 1}";
+const TEMPORAL: &str = "    temporal: {method: TIME_SINCE, where: id == 1, unit: MINUTES}";
+const LOOKUP: &str = "    lookup: {where: id == 'sample'}";
+const AGG: &str = "    aggregate:\n      where: id == 1";
+
+#[test]
+fn feature_where_requires_bound_keys_and_defaults_the_value_field() {
+    for invalid in [
+        "lookup: {key: x}",
+        "lookup: {by: {id: 1}}",
+        "lookup: {where: id == 1, key: x}",
+        "lookup: {where: {all: []}}",
+        "lookup: {where: {all: [id == 1, id == 1]}}",
+        "lookup: {where: id != 1}",
+        "lookup: {where: id == null}",
+        "lookup: {where: id == facts.n + 1}",
+        "lookup: {where: id == facts.unknown}",
+        "aggregate: {method: COUNT, by: {id: 1}}",
+        "aggregate: {method: SUM, where: x > 0}",
+        "temporal: {method: TIME_SINCE, unit: DAYS, by: {id: 1}}",
+        "temporal: {method: TIME_SINCE, unit: DAYS, where: id != 1}",
+        "type: AGGREGATION\n    method: COUNT\n    dimension: id\n    dimension_value: 1",
+    ] {
+        assert!(metric(&format!("    {invalid}")).is_err(), "{invalid}");
+    }
+    let sum = metric("    aggregate: {method: SUM, where: id == facts.n}").unwrap();
+    let rows = json!([{"id":1,"x":4},{"id":2,"x":100},{"id":1,"x":7}]);
+    assert_eq!(measure(&sum, Ok(rows)).unwrap(), 11);
+}
 
 #[test]
 fn fallback_distinguishes_query_failure_from_missing_history() {
@@ -176,7 +201,9 @@ fn aggregates_are_permutation_invariant() {
 #[test]
 fn predicates_distinguish_missing_null_and_present_fields() {
     let rows = json!([{"id":1},{"id":1,"status":null},{"id":1,"status":"paid","delta":-9}]);
-    let make = |expr: &str| metric(&format!("{AGG}\n      method: COUNT\n      where: {expr}"));
+    let make = |expr: &str| {
+        metric(&format!("    aggregate:\n      method: COUNT\n      where:\n        all:\n          - id == 1\n          - {expr}"))
+    };
     for expr in [
         "status == null",
         "status != null",
@@ -203,8 +230,8 @@ fn predicates_distinguish_missing_null_and_present_fields() {
     }
     assert!(make("status regex 'x'").is_err());
     assert!(make("status > null").is_err());
-    assert!(metric(&LOOKUP.replace("sample", "\"${facts.n}\"")).is_err());
-    metric(&LOOKUP.replace("sample", "\"id-${facts.n}\"")).unwrap();
+    assert!(metric("    lookup:\n      where: id == ${facts.n}").is_err());
+    metric("    lookup:\n      where: id == 'id-${facts.n}'").unwrap();
 }
 
 #[test]
@@ -217,12 +244,12 @@ fn direct_match_guarantees_only_writes_of_that_rule() {
         );
     }
     for cond in [
-        "!results.check.matched",
+        "{not: [results.check.matched]}",
         "results.check.matched == false",
-        "true",
+        "'true'",
     ] {
         assert_eq!(
-            compile(&BASE.replace("results.check.matched", &format!("'{cond}'")))
+            compile(&BASE.replace("results.check.matched", cond))
                 .unwrap_err()
                 .code,
             "E_INVALID_REF"
@@ -232,7 +259,7 @@ fn direct_match_guarantees_only_writes_of_that_rule() {
     assert_eq!(compile(&guarded).unwrap_err().code, "E_INVALID_REF");
     compile(&guarded.replace(
         "results.check.matched",
-        "results.check.status == 'COMPLETED' && results.check.matched",
+        "{all: [results.check.status == 'COMPLETED', results.check.matched]}",
     ))
     .unwrap();
 }
@@ -371,7 +398,7 @@ fn variable_declarations_do_not_depend_on_caller_or_traversal_order() {
         "  step:\n",
         "  step:\n    - {id: early, rule: reader, next: check}\n",
     );
-    let read=read+"---\nrule: {id: reader, name: Read, when: 'exists(vars.limit.sub) && vars.limit.sub == 1'}\n";
+    let read=read+"---\nrule: {id: reader, name: Read, when: {all: [exists(vars.limit.sub), vars.limit.sub == 1]}}\n";
     assert_eq!(compile(&read).unwrap_err().code, "E_INVALID_REF");
     let other = BASE.replace(
         "registry: [",
@@ -431,9 +458,9 @@ fn integer_configuration_does_not_relax_payload_limits() {
 fn variable_null_guards_refine_only_the_non_null_branch() {
     for guard in [
         "vars.limit != null",
-        "null != vars.limit && vars.limit > 0",
-        "'!(vars.limit == null)'",
-        "'!(null == vars.limit || vars.limit <= 0)'",
+        "{all: [null != vars.limit, vars.limit > 0]}",
+        "{not: [vars.limit == null]}",
+        "{not: [{any: [null == vars.limit, vars.limit <= 0]}]}",
         "{all: [vars.limit != null, vars.limit > 0]}",
     ] {
         let p = compile(&BASE.replace("results.check.matched", guard)).unwrap();
@@ -453,8 +480,8 @@ fn variable_null_guards_refine_only_the_non_null_branch() {
         "vars.limit.amount != null",
         "vars.limit > 0",
         "vars.limit + 1 != null",
-        "vars.limit == null && vars.limit > 0",
-        "vars.limit != null || vars.limit > 0",
+        "{all: [vars.limit == null, vars.limit > 0]}",
+        "{any: [vars.limit != null, vars.limit > 0]}",
         "null == vars.limit",
     ] {
         let error = compile(&BASE.replace("results.check.matched", invalid)).unwrap_err();
@@ -468,10 +495,9 @@ fn variable_null_guards_refine_only_the_non_null_branch() {
 
 #[test]
 fn pushed_count_matches_rows_and_replays_without_source_data() {
-    let count = metric(&format!(
-        "{AGG}\n      method: COUNT\n      window: 1h\n      where: status == \"failed\""
-    ))
-    .unwrap();
+    let count = metric(
+        "    aggregate:\n      method: COUNT\n      window: 1h\n      where: {all: [id == 1, status == \"failed\"]}"
+    ).unwrap();
     let rows = json!([
         {"id":1,"status":"failed","event_timestamp":"2025-12-31T22:59:59Z"},
         {"id":1,"status":"failed","event_timestamp":"2025-12-31T23:00:00Z"},

@@ -1,0 +1,16 @@
+import:
+  features: [features/inference.yaml]
+
+rule:
+  - id: unusual_context
+    when: facts.requested_tokens > feature.p95_tokens
+    set:
+      vars.above_p95: true
+    score: 1
+
+  - id: unstable_demand
+    when:
+      any:
+        - feature.token_spread > feature.average_tokens * 0.5
+        - feature.model_count > 1
+    score: 1

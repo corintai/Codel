@@ -1,6 +1,6 @@
 import:
-  services: [services/document.yaml]
-  graphs: [graphs/authors.yaml]
+  services: [services/document-scan.yaml]
+  graphs: [graphs/author-network.yaml]
   rules: [rules/flagged.yaml]
   states: [states/strikes.yaml]
 
@@ -10,7 +10,7 @@ pipeline:
 
   step:
     - id: scan
-      service: document.inspect
+      service: document_scan.inspect
       params:
         text: "${facts.text}"
       next: inspect
@@ -18,7 +18,10 @@ pipeline:
     - id: inspect
       name: "Check only after both providers establish coverage"
       rule: flagged_submission
-      when: service.scan.complete && graph.authors.complete
+      when:
+        all:
+          - service.scan.complete
+          - graph.author_network.complete
       next: record_flag
 
     - id: record_flag
@@ -26,7 +29,10 @@ pipeline:
       state: strikes
       operation: INCREMENT
       value: 1
-      when: results.inspect.status == "COMPLETED" && results.inspect.matched
+      when:
+        all:
+          - results.inspect.status == "COMPLETED"
+          - results.inspect.matched
       next: clear_flags
 
     - id: clear_flags
@@ -34,7 +40,11 @@ pipeline:
       state: strikes
       operation: SET
       value: 0
-      when: results.inspect.status == "COMPLETED" && !results.inspect.matched
+      when:
+        all:
+          - results.inspect.status == "COMPLETED"
+          - not:
+              - results.inspect.matched
       next: end
 
   decision:
@@ -43,12 +53,19 @@ pipeline:
         outcome: REVIEW
         reasons: [{code: INCOMPLETE_COVERAGE, visibility: INTERNAL}]
 
-    - when: state.strikes.found && state.strikes.value >= 3
+    - when:
+        all:
+          - state.strikes.found
+          - state.strikes.value >= 3
       results:
         outcome: DECLINE
         reasons: [{code: REPEATED_FLAGS, visibility: INTERNAL}]
 
-    - when: results.inspect.status == "COMPLETED" && !results.inspect.matched
+    - when:
+        all:
+          - results.inspect.status == "COMPLETED"
+          - not:
+              - results.inspect.matched
       results:
         outcome: APPROVE
 

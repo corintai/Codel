@@ -254,7 +254,7 @@
       "category": "信贷风控",
       "title": "贷后预警",
       "pipeline": "monitor",
-      "hint": "查询近 90 天最长逾期天数和逾期次数。按时还款样本含一笔 97 天前的逾期，可核对窗口过滤。",
+      "hint": "查询近 90 天最长逾期天数和逾期次数。反复逾期时，用最短天数和中位数区分持续拖欠与偶发延迟。按时还款样本含一笔 97 天前的逾期，可核对窗口过滤。",
       "examples": [
         {
           "name": "按时还款",
@@ -293,7 +293,9 @@
           "expected": {
             "outcome": "REVIEW",
             "set": {
-              "late_count": 2
+              "late_count": 2,
+              "min_days_late": 3,
+              "median_days_late": 4
             }
           }
         },
@@ -367,6 +369,7 @@
     {
       "title": "授信准入",
       "pipeline": "credit_admission",
+      "hint": "负债收入比为 40% 时继续预测，升到 45% 时直接转人工。比较两次模型调用记录和复核参数。",
       "examples": [
         {
           "name": "授信准入 · APPROVE",
@@ -382,6 +385,33 @@
               {
                 "code": "AFFORDABLE",
                 "visibility": "INTERNAL"
+              }
+            ]
+          }
+        },
+        {
+          "name": "负债收入比 45% · 人工复核",
+          "request": {
+            "operation": "loan.apply",
+            "applicant_id": "borrower_7",
+            "income_cents": 1000000,
+            "debt_cents": 450000
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "CHECK_AFFORDABILITY",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REVIEW_AFFORDABILITY",
+                "params": {
+                  "applicant_id": "borrower_7",
+                  "debt_ratio": 0.45
+                }
               }
             ]
           }
@@ -538,6 +568,180 @@
         }
       ],
       "category": "信贷风控"
+    },
+    {
+      "category": "信贷风控",
+      "title": "续贷评估",
+      "pipeline": "renewal",
+      "hint": "先核对授权和担保关系，再按工资下四分位数与核实月收入中的较低值计算。月供单位为元，超过 40% 进入复核。",
+      "examples": [
+        {
+          "name": "月供恰好四成",
+          "request": {
+            "operation": "loan.renew",
+            "subject": "gold",
+            "channel": "app",
+            "contract": {
+              "id": "LN-123456",
+              "consents": [
+                "income",
+                "guarantor"
+              ]
+            },
+            "installment": 2200
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "max_installment_cents": 220000,
+              "payroll_p25_cents": 550000
+            },
+            "actions": [
+              {
+                "action": "PREPARE_RENEWAL"
+              }
+            ]
+          }
+        },
+        {
+          "name": "月供超出一元",
+          "request": {
+            "operation": "loan.renew",
+            "subject": "gold",
+            "channel": "app",
+            "contract": {
+              "id": "LN-123456",
+              "consents": [
+                "income",
+                "guarantor"
+              ]
+            },
+            "installment": 2201
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "consecutive_reviews": 1
+            },
+            "actions": [
+              {
+                "action": "COUNT_RENEWAL_REVIEW"
+              }
+            ]
+          }
+        },
+        {
+          "name": "关联违约担保人",
+          "request": {
+            "operation": "loan.renew",
+            "subject": "linked",
+            "channel": "app",
+            "contract": {
+              "id": "LN-123456",
+              "consents": [
+                "income",
+                "guarantor"
+              ]
+            },
+            "installment": 2200
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "consecutive_reviews": 1
+            },
+            "actions": [
+              {
+                "action": "COUNT_RENEWAL_REVIEW"
+              }
+            ]
+          }
+        },
+        {
+          "name": "渠道暂停受理",
+          "request": {
+            "operation": "loan.renew",
+            "subject": "gold",
+            "channel": " Paused/app ",
+            "contract": {
+              "id": "LN-123456",
+              "consents": [
+                "income",
+                "guarantor"
+              ]
+            },
+            "installment": 2200
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "RENEWAL_INELIGIBLE",
+                "visibility": "PUBLIC"
+              }
+            ],
+            "actions": []
+          }
+        },
+        {
+          "name": "缺少担保查询授权",
+          "request": {
+            "operation": "loan.renew",
+            "subject": "gold",
+            "channel": "app",
+            "contract": {
+              "id": "LN-123456",
+              "consents": [
+                "income"
+              ]
+            },
+            "installment": 2200
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "RENEWAL_INELIGIBLE",
+                "visibility": "PUBLIC"
+              }
+            ],
+            "actions": []
+          }
+        },
+        {
+          "name": "暂无工资记录",
+          "request": {
+            "operation": "loan.renew",
+            "subject": "new",
+            "channel": "app",
+            "contract": {
+              "id": "LN-123456",
+              "consents": [
+                "income",
+                "guarantor"
+              ]
+            },
+            "installment": 2200
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "reasons": [
+              {
+                "code": "RENEWAL_DATA_MISSING",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUEST_PAYSLIPS",
+                "params": {
+                  "months": 6
+                }
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

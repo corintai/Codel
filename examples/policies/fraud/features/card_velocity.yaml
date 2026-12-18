@@ -3,9 +3,10 @@ feature:
     from: card_attempts
     aggregate:
       method: COUNT
-      by:
-        subject: "${facts.subject}"
-      where: status == "declined"
+      where:
+        all:
+          - subject == facts.subject
+          - status == "declined"
       window:
         size: 10m
         on: occurred_at

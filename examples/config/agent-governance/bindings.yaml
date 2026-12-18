@@ -1,112 +1,242 @@
 provider:
-  - id: quota_store
+  - id: agent_state_sqlite
     type: sql
     driver: sqlite
-    path: ${CORINT_SCENARIO_QUOTA}
-    stores: [agent_state]
+    path: '${CORINT_SCENARIO_QUOTA}'
+    state_stores:
+      agent_counters:
+        description: "按主体或预算编号保存调用次数、配额或违规次数"
+        key_types: [STRING]
+        value_types: [INTEGER]
 
-  - id: checks
+  - id: scenario_http
     type: http
-    url: ${CORINT_SCENARIO_CHECKS}
-    timeout_ms: 1500
+    url: '${CORINT_SCENARIO_CHECKS}'
     services:
-      verification:
-        grant:
-          method: POST
-          path: /grants
-          request_body: '{"agent": ${subject}, "tool": ${tool}}'
-          timeout_ms: 1200
-          mapping:
-            available: available
-            authorized: grant.authorized
-      document:
-        inspect:
-          method: POST
-          path: /scan/document
-          request_body: '{"text": ${text}}'
-      instructions:
-        inspect:
-          method: POST
-          path: /scan/instructions
-          request_body: '{"text": ${text}}'
-      outbound:
-        inspect:
-          method: POST
-          path: /inspect
-          request_body: '{"text": ${text}, "detector": "confidential_marker"}'
+      compute_pool:
+        description: "模型服务可用性"
+        operations:
+          health:
+            method: GET
+            path: /healthcheck/{model}
+            description: "模型是否在线"
+            params:
+              model: {type: STRING, description: "模型编号"}
+            response:
+              online: {type: BOOLEAN, description: "在线标志"}
+          capacity:
+            method: GET
+            path: /capacity/{model}
+            description: "查询空闲推理容量"
+            params:
+              model: {type: STRING, description: "模型编号"}
+            response:
+              free: {type: INTEGER, description: "可接收的 token 数"}
+      tool_authorization:
+        description: "工具调用授权核验"
+        operations:
+          grant:
+            method: POST
+            path: /grants
+            request_body: "{\"agent\": ${subject}, \"tool\": ${tool}}"
+            mapping:
+              available: available
+              authorized: grant.authorized
+            description: "核验工具调用授权"
+            params:
+              subject: {type: STRING, description: "请求主体编号"}
+              tool: {type: STRING, description: "工具标识"}
+            response:
+              available: {type: BOOLEAN, description: "检查结果是否可用"}
+              authorized: {type: BOOLEAN, description: "工具是否已获授权"}
+      document_scan:
+        description: "文档内容检查"
+        operations:
+          inspect:
+            method: POST
+            path: /scan/document
+            request_body: "{\"text\": ${text}}"
+            description: "检查文本"
+            params:
+              text: {type: STRING, description: "待检查文本"}
+            response:
+              complete: {type: BOOLEAN, description: "检查是否完成"}
+              matched: {type: BOOLEAN, description: "是否命中检测规则"}
+      instruction_scan:
+        description: "指令安全检查"
+        operations:
+          inspect:
+            method: POST
+            path: /scan/instructions
+            request_body: "{\"text\": ${text}}"
+            description: "检查文本"
+            params:
+              text: {type: STRING, description: "待检查文本"}
+            response:
+              complete: {type: BOOLEAN, description: "检查是否完成"}
+              matched: {type: BOOLEAN, description: "是否命中检测规则"}
+      outbound_scan:
+        description: "外发内容检查"
+        operations:
+          inspect:
+            method: POST
+            path: /inspect
+            request_body: "{\"text\": ${text}, \"detector\": \"confidential_marker\"}"
+            description: "检查文本"
+            params:
+              text: {type: STRING, description: "待检查文本"}
+            response:
+              complete: {type: BOOLEAN, description: "检查是否完成"}
+              matched: {type: BOOLEAN, description: "是否命中检测规则"}
 
-  - id: mock_classifier
+  - id: disclosure_classifier_http
     type: http
-    url: ${CORINT_SCENARIO_CLASSIFIER}
-    capabilities: [model.predict]
-    models: [disclosure_risk]
+    url: '${CORINT_SCENARIO_CHECKS}'
+    models:
+      disclosure_risk:
+        path: /classify
+        description: "评估内容泄露风险"
+        inputs:
+          text: {type: STRING, description: "待检查文本"}
+        outputs:
+          risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
 
-  - id: review_event
+  - id: agent_review_kafka
     type: mq
     driver: kafka
     brokers: ['${CODEL_AGENT_KAFKA}']
     topic: agent.disclosure.review
     partition: 0
     fields: [agent_id, tool, risk]
-    timeout_ms: 10000
-    destinations: [request_human_confirmation]
+    destinations:
+      request_human_confirmation:
+        description: "请求人工审核"
+        params:
+          agent_id: {type: STRING, description: "智能体编号"}
+          tool: {type: STRING, description: "工具标识"}
+          risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+          queue: {type: STRING, description: "审核队列"}
 
-  - id: review_webhook
+  - id: agent_review_http
     type: http
-    url: ${CODEL_AGENT_WEBHOOK}
+    url: '${CODEL_AGENT_WEBHOOK}'
     method: POST
     path: /webhooks/review
     fields: [agent_id, tool, queue]
-    timeout_ms: 2000
-    destinations: [request_human_confirmation]
+    destinations:
+      request_human_confirmation: {}
 
-  - id: sms_gateway
+  - id: reviewer_sms_http
     type: http
-    url: ${CODEL_AGENT_SMS}
+    url: '${CODEL_AGENT_SMS}'
     method: POST
     path: /v1/sms
     fields: [recipient_group, template_id]
-    timeout_ms: 2000
     max_attempts: 1
-    destinations: [notify_reviewer]
+    destinations:
+      notify_reviewer:
+        description: "通知值班审核人"
+        params:
+          recipient_group: {type: STRING, description: "接收人组"}
+          template_id: {type: STRING, description: "通知模板编号"}
 
-  - id: tool_events
+  - id: tool_events_kafka
     type: mq
     driver: kafka
     brokers: ['${CODEL_AGENT_KAFKA}']
     topic: agent.tool.events
-    destinations: [deny_tool_call, log_tool_call, redact_content, request_inspection, retry_authorization]
+    destinations:
+      deny_tool_call:
+        description: "拒绝未授权工具调用"
+        params:
+          agent_id: {type: STRING, description: "智能体编号"}
+          tool: {type: STRING, description: "工具标识"}
+      log_tool_call:
+        description: "记录已授权的调用"
+        params:
+          agent_id: {type: STRING, description: "智能体编号"}
+          tool: {type: STRING, description: "工具标识"}
+          risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+      redact_content:
+        description: "请求脱敏"
+        params:
+          agent_id: {type: STRING, description: "智能体编号"}
+          tool: {type: STRING, description: "工具标识"}
+      request_inspection:
+        description: "请求重新检查待发内容"
+        params:
+          agent_id: {type: STRING, description: "智能体编号"}
+          tool: {type: STRING, description: "工具标识"}
+      retry_authorization:
+        description: "重新检查工具授权"
+        params:
+          agent_id: {type: STRING, description: "智能体编号"}
+          tool: {type: STRING, description: "工具标识"}
 
-  - id: quota_events
+  - id: quota_events_kafka
     type: mq
     driver: kafka
     brokers: ['${CODEL_AGENT_KAFKA}']
     topic: agent.quota.events
-    destinations: [check_quota, request_more_quota, reserve_call]
+    destinations:
+      check_quota:
+        description: "请求配额核查"
+        params:
+          task_id: {type: STRING, description: "任务编号"}
+      request_more_quota:
+        description: "申请更多配额"
+        params:
+          task_id: {type: STRING, description: "任务编号"}
+      reserve_call:
+        description: "记录已提交的配额预留"
+        params:
+          task_id: {type: STRING, description: "任务编号"}
+          reserved: {type: INTEGER, description: "已预留的配额"}
 
-  - id: vendors
+  - id: vendors_memory
     type: memory
     entries: [stationery]
-    lists: [vendors]
+    lists:
+      approved_vendors:
+        description: "已批准的供应商"
+        key: {type: STRING, description: "供应商编号"}
+        match_types: [EXACT]
 
-  - id: sources
+  - id: document_sources_memory
     type: memory
     entries: [kb_internal]
-    lists: [sources]
+    lists:
+      trusted_sources:
+        description: "受信任的文档来源"
+        key: {type: STRING, description: "来源编号"}
+        match_types: [EXACT]
 
-  - id: submission_model
+  - id: submission_moderation_http
     type: http
-    url: ${CORINT_SCENARIO_CHECKS}
-    capabilities: [model.predict]
-    models: [submission]
+    url: '${CORINT_SCENARIO_CHECKS}'
+    models:
+      submission_moderation:
+        path: /models/submission_moderation/v3/predict
+        description: "识别可疑投稿"
+        inputs:
+          link_count: {type: INTEGER, description: "链接数量"}
+          text: {type: STRING, description: "待检查文本"}
+        outputs:
+          flagged: {type: BOOLEAN, description: "是否需要复核"}
 
-  - id: injection_model
+  - id: prompt_injection_http
     type: http
-    url: ${CORINT_SCENARIO_CHECKS}
-    capabilities: [model.predict]
-    models: [injection]
+    url: '${CORINT_SCENARIO_CHECKS}'
+    models:
+      prompt_injection_risk:
+        path: /models/prompt_injection_risk/v2/predict
+        description: "识别提示注入"
+        inputs:
+          document: {type: STRING, description: "待检查的文档内容"}
+        outputs:
+          probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
 
-  - id: author_links
+  - id: author_links_memory
     type: memory
     graph:
       relation: shares_device
@@ -114,4 +244,72 @@ provider:
       edges:
         - [author_42, blocked]
       targets: [blocked]
-    graphs: [author_network]
+    graphs:
+      author_network:
+        description: "通过共享设备识别关联账户"
+        start: {type: STRING, description: "作者编号"}
+        relation: shares_device
+        target: blocked_account
+        max_hops: 2
+
+  - id: scenario_sqlite
+    type: sql
+    driver: sqlite
+    url: '${CORINT_SCENARIO_DB}'
+    default_schema: main
+    feature_sources:
+      inference_usage:
+        description: "推理用量（token）"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          tokens: {type: INTEGER, description: "单笔推理用量（token）"}
+          model_id: {type: STRING, description: "推理模型编号"}
+          occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
+          posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+        aggregate:
+          dimensions: [subject]
+          timestamp: occurred_at
+          methods: [COUNT, DISTINCT, SUM, MEDIAN, MAX, MIN, AVG, PERCENTILE, STDDEV]
+      inference_usage_history:
+        description: "按主体分组的推理调用时间记录"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          occurred_at: {type: STRING, description: "推理调用时间，UTC"}
+          posted_at: {type: STRING, description: "记录可见时间，UTC"}
+        temporal:
+          dimensions: [subject]
+          timestamp: occurred_at
+      inference_usage_limits:
+        description: "滚动七天的 token 预算"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          weekly_tokens: {type: INTEGER, description: "滚动七天的 token 预算"}
+        lookup:
+          keys: [subject]
+
+  - id: suspended_tenants_memory
+    type: memory
+    entries: ["suspended/"]
+    lists:
+      suspended_tenants:
+        description: "停用租户前缀"
+        key: {type: STRING, description: "停用租户前缀的匹配键"}
+        match_types: [PREFIX]
+
+  - id: text_models_memory
+    type: memory
+    entries: ["^text-(small|large)$"]
+    lists:
+      text_models:
+        description: "允许的文本模型编号"
+        key: {type: STRING, description: "允许的文本模型编号的匹配键"}
+        match_types: [REGEX]
+
+  - id: inference_pool_probe_http
+    type: http
+    url: '${CORINT_SCENARIO_CHECKS}'
+    path: /probes/inference-pool
+    destinations:
+      inference_pool_probe:
+        description: "触发推理池健康和空闲容量巡检，不发送租户或推理内容。"
+        params: {}

@@ -6,10 +6,9 @@ registry:
 
 feature:
   - id: transaction_count_5m
-    from: user_counts
+    from: user_transaction_counts
     lookup:
-      by:
-        user_id: "${facts.user_id}"
+      where: user_id == facts.user_id
     fallback: 0
 
 pipeline:

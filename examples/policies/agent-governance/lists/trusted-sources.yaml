@@ -1,0 +1,3 @@
+list:
+  - id: trusted_sources
+    from: trusted_sources

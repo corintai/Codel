@@ -151,7 +151,7 @@ fn dynamic_type_failure_cancels_staged_write() {
     let source = SOURCE
         .replace(
             "pipeline:\n",
-            r#"feature: [{id: raw, from: raw, lookup: {key: sample}}]
+            r#"feature: [{id: raw, from: raw, lookup: {where: id == 'sample'}}]
 state: [{id: counter, from: counter, key: facts.n, value_type: INTEGER}]
 pipeline:
   step: [{id: inc, state: counter, operation: INCREMENT, value: 1, next: end}]

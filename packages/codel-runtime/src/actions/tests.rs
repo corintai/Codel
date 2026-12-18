@@ -31,11 +31,40 @@ fn compile(doc: &str) -> Program {
     .unwrap()
 }
 fn config(url: &str) -> V {
-    json!({"provider":[
-        {"type":"sql","driver":"sqlite","id":"store","stores":["strikes"],"path":"state.db"},
-        {"type":"http","id":"web","destinations":["open_case"],"url":url,"path":"/case"},
-        {"type":"http","id":"audit","destinations":["open_case"],"url":url,"path":"/audit","fields":["count"]}
-    ]})
+    json!({
+        "provider": [
+            {
+                "type": "sql",
+                "driver": "sqlite",
+                "id": "store",
+                "state_stores": {"strikes":{"description":"Counters","key_types":["STRING"],"value_types":["INTEGER"]}},
+                "path": "state.db"
+            },
+            {
+                "type": "http",
+                "id": "web",
+                "destinations": {
+                    "open_case": {
+                        "description": "Review",
+                        "params": {
+                            "count": {"type":"INTEGER","description":"count"},
+                            "internal": {"type":"STRING","description":"internal"}
+                        }
+                    }
+                },
+                "url": url,
+                "path": "/case"
+            },
+            {
+                "type": "http",
+                "id": "audit",
+                "destinations": {"open_case":{}},
+                "url": url,
+                "path": "/audit",
+                "fields": ["count"]
+            }
+        ]
+    })
 }
 fn runtime(path: &Path, cfg: &V) -> Runtime {
     Runtime::from_json(cfg.to_string().as_bytes(), path).unwrap()
@@ -281,7 +310,7 @@ fn rabbitmq_requires_positive_routing_ack() {
     let dir = tempdir().unwrap();
     let (url, worker) = receiver(vec![r#"{"routed":false}"#, r#"{"routed":true}"#]);
     let mut cfg = config(&url);
-    cfg["provider"][1] = json!({"id":"web","destinations":["open_case"],"type":"mq","driver":"rabbitmq","url":url,"routing_key":"cases"});
+    cfg["provider"][1] = json!({"id":"web","destinations":cfg["provider"][1]["destinations"],"type":"mq","driver":"rabbitmq","url":url,"routing_key":"cases"});
     cfg["provider"][2]
         .as_object_mut()
         .unwrap()
@@ -369,6 +398,10 @@ fn repository_authorization_and_projection_checked_before_evaluation() {
         .unwrap_err();
     assert!(err.message.contains("not authorized"));
     cfg["provider"][2]["fields"] = json!(["missing"]);
+    assert_eq!(Bindings::from_value(&cfg).err().unwrap().code, "E_BINDING");
+    // A valid route still checks every declaration, including unreachable rows.
+    cfg["provider"][1]["destinations"]["open_case"]["params"]["missing"] =
+        json!({"type":"INTEGER","description":"Required field"});
     let p = compile(&SOURCE.replace(
         "    - default: true",
         "    - when: 'true'
@@ -378,7 +411,7 @@ fn repository_authorization_and_projection_checked_before_evaluation() {
     let err = runtime(dir.path(), &cfg)
         .dispatch_actions(&p, json!({"id":"A"}), 7, "d", &db)
         .unwrap_err();
-    assert!(err.message.contains("projection"));
+    assert!(err.message.contains("missing parameter missing"));
     assert!(!dir.path().join("state.db").exists());
     for field in ["fields", "unexpected"] {
         let mut invalid = config("http://127.0.0.1:1");

@@ -14,7 +14,7 @@ string. The optional `params` map uses identifier keys and scalar types
 required and non-null. Omit `params` for no arguments.
 
 An optional [`to`](overall.md#external-capabilities) names one logical
-destination. The host can deliver to multiple subscribers in order.
+destination in the `destinations` group. Match its [parameter contract](contracts.md#action). The host can deliver to multiple subscribers in order.
 Omitting `to` makes this a return-only intent. Reject `to` on intents
 and `provider` on both declarations and intents. Selection and argument evaluation
 are independent of delivery configuration.

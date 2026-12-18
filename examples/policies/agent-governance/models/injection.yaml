@@ -1,8 +1,0 @@
-model:
-  - id: injection
-    from: injection
-    revision: "v2"
-    params:
-      document: facts.text
-    fields:
-      probability: NUMBER

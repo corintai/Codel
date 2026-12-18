@@ -1,8 +1,8 @@
 import:
   lists:
-    - lists/defaults.yaml
+    - lists/defaulted-borrowers.yaml
   models:
-    - models/affordability.yaml
+    - models/affordability-risk.yaml
   actions:
     - actions/credit-admission.yaml
 
@@ -11,7 +11,11 @@ pipeline:
   name: "Check active defaults and debt before inference"
 
   decision:
-    - when: facts.income_cents <= 0 || facts.debt_cents < 0 || facts.applicant_id in list.defaults
+    - when:
+        any:
+          - facts.income_cents <= 0
+          - facts.debt_cents < 0
+          - facts.applicant_id in list.defaulted_borrowers
       results:
         outcome: DECLINE
         reasons: [{code: ADMISSION_FAILED, visibility: INTERNAL}]
@@ -21,12 +25,19 @@ pipeline:
         outcome: DECLINE
         reasons: [{code: DEBT_EXCESSIVE, visibility: INTERNAL}]
 
-    - when: facts.debt_cents * 10 > facts.income_cents * 4 || model.affordability.probability < 0 || model.affordability.probability >= 0.2
+    - when:
+        any:
+          - (facts.debt_cents * 10) > (facts.income_cents * 4)
+          - model.affordability_risk.probability < 0
+          - model.affordability_risk.probability >= 0.2
       results:
         outcome: REVIEW
         reasons: [{code: CHECK_AFFORDABILITY, visibility: INTERNAL}]
         actions:
           - action: REVIEW_AFFORDABILITY
+            params:
+              applicant_id: "${facts.applicant_id}"
+              debt_ratio: "${facts.debt_cents / facts.income_cents}"
 
     - default: true
       results:

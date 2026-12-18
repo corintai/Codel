@@ -14,7 +14,10 @@ pipeline:
       next: end
 
   decision:
-    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "REVIEW"
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "REVIEW"
       results:
         outcome: REVIEW
         actions:
@@ -22,7 +25,10 @@ pipeline:
         set:
           city_payments_7d: "${feature.city_payments_7d}"
 
-    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "PASS"
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "PASS"
       results:
         outcome: PASS
         set:

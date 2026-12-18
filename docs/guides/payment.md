@@ -78,7 +78,9 @@ A transport failure has no such fallback.
    `vars.provider_high` at a provider score of 70 or more. The child returns
    a review signal on a match. A skipped child writes nothing.
 3. [payment_risk](../../examples/policies/fraud/rulesets/payment-risk.yaml) runs four Rules in `ALL` mode.
-   [Velocity](../../examples/policies/fraud/rules/payment-velocity.yaml) adds 50 and [device](../../examples/policies/fraud/rules/device-pattern.yaml)
+   [Velocity](../../examples/policies/fraud/rules/payment-velocity.yaml) checks
+   `facts.type == "payment"` alongside the amount, currency and activity conditions.
+   A match adds 50 points. [Device](../../examples/policies/fraud/rules/device-pattern.yaml)
    adds 25. Each hit also writes its flag. [Provider points](../../examples/policies/fraud/rules/provider-points.yaml)
    add 40 once when the child marked high risk.
    [Loyalty](../../examples/policies/fraud/rules/loyalty-credit.yaml) deducts 20 only for a loyal customer
@@ -97,10 +99,12 @@ The example host supplies the following synthetic data to make results reproduci
 
 - The [SQLite seed](../../examples/test/mock.py) gives `customer/001` and
   `trusted/001` three settled USD payments each, for 60000, 80000 and 100000
-  cents. The `payments` view returns a JSON array per customer in `records`.
+  cents. The `payment_history` resource reads the `payments` view, which
+  returns a JSON array per customer in `records`.
   The engine applies the one-hour window, the currency filter and the list
   of accepted statuses from the request.
-- The `customers` view supplies the account creation time, about 400 days ago.
+- The `customer_registrations` resource reads the account creation time
+  from the `customers` view. Both accounts were created about 400 days ago.
   The `customer_scores` table supplies a trust score of 90 for each customer.
   The [Feature](../../examples/policies/fraud/features/payment.yaml) looks up
   the score by `customer_id` and falls back to 0 for a missing key.
@@ -186,4 +190,6 @@ provider bindings.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Show the direct payment type check in the velocity Rule. |
+| 2026-12-18 | Identify the catalog resources backed by the two SQLite views. |
 | 2026-12-17 | Document the two payment requests, SQLite Feature sources and expected decisions. |

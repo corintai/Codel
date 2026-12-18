@@ -13,7 +13,7 @@ expressions or interpolated strings.
 | [Table](table.md) cell | Wildcard or comparison with a scalar literal | `">= 750"` |
 | Rule or Table `set`, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
 | Service operation and step `params` | JSON literal, expression or text | `customer_id: ${facts.customer.id}` |
-| Feature dimension or Lookup key component | Literal or fact substitution subject to [key rules](feature.md#row-filters-and-templates) | `id: "${facts.id}"` under `by` |
+| Feature query | [Row predicates](feature.md#row-filters-and-templates) with bare fact paths | `where: id == facts.id` |
 | Feature formula or row predicate | [Feature grammar](feature.md#expression) | `where: status in facts.statuses` |
 | State key, Graph start | Bare fact path | `key: facts.id` |
 | [Model parameters](model.md#input-dependencies) | Bare scalar path in facts, Features or upstream Models | `frequency: feature.count` |
@@ -70,8 +70,9 @@ would split a plain scalar. In a block mapping `vars.amount: ${facts.amount}`
 is sufficient. A Boolean literal `true` and `"${true}"` both produce a
 Boolean in a value field. `"true"` is a string.
 
-Keep conditions bare. Quote `when: "!facts.disabled"` to avoid a YAML
-tag and `when: "true"` for a constant condition. [Service parameters](service.md#operation-defaults) use the same value rules.
+Keep conditions bare. Use `when: {not: [facts.disabled]}` for a negated
+condition and `when: "true"` for a constant condition.
+[Service parameters](service.md#operation-defaults) use the same value rules.
 
 ## Array indices
 
@@ -110,6 +111,23 @@ Evaluate left to right. `all` and `&&` stop at the first false operand,
 including provider calls. `not` negates its only child. Compile and
 type-check every operand, even when unreachable.
 
+Use a `not` group for logical negation. To negate a conjunction or disjunction,
+put the entire `all` or `any` group inside the one-element sequence.
+
+```yaml
+when:
+  not:
+    - all:
+        - facts.manual
+        - facts.approved
+```
+
+Write conjunctions as `all` and disjunctions as `any`. The expression grammar
+still accepts `&&`, `||` and unary `!` for compatibility. In a legacy expression,
+`&&` binds more tightly than `||`. Preserve that grouping during migration. A leading
+`!` in a plain YAML scalar introduces a tag, so legacy expressions beginning
+with it require quotes. Keep `!=`, `not in` and `not contains` as binary operators.
+
 ## Operator precedence
 
 The grammar proceeds from lowest to highest precedence. Binary operators
@@ -145,8 +163,8 @@ number     = ("0" | nonzero {digit}) ["." digits] [("e" | "E") ["+" | "-"] digit
 `digit` is ASCII 0–9, `nonzero` is 1–9 and `digits` is one or more digits.
 A decimal point or exponent denotes binary64, otherwise the literal is
 an exact integer. Reject leading zeroes, chained comparisons at the same
-level, bare `null` and `null == null`. Use separate comparisons joined
-with `&&`, or explicit parentheses for a Boolean comparison. An `identifier` matches
+level, bare `null` and `null == null`. Use separate comparisons in an
+`all` group, or explicit parentheses for a Boolean comparison. An `identifier` matches
 `^[A-Za-z_][A-Za-z0-9_]*$`. Paths are case-sensitive and must resolve in
 scope. Only a scored Ruleset conclusion can use the bare name `total_score`.
 Other bare field names are invalid. `exists` tests one declared fact path
@@ -155,7 +173,7 @@ for [null comparisons](#null-comparisons).
 
 [External reads](context.md#external-reads) follow the same path and
 short-circuit rules. Require a presence or coverage guard where applicable.
-For example, `graph.authors.complete && graph.authors.count >= 2` skips
+For example, `all: [graph.authors.complete, graph.authors.count >= 2]` skips
 the count when the traversal is incomplete.
 
 Write expression string literals with double quotes, as in `facts.country == "US"`.
@@ -196,7 +214,10 @@ container type raises `E_TYPE`. Request values must still pass the
 and references such as `exists(feature.score)` are invalid.
 
 ```yaml
-when: exists(facts.text) && length(trim(facts.text)) > 0
+when:
+  all:
+    - exists(facts.text)
+    - length(trim(facts.text)) > 0
 ```
 
 ### Numeric functions
@@ -269,7 +290,10 @@ sets are subsets of each other. Require a separate size check if an empty
 request must fail.
 
 ```yaml
-when: size(facts.requested_permissions) > 0 && subset(facts.requested_permissions, facts.parent_permissions)
+when:
+  all:
+    - size(facts.requested_permissions) > 0
+    - subset(facts.requested_permissions, facts.parent_permissions)
 ```
 
 ## Types and errors
@@ -284,7 +308,7 @@ representable in binary64. Evaluate binary operands left to right.
   the [numeric rules](context.md#numeric-values).
 - Division yields a binary64 number. Nonfinite arithmetic results raise
   `E_NUMBER_OVERFLOW`. Division or remainder by zero raises `E_DIVISION_BY_ZERO`.
-  Guard a divisor explicitly, as in `facts.n != 0 && facts.amount / facts.n > 10`.
+  Guard a divisor explicitly, as in `all: [facts.n != 0, facts.amount / facts.n > 10]`.
 
 For `%`, truncate the mathematical quotient toward zero. The remainder
 has the dividend’s sign or is zero, so `-7 % 3` is `-1`. Round binary64
@@ -347,7 +371,10 @@ non-null scalar, including zero, `false`, `""` and the string `"null"`,
 compares unequal. Reject arrays and objects. No conversion applies.
 
 ```yaml
-when: feature.credit_score != null && feature.credit_score >= 700
+when:
+  all:
+    - feature.credit_score != null
+    - feature.credit_score >= 700
 ```
 
 A null score skips the ordering comparison. Both reads use the same
@@ -365,7 +392,10 @@ absent. The result is the same with the operands reversed.
 | Present with a non-null scalar, including zero | false | true | true |
 
 ```yaml
-when: vars.limit != null && vars.limit > 0
+when:
+  all:
+    - vars.limit != null
+    - vars.limit > 0
 ```
 
 The non-null branch establishes presence for subsequent reads of that
@@ -401,7 +431,7 @@ and [Service parameters](service.md#operation-defaults) apply in those contexts.
 | `facts.country in ["US", 1]` | Literal membership arrays must be homogeneous. |
 | `facts.roles contains 1` for a string array | The element type must be compatible with the scalar. |
 | `facts.name regex facts.pattern` | A regex requires a literal pattern. |
-| `not: facts.enabled` | Use `not: [facts.enabled]` as a condition group or `'!facts.enabled'` as an expression. |
+| `not: facts.enabled` | Use `not: [facts.enabled]` as a condition group. |
 
 ## String operators
 

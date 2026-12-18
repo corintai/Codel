@@ -46,6 +46,31 @@ fn scalar(s: String, style: TScalarStyle) -> Result<V> {
     Ok(V::String(s))
 }
 pub fn decode(src: &str) -> Result<Vec<V>> {
+    decode_at(src, "", None)
+}
+
+pub(super) fn decode_at(src: &str, name: &str, warnings: Option<&mut Vec<V>>) -> Result<Vec<V>> {
+    let mut edits = Vec::new();
+    let collect = warnings.is_some() && src.contains('\'');
+    let docs = decode_raw(src, collect.then_some(&mut edits)).map_err(|mut error| {
+        if error.code == "E_INVALID_STRUCTURE" {
+            if let Some((_, first)) = crate::quoting::recovery(src) {
+                error.message.push_str(". ");
+                error.message.push_str(&first.hint());
+            }
+        }
+        error
+    })?;
+    if let Some(out) = warnings {
+        out.extend(edits.iter().map(|edit| edit.warning(name)));
+    }
+    Ok(docs)
+}
+
+pub(super) fn decode_raw(
+    src: &str,
+    mut edits: Option<&mut Vec<crate::quoting::Edit>>,
+) -> Result<Vec<V>> {
     if src.len() > 1 << 20 {
         return Err(err("E_IMPORT_LIMIT", "source exceeds 1 MiB").stage("validate"));
     }
@@ -67,6 +92,7 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
     let mut docs = vec![];
     let mut stack: Vec<(V, Option<String>)> = vec![];
     let chars: Vec<char> = src.chars().collect();
+    let mut bytes = src.char_indices().enumerate().peekable();
     loop {
         let (ev, pos) = parser.next_token().map_err(|x| bad(x.to_string()))?;
         if stack.len() > 256 {
@@ -90,6 +116,44 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
                 if s == "~" && style == TScalarStyle::Plain && chars.get(pos.index()) != Some(&'~')
                 {
                     return Err(bad("empty YAML node"));
+                }
+                let value = matches!(
+                    stack.last(),
+                    Some((V::Array(_), _)) | Some((V::Object(_), Some(_)))
+                );
+                if (value && style == TScalarStyle::SingleQuoted && edits.is_some())
+                    || (style == TScalarStyle::Plain && s.contains(['\'', '"', '(']))
+                {
+                    while bytes.peek().is_some_and(|(i, _)| *i < pos.index()) {
+                        bytes.next();
+                    }
+                    if let Some(&(_, (byte, _))) = bytes.peek() {
+                        let key = stack.iter().rev().find_map(|(_, k)| k.as_deref());
+                        let guard = matches!(key, Some("when" | "all" | "any" | "not"));
+                        if style == TScalarStyle::SingleQuoted {
+                            if let (Some(out), Some(edit)) = (
+                                edits.as_mut(),
+                                crate::quoting::single_quoted(
+                                    src,
+                                    &s,
+                                    pos.line(),
+                                    pos.col(),
+                                    byte,
+                                    guard,
+                                ),
+                            ) {
+                                out.push(edit);
+                            }
+                        } else if (guard
+                            || matches!(key, Some("where" | "expression" | "conditions")))
+                            && crate::quoting::split_expression(src, &s, byte)
+                        {
+                            return Err(bad(format!(
+                                "YAML punctuation interrupts an expression at line {}",
+                                pos.line()
+                            )));
+                        }
+                    }
                 }
                 scalar(s, style)?
             }
@@ -321,7 +385,10 @@ pub(super) fn validate_documents(
     Ok(docs)
 }
 pub fn input(src: &str) -> Result<V> {
-    let mut ds = decode(src)?;
+    input_with_warnings(src, None)
+}
+pub(super) fn input_with_warnings(src: &str, warnings: Option<&mut Vec<V>>) -> Result<V> {
+    let mut ds = decode_at(src, "input-schema", warnings)?;
     if ds.len() != 1 {
         return Err(bad("expected one input contract"));
     }

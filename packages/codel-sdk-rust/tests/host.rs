@@ -23,7 +23,10 @@ pipeline:
   decision:
     - when: service.lookup.score == null
       results: {outcome: REVIEW}
-    - when: exists(facts.scores[1]) && facts.scores[1] == service.lookup.score
+    - when:
+        all:
+          - exists(facts.scores[1])
+          - facts.scores[1] == service.lookup.score
       results: {outcome: APPROVE}
     - default: true
       results: {outcome: DECLINE}

@@ -5,6 +5,10 @@ rule:
   when:
     all:
       - facts.evidence.loyal_customer
-      - "!exists(vars.provider_high)"
-      - "!(exists(vars.velocity_hit) && exists(vars.device_hit))"
+      - not:
+          - exists(vars.provider_high)
+      - not:
+          - all:
+              - exists(vars.velocity_hit)
+              - exists(vars.device_hit)
   score: -20

@@ -70,6 +70,12 @@ def validate(source):
     return _invoke("validate", source=source)
 
 
+def check_sql_schema(bindings, provider=None):
+    """Inspect all configured SQL sources or require one named provider."""
+    return _invoke("check_sql_schema", provider_id=provider,
+                   bindings=bindings if isinstance(bindings, dict) else os.fspath(bindings))
+
+
 class Policy:
     """Fixed policy, optionally pinned from a live engine."""
 

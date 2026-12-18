@@ -1,6 +1,9 @@
 rule:
   id: grade_a_rate
   name: "Set the grade A base rate"
-  when: facts.grade == "A" && facts.term_months in [6, 12, 24]
+  when:
+    all:
+      - facts.grade == "A"
+      - facts.term_months in [6,12,24]
   set:
     vars.rate_bps: 400

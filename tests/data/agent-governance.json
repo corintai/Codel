@@ -7,6 +7,7 @@
     {"name":"cleared","changes":{"release_verified":true},"expected":{"outcome":"APPROVE","reasons":[{"code":"TRANSFER_CLEARED","visibility":"INTERNAL"}],"actions":[]}}
   ],
   "delegation": [
+    {"name":"non_delegable_even_when_granted","changes":{"parent_permissions":["credentials.export","dataset.read"],"requested_permissions":["credentials.export"]},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"empty_request","changes":{"requested_permissions":[]},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"expired_parent","changes":{"parent_remaining_seconds":599},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"invalid_lifetime","changes":{"child_lifetime_seconds":0},"expected":{"outcome":"DECLINE","reasons":[{"code":"DELEGATION_EXCEEDS_GRANT","visibility":"INTERNAL"}],"actions":[]}},

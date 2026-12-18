@@ -1,0 +1,4 @@
+list:
+  - id: blocked_accounts
+    from: blocked_accounts
+    match_type: EXACT

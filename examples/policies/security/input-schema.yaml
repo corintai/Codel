@@ -71,3 +71,17 @@ fields:
   classification:
     type: STRING
     required: false
+  session:
+    type: OBJECT
+    required: false
+    fields:
+      network:
+        type: STRING
+        required: true
+      labels:
+        type: ARRAY
+        items: STRING
+        required: true
+  download_mb:
+    type: INTEGER
+    required: false

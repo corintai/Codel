@@ -7,12 +7,13 @@ fn check(path: &Path) -> usize {
             count += check(&f)
         } else if f.file_name().unwrap() == "registry.yaml" {
             let root = f.parent().unwrap();
-            codel_compiler::compile(
+            let program = codel_compiler::compile(
                 &["registry.yaml"],
                 &std::fs::read_to_string(root.join("input-schema.yaml")).unwrap(),
                 |path| codel_compiler::read(root, path),
             )
             .unwrap_or_else(|e| panic!("{f:?} {e}"));
+            assert!(program.warnings.is_empty(), "{f:?}: {:?}", program.warnings);
             count += 1;
         }
     }
@@ -26,6 +27,6 @@ fn all_examples_compile() {
                 .join("../../examples/policies")
                 .as_path()
         ),
-        4
+        5
     )
 }

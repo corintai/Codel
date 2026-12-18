@@ -1,7 +1,7 @@
 import:
   actions: [actions/decisions.yaml]
-  lists: [lists/denied.yaml]
-  graphs: [graphs/devices.yaml]
+  lists: [lists/blocked-accounts.yaml]
+  graphs: [graphs/restricted-account-links.yaml]
   features: [features/login.yaml]
   rulesets: [rulesets/login.yaml]
 
@@ -12,11 +12,14 @@ pipeline:
   step:
     - id: evaluate
       ruleset: login_risk
-      when: facts.subject not in list.denied && graph.devices.complete
+      when:
+        all:
+          - facts.subject not in list.blocked_accounts
+          - graph.restricted_account_links.complete
       next: end
 
   decision:
-    - when: facts.subject in list.denied
+    - when: facts.subject in list.blocked_accounts
       results:
         outcome: DECLINE
         reasons: [{code: ACCOUNT_RESTRICTED, visibility: PUBLIC}]
@@ -29,7 +32,10 @@ pipeline:
         actions:
           - action: VERIFY_DEVICE
 
-    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "DECLINE"
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "DECLINE"
       results:
         outcome: DECLINE
         actions:
@@ -38,7 +44,10 @@ pipeline:
           failures: "${feature.failures}"
           age_days: "${feature.account_days}"
 
-    - when: results.evaluate.status == "COMPLETED" && results.evaluate.signal == "PASS"
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "PASS"
       results:
         outcome: PASS
 

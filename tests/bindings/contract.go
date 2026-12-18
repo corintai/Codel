@@ -88,7 +88,10 @@ func checkReload(root string) {
 func main() {
 	{
 		root := "packages/codel-sdk-python/examples/runtime-home/policy"
-		document := map[string]any{"provider": []any{map[string]any{"lists": []string{"flagged_devices"}, "id": "device_screening", "type": "memory", "entries": []string{"device-7"}}}}
+		data, err := os.ReadFile("tests/bindings/devices.json")
+		check(err)
+		var document map[string]any
+		check(json.Unmarshal(data, &document))
 		fixed, err := codel.CompileWithDocument(root, document)
 		check(err)
 		live, err := codel.OpenWithDocument(root, document)
@@ -97,7 +100,15 @@ func main() {
 		check(err)
 		decision, err := fixed.Execute(map[string]string{"device": "device-7"}, 0)
 		check(err)
-		if !strings.Contains(string(catalog), "list.contains") || !strings.Contains(string(decision), "REVIEW") {
+		var snapshot struct {
+			Version int `json:"schema_version"`
+			Lists   map[string]struct {
+				MatchTypes []string `json:"match_types"`
+			} `json:"lists"`
+		}
+		check(json.Unmarshal(catalog, &snapshot))
+		if snapshot.Version != 10 || !reflect.DeepEqual(snapshot.Lists["flagged_devices"].MatchTypes, []string{"EXACT"}) ||
+			!strings.Contains(string(decision), "REVIEW") {
 			panic("in-memory bindings")
 		}
 		check(fixed.Close())
@@ -142,6 +153,18 @@ func main() {
 		}
 	}
 	if path := os.Getenv("CODEL_TEST_BINDINGS"); path != "" {
+		report, err := codel.CheckSQLSchema(path, "")
+		check(err)
+		var schema struct{ Checked []string }
+		check(json.Unmarshal(report, &schema))
+		if len(schema.Checked) != 1 {
+			panic("expected one SQL provider")
+		}
+		selected, err := codel.CheckSQLSchema(path, schema.Checked[0])
+		check(err)
+		if string(report) != string(selected) {
+			panic("SQL schema selection")
+		}
 		bound, err := codel.OpenWithBindings("tests/bindings/runtime", path)
 		check(err)
 		defer bound.Close()

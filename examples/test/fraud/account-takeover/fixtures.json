@@ -2,6 +2,7 @@
   "as_of": 1767225600,
   "responses": {
     "list.blocked_devices": ["d3"],
+    "list.blocked_device_families": ["emulator-"],
     "feature.failures_10m": [
       {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:50:00Z"},
       {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:51:10Z"},
@@ -13,7 +14,7 @@
       {"user_id": "u9", "status": "failed", "at": "2025-12-31T23:59:00Z"}
     ]
   },
-  "calls": ["list.blocked_devices", "feature.failures_10m"],
+  "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
   "cases": [
     {
       "name": "blocked device skips history",
@@ -30,8 +31,18 @@
       }
     },
     {
+      "name": "revoked family stops before history",
+      "facts": {"device_id": "emulator-42"},
+      "calls": ["list.blocked_devices", "list.blocked_device_families"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "DEVICE_BLOCKED", "visibility": "INTERNAL"}],
+        "actions": [{"action": "BLOCK_LOGIN"}]
+      }
+    },
+    {
       "name": "one second later the oldest failure has expired",
-      "calls": ["list.blocked_devices", "feature.failures_10m"],
+      "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
       "expected": {
         "outcome": "HOLD",
         "reasons": [
@@ -54,7 +65,7 @@
     {
       "name": "known device after the window advances",
       "facts": {"new_device": false},
-      "calls": ["list.blocked_devices", "feature.failures_10m"],
+      "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -66,7 +77,7 @@
     {
       "name": "five failures on a known device",
       "facts": {"new_device": false},
-      "calls": ["list.blocked_devices", "feature.failures_10m"],
+      "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [

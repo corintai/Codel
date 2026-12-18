@@ -178,6 +178,7 @@
     {
       "title": "权限委托",
       "pipeline": "delegation",
+      "hint": "子权限必须是父权限的非空子集。角色授予和凭据导出只能由父级执行。",
       "examples": [
         {
           "name": "权限委托 · APPROVE",
@@ -201,6 +202,35 @@
             "reasons": [
               {
                 "code": "DELEGATION_ALLOWED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": []
+          }
+        },
+        {
+          "name": "父级有权授予角色，但不能转授",
+          "request": {
+            "operation": "agent.delegate",
+            "chain_valid": true,
+            "may_delegate": true,
+            "parent_permissions": [
+              "dataset.read",
+              "roles.grant"
+            ],
+            "requested_permissions": [
+              "dataset.read",
+              "roles.grant"
+            ],
+            "parent_remaining_seconds": 600,
+            "child_lifetime_seconds": 600,
+            "proposed_depth": 2
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "DELEGATION_EXCEEDS_GRANT",
                 "visibility": "INTERNAL"
               }
             ],
@@ -360,6 +390,118 @@
         }
       ],
       "category": "Agent 治理"
+    },
+    {
+      "category": "Agent 治理",
+      "title": "推理容量分配",
+      "pipeline": "inference",
+      "hint": "七天内已用 6000 个 token，剩余 4000。比较请求量、模型容量与周预算。",
+      "examples": [
+        {
+          "name": "老租户的大模型常规请求",
+          "request": {
+            "operation": "inference.allocate",
+            "subject": "assistant",
+            "model": {
+              "id": "text-large",
+              "context_limit": 8192
+            },
+            "requested_tokens": 2000
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "projected": 8000
+            }
+          }
+        },
+        {
+          "name": "预算内的超常请求",
+          "request": {
+            "operation": "inference.allocate",
+            "subject": "assistant",
+            "model": {
+              "id": "text-small",
+              "context_limit": 8192
+            },
+            "requested_tokens": 4000
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "minimum": 1000,
+              "typical": 2000,
+              "peak": 3000,
+              "smaller_model_suggested": false,
+              "above_p95": true
+            }
+          }
+        },
+        {
+          "name": "超预算一个 token",
+          "request": {
+            "operation": "inference.allocate",
+            "subject": "assistant",
+            "model": {
+              "id": "text-small",
+              "context_limit": 8192
+            },
+            "requested_tokens": 4001
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REDUCE_TOKEN_REQUEST",
+                "params": {
+                  "max_tokens": 4000
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "大模型空闲容量不足",
+          "request": {
+            "operation": "inference.allocate",
+            "subject": "assistant",
+            "model": {
+              "id": "text-large",
+              "context_limit": 8192
+            },
+            "requested_tokens": 4001
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "PROBE_INFERENCE_POOL"
+              }
+            ]
+          }
+        },
+        {
+          "name": "未开放的模型",
+          "request": {
+            "operation": "inference.allocate",
+            "subject": "assistant",
+            "model": {
+              "id": "other",
+              "context_limit": 8192
+            },
+            "requested_tokens": 2000
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "MODEL_UNAVAILABLE",
+                "visibility": "PUBLIC"
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

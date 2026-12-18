@@ -1,0 +1,32 @@
+import:
+  services: [services/compute-pool.yaml]
+
+pipeline:
+  id: pool_health
+  name: "并行查询模型状态和空闲容量"
+
+  step:
+    - id: probe
+      parallel:
+        - id: health
+          service: compute_pool.health
+          params:
+            model: "${facts.model.id}"
+
+        - id: capacity
+          service: compute_pool.capacity
+          params:
+            model: "${facts.model.id}"
+      next: end
+
+  decision:
+    - when:
+        all:
+          - service.health.online
+          - service.capacity.free >= facts.requested_tokens
+      results:
+        outcome: PASS
+
+    - default: true
+      results:
+        outcome: HOLD

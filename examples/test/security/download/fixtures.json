@@ -1,0 +1,91 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.blocked_networks": [
+      "quarantine/"
+    ],
+    "graph.session_links": {
+      "complete": true,
+      "count": 1
+    }
+  },
+  "calls": [
+    "list.blocked_networks",
+    "graph.session_links"
+  ],
+  "cases": [
+    {
+      "name": "revoked session short circuits before graph",
+      "facts": {
+        "session": {
+          "network": "vpn",
+          "labels": [
+            "revoked"
+          ]
+        }
+      },
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "ISOLATED_SESSION",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "COUNT_ISOLATED_DOWNLOAD"
+          }
+        ]
+      }
+    },
+    {
+      "name": "isolated network skips graph",
+      "facts": {
+        "session": {
+          "network": " QUARANTINE/1 ",
+          "labels": []
+        }
+      },
+      "calls": [
+        "list.blocked_networks"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "ISOLATED_SESSION",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "COUNT_ISOLATED_DOWNLOAD"
+          }
+        ]
+      }
+    },
+    {
+      "name": "incomplete graph cannot authorize a download",
+      "responses": {
+        "graph.session_links": {
+          "complete": false
+        }
+      },
+      "calls": [
+        "list.blocked_networks",
+        "graph.session_links"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {
+            "code": "DOWNLOAD_LIMIT_UNCONFIRMED",
+            "visibility": "PUBLIC"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "list.vendors": ["stationery"],
+    "list.approved_vendors": ["stationery"],
     "state.reserved": {"found": true, "revision": "r4", "value": 30000},
     "commit": {"committed": true}
   },
-  "calls": ["list.vendors", "state.reserved", "commit"],
+  "calls": ["list.approved_vendors", "state.reserved", "commit"],
   "check_args": {"state.reserved": "project_8"},
   "cases": [
     {
@@ -22,7 +22,7 @@
     {
       "name": "one cent over budget",
       "facts": {"amount_cents": 150001},
-      "calls": ["list.vendors", "state.reserved"],
+      "calls": ["list.approved_vendors", "state.reserved"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [
@@ -33,7 +33,7 @@
     {
       "name": "confirmation pending does not reserve",
       "facts": {"confirmed": false},
-      "calls": ["list.vendors", "state.reserved"],
+      "calls": ["list.approved_vendors", "state.reserved"],
       "expected": {
         "outcome": "HOLD",
         "reasons": [
@@ -49,7 +49,7 @@
       "responses": {
         "state.reserved": {"found": false}
       },
-      "calls": ["list.vendors", "state.reserved"],
+      "calls": ["list.approved_vendors", "state.reserved"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [
@@ -62,13 +62,13 @@
       "responses": {
         "commit": {"error": "E_STATE_CONFLICT"}
       },
-      "calls": ["list.vendors", "state.reserved", "commit"],
+      "calls": ["list.approved_vendors", "state.reserved", "commit"],
       "error": "E_STATE_CONFLICT"
     },
     {
       "name": "no confirmation needed at threshold",
       "facts": {"amount_cents": 100000, "confirmed": false},
-      "calls": ["list.vendors", "state.reserved", "commit"],
+      "calls": ["list.approved_vendors", "state.reserved", "commit"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -94,7 +94,7 @@
     {
       "name": "unapproved vendor",
       "facts": {"vendor": "other"},
-      "calls": ["list.vendors"],
+      "calls": ["list.approved_vendors"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [

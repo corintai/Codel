@@ -275,6 +275,13 @@ impl<T, E: 'static> Engine<T, E> {
         self.core.active.read().unwrap().snapshot.clone()
     }
 
+    /// Compare tracked sources with the last load attempt by content. A host
+    /// requiring fresh reads should also check the last reload result, since
+    /// a failed attempt leaves the previous snapshot published.
+    pub fn inputs_changed(&self) -> bool {
+        !changes(&self.core.inputs()).is_empty()
+    }
+
     /// Read status and snapshot together so the reported revision cannot race a reload.
     pub fn snapshot_with_status(
         &self,

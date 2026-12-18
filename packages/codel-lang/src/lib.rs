@@ -139,8 +139,23 @@ pub struct RowPredicate {
     pub operand: Expression,
 }
 
+impl RowPredicate {
+    pub fn equality_column(&self) -> Option<&str> {
+        if self.op == Operator::Eq
+            && self.path.len() == 1
+            && !matches!(&self.operand, Expression::Literal(v) if v.is_null() || v.is_array())
+        {
+            Some(&self.path[0])
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    /// Non-blocking authoring diagnostics, separate from executable predicates.
+    pub warnings: Vec<V>,
     pub queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     pub resources: Resources,
     pub origins: BTreeMap<(String, String), String>,

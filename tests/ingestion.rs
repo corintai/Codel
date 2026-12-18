@@ -46,13 +46,13 @@ impl Checks {
             }
             "model" => {
                 assert_eq!(c.binding, c.declaration["from"]);
-                assert_eq!(c.declaration["revision"], "v3");
+                assert!(c.declaration.get("revision").is_none());
                 assert_eq!(c.args, json!({"text":request()["text"],"link_count":2}));
                 Ok(json!({"flagged":self.flagged}))
             }
             "state" | "commit" => {
                 if c.kind == "state" {
-                    assert_eq!(c.binding, "agent_state");
+                    assert_eq!(c.binding, "agent_counters");
                 }
                 db.call(c)
             }

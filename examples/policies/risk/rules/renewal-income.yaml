@@ -1,0 +1,14 @@
+import:
+  features: [features/payroll.yaml]
+
+rule:
+  id: renewal_income
+  name: "工资流水与核实收入均可用时，按较低值计算月供上限"
+  when:
+    all:
+      - exists(vars.payroll)
+      - vars.payroll.monthly != null
+      - vars.payroll.monthly > 0
+      - feature.payroll_p25 != null
+  set:
+    vars.max_installment_cents: "${floor(min(feature.payroll_p25, vars.payroll.monthly) * 0.4)}"

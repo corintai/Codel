@@ -8,7 +8,10 @@ pipeline:
   id: pricing
   name: "贷款风险定价"
 
-  when: exists(facts.term_months) && exists(facts.autopay)
+  when:
+    all:
+      - exists(facts.term_months)
+      - exists(facts.autopay)
 
   step:
     - id: base
@@ -18,7 +21,10 @@ pipeline:
 
     - id: adjust
       ruleset: adjust_price
-      when: results.base.status == "COMPLETED" && results.base.signal == "PASS"
+      when:
+        all:
+          - results.base.status == "COMPLETED"
+          - results.base.signal == "PASS"
       next: end
 
   decision:
@@ -28,7 +34,12 @@ pipeline:
         actions:
           - action: REQUEST_PROFILE
 
-    - when: results.adjust.status == "COMPLETED" && results.adjust.signal == "APPROVE" && exists(vars.rate) && exists(vars.grade)
+    - when:
+        all:
+          - results.adjust.status == "COMPLETED"
+          - results.adjust.signal == "APPROVE"
+          - exists(vars.rate)
+          - exists(vars.grade)
       results:
         outcome: APPROVE
         set:

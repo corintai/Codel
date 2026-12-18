@@ -89,12 +89,6 @@
         {"type": ["number", "boolean"]},
         {"type": "string", "pattern": "^(?:(?:[^$]|\\$(?!\\{|\\$\\{)|\\$\\$\\{)*|\\$\\{\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\})(?![\\s\\S])"}
       ]
-    },
-    "lookupKey": {
-      "allOf": [
-        {"$ref": "#/definitions/text"},
-        {"$ref": "#/definitions/factString"}
-      ]
     }
   }
 }

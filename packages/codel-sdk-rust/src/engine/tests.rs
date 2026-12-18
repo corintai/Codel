@@ -133,7 +133,17 @@ fn removing_a_required_binding_fails_before_publication() {
     let path = fixture.0.join("bindings.yaml");
     fs::write(
         &path,
-        "provider: [{id: profiles, datasets: [scores], type: kv, driver: redis, url: 'redis://127.0.0.1', key_prefix: 'test:'}]",
+        r#"provider:
+  - id: profiles
+    feature_sources:
+      scores:
+        lookup:
+          keys: [id]
+        value: {type: NUMBER, description: "Score"}
+    type: kv
+    driver: redis
+    url: redis://127.0.0.1
+    key_prefix: 'test:'"#,
     )
     .unwrap();
     let engine = Engine::builder()

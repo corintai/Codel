@@ -222,16 +222,7 @@ impl Run<'_> {
         };
         if kind == "LOOKUP" {
             let lookup = &d["lookup"];
-            let q = lookup.get("key").unwrap_or(&lookup["by"]);
-            let key = if q.is_object() {
-                self.values(q).await?
-            } else {
-                let key = self.value(q).await?;
-                if text(&key).is_empty() {
-                    return Err(failure("invalid lookup key"));
-                }
-                key
-            };
+            let key = self.values(&lookup["equals"]).await?;
             let field = lookup["field"].as_str().unwrap_or(id);
             let raw = match self
                 .call("lookup", id, d, json!({"key":key,"field":field}))

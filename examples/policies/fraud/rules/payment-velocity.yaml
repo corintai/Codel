@@ -11,8 +11,7 @@ rule:
               - exists(facts.evidence.average_amount_cents)
               - facts.evidence.average_amount_cents > 0
               - facts.amount_cents / facts.evidence.average_amount_cents >= 3
-      - not:
-          - facts.type != "payment"
+      - facts.type == "payment"
   score: 50
   set:
     vars.velocity_hit: true

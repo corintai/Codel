@@ -114,3 +114,16 @@ fields:
   arguments_in_scope:
     type: BOOLEAN
     required: false
+  model:
+    type: OBJECT
+    required: false
+    fields:
+      id:
+        type: STRING
+        required: true
+      context_limit:
+        type: INTEGER
+        required: true
+  requested_tokens:
+    type: INTEGER
+    required: false

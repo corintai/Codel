@@ -44,7 +44,10 @@ fn offline_commands_do_not_follow_action_bindings() {
         plan["dispatch_plan"][1]["params"],
         json!({"operation":"transfer.submit"})
     );
-    assert_eq!(plan["dispatch_plan"][0]["params"]["probability"], 0.82);
+    assert_eq!(
+        plan["dispatch_plan"][0]["params"],
+        json!({"transfer_id":"tx/7","operation":"transfer.submit","probability":0.82})
+    );
     assert_eq!(
         plan["decision"],
         cli(
@@ -178,11 +181,11 @@ fn agent_review_projects_only_the_fields_for_each_destination() {
     assert_eq!(
         report["dispatch_plan"],
         json!([
-            {"action":"REQUEST_HUMAN_CONFIRMATION", "provider":"review_event",
+            {"action":"REQUEST_HUMAN_CONFIRMATION", "provider":"agent_review_kafka",
              "params":{"agent_id":"assistant", "tool":"send_summary", "risk":0.91}},
-            {"action":"REQUEST_HUMAN_CONFIRMATION", "provider":"review_webhook",
+            {"action":"REQUEST_HUMAN_CONFIRMATION", "provider":"agent_review_http",
              "params":{"agent_id":"assistant", "tool":"send_summary", "queue":"outbound_review"}},
-            {"action":"NOTIFY_REVIEWER", "provider":"sms_gateway",
+            {"action":"NOTIFY_REVIEWER", "provider":"reviewer_sms_http",
              "params":{"recipient_group":"disclosure_on_call", "template_id":"outbound_review_pending"}}
         ])
     );

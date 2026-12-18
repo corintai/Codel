@@ -8,6 +8,7 @@ import:
 ruleset:
   id: payment_risk
   name: "Payment risk"
+  mode: ALL
 
   rules:
     - payment_velocity
@@ -24,4 +25,3 @@ ruleset:
 
     - default: true
       signal: APPROVE
-  mode: ALL

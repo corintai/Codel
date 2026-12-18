@@ -1,12 +1,14 @@
 feature_group:
   - id: settled_transfers
-    from: transfers
+    from: transfer_history
 
     source:
-      by:
-        subject: "${facts.subject}"
       timestamp: occurred_at
-      where: status == "settled"
+      available_at: recorded_at
+      where:
+        all:
+          - subject == facts.subject
+          - status == "settled"
 
     feature:
       - id: sent_hour
@@ -24,5 +26,36 @@ feature_group:
       - id: mean_transfer
         aggregate:
           method: AVG
+          field: amount
+          window: 30d
+
+      - id: transfer_p95
+        aggregate:
+          method: PERCENTILE
+          percentile: 95
+          field: amount
+          window: 30d
+
+      - id: transfer_stddev
+        aggregate:
+          method: STDDEV
+          field: amount
+          window: 30d
+
+      - id: smallest_transfer
+        aggregate:
+          method: MIN
+          field: amount
+          window: 30d
+
+      - id: largest_transfer
+        aggregate:
+          method: MAX
+          field: amount
+          window: 30d
+
+      - id: typical_transfer
+        aggregate:
+          method: MEDIAN
           field: amount
           window: 30d

@@ -16,25 +16,55 @@ import:
     - pipelines/promotion-abuse.yaml
     - pipelines/transfer-verification.yaml
     - pipelines/prepare-payment.yaml
+    - pipelines/beneficiary-transfer.yaml
 
 registry:
   - pipeline: transfer
-    when: facts.operation == "transfer.check" && exists(facts.subject) && facts.subject != "" && exists(facts.amount) && facts.amount > 0 && exists(facts.new_payee)
+    when:
+      all:
+        - facts.operation == "transfer.check"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.amount)
+        - facts.amount > 0
+        - exists(facts.new_payee)
 
   - pipeline: application
-    when: facts.operation == "application.verify" && exists(facts.subject) && facts.subject != "" && exists(facts.signals)
+    when:
+      all:
+        - facts.operation == "application.verify"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.signals)
 
   - pipeline: refund
-    when: facts.operation == "refund.check" && exists(facts.subject) && facts.subject != "" && exists(facts.refund)
+    when:
+      all:
+        - facts.operation == "refund.check"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.refund)
 
   - pipeline: login
-    when: facts.operation == "login.check" && exists(facts.subject) && facts.subject != ""
+    when:
+      all:
+        - facts.operation == "login.check"
+        - exists(facts.subject)
+        - facts.subject != ""
 
   - pipeline: card_velocity
-    when: facts.operation == "card.velocity" && exists(facts.subject) && facts.subject != ""
+    when:
+      all:
+        - facts.operation == "card.velocity"
+        - exists(facts.subject)
+        - facts.subject != ""
 
   - pipeline: city_payment
-    when: facts.operation == "payment.city" && exists(facts.subject) && facts.subject != ""
+    when:
+      all:
+        - facts.operation == "payment.city"
+        - exists(facts.subject)
+        - facts.subject != ""
 
   - pipeline: account_takeover
     when:
@@ -108,3 +138,14 @@ registry:
         - exists(facts.review_note)
         - exists(facts.settled_statuses)
         - exists(facts.config)
+
+  - pipeline: beneficiary_transfer
+    when:
+      all:
+        - facts.operation == "beneficiary.transfer"
+        - exists(facts.subject)
+        - exists(facts.payee_id)
+        - exists(facts.amount)
+        - facts.subject != ""
+        - trim(facts.payee_id) != ""
+        - facts.amount > 0

@@ -7,10 +7,15 @@ import:
     - pipelines/data-protection.yaml
     - pipelines/privileged-operation.yaml
     - pipelines/resource-access.yaml
+    - pipelines/download.yaml
 
 registry:
   - pipeline: export_data
-    when: facts.operation == "data.export" && exists(facts.subject) && facts.subject != ""
+    when:
+      all:
+        - facts.operation == "data.export"
+        - exists(facts.subject)
+        - facts.subject != ""
 
   - pipeline: data_export
     when:
@@ -53,3 +58,14 @@ registry:
         - exists(facts.subject)
         - exists(facts.document)
         - exists(facts.classification)
+
+  - pipeline: download
+    when:
+      all:
+        - facts.operation == "download.check"
+        - exists(facts.subject)
+        - exists(facts.session)
+        - exists(facts.download_mb)
+        - facts.subject != ""
+        - trim(facts.session.network) != ""
+        - facts.download_mb > 0

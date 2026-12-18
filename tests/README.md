@@ -54,7 +54,7 @@ and XGBoost available.
 
 The [four domain policies](../docs/examples.md#domain-policies) share a
 [runner](../examples/test/run.py) with the binding tests. From the repository
-root, run `python3 -B examples/test/run.py test` for the 79 local cases. SQLite supplies Feature data.
+root, run `python3 -B examples/test/run.py test` for the 104 local cases. SQLite supplies Feature data.
 The loopback HTTP server handles Service and Model calls.
 Run `python3 -B tests/runtime/example_databases.py` with Docker and `psql`
 to include the other eight cases. The [database setup](runtime/example_databases.py)
@@ -68,10 +68,10 @@ routing fields for each policy. The Fraud Registry routes other event types to `
 
 | Domain | Fact-only variations | Provider-backed variations |
 |---|---:|---:|
-| [Risk](data/risk.json) | 13 | 23 |
-| [Fraud](data/fraud.json) | 15 | 23 |
-| [Security](data/security.json) | 9 | 14 |
-| [Agent governance](data/agent-governance.json) | 20 | 18 |
+| [Risk](data/risk.json) | 13 | 27 |
+| [Fraud](data/fraud.json) | 15 | 27 |
+| [Security](data/security.json) | 9 | 17 |
+| [Agent governance](data/agent-governance.json) | 21 | 23 |
 
 For fact-only decisions, each domain file is keyed by example directory.
 Add a unique `name`, a nested `changes` object and an independently specified
@@ -79,11 +79,15 @@ Add a unique `name`, a nested `changes` object and an independently specified
 
 For external resources, put responses, ordered provider calls and named
 cases in the example's [fixture suite](../docs/examples.md#run-the-examples-locally).
-The matrix covers 23 baseline decisions and 135 named variations. The
+The matrix covers 27 baseline decisions and 152 named variations. The
 [SDK tests](../packages/codel-sdk-rust/tests/scenarios.rs) replay the provider
 cases, including the separate payment preparation stage. The
-[CLI tests](../packages/codel-cli/tests/fixtures.rs) exercise all 23 scenarios
-without live bindings.
+[CLI tests](../packages/codel-cli/tests/fixtures.rs) exercise all 27 scenarios
+without live bindings. They resolve each domain independently and check
+the resource kinds, step types, Feature methods, List and Ruleset modes,
+State writes, outcomes, reason visibility and all four combinations of
+Action destinations and arguments. Simulations check that parameterless
+destinations receive an empty argument map and local intents have no delivery plan. A declaration in another domain cannot satisfy these checks.
 
 ## Database and provider cases
 

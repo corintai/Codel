@@ -36,6 +36,13 @@ Pass a Python dictionary as `bindings` to `Policy` or `Engine`. Call
 Use a trusted document. Reloading policy files retains that document.
 To publish a new binding revision, prepare a new handle before switching
 requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+
+To [check SQL schemas](../codel-runtime/README.md#check-sql-schemas)
+before loading a policy, use `from corint_codel import check_sql_schema`.
+Call `check_sql_schema(path)` for all SQL sources or
+`check_sql_schema(path, "scenario_sqlite")` for one provider. Pass a trusted
+bindings file path or dictionary. This check runs only when requested.
+
 See the [catalog contract](../codel-runtime/README.md#resource-catalog).
 
 ## Snapshots and hot reload

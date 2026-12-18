@@ -2,7 +2,11 @@
 mod check;
 mod feature;
 mod flow;
+pub use flow::ContractTypes;
+mod quoting;
 mod source;
+pub use quoting::quote_yaml_conflicts;
+mod warnings;
 use codel_lang::*;
 use sha2::{Digest, Sha256};
 pub use source::{decode, input, validate};
@@ -11,6 +15,7 @@ use std::{
     io::Read,
     path::Path,
 };
+pub use warnings::{prefer_not, structured_condition};
 pub fn label(path: &str) -> bool {
     path.len() <= 256
         && path.rsplit_once('.').is_some_and(|(stem, ext)| {
@@ -219,7 +224,7 @@ impl Graph {
         Ok(v)
     }
 }
-pub fn resolve(entries: &[&str], load: impl Fn(&str) -> Result<String>) -> Result<Graph> {
+pub fn resolve(entries: &[&str], mut load: impl FnMut(&str) -> Result<String>) -> Result<Graph> {
     if entries.is_empty() || entries.len() > 256 {
         return Err(err("E_IMPORT_LIMIT", "expected 1–256 entries").stage("resolve"));
     }
@@ -228,9 +233,10 @@ pub fn resolve(entries: &[&str], load: impl Fn(&str) -> Result<String>) -> Resul
     // resource shapes, even when a root is also imported by another root.
     let mut roots = BTreeMap::new();
     let mut root_bytes = 0;
-    let read_docs = |path: &str| {
+    let mut notes = Vec::new();
+    let mut read_docs = |path: &str| {
         let src = load(path)?;
-        let docs = decode(&src)?;
+        let docs = source::decode_at(&src, path, Some(&mut notes))?;
         Ok((src, docs))
     };
     for &path in entries {
@@ -256,6 +262,7 @@ pub fn resolve(entries: &[&str], load: impl Fn(&str) -> Result<String>) -> Resul
     if g.program.registry.is_null() {
         return Err(err("E_INVALID_VERSION", "missing Registry entry").stage("validate"));
     }
+    g.program.warnings = notes;
     g.bytes = bytes;
     check::link(&g)?;
     Ok(g)
@@ -284,14 +291,16 @@ pub fn compile_with_dependencies(
     if bytes + contract.len() > 16 << 20 {
         return Err(err("E_IMPORT_LIMIT", "total input size exceeded"));
     }
-    g.program.input = input(contract).map_err(|mut e| {
-        e.source = "input-schema".into();
-        e
-    })?;
+    g.program.input = source::input_with_warnings(contract, Some(&mut g.program.warnings))
+        .map_err(|mut e| {
+            e.source = "input-schema".into();
+            e
+        })?;
     g.program.revision = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(entries, &g.files, contract)).unwrap())
     );
     check::compile(&mut g)?;
+    g.program.warnings.extend(warnings::collect(&g.program));
     Ok((g.program, g.files))
 }

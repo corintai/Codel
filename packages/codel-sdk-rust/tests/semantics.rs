@@ -210,7 +210,7 @@ fn identical_immutable_guards_reestablish_availability() {
         )
         .replace(
             "when: results.check.signal",
-            "when: facts.credit_score > 500 && results.check.signal",
+            "when:\n        all:\n          - facts.credit_score > 500\n          - results.check.signal",
         );
     let p = compile(&doc, CONTRACT).unwrap();
     for (score, outcome) in [(500, "DECLINE"), (501, "APPROVE")] {
@@ -224,9 +224,12 @@ fn identical_immutable_guards_reestablish_availability() {
         assert_eq!(result["outcome"], outcome);
     }
     assert_eq!(
-        compile(&doc.replace("500 &&", "400 &&"), CONTRACT)
-            .unwrap_err()
-            .code,
+        compile(
+            &doc.replace("- facts.credit_score > 500", "- facts.credit_score > 400"),
+            CONTRACT
+        )
+        .unwrap_err()
+        .code,
         "E_INVALID_REF"
     );
 }
@@ -254,9 +257,8 @@ fn router_bypass_requires_the_correct_immutable_guard() {
         )
         .replace(
             "when: results.check",
-            "when: '!facts.blocked && results.check",
-        )
-        .replace("== \"PASS\"", "== \"PASS\"'");
+            "when:\n        all:\n          - not: [facts.blocked]\n          - results.check",
+        );
     let contract = CONTRACT.replace("required: false", "required: true");
     let p = compile(&doc, &contract).unwrap();
     for (blocked, outcome) in [(true, "DECLINE"), (false, "APPROVE")] {
@@ -270,7 +272,11 @@ fn router_bypass_requires_the_correct_immutable_guard() {
             outcome
         );
     }
-    assert!(compile(&doc.replace("!facts", "facts"), &contract).is_err());
+    assert!(compile(
+        &doc.replace("not: [facts.blocked]", "facts.blocked"),
+        &contract
+    )
+    .is_err());
 }
 
 #[test]
@@ -326,7 +332,10 @@ fn graph_entry_is_unique_and_independent_of_source_order() {
         .replace(row, &format!("{row}\n    - {earlier}"))
         .replace(
             "when: results.check.signal",
-            r#"when: results.earlier.status == "SKIPPED" && results.check.signal"#,
+            r#"when:
+        all:
+          - results.earlier.status == "SKIPPED"
+          - results.check.signal"#,
         );
     let p = compile(&doc, CONTRACT).unwrap();
     for (score, expected) in [(450, "DECLINE"), (700, "APPROVE")] {
@@ -382,7 +391,7 @@ fn router_uses_one_final_default_even_when_guard_skips_routes() {
         )
         .replace(
             r#"when: results.check.signal == "PASS""#,
-            "when: exists(vars.old) && exists(vars.limit)",
+            "when: {all: [exists(vars.old), exists(vars.limit)]}",
         );
     let p = compile(&doc, CONTRACT).unwrap();
     for (score, expected) in [(400, "DECLINE"), (600, "APPROVE")] {
@@ -520,7 +529,7 @@ pipeline:
     }
     let guarded = doc.replace(
         "service.data.common > 0",
-        "facts.credit_score > 500 && service.data.updated > 0",
+        "{all: [facts.credit_score > 500, service.data.updated > 0]}",
     );
     compile(&guarded, CONTRACT).unwrap();
     let branches = doc

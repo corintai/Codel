@@ -1,0 +1,23 @@
+{
+  "provider": [
+    {
+      "id": "device_screening_memory",
+      "type": "memory",
+      "lists": {
+        "flagged_devices": {
+          "description": "Devices flagged for manual review",
+          "key": {
+            "type": "STRING",
+            "description": "Device identifier"
+          },
+          "match_types": [
+            "EXACT"
+          ]
+        }
+      },
+      "entries": [
+        "device-7"
+      ]
+    }
+  ]
+}

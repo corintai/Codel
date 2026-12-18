@@ -5,7 +5,7 @@
       "category": "反欺诈",
       "title": "转账风控",
       "pipeline": "transfer",
-      "hint": "查看「SQL」中的窗口聚合。对比「分散转出」与「熟客减分」，观察相同历史流水下收款人和金额对评分的影响。",
+      "hint": "金额突增时返回近 30 天的均值、95 分位和标准差。未入账的流水不参与统计。对比「分散转出」与「熟客减分」，观察相同历史流水下收款人和金额对评分的影响。",
       "examples": [
         {
           "name": "日常转账",
@@ -31,6 +31,8 @@
             "outcome": "REVIEW",
             "set": {
               "mean_30d_cny": 500,
+              "p95_30d_cny": 590,
+              "stddev_30d_cny": 82,
               "payees_1h": 1
             }
           }
@@ -410,6 +412,7 @@
     {
       "title": "账户接管",
       "pipeline": "account_takeover",
+      "hint": "先查禁用设备编号，再查禁用设备系列。任意命中都会跳过登录历史查询。",
       "examples": [
         {
           "name": "账户接管 · REVIEW",
@@ -435,6 +438,29 @@
             "set": {
               "failures": 5
             }
+          }
+        },
+        {
+          "name": "已禁用的模拟器系列",
+          "request": {
+            "operation": "login",
+            "user_id": "u7",
+            "device_id": "emulator-107",
+            "new_device": false
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "DEVICE_BLOCKED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "BLOCK_LOGIN"
+              }
+            ]
           }
         }
       ],
@@ -682,6 +708,107 @@
         }
       ],
       "category": "反欺诈"
+    },
+    {
+      "category": "反欺诈",
+      "title": "收款人核验",
+      "pipeline": "beneficiary_transfer",
+      "hint": "先并行核验双方身份。按顺序提交前两笔大额转账，首次追加验证，连续两次转人工。正常转账清零。",
+      "examples": [
+        {
+          "name": "首次大额转账",
+          "request": {
+            "operation": "beneficiary.transfer",
+            "subject": "regular",
+            "payee_id": "normal",
+            "amount": 1800
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "VERIFY_PAYEE"
+              }
+            ]
+          }
+        },
+        {
+          "name": "再次超出常用区间",
+          "request": {
+            "operation": "beneficiary.transfer",
+            "subject": "regular",
+            "payee_id": "normal",
+            "amount": 2000
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "set": {
+              "smallest_30d": 400,
+              "median_30d": 500,
+              "largest_30d": 600,
+              "consecutive_challenges": 2
+            },
+            "actions": [
+              {
+                "action": "REVIEW_RECIPIENT",
+                "params": {
+                  "queue": "beneficiary_risk",
+                  "priority": "HIGH"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "回到历史中位数",
+          "request": {
+            "operation": "beneficiary.transfer",
+            "subject": "regular",
+            "payee_id": "normal",
+            "amount": 500
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "transfer_limit": 1000
+            }
+          }
+        },
+        {
+          "name": "冻结的收款账号",
+          "request": {
+            "operation": "beneficiary.transfer",
+            "subject": "regular",
+            "payee_id": "frozen-7",
+            "amount": 1800
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "actions": [
+              {
+                "action": "BLOCK_TRANSFER"
+              }
+            ]
+          }
+        },
+        {
+          "name": "收款方核验离线",
+          "request": {
+            "operation": "beneficiary.transfer",
+            "subject": "regular",
+            "payee_id": "offline",
+            "amount": 1800
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "PROBE_IDENTITY_SERVICE"
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

@@ -123,6 +123,19 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         )?
         .len()));
     }
+    if op == "check_sql_schema" {
+        let bindings = match &req["bindings"] {
+            Value::String(path) => codel::Bindings::from_file(path.as_ref())?,
+            doc @ Value::Object(_) => codel::Bindings::from_value(doc)?,
+            _ => return Err(bad()),
+        };
+        let provider = match &req["provider_id"] {
+            Value::Null => None,
+            Value::String(id) => Some(id.as_str()),
+            _ => return Err(bad()),
+        };
+        return bindings.check_sql_schema(provider);
+    }
     if matches!(op.as_str(), "compile" | "open") {
         let document = req
             .get_mut("bindings")

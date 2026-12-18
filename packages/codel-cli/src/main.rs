@@ -1,6 +1,7 @@
 mod backtest;
 mod bundle;
 mod catalog;
+mod daemon;
 mod format;
 mod history;
 mod tools;
@@ -12,6 +13,7 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -28,6 +30,12 @@ struct Cli {
     /// Runtime directory for catalog and live execution (defaults to CODEL_HOME or ~/.corint/codel).
     #[arg(long, global = true, value_name = "DIR")]
     home: Option<PathBuf>,
+    /// Run in this process without starting or contacting a daemon.
+    #[arg(long, global = true)]
+    no_daemon: bool,
+    /// Wrap the result of a cached command with the policy revision used.
+    #[arg(long, global = true)]
+    with_revision: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -42,6 +50,9 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Manage the local policy cache (starts automatically on Unix).
+    #[command(subcommand)]
+    Daemon(daemon::Action),
     /// Build, inspect or export a read-only resource catalog.
     #[command(subcommand)]
     Catalog(catalog::Command),
@@ -59,11 +70,11 @@ enum Command {
     Validate(Source),
     /// Resolve the registry and its imports.
     Resolve(Source),
-    /// Compile a policy and print its revision.
+    /// Compile a policy and print its revision and any authoring warnings.
     Compile {
         #[command(flatten)]
         policy: PolicyArgs,
-        /// Check a frozen catalog without loading bindings or opening connections.
+        /// Check a snapshot. The runtime home catalog refreshes automatically.
         #[arg(long, value_name = "FILE")]
         catalog: Option<PathBuf>,
     },
@@ -118,7 +129,7 @@ enum Command {
         /// Include rule and branch coverage in the report.
         #[arg(long)]
         coverage: bool,
-        /// Check logical dependencies against a frozen catalog before running cases.
+        /// Check a snapshot before running cases. The home catalog refreshes automatically.
         #[arg(long, value_name = "FILE")]
         catalog: Option<PathBuf>,
     },
@@ -242,6 +253,8 @@ impl Source {
 
 #[derive(Args)]
 struct PolicyArgs {
+    #[arg(skip)]
+    prepared: Option<Arc<daemon::Prepared>>,
     #[command(flatten)]
     source: Source,
     /// Input schema relative to the policy root.
@@ -251,7 +264,10 @@ struct PolicyArgs {
 
 impl PolicyArgs {
     fn load(&self) -> Result<Policy, codel::Error> {
-        self.load_in(&self.source.root)
+        match &self.prepared {
+            Some(snapshot) => Ok(snapshot.policy.clone()),
+            None => self.load_in(&self.source.root),
+        }
     }
 
     fn load_in(&self, dir: &Path) -> Result<Policy, codel::Error> {
@@ -310,16 +326,17 @@ impl Evaluation {
         policy: &Policy,
         bindings: Option<PathBuf>,
         home: Option<PathBuf>,
-    ) -> Result<Option<codel::Runtime>, Box<dyn std::error::Error>> {
-        if let Some(path) = bindings {
-            return Ok(Some(policy.runtime(&path)?));
-        }
-        // Do not prepare unrelated connectors for a facts-only request.
-        if !policy.needs_bindings() {
-            return Ok(None);
-        }
-        let path = codel::RuntimeHome::resolve(home)?.bindings_path();
-        Ok(Some(policy.runtime(&path)?))
+    ) -> Result<Option<Arc<codel::Runtime>>, Box<dyn std::error::Error>> {
+        let path = match bindings {
+            Some(path) => path,
+            None if !policy.needs_bindings() => return Ok(None),
+            None => codel::RuntimeHome::resolve(home)?.bindings_path(),
+        };
+        let runtime = match &self.policy.prepared {
+            Some(snapshot) => snapshot.runtime(&path)?,
+            None => Arc::new(policy.runtime(&path)?),
+        };
+        Ok(Some(runtime))
     }
 }
 
@@ -329,7 +346,12 @@ fn main() -> std::io::Result<()> {
         upgrade::notify();
         return Ok(());
     }
-    let Cli { command, home } = Cli::try_parse().unwrap_or_else(|e| {
+    let Cli {
+        mut command,
+        home,
+        no_daemon,
+        with_revision,
+    } = Cli::try_parse().unwrap_or_else(|e| {
         if std::env::args_os().nth(1).is_some_and(|a| a == "backtest") {
             if e.use_stderr() {
                 backtest::fail(codel::err("E_USAGE", "invalid arguments").stage("arguments"));
@@ -394,22 +416,58 @@ fn main() -> std::io::Result<()> {
         upgrade::notify();
         return Ok(());
     }
-    match run(command, home) {
-        Ok(v) => println!("{v}"),
-        Err(e) => {
-            if let Some(d) = e.downcast_ref::<codel::Error>() {
-                eprintln!("{}", json!(d))
-            } else {
-                eprintln!("{}", json!({"error":e.to_string()}))
-            }
-            std::process::exit(1)
-        }
+    let use_daemon = daemon::enabled(no_daemon) && command.cached_policy().is_some();
+    let reply = match command {
+        Command::Daemon(action) => daemon::control(action, home),
+        _ if use_daemon => daemon::request(home),
+        _ => daemon::Reply::from_result(run_local(command, home, with_revision)),
+    };
+    if reply.ok {
+        println!("{}", reply.value);
+    } else {
+        eprintln!("{}", reply.value);
+        std::process::exit(1);
     }
     Ok(())
 }
 
+impl Command {
+    fn cached_policy(&mut self) -> Option<&mut PolicyArgs> {
+        match self {
+            Command::Compile { policy, .. }
+            | Command::Lint(policy)
+            | Command::Replay { policy, .. } => Some(policy),
+            Command::Execute {
+                action_mode: ActionMode::ReturnOnly,
+                evaluation,
+                ..
+            }
+            | Command::Explain { evaluation, .. }
+            | Command::Test { evaluation, .. } => Some(&mut evaluation.policy),
+            _ => None,
+        }
+    }
+}
+
+fn run_local(mut command: Command, home: Option<PathBuf>, with_revision: bool) -> Report {
+    if !with_revision {
+        return run(command, home);
+    }
+    let args = command
+        .cached_policy()
+        .ok_or("--with-revision requires a cacheable command")?;
+    let snapshot = match &args.prepared {
+        Some(snapshot) => snapshot.clone(),
+        None => Arc::new(daemon::Prepared::new(args.load()?)),
+    };
+    args.prepared = Some(snapshot.clone());
+    let result = run(command, home)?;
+    Ok(json!({"revision":snapshot.policy.revision(), "result":result}))
+}
+
 fn run(command: Command, home: Option<PathBuf>) -> Report {
     match command {
+        Command::Daemon(_) => unreachable!("handled by the daemon client"),
         Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
         Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
@@ -427,8 +485,11 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
         Command::Compile { policy, catalog } => {
             let policy = policy.load()?;
             let mut result = json!({"revision":policy.revision()});
+            if !policy.warnings().is_empty() {
+                result["warnings"] = json!(policy.warnings());
+            }
             if let Some(path) = catalog {
-                let catalog = codel::ResourceCatalog::from_json(&fs::read(path)?)?;
+                let catalog = catalog::for_policy(home, &path)?;
                 policy.check_catalog(&catalog)?;
                 result["catalog_revision"] = json!(catalog.revision());
             }
@@ -501,20 +562,30 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             catalog,
         } => {
             let (policy, facts, time) = evaluation.load()?;
-            if let Some(path) = catalog {
-                policy.check_catalog(&codel::ResourceCatalog::from_json(&fs::read(path)?)?)?;
-            }
+            let checked = if let Some(path) = catalog {
+                let catalog = catalog::for_policy(home, &path)?;
+                policy.check_catalog(&catalog)?;
+                Some(catalog.revision().to_owned())
+            } else {
+                None
+            };
             let path = evaluation.policy.source.root.join(expected);
             let expected = serde_json::from_slice(&fs::read(path)?)?;
             let root = &evaluation.policy.source.root;
             let registry = root.join(evaluation.policy.source.entry_in(root)?);
             let default = registry.with_file_name("fixtures.json");
-            if let Some(file) = fixture.or_else(|| default.is_file().then_some(default)) {
-                let suite = codel::Fixtures::parse(&fs::read(file)?)?;
-                let records = suite.verify(&policy, &facts, &expected, evaluation.as_of)?;
-                return tools::fixture_report(&policy, &records, coverage);
+            let mut result =
+                if let Some(file) = fixture.or_else(|| default.is_file().then_some(default)) {
+                    let suite = codel::Fixtures::parse(&fs::read(file)?)?;
+                    let records = suite.verify(&policy, &facts, &expected, evaluation.as_of)?;
+                    tools::fixture_report(&policy, &records, coverage)?
+                } else {
+                    tools::test(&policy, facts, time.as_of, expected, coverage)?
+                };
+            if let Some(revision) = checked {
+                result["catalog_revision"] = json!(revision);
             }
-            tools::test(&policy, facts, time.as_of, expected, coverage)
+            Ok(result)
         }
         Command::Explain {
             evaluation,

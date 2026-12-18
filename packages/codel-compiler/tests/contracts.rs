@@ -139,10 +139,10 @@ fn resources_require_ids_and_allow_optional_display_metadata() {
         ("table", "columns: [facts.amount], row: [{conditions: ['> 1'], signal: REVIEW}, {default: true, signal: PASS}]"),
         ("feature", "expression: '1'"),
         ("feature", "type: EXPRESSION, expression: '1'"),
-        ("feature_group", "from: events, source: {by: {amount: '${facts.amount}'}}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
+        ("feature_group", "from: events, source: {where: amount == facts.amount}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
         ("list", "from: data, match_type: EXACT"),
         ("service", "from: data, operation: [{id: query}]"),
-        ("model", "from: data, revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}"),
+        ("model", "from: data, params: {x: facts.amount}, fields: {risk: NUMBER}"),
         ("state", "from: data, key: facts.amount, value_type: INTEGER"),
         ("graph", "from: data, start: facts.amount, relation: links, target: banned, hops: 2"),
     ] {
@@ -200,7 +200,7 @@ fn group_ids_are_unique_across_files() {
             } else {
                 (second, "second")
             };
-            Ok(format!("feature_group:\n  - id: {id}\n    name: Shared\n    from: events\n    source: {{by: {{amount: '${{facts.amount}}'}}}}\n    feature: [{{id: {member}, aggregate: {{method: COUNT}}}}]\n"))
+            Ok(format!("feature_group:\n  - id: {id}\n    name: Shared\n    from: events\n    source: {{where: amount == facts.amount}}\n    feature: [{{id: {member}, aggregate: {{method: COUNT}}}}]\n"))
         })
     };
     build("group_b").unwrap();
@@ -210,12 +210,24 @@ fn group_ids_are_unique_across_files() {
 }
 
 #[test]
+fn model_declarations_leave_deployment_to_the_host() {
+    let model =
+        "model: [{id: risk, from: fraud, params: {amount: facts.amount}, fields: {score: NUMBER}}]";
+    validate(model).unwrap();
+    for field in [
+        "revision: v1",
+        "path: /v1/predict",
+        "url: https://example.invalid",
+    ] {
+        let invalid = model.replace("from: fraud", &format!("from: fraud, {field}"));
+        assert!(validate(&invalid).is_err(), "{field}");
+    }
+}
+
+#[test]
 fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
     for (kind, options) in [
-        (
-            "model",
-            "revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}",
-        ),
+        ("model", "params: {x: facts.amount}, fields: {risk: NUMBER}"),
         (
             "graph",
             "start: facts.amount, relation: links, target: blocked, hops: 2",
@@ -339,7 +351,7 @@ pipeline:
     assert_eq!(program.all("service").count(), 2);
     assert!(build(&root.replace("services:", "service:")).is_err());
     assert!(validate("features: [{id: old, expression: '1'}]").is_err());
-    assert!(validate("feature_groups: [{id: old, source: {from: events, by: {id: '${facts.id}'}}, feature: [{id: total, from: total, aggregate: {method: COUNT}}]}]").is_err());
+    assert!(validate("feature_groups: [{id: old, source: {from: events, where: id == facts.id}, feature: [{id: total, from: total, aggregate: {method: COUNT}}]}]").is_err());
 }
 
 #[test]
@@ -546,13 +558,13 @@ fn transport_and_provider_settings_are_rejected_in_source() {
     for valid in [
         "list: [{id: x, from: x}]",
         "service: [{id: x, from: x, operation: [{id: read}]}]",
-        "feature: [{id: x, from: x, lookup: {key: k}}]",
-        "feature: [{id: x, from: profiles, type: LOOKUP, lookup: {by: {id: 1}}}]",
+        "feature: [{id: x, from: x, lookup: {where: id == 'k'}}]",
+        "feature: [{id: x, from: profiles, lookup: {where: id == 1}}]",
         "state: [{id: x, from: x, key: facts.id, value_type: INTEGER}]",
         "graph: [{id: x, from: x, start: facts.id, relation: transfer, target: banned, hops: 1}]",
-        "model: [{id: x, from: x, revision: r1, params: {a: facts.id}, fields: {risk: NUMBER}}]",
+        "model: [{id: x, from: x, params: {a: facts.id}, fields: {risk: NUMBER}}]",
         "action: [{id: x}]",
-        "feature_group: [{id: x, from: events, source: {by: {k: a}}, feature: [{id: n, aggregate: {method: COUNT}}]}]",
+        "feature_group: [{id: x, from: events, source: {where: k == 'a'}, feature: [{id: n, aggregate: {method: COUNT}}]}]",
     ] {
         validate(valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
         assert!(validate(&valid.replacen("id: x", "id: x, provider: raw", 1)).is_err());
@@ -581,7 +593,7 @@ fn transport_and_provider_settings_are_rejected_in_source() {
         "method: GET, key: foo",
         "method: HGET, key: k, field: risk",
         "table: profiles, query_key: {id: 1}",
-        "from: main.profiles, by: {id: 1}",
+        "from: main.profiles, where: id == 1",
     ] {
         assert!(
             validate(&format!(
@@ -599,8 +611,8 @@ fn asset_names_are_static_and_local_expressions_and_members_have_no_source() {
     validate("list: [{id: blocked, from: fraud.accounts}]").unwrap();
     for doc in [
         "feature: [{id: v, from: customers, expression: '1'}]",
-        "feature: [{id: v, aggregate: {from: events, by: {k: a}, method: COUNT}}]",
-        "feature_group: [{id: g, from: events, source: {by: {k: a}}, feature: [{id: v, from: other, aggregate: {method: COUNT}}]}]",
+        "feature: [{id: v, aggregate: {from: events, where: k == 'a', method: COUNT}}]",
+        "feature_group: [{id: g, from: events, source: {where: k == 'a'}, feature: [{id: v, from: other, aggregate: {method: COUNT}}]}]",
         "list: [{id: x, from: '${facts.source}'}]",
         "list: [{id: x, from: 'a..b'}]",
         "action: [{id: review, to: '${facts.team}'}]",
@@ -608,5 +620,89 @@ fn asset_names_are_static_and_local_expressions_and_members_have_no_source() {
         "action: [{id: review, to: [a, b]}]",
     ] {
         assert!(validate(doc).is_err(), "{doc}");
+    }
+}
+
+#[test]
+fn yaml_punctuation_repairs_are_reversible_and_local() {
+    use codel_compiler::quote_yaml_conflicts;
+    assert_eq!(
+        quote_yaml_conflicts("name: '!urgent'").as_deref(),
+        Some("name: \"!urgent\"")
+    );
+    for (src, expected) in [
+        (
+            "conditions: [>= 700, *]",
+            json!({"conditions":[">= 700","*"]}),
+        ),
+        (
+            "conditions:\n  - != null\n  - > 20\n  - *",
+            json!({"conditions":["!= null","> 20","*"]}),
+        ),
+        ("name: @team # row", json!({"name":"@team"})),
+        (
+            "when: {all: [subset(facts.a, facts.b), facts.ok]}",
+            json!({"when":{"all":["subset(facts.a, facts.b)","facts.ok"]}}),
+        ),
+        (
+            "description: |-\n  name: @literal\nname: @demo",
+            json!({"description":"name: @literal","name":"@demo"}),
+        ),
+        (
+            "name: @demo\nconditions: ['>= 750', *]",
+            json!({"name":"@demo","conditions":[">= 750","*"]}),
+        ),
+        (
+            r#"when:
+  all:
+    - facts.label == "Plan: one"
+    - facts.ok"#,
+            json!({"when":{"all":[r#"facts.label == "Plan: one""#,"facts.ok"]}}),
+        ),
+        ("name: %rate", json!({"name":"%rate"})),
+        ("description: 风险: 高", json!({"description":"风险: 高"})),
+        (
+            "when: !exists(facts.flag)",
+            json!({"when":"!exists(facts.flag)"}),
+        ),
+        (
+            r#"when: facts.label == "Plan #1" # test"#,
+            json!({"when":r#"facts.label == "Plan #1""#}),
+        ),
+        (
+            r#"when: facts.label == "Plan: \\daily""#,
+            json!({"when":r#"facts.label == "Plan: \\daily""#}),
+        ),
+        (
+            "set: {vars.amount: ${facts.amount}}",
+            json!({"set":{"vars.amount":"${facts.amount}"}}),
+        ),
+        (
+            r#"when: {all: [facts.id in [1, 2], facts.ok]}"#,
+            json!({"when":{"all":["facts.id in [1, 2]","facts.ok"]}}),
+        ),
+    ] {
+        let error = decode(src).unwrap_err();
+        assert!(error.message.contains("double quotes"), "{src} {error:?}");
+        let fixed = quote_yaml_conflicts(src).unwrap();
+        assert_eq!(decode(&fixed).unwrap(), [expected], "{src} -> {fixed}");
+        assert!(quote_yaml_conflicts(&fixed).is_none(), "{fixed}");
+    }
+    for src in [
+        "name: Alpha # note",
+        "when: {any: [facts.id == 1, facts.id == 2]}",
+        "url: https://example.org/x#fragment",
+        "when: facts.amount >= 10 # minimum",
+        "when: facts.amount != -3",
+        "active: true\nnone: null\nratio: -0.5",
+        "text: |-\n  name: @demo\n  when: !facts.x",
+        "text: >-\n  @team",
+        "x: &a 1\ny: *a",
+        "x: !!str 1",
+        "x: *unknown",
+        "name: # note",
+        "k: 1\nk: 2",
+    ] {
+        assert_eq!(quote_yaml_conflicts(src), None, "{src}");
     }
 }

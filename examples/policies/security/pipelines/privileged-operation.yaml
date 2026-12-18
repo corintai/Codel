@@ -32,7 +32,10 @@ pipeline:
           - code: INVALID_AUTH_TIME
             visibility: INTERNAL
 
-    - when: facts.mfa_verified == false || facts.mfa_age_seconds >= 300
+    - when:
+        any:
+          - facts.mfa_verified == false
+          - facts.mfa_age_seconds >= 300
       results:
         outcome: HOLD
         reasons:

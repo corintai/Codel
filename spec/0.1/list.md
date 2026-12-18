@@ -1,5 +1,7 @@
 # Codel List membership
 
+Check the [external contract](contracts.md#list-graph-and-state) when a catalog is supplied.
+
 ## Identity and binding
 
 A source-backed `list` collection contains one or more
@@ -13,7 +15,7 @@ to one declaration before provider configuration.
 | Field | Contract |
 |---|---|
 | `id` | Required identifier or dot-separated identifiers. Case-sensitive. |
-| `from` | Required [logical List asset](overall.md#external-capabilities). |
+| `from` | Required [catalog key](overall.md#external-capabilities) in `lists`. |
 | `name` | Optional nonblank display name. |
 | `description` | Optional string. |
 | `match_type` | `EXACT` (default), `PREFIX` or `REGEX`. |

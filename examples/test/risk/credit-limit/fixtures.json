@@ -1,14 +1,14 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "service.records.credit": {
+    "service.borrower_records.credit": {
       "status": 200,
       "body": {
         "score": 700,
         "overdue": false
       }
     },
-    "service.records.income": {
+    "service.borrower_records.income": {
       "status": 200,
       "body": {
         "monthly": 600000
@@ -16,16 +16,16 @@
     }
   },
   "calls": [
-    "service.records.credit",
-    "service.records.income"
+    "service.borrower_records.credit",
+    "service.borrower_records.income"
   ],
   "check_args": {
-    "service.records.credit": {
+    "service.borrower_records.credit": {
       "params": {
         "id": "app/42"
       }
     },
-    "service.records.income": {
+    "service.borrower_records.income": {
       "params": {
         "id": "app/42",
         "months": 6
@@ -36,7 +36,7 @@
     {
       "name": "lower income caps the offer",
       "responses": {
-        "service.records.income": {
+        "service.borrower_records.income": {
           "status": 200,
           "body": {
             "monthly": 599999
@@ -44,8 +44,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "APPROVE",
@@ -71,8 +71,8 @@
         "requested_cents": 200000
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "APPROVE",
@@ -95,13 +95,13 @@
     {
       "name": "timeout is not zero income",
       "responses": {
-        "service.records.income": {
+        "service.borrower_records.income": {
           "error": "E_TIMEOUT"
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -121,14 +121,14 @@
     {
       "name": "overdue takes priority over missing income",
       "responses": {
-        "service.records.credit": {
+        "service.borrower_records.credit": {
           "status": 200,
           "body": {
             "score": 740,
             "overdue": true
           }
         },
-        "service.records.income": {
+        "service.borrower_records.income": {
           "status": 200,
           "body": {
             "monthly": null
@@ -136,8 +136,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -152,7 +152,7 @@
     {
       "name": "no qualifying band",
       "responses": {
-        "service.records.income": {
+        "service.borrower_records.income": {
           "status": 200,
           "body": {
             "monthly": 299999
@@ -160,8 +160,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -176,13 +176,13 @@
     {
       "name": "missing bureau report cannot clear overdue debt",
       "responses": {
-        "service.records.credit": {
+        "service.borrower_records.credit": {
           "error": "E_TRANSPORT"
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -202,7 +202,7 @@
     {
       "name": "below minimum score",
       "responses": {
-        "service.records.credit": {
+        "service.borrower_records.credit": {
           "status": 200,
           "body": {
             "score": 599,
@@ -211,8 +211,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -230,7 +230,7 @@
         "requested_cents": 500000
       },
       "responses": {
-        "service.records.credit": {
+        "service.borrower_records.credit": {
           "status": 200,
           "body": {
             "score": 600,
@@ -239,8 +239,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "APPROVE",
@@ -266,7 +266,7 @@
         "requested_cents": 500001
       },
       "responses": {
-        "service.records.credit": {
+        "service.borrower_records.credit": {
           "status": 200,
           "body": {
             "score": 699,
@@ -275,8 +275,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -299,7 +299,7 @@
         "requested_cents": 800001
       },
       "responses": {
-        "service.records.credit": {
+        "service.borrower_records.credit": {
           "status": 200,
           "body": {
             "score": 700,
@@ -308,8 +308,8 @@
         }
       },
       "calls": [
-        "service.records.credit",
-        "service.records.income"
+        "service.borrower_records.credit",
+        "service.borrower_records.income"
       ],
       "expected": {
         "outcome": "REVIEW",

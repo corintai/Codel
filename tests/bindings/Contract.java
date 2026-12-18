@@ -7,7 +7,7 @@ import java.util.*;
 public class Contract {
     public static void main(String[] args) throws Exception {
         var policyRoot = Path.of("packages/codel-sdk-python/examples/runtime-home/policy");
-        var doc = JsonParser.parseString("{\"provider\":[{\"lists\":[\"flagged_devices\"],\"id\":\"device_screening\",\"type\":\"memory\",\"entries\":[\"device-7\"]}]}").getAsJsonObject();
+        var doc = JsonParser.parseString(Files.readString(Path.of("tests/bindings/devices.json"))).getAsJsonObject();
         try (Policy fixed = Policy.withDocument(policyRoot, doc);
              Engine live = Engine.withDocument(policyRoot, doc)) {
             var request = new JsonObject();
@@ -65,6 +65,11 @@ public class Contract {
             }
         }
         if (System.getenv("CODEL_TEST_BINDINGS") != null) {
+            var path = Path.of(System.getenv("CODEL_TEST_BINDINGS"));
+            var schema = Policy.checkSqlSchema(path);
+            var provider = schema.getAsJsonArray("checked").get(0).getAsString();
+            if (!schema.equals(Policy.checkSqlSchema(path, provider)))
+                throw new AssertionError("SQL schema selection");
             try (Engine bound = Engine.withBindings(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_BINDINGS")))) {
                 if (!bound.reload().equals(bound.revision())) throw new AssertionError("bound reload");
                 JsonObject input = new JsonObject();

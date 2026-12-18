@@ -152,8 +152,8 @@ fn verify(root: &Path, dir: &str, n: usize) -> Value {
     assert_eq!(manifest["evidence_tier"], "strict_record");
     assert_eq!(manifest["baseline"]["language_version"], "0.1");
     assert_eq!(
-        manifest["baseline"]["sources"]["services/identity.yaml"],
-        digest(&example().join("services/identity.yaml"))
+        manifest["baseline"]["sources"]["services/transfer-identity.yaml"],
+        digest(&example().join("services/transfer-identity.yaml"))
     );
     assert_eq!(
         manifest["baseline"]["input_sha256"],
@@ -186,7 +186,7 @@ fn c1_c2_c3_c6_r2_r7_all_rows_match_historical_diff_and_repeat() {
     let before = fs::read_to_string(&path).unwrap();
     fs::write(
         &path,
-        before.replace("\"${model.transfer.probability}\"", "0.90"),
+        before.replace("\"${model.transfer_fraud_risk.probability}\"", "0.90"),
     )
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -232,13 +232,21 @@ fn c1_c2_c3_c6_r2_r7_all_rows_match_historical_diff_and_repeat() {
         json!([{"from":"REVIEW","to":"REVIEW","count":101}])
     );
     let coverage = read(&output.join("coverage.json"));
+    // The candidate changes one argument, so both sides have the same decision rows.
+    let registry = codel::resolve(example(), "registry.yaml").unwrap();
+    let decision_rows: usize = registry["resources"]["pipeline"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|pipeline| pipeline["decision"].as_array().unwrap().len())
+        .sum();
     for name in ["baseline", "candidate"] {
         assert_eq!(
             coverage[name]["steps"]["requests"]["step/transfer_verification/proof"],
             101
         );
         assert_eq!(coverage[name]["decision"]["covered"], 1);
-        assert_eq!(coverage[name]["decision"]["total"], 64);
+        assert_eq!(coverage[name]["decision"]["total"], decision_rows);
     }
     fs::write(
         root.join("old.json"),
@@ -478,7 +486,7 @@ fn c1_r5_mixed_rows_reconcile_exclusions_and_conflicting_indices() {
     for v in [&rows[0]["candidate"], &diagnostics[0]] {
         assert_eq!(v["reason"], "ambiguous_observation");
         assert_eq!(v["candidate_indices"], json!([1, 2]));
-        assert_eq!(v["resource_id"], "identity");
+        assert_eq!(v["resource_id"], "transfer_identity");
         assert!(!v.to_string().contains("mismatch"));
     }
     let s = read(&root.join("out/summary.json"));

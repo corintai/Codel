@@ -11,13 +11,24 @@ import:
     - pipelines/purchase-budget.yaml
     - pipelines/task-boundary.yaml
     - pipelines/tool-call.yaml
+    - pipelines/inference.yaml
 
 registry:
   - pipeline: agent_tool
-    when: facts.operation == "agent.invoke" && exists(facts.subject) && facts.subject != "" && exists(facts.tool) && exists(facts.text)
+    when:
+      all:
+        - facts.operation == "agent.invoke"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.tool)
+        - exists(facts.text)
 
   - pipeline: quota
-    when: facts.operation == "agent.reserve" && exists(facts.subject) && facts.subject != ""
+    when:
+      all:
+        - facts.operation == "agent.reserve"
+        - exists(facts.subject)
+        - facts.subject != ""
 
   - pipeline: data_transfer
     when:
@@ -90,3 +101,13 @@ registry:
         - exists(facts.delegation_current)
         - exists(facts.arguments_in_scope)
         - exists(facts.confirmed)
+
+  - pipeline: inference
+    when:
+      all:
+        - facts.operation == "inference.allocate"
+        - exists(facts.subject)
+        - exists(facts.model)
+        - exists(facts.requested_tokens)
+        - facts.subject != ""
+        - facts.requested_tokens > 0

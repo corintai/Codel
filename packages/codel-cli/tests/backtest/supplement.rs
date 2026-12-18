@@ -6,7 +6,10 @@ registry: [{pipeline: check, when: "true"}]
 pipeline:
   id: check
   decision:
-    - when: facts.amount > 5000 && facts.risk_score > 70
+    - when:
+        all:
+          - facts.amount > 5000
+          - facts.risk_score > 70
       results: {outcome: DECLINE}
     - default: true
       results: {outcome: APPROVE}
@@ -17,7 +20,7 @@ const FEATURE: &str = r#"feature:
     aggregate:
       method: DISTINCT
       field: account_id
-      by: {device_id: "${facts.device_id}"}
+      where: device_id == facts.device_id
       window: {size: 24h, on: at}
       available_at: visible
 "#;

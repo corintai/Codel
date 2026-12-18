@@ -18,63 +18,170 @@ const FILE: &[u8] =
 
 #[test]
 fn no_connector_or_secret_access_for_offline_catalog() {
-    let cfg = Bindings::from_value(&json!({"provider":[
-        {"id":"events","type":"sql","driver":"postgres","default_schema":"main",
-         "url":"${NEVER_READ_THIS}","datasets":{
-            "logins":{"table":"internal_events","columns":{"uid":"text","secret_field":"integer"}},
-            "hidden":{"table":"hidden_table"}
-         },"access":{"tables":{"internal_events":{"columns":["uid"]}}}},
-        {"id":"cache","type":"kv","driver":"redis","url":"${NEVER_READ_THIS}",
-         "key_prefix":"scores:","datasets":["scores"]},
-        {"id":"checks","services":{"identity":{"verify":{"method":"GET","path":"/private/path","mapping":{"score":"hidden.score"}}}},"type":"http","url":"https://private.test","access":{
-         "operations":["verify"],"paths":["/private/path"],"resources":["identity"]}},
-        {"id":"queue","destinations":["review"],"type":"mq","driver":"kafka","brokers":["private:9000"],"topic":"internal-topic"},
-        {"id":"links","graphs":["network"],"type":"memory","graph":{"relation":"shared","target":"blocked","edges":[["p","private"]],"targets":["private"]}},
-        {"id":"store","stores":["balances"],"type":"sql","driver":"sqlite","path":"private.db","access":{"mode":"read_only"}},
-        {"id":"scorer","models":["risk"],"type":"file","driver":"xgboost","path":"private.bin","inputs":["age"],"output":"risk"}
-    ]})).unwrap();
+    let cfg = Bindings::from_value(&json!({
+            "provider": [
+                {
+                    "id": "events",
+                    "type": "sql",
+                    "driver": "postgres",
+                    "default_schema": "main",
+                    "url": "${NEVER_READ_THIS}",
+                    "feature_sources": {
+                        "logins": {
+                            "table": "internal_events",
+                            "description": "One row per login",
+                            "fields": {
+                                "uid": "STRING",
+                                "successful": {"type":"BOOLEAN","description":"Login succeeded"},
+                                "tenant": {"type":"STRING","description":"Scope only"},
+                                "secret_field": {"type":"INTEGER","description":"Restricted column"}
+                            },
+                            "aggregate": {"dimensions":["uid"],"methods":["COUNT"]}
+                        },
+                        "hidden": {
+                            "table": "hidden_table",
+                            "description": "Restricted table",
+                            "fields": {"uid":"STRING"},
+                            "lookup": {"keys":["uid"]}
+                        }
+                    },
+                    "access": {
+                        "scope": {"tenant":"x"},
+                        "tables": {"internal_events":{"columns":["uid","successful","tenant"]}}
+                    }
+                },
+                {
+                    "id": "cache",
+                    "type": "kv",
+                    "driver": "redis",
+                    "url": "${NEVER_READ_THIS}",
+                    "key_prefix": "scores:",
+                    "feature_sources": {"scores":{"lookup":{"keys":["id"]},"value":{"type":"NUMBER","description":"Score"}}}
+                },
+                {
+                    "id": "checks",
+                    "services": {
+                        "identity": {
+                            "description": "Scoring",
+                            "operations": {
+                                "hidden": {
+                                    "method": "GET",
+                                    "path": "/hidden",
+                                    "description": "Restricted",
+                                    "params": {},
+                                    "response": {"score":{"type":"INTEGER","description":"Score"}}
+                                },
+                                "verify": {
+                                    "method": "GET",
+                                    "path": "/private/path",
+                                    "mapping": {"score":"hidden.score"},
+                                    "description": "Get score",
+                                    "params": {},
+                                    "response": {"score":{"type":"INTEGER","description":"score"}}
+                                }
+                            }
+                        }
+                    },
+                    "type": "http",
+                    "url": "https://private.test",
+                    "access": {"operations":["verify"],"paths":["/private/path"],"resources":["identity"]}
+                },
+                {
+                    "id": "queue",
+                    "destinations": {"review":{"description":"Review","params":{}}},
+                    "type": "mq",
+                    "driver": "kafka",
+                    "brokers": ["private:9000"],
+                    "topic": "internal-topic"
+                },
+                {
+                    "id": "links",
+                    "graphs": {
+                        "network": {
+                            "description": "Network",
+                            "start": {"type":"STRING","description":"Account"},
+                            "relation": "shared",
+                            "target": "blocked",
+                            "max_hops": 2
+                        }
+                    },
+                    "type": "memory",
+                    "graph": {"relation":"shared","target":"blocked","edges":[["p","private"]],"targets":["private"]}
+                },
+                {
+                    "id": "store",
+                    "state_stores": {
+                        "balances": {"description":"Counters","key_types":["INTEGER"],"value_types":["INTEGER"]}
+                    },
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "path": "private.db",
+                    "access": {"mode":"read_only"}
+                },
+                {
+                    "id": "scorer",
+                    "models": {
+                        "risk": {
+                            "path": "private.bin",
+                            "input_order": ["age"],
+                            "description": "Predict risk",
+                            "inputs": {"age":{"type":"INTEGER","description":"age"}},
+                            "outputs": {"risk":{"type":"NUMBER","description":"risk"}}
+                        }
+                    },
+                    "type": "file",
+                    "driver": "xgboost"
+                }
+            ]
+        })).unwrap();
     let catalog = cfg.catalog();
+    let snapshot = json!(catalog);
+    let operations = &snapshot["services"]["identity"]["operations"];
+    assert_eq!(operations.as_object().unwrap().len(), 1);
+    let op = &operations["verify"];
+    assert_eq!(op["read_only"], true);
+    assert_eq!(op["response"]["score"]["type"], "INTEGER");
+    assert_eq!(op["params"], json!({}));
+    assert_eq!(snapshot["destinations"]["review"]["params"], json!({}));
     assert_eq!(
-        catalog.describe("identity").unwrap()["operations"]["verify"],
-        json!({"read_only":true, "fields":["score"]})
+        snapshot["state_stores"]["balances"]["capabilities"],
+        json!(["read"])
     );
+    assert!(catalog.search("state.write").is_empty());
     let export = serde_json::to_string(&catalog).unwrap();
     for secret in [
         "NEVER_READ_THIS",
         "private",
         "internal",
         "secret_field",
+        "Restricted",
+        "Scope only",
         "hidden",
     ] {
         assert!(!export.contains(secret), "{secret}");
     }
     let logins = catalog.describe("logins").unwrap();
-    assert_eq!(logins["type"], "feature");
+    assert!(logins["aggregate"].is_object());
+    assert_eq!(snapshot["feature_sources"]["logins"], logins);
+    assert_eq!(logins["description"], "One row per login");
     assert_eq!(
-        logins["capabilities"],
-        json!(["feature.lookup", "feature.aggregate", "feature.temporal"])
-    );
-    assert_eq!(logins["columns"], json!({"uid":"STRING"}));
-    assert_eq!(
-        catalog.describe("scores").unwrap(),
-        json!({"id":"scores","type":"feature","capabilities":["feature.lookup"]})
+        logins["fields"],
+        json!({
+            "uid":{"type":"STRING"},
+            "successful":{"type":"BOOLEAN","description":"Login succeeded"}
+        })
     );
     assert_eq!(
-        catalog.describe("network").unwrap()["graph"]["target"],
-        "blocked"
+        catalog.describe("scores").unwrap()["lookup"]["keys"],
+        json!(["id"])
     );
+    assert_eq!(catalog.describe("network").unwrap()["target"], "blocked");
     assert!(catalog.describe("checks").is_none());
+    assert_eq!(catalog.search("action.deliver"), ["review"]);
+    assert_eq!(catalog.search("state.read"), ["balances"]);
     assert_eq!(
-        catalog.describe("review").unwrap()["capabilities"],
-        json!(["action.deliver"])
-    );
-    assert_eq!(
-        catalog.describe("balances").unwrap()["capabilities"],
-        json!(["state.read"])
-    );
-    assert_eq!(
-        catalog.describe("risk").unwrap()["model"]["inputs"],
-        json!(["age"])
+        catalog.describe("risk").unwrap()["inputs"]["age"]["type"],
+        "INTEGER"
     );
     assert_eq!(
         ResourceCatalog::from_json(export.as_bytes())
@@ -85,12 +192,74 @@ fn no_connector_or_secret_access_for_offline_catalog() {
 }
 
 #[test]
+fn feature_source_descriptions_are_local_and_part_of_the_catalog_revision() {
+    let mut doc = json!({
+        "provider": [
+            {
+                "id": "db",
+                "type": "sql",
+                "driver": "sqlite",
+                "url": "sqlite::memory:",
+                "description": "Shared history",
+                "feature_sources": {
+                    "scores": {
+                        "description": "Risk scores",
+                        "fields": {"uid":"STRING","score":{"type":"NUMBER","description":"Probability of default"}},
+                        "lookup": {"keys":["uid"]}
+                    },
+                    "attempts": {"fields":{"uid":"STRING"},"aggregate":{"dimensions":["uid"],"methods":["COUNT"]}}
+                }
+            }
+        ]
+    });
+    let original = Bindings::from_value(&doc).unwrap().catalog();
+    let scores = original.describe("scores").unwrap();
+    assert_eq!(scores["description"], "Risk scores");
+    assert_eq!(scores["fields"]["score"]["type"], "NUMBER");
+    assert_eq!(
+        original.describe("attempts").unwrap()["description"],
+        "Shared history"
+    );
+    let snapshot = serde_json::to_vec(&original).unwrap();
+    let loaded = ResourceCatalog::from_json(&snapshot).unwrap();
+    assert_eq!(loaded.describe("scores").unwrap(), scores);
+
+    doc["provider"][0]["feature_sources"]["scores"]["fields"]["score"]["description"] =
+        json!("Default probability within 90 days");
+    let changed = Bindings::from_value(&doc).unwrap().catalog();
+    assert_ne!(original.revision(), changed.revision());
+    assert_eq!(changed.search("90 days"), ["scores"]);
+}
+
+#[test]
+fn invalid_feature_source_metadata_is_rejected_before_activation() {
+    for mut dataset in [
+        json!({"description":42}),
+        json!({"description":"  "}),
+        json!({"fields":{"":{"type":"STRING","description":"No name"}}}),
+        json!({"fields":{"uid":{"description":"User ID"}}}),
+        json!({"fields":{"uid":{"type":"STRING"}}}),
+        json!({"fields":{"uid":{"type":"STRING","description":" "}}}),
+        json!({"fields":{"uid":{"type":"STRING","description":false}}}),
+        json!({"fields":{"uid":{"type":"unknown","description":"User ID"}}}),
+        json!({"fields":{"uid":{"type":"STRING","description":"User ID","extra":true}}}),
+    ] {
+        dataset["lookup"] = json!({"keys":["uid"]});
+        let doc = json!({"provider":[{
+            "id":"db","type":"sql","driver":"sqlite","url":"sqlite::memory:",
+            "feature_sources":{"users":dataset}
+        }]});
+        assert_eq!(
+            Bindings::from_value(&doc).err().unwrap().code,
+            "E_BINDING",
+            "{dataset}"
+        );
+    }
+}
+
+#[test]
 fn policy_and_bindings_in_memory_reload_together_or_keep_the_old_pair() {
-    let row = Arc::new(Mutex::new(
-        json!({"provider":[{"lists":["flagged_devices"],"id":"device_screening","type":"memory",
-        "description":"Devices flagged for manual review","entries":["device-7"],
-        "access":{"resources":["flagged_devices"]}}]}),
-    ));
+    let row = Arc::new(Mutex::new(Bindings::decode_yaml(FILE).unwrap()));
     let read = row.clone();
     let engine = Engine::with_loader(move |cache| {
         let policy = cache.compile("registry.yaml", INPUT, |_| Ok(SOURCE.into()))?;
@@ -99,8 +268,8 @@ fn policy_and_bindings_in_memory_reload_together_or_keep_the_old_pair() {
             Path::new("."),
             read.lock().unwrap().clone(),
             |_, cfg, view| {
-                assert!(view["providers"]["device_screening"].is_object());
-                cfg.restrict_capabilities("device_screening", &[Capability::List])?;
+                assert!(view["providers"]["device_screening_memory"].is_object());
+                cfg.restrict_capabilities("device_screening_memory", &[Capability::List])?;
                 Ok(RuntimeContext::default())
             },
         )?;
@@ -137,8 +306,28 @@ fn policy_and_bindings_in_memory_reload_together_or_keep_the_old_pair() {
 
 #[test]
 fn host_restrictions_and_grants_are_applied_before_publication() {
-    let data = json!({"provider":[{"id":"source","lists":["flagged_devices"],"type":"memory","entries":["private"]},
-        {"id":"queue","destinations":["BLOCK"],"type":"http","url":"https://private.test","capabilities":["action.deliver"]}],
+    let data = json!({
+        "provider": [
+            {
+                "id": "source",
+                "lists": {
+                    "flagged_devices": {
+                        "description": "Watchlist",
+                        "key": {"type":"STRING","description":"ID"},
+                        "match_types": ["EXACT"]
+                    }
+                },
+                "type": "memory",
+                "entries": ["private"]
+            },
+            {
+                "id": "queue",
+                "destinations": {"BLOCK":{"description":"Review","params":{}}},
+                "type": "http",
+                "url": "https://private.test",
+                "capabilities": ["action.deliver"]
+            }
+        ]
     });
     let rt = Runtime::from_value_with(Path::new("."), Some(data), |cfg, _| {
         cfg.restrict_capabilities("source", &[])?;
@@ -165,28 +354,60 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
         let bytes =
             std::fs::read(examples.join("config").join(name).join("bindings.yaml")).unwrap();
         let mut config = Bindings::from_yaml(&bytes).unwrap();
-        policy.check_catalog(&config.catalog()).unwrap();
+        let catalog = config.catalog();
+        policy.check_catalog(&catalog).unwrap();
+        let snapshot = json!(catalog);
+        assert_eq!(snapshot["schema_version"], 10);
+        let loaded = ResourceCatalog::from_json(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        policy.check_catalog(&loaded).unwrap();
+        for (group, entries) in snapshot.as_object().unwrap() {
+            if matches!(group.as_str(), "revision" | "schema_version") {
+                continue;
+            }
+            for (id, entry) in entries.as_object().unwrap() {
+                assert_eq!(&catalog.describe(id).unwrap(), entry);
+                for key in ["id", "type", "contract"] {
+                    assert!(entry.get(key).is_none(), "{name}/{id}/{key}");
+                }
+                assert_eq!(entry.get("capabilities").is_some(), group == "state_stores");
+            }
+        }
         match name {
-            "risk" => config
-                .restrict_capabilities("scenario_db", &[Capability::Lookup])
-                .unwrap(),
+            "risk" => {
+                let mut document = Bindings::decode_yaml(&bytes).unwrap();
+                document["provider"][0]["feature_sources"]["fund_reservations"]["fields"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("amount_cents");
+                let missing = Bindings::from_value(&document).unwrap().catalog();
+                let error = policy.check_catalog(&missing).unwrap_err();
+                assert_eq!(error.code, "E_BINDING");
+                assert!(error.message.contains("fund_reservations.amount_cents"));
+                config
+                    .restrict_capabilities("scenario_sqlite", &[Capability::Lookup])
+                    .unwrap();
+            }
             "security" => {
-                let narrow = json!({"provider":[{"id":"checks", "type":"http",
+                let narrow = json!({"provider":[{"id":"scenario_http", "type":"http",
                     "url":"https://private.test","access":{"operations":["clearance"]}}]});
                 config = Bindings::from_value(&narrow).unwrap();
             }
-            "fraud" => config.restrict_capabilities("device_links", &[]).unwrap(),
+            "fraud" => config
+                .restrict_capabilities("device_links_memory", &[])
+                .unwrap(),
             "agent-governance" => {
                 config.action_grants = Some(Default::default());
                 assert!(policy.check_catalog(&config.catalog()).is_err());
                 config.action_grants = None;
                 config
-                    .restrict_capabilities("quota_store", &[Capability::Read])
+                    .restrict_capabilities("agent_state_sqlite", &[Capability::Read])
                     .unwrap();
             }
             _ => continue,
         }
-        assert!(policy.check_catalog(&config.catalog()).is_err(), "{name}");
+        let bytes = serde_json::to_vec(&config.catalog()).unwrap();
+        let restricted = ResourceCatalog::from_json(&bytes).unwrap();
+        assert!(policy.check_catalog(&restricted).is_err(), "{name}");
     }
 }
 
@@ -198,13 +419,15 @@ fn malformed_objects_fail_before_host_authorization() {
         json!({"provider":[]}),
         json!("not an object"),
         json!({"resources":{}}),
+        json!({"provider":[{"id":"db","type":"sql","driver":"sqlite","url":"sqlite::memory:","datasets":{"profiles":{"fields":{"id":"STRING"},"lookup":{"keys":["id"]}}}}]}),
+        json!({"provider":[{"id":"db","type":"sql","driver":"sqlite","path":"store.db","stores":{"counts":{"description":"Counts","key_types":["STRING"],"value_types":["INTEGER"]}}}]}),
         json!({"actions":{}}),
         json!({"provider":[{"id":"db","type":"sql","driver":"sqlite","entities":{}}]}),
         json!({"provider":[{"id":"a","type":"memory","entries":[],"lists":["a","a"]}]}),
         json!({"provider":[{"id":"a","type":"http","url":"http://localhost","lists":["same"],"models":["same"]}]}),
         json!({"provider":[{"id":"a","type":"http","url":"http://localhost","lists":["bad..name"]}]}),
-        json!({"provider":[{"id":"data","type":"http","url":"http://localhost","datasets":["scores"]}]}),
-        json!({"provider":[{"id":"data","type":"http","url":"http://localhost","datasets":{"scores":{}}}]}),
+        json!({"provider":[{"id":"data","type":"http","url":"http://localhost","feature_sources":["scores"]}]}),
+        json!({"provider":[{"id":"data","type":"http","url":"http://localhost","feature_sources":{"scores":{}}}]}),
     ] {
         assert!(Bindings::from_value(&invalid).is_err());
         assert!(Bindings::from_json(invalid.to_string().as_bytes()).is_err());
@@ -222,11 +445,66 @@ fn only_an_explicit_matching_asset_can_satisfy_a_declaration() {
     let p = Policy::compile(&["registry.yaml"], INPUT, |_| Ok(SOURCE.into())).unwrap();
     for provider in [
         json!({"id":"flagged_devices","type":"memory","entries":[]}),
-        json!({"id":"data","type":"sql","driver":"sqlite","url":"sqlite::memory:","datasets":["flagged_devices"]}),
+        json!({"id":"data","type":"sql","driver":"sqlite","url":"sqlite::memory:","feature_sources":{"flagged_devices":{"fields":{"device":"STRING"}}}}),
     ] {
-        let cfg = Bindings::from_value(&json!({"provider":[provider]})).unwrap();
+        let mut doc = json!({"provider":[provider]});
+        if doc["provider"][0]["type"] == "sql" {
+            doc["provider"][0]["feature_sources"]["flagged_devices"]["lookup"] =
+                json!({"keys":["device"]});
+        }
+        let cfg = Bindings::from_value(&doc).unwrap();
         assert!(p.check_catalog(&cfg.catalog()).is_err());
         let rt = Runtime::from_bindings(cfg, Path::new(".")).unwrap();
         assert!(p.check_runtime(&rt).is_err());
+    }
+}
+
+#[test]
+fn example_provider_ids_name_the_backend_and_stay_out_of_the_catalog() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut documents = vec![Bindings::decode_yaml(FILE).unwrap()];
+    for domain in [
+        "risk",
+        "fraud",
+        "security",
+        "agent-governance",
+        "redis-lookup",
+    ] {
+        let path = root
+            .join("examples/config")
+            .join(domain)
+            .join("bindings.yaml");
+        documents.push(Bindings::decode_yaml(&std::fs::read(path).unwrap()).unwrap());
+    }
+    for file in ["devices.json", "velocity.json"] {
+        let bytes = std::fs::read(root.join("tests/bindings").join(file)).unwrap();
+        documents.push(serde_json::from_slice(&bytes).unwrap());
+    }
+    for doc in documents {
+        let catalog = Bindings::from_value(&doc).unwrap().catalog();
+        for provider in doc["provider"].as_array().unwrap() {
+            let id = provider["id"].as_str().unwrap();
+            let backend = provider["driver"]
+                .as_str()
+                .unwrap_or_else(|| provider["type"].as_str().unwrap());
+            assert!(
+                id.ends_with(&format!("_{backend}")),
+                "{id} should identify {backend}"
+            );
+            assert!(
+                catalog.describe(id).is_none(),
+                "{id} shadows a logical asset"
+            );
+        }
+        for name in catalog.search("") {
+            let suffix = name.rsplit('_').next().unwrap();
+            assert!(
+                !matches!(
+                    suffix,
+                    "sqlite" | "postgres" | "mysql" | "risingwave" | "memory" | "http" | "kafka"
+                ),
+                "{name} exposes a backend"
+            );
+        }
     }
 }

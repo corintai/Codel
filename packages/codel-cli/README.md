@@ -173,6 +173,51 @@ and explanation output, which can include sensitive inputs and internal reasons.
 
 Successful policy operations write JSON to stdout. Errors produce a nonzero exit status.
 
+## Reuse a policy across shell calls
+
+On Unix, `compile`, `execute` (default action mode), `test`, `explain`,
+`replay` and `lint` start a local daemon on demand. It checks for edits
+before each request and returns compilation errors if the edited policy
+is invalid. Add `--with-revision` to identify the exact policy used.
+
+```sh
+codel execute -p demo --with-revision
+codel daemon status
+codel daemon reload
+codel daemon stop
+codel execute -p demo --no-daemon
+```
+
+Use `codel daemon start` to start it explicitly. Set `CODEL_NO_DAEMON=1`
+to keep a script in single-process mode. See the
+[local CLI daemon](../../docs/architecture.md#local-cli-daemon) for
+cache keys, runtime reuse, limits and automatic shutdown.
+
+## Check SQL schemas on demand
+
+Run `catalog check` against trusted bindings when configuring a deployment.
+The CLI and SDK start without this probe. Refresh, compilation and fixture
+tests remain offline.
+
+```sh
+codel catalog check
+codel catalog check --bindings examples/config/fraud/bindings.yaml --provider scenario_sqlite
+```
+
+The first command reads `bindings.yaml` from the [runtime home](#runtime-home-and-catalog).
+The second needs only the SQLite database at `CORINT_SCENARIO_DB`.
+Use the provider ID from `bindings.yaml`. No existing catalog or policy is
+required. The command leaves `catalog.json` unchanged.
+
+The default check requires every SQL provider with feature sources or lists.
+Use `--provider ID` when only one database is available. A successful report
+lists `checked` SQL providers and `unverified` fields whose types cannot be
+confirmed from metadata. An unknown ID, unset URL variable, missing table
+or column, incompatible type, or failed connection returns a
+nonzero exit status and a JSON diagnostic on stderr. See the
+[SQL schema check](../codel-runtime/README.md#check-sql-schemas) for type
+compatibility and the limits of metadata checks.
+
 ## Runtime home and catalog
 
 For live `execute` and `explain`, an explicit `--bindings FILE` wins. Otherwise
@@ -186,19 +231,40 @@ applicable root in this order.
 An invalid or missing selected file fails the request. The CLI no longer
 discovers a policy's sibling `bindings.yaml`. To migrate, pass its path with
 `--bindings` or move it and any relative assets to a trusted runtime home.
-Use only policies authorized to use that home's providers. Facts-only
+Use only policies authorized to use that home's providers.
+SQL Feature and List queries resolve each provider's URL on first use.
+An unused SQL query source needs no connection credentials. Facts-only
 execution skips ambient bindings. Action simulation, dispatch and recovery
 still require explicit binding paths. Fixtures, compilation and replay
 never open live connections.
 
 The operator runs `codel catalog init` once to create an empty bindings file
 without overwriting an existing one. This is independent of `codel init`,
-which creates a policy. After configuring providers, run `codel catalog refresh`.
-It decodes bindings and atomically replaces `catalog.json` in the runtime home.
-Use `--bindings FILE` on refresh to select another source for this export.
-The live execution configuration remains unchanged. When upgrading from
-catalog version 3, refresh and re-export any saved snapshots. Version 4
-uses `type: feature` for entries published under `datasets` in the bindings.
+which creates a policy. Put each resource or Action destination's
+[logical contract](../codel-runtime/README.md#logical-contracts) in its binding.
+Catalog v10 uses the same group names as bindings. Migrate old provider
+groups to `feature_sources` and `state_stores` before refreshing. Keep
+`destinations` for Actions. Re-export frozen snapshots after migration.
+
+`catalog list`, `search`, `describe` and `export` derive the current catalog
+from trusted bindings without opening connections. They create or atomically
+replace the runtime home's `catalog.json` if it is missing, invalid, from an
+older schema or has a different public revision. A credential-only change
+leaves the file untouched. Missing or invalid bindings fail the command and
+leave the previous snapshot intact.
+
+`catalog refresh --bindings FILE` records the absolute source path in the
+home's private `.catalog-source.json` for subsequent catalog reads. Run
+`catalog refresh` without that option to switch back to the home's
+`bindings.yaml`. Live execution always uses its own bindings selection.
+
+The exported snapshot groups inline signatures by logical ID.
+For example, `catalog describe borrower_profiles` returns the body of
+`feature_sources.borrower_profiles`. Read its keys in `lookup.keys`
+and check the type and units in
+`fields.<name>` or `value`. SQL fields can also specify `nullable`.
+Use `catalog search` to find text in resource or field descriptions and
+`catalog describe` to inspect the [published fields](../../docs/examples.md#domain-policies).
 
 For the device example, create a temporary catalog from the supplied bindings.
 
@@ -213,10 +279,15 @@ codel compile -p packages/codel-sdk-python/examples/runtime-home/policy --catalo
 codel test -p packages/codel-sdk-python/examples/runtime-home/policy --catalog "$home/snapshot.json"
 ```
 
-After refresh, inspection and export only need the catalog. Export prints JSON
+When `--catalog FILE` names the active runtime home's `catalog.json`, both
+`compile` and `test` refresh it on demand, including in daemon mode.
+Other files are frozen snapshots and can be checked offline. Export prints JSON
 if you omit `--output` and refuses to overwrite files. See the
 [complete example](../../docs/examples.md#one-policy-with-file-and-database-bindings)
 and [catalog checks](../codel-runtime/README.md#resource-catalog).
+Both `compile --catalog` and `test --catalog` return `catalog_revision` on
+success. Missing or incompatible contracts fail with `E_BINDING` before
+fixture execution. Offline checks cannot verify endpoint behavior.
 Without `--catalog`, compilation and fixture tests work without a runtime home.
 
 ## Start a policy
@@ -289,22 +360,49 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
   routes, Rules, Pipeline steps, decision and table rows, Service operations,
   Features, Feature groups, Lists, Services, Models, Graphs and States each get
   their own block. Adjacent `id`, `name` and `description` fields stay together.
-  The formatter preserves field order and omits no supplied metadata.
+  In a Ruleset, the formatter places `mode` immediately after `name`, or
+  after `id` if `name` is absent. It preserves all other field order and metadata.
   Each Rule, Model, Graph and Service operation keeps its fields together.
   The formatter puts one blank line between declarations of the same kind.
   It expands `ruleset.rules` to one ID per line in evaluation order without
   inserting blank lines between IDs. Import lists retain their original style.
-  Inline declarations and mappings such as `by`, `window`, `response.fields`, `results`
+  Inline declarations and mappings such as `where`, `window`, `response.fields`, `results`
   and `set` expand while other short scalar lists stay inline. Layout changes
-  preserve parsed YAML values. For single-line conditions, the formatter
-  also rewrites `"admin" in facts.roles` as `facts.roles contains "admin"`
+  preserve parsed YAML values.
+  Before resolving imports, `fmt` can repair single-line YAML conflicts
+  such as `conditions: [>= 700, *]` by writing `conditions: [">= 700", "*"]`.
+  It double-quotes the whole string and escapes embedded quotes and
+  backslashes. It keeps trailing comments and block text intact. Review
+  ambiguous comments yourself. For example, write `name: "Batch #1"`
+  if the number belongs to the name.
+  In single-line guards, the formatter rewrites
+  `&&`, `||` and unary `!` as ordered `all`, `any` and `not` groups.
+  It preserves precedence and short-circuit order. Logical operators inside
+  comparison operands and block scalars remain for review. Literal text
+  and the inequality operator `!=` retain their meaning.
+  The formatter also rewrites `"admin" in facts.roles` as `facts.roles contains "admin"`
   when the contract declares an array. It maps `not in` and `not_in` to
   `not contains` and keeps YAML quotes when required. It verifies the
   rewritten expression tree, leaving field-to-field comparisons, literal
   sets, named Lists and Feature filters in their original order. Changes to policy
   sources affect the revision. Formatting only `bindings.yaml` leaves the
   compiled policy revision unchanged.
-- `lint` compiles first and reports unreferenced Rules and simple unreachable
+- `compile` and `lint` report `prefer_double_quotes` for single-quoted
+  values that protect special YAML characters. The warning includes
+  `source`, one-based `line` and `column`, and a quoted YAML `suggestion`.
+  Invalid YAML still fails validation. For recoverable punctuation errors
+  the diagnostic identifies the first affected value and recommends
+  `codel fmt`. Neither command edits files.
+- `compile` reports `prefer_all` for `&&`, `prefer_any` for `||` and `prefer_not`
+  for unary `!` in conditions. A mixed expression gets one entry in `warnings`
+  for the whole expression. Unary negation takes priority, followed by the
+  outer logical operator.
+  Redundant negations get a single `double_negation` warning instead.
+  The command still succeeds and leaves source files untouched. Warnings
+  identify the `source` file and logical `field` path. When a safe replacement
+  is available, `suggestion` contains the whole condition as a string or
+  group. See the [authoring example](../../docs/guides/policy-authoring.md#advisory-checks).
+- `lint` includes compiler warnings and reports unreferenced Rules and simple unreachable
   rows such as a repeated condition or a row after a literal true guard.
   Warnings are advisory. More complex Boolean implications can go undetected.
 - `test` accepts a single request and expectation or two nonempty, aligned

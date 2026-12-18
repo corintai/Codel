@@ -1,0 +1,3 @@
+list:
+  - id: defaulted_borrowers
+    from: defaulted_borrowers

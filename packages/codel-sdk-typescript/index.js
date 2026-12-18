@@ -197,4 +197,7 @@ class Engine extends Policy {
     return pinned
   }
 }
-module.exports = { Engine, Policy, CodelRecord, CodelError, StateConflict, validate: source => request({ op: 'validate', source }) }
+function checkSqlSchema(bindings, provider) {
+  return request({ op: 'check_sql_schema', bindings, provider_id: provider })
+}
+module.exports = { Engine, Policy, CodelRecord, CodelError, StateConflict, checkSqlSchema, validate: source => request({ op: 'validate', source }) }

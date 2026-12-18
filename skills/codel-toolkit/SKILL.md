@@ -80,9 +80,10 @@ Use `id` for standalone Features, group IDs and member IDs. Reject
 `feature_key`. Keep the request schema's own required `name`.
 
 For a [Feature lookup](references/policy-authoring.md#map-lookup-inputs-and-results),
-select a catalog entry with `type: feature` and `feature.lookup`. Put its ID in
-`from` beside the local `id`. With `lookup.key`, a key returns the whole value
-unless `field` selects a member. With `lookup.by`, `field` defaults to the Feature ID.
+select an entry under `feature_sources` that declares `lookup`. Put its key in
+`from` beside the local `id`. Supply every `lookup.keys` equality in `where`.
+Use `where.all` for multiple predicates. A column or member defaults to
+the Feature ID. Omit `field` for scalar lookups.
 
 Use singular declaration keys. Write `feature`, `feature_group`, `list`,
 `model`, `service`, `graph` and `state` as nonempty lists, including singletons.
@@ -93,14 +94,17 @@ branches and table rows. Keep `ruleset.rules`, `columns` and `conditions`
 plural. Look up logical assets with `codel catalog list` and
 `codel catalog describe <asset>`. Put `from` beside `id` on each external
 declaration or Feature group. Omit it on group members and expression Features.
-Use `to` on an Action only for a published destination. Omit `provider` and transport fields.
-Leave bindings and catalog
-publication to the operator during ordinary policy authoring. Report
+Check `state_stores` for read and write permissions. Use `to` only for an entry in `destinations`. Omit `provider` and transport fields.
+Match each use against its [contract](../../spec/0.1/contracts.md).
+When supplied a snapshot, run `codel compile --catalog SNAPSHOT`. Treat
+missing or incompatible contracts as errors and report the asset IDs.
+Leave bindings and catalog publication to the operator during ordinary policy authoring. Report
 missing resources and required capabilities. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
 
 Give each Service a nonempty `operation` list. Each item requires an `id`
 unique within the Service. `name` and `description` are optional. Call it
-with `service: <service_id>.<operation_id>`. Write `ruleset.rules` as a block
+with `service: <service_id>.<operation_id>`. In a Ruleset, put `mode` immediately
+after `name`, or after `id` if there is no `name`. Write `ruleset.rules` as a block
 list in evaluation order. Keep each Model, Graph and operation compact
 with one blank line between declarations.
 
@@ -122,6 +126,10 @@ schema validation, manual tracing, compilation and actual execution.
 Use the [stage checklist](../../spec/0.1/overall.md#from-sources-to-a-decision)
 to report which checks ran and which provider observations were simulated.
 
+Use ordered `all`, `any` and `not` groups for conditions. Review optional
+`compile` warnings. For `prefer_all`, `prefer_any`, `prefer_not` and
+`double_negation`, use the [suggested
+condition](references/cli.md#compare-an-edit) when it preserves the intended behavior.
 Fix the source of a diagnostic and rerun affected checks after each change.
 Preserve legitimate guards, input constraints and expected outcomes. When
 a problem persists, report the file, field, stage and diagnostic code where

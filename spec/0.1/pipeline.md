@@ -161,7 +161,7 @@ that evaluates its status. A Router bypass creates no entry.
 | Reached and skipped | `status: SKIPPED` only |
 
 Prove completion before reading a signal or match. For example, use
-`results.risk.status == "COMPLETED" && results.risk.signal == "PASS"`
+`all: [results.risk.status == "COMPLETED", results.risk.signal == "PASS"]`
 when the call has a guard. For `==`, `!=` and literal array membership, reject
 unknown statuses and signals outside the called resource's possible outcomes.
 String operators such as `contains` and `regex` take substrings or patterns. A parent cannot inspect child
@@ -222,17 +222,24 @@ pipeline:
     - id: inspect_request
       name: "Inspect only cleared requests"
       pipeline: inspect
-      when: '!facts.manual && results.screen.signal == "PASS"'
+      when:
+        all:
+          - not:
+              - facts.manual
+          - results.screen.signal == "PASS"
       next: end
   decision:
-    - when: results.inspect_request.status == "COMPLETED" && results.inspect_request.signal == "APPROVE"
+    - when:
+        all:
+          - results.inspect_request.status == "COMPLETED"
+          - results.inspect_request.signal == "APPROVE"
       results: {outcome: APPROVE}
     - default: true
       results: {outcome: REVIEW}
 ```
 
 On the manual path `screen` is **bypassed**. There is no
-`results.screen`. The left operand prevents its read because `facts.manual` is immutable. Every path
+`results.screen`. The first condition prevents its read because `facts.manual` is immutable. Every path
 reaches `inspect_request`, so the decision can always read
 `results.inspect_request.status`. A false guard **skips** the child.
 Only a completed approval avoids review.
@@ -241,7 +248,7 @@ Only a completed approval avoids review.
 |---|---|
 | Read `results.screening.signal` | Use the step ID `screen`. |
 | Read `results.screen.status` unconditionally at the join | Prove that the path reached `screen`, or route both paths through a guarded call. |
-| Read `results.inspect_request.signal` before checking completion | Put the status check first in `&&`. |
+| Read `results.inspect_request.signal` before checking completion | Put the status check first in `all`. |
 | Add `next` to `select_path` | Put `next` on every route, including the final default. |
 | Add `results.screen.score` to the decision | Put the threshold in the Ruleset conclusion. |
 

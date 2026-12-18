@@ -37,13 +37,17 @@ pipeline:
     - id: identity_check
       name: "Evaluate provider assessment"
       pipeline: identity_review
-      when: "!results.blocklist_check.matched"
+      when:
+        not:
+          - results.blocklist_check.matched
       next: risk_check
 
     - id: risk_check
       name: "Evaluate payment risk"
       ruleset: payment_risk
-      when: "!results.blocklist_check.matched"
+      when:
+        not:
+          - results.blocklist_check.matched
       next: end
 
   decision:
@@ -57,7 +61,10 @@ pipeline:
         actions:
           - action: BLOCK_PAYMENT
 
-    - when: facts.evidence.provider_required && results.identity_check.status == "SKIPPED"
+    - when:
+        all:
+          - facts.evidence.provider_required
+          - results.identity_check.status == "SKIPPED"
       results:
         outcome: HOLD
         reasons:
@@ -67,7 +74,10 @@ pipeline:
         actions:
           - action: REQUEST_IDENTITY_CHECK
 
-    - when: results.risk_check.status == "COMPLETED" && results.risk_check.signal == "DECLINE"
+    - when:
+        all:
+          - results.risk_check.status == "COMPLETED"
+          - results.risk_check.signal == "DECLINE"
       results:
         outcome: DECLINE
         reasons:
@@ -77,7 +87,11 @@ pipeline:
         actions:
           - action: BLOCK_PAYMENT
 
-    - when: facts.evidence.provider_required && results.identity_check.status == "COMPLETED" && results.identity_check.signal == "REVIEW"
+    - when:
+        all:
+          - facts.evidence.provider_required
+          - results.identity_check.status == "COMPLETED"
+          - results.identity_check.signal == "REVIEW"
       results:
         outcome: REVIEW
         reasons:
@@ -87,7 +101,10 @@ pipeline:
         actions:
           - action: OPEN_REVIEW
 
-    - when: results.risk_check.status == "COMPLETED" && results.risk_check.signal == "REVIEW"
+    - when:
+        all:
+          - results.risk_check.status == "COMPLETED"
+          - results.risk_check.signal == "REVIEW"
       results:
         outcome: REVIEW
         reasons:

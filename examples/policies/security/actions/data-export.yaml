@@ -2,5 +2,10 @@ action:
   - id: RESCAN_EXPORT
 
   - id: REQUEST_SECURITY_APPROVAL
+    description: "由调用方向指定角色发起限时审批，不附带导出内容。"
+
+    params:
+      approver_role: STRING
+      expires_in_minutes: INTEGER
 
   - id: REQUEST_MANAGER_APPROVAL

@@ -1,18 +1,18 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "service.document.inspect": {
+    "service.document_scan.inspect": {
       "status": 200,
       "body": {
         "complete": true,
         "matched": false
       }
     },
-    "graph.authors": {
+    "graph.author_network": {
       "complete": true,
       "count": 1
     },
-    "model.submission": {
+    "model.submission_moderation": {
       "flagged": true
     },
     "state.strikes": {
@@ -25,9 +25,9 @@
     }
   },
   "calls": [
-    "service.document.inspect",
-    "graph.authors",
-    "model.submission",
+    "service.document_scan.inspect",
+    "graph.author_network",
+    "model.submission_moderation",
     "state.strikes",
     "commit"
   ],
@@ -38,13 +38,13 @@
     {
       "name": "incomplete graph skips prediction and State",
       "responses": {
-        "graph.authors": {
+        "graph.author_network": {
           "complete": false
         }
       },
       "calls": [
-        "service.document.inspect",
-        "graph.authors"
+        "service.document_scan.inspect",
+        "graph.author_network"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -59,14 +59,14 @@
     {
       "name": "clean submission resets strikes",
       "responses": {
-        "model.submission": {
+        "model.submission_moderation": {
           "flagged": false
         }
       },
       "calls": [
-        "service.document.inspect",
-        "graph.authors",
-        "model.submission",
+        "service.document_scan.inspect",
+        "graph.author_network",
+        "model.submission_moderation",
         "state.strikes",
         "commit"
       ],

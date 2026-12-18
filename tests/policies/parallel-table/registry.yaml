@@ -59,7 +59,10 @@ pipeline:
       next: end
 
   decision:
-    - when: facts.amount > 0 && results.price.signal == "APPROVE"
+    - when:
+        all:
+          - facts.amount > 0
+          - results.price.signal == "APPROVE"
       results:
         outcome: APPROVE
         set:

@@ -1,0 +1,8 @@
+model:
+  - id: submission_moderation
+    from: submission_moderation
+    params:
+      link_count: facts.link_count
+      text: facts.text
+    fields:
+      flagged: BOOLEAN

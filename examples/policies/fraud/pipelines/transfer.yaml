@@ -7,7 +7,10 @@ pipeline:
   id: transfer
   name: "转账行为与收款人风险"
 
-  when: exists(facts.amount) && exists(facts.new_payee)
+  when:
+    all:
+      - exists(facts.amount)
+      - exists(facts.new_payee)
 
   step:
     - id: score
@@ -22,7 +25,10 @@ pipeline:
         actions:
           - action: VERIFY_FIRST_TRANSFER
 
-    - when: results.score.status == "COMPLETED" && results.score.signal == "DECLINE"
+    - when:
+        all:
+          - results.score.status == "COMPLETED"
+          - results.score.signal == "DECLINE"
       results:
         outcome: DECLINE
         set:
@@ -33,7 +39,10 @@ pipeline:
           - action: BLOCK_TRANSFER
         reasons: [{code: TRANSFER_RISK, visibility: PUBLIC}]
 
-    - when: results.score.status == "COMPLETED" && results.score.signal == "PASS"
+    - when:
+        all:
+          - results.score.status == "COMPLETED"
+          - results.score.signal == "PASS"
       results:
         outcome: APPROVE
         set:
@@ -48,5 +57,7 @@ pipeline:
         set:
           payees_1h: "${feature.payees_hour}"
           mean_30d_cny: "${feature.mean_transfer}"
+          p95_30d_cny: "${feature.transfer_p95}"
+          stddev_30d_cny: "${round(feature.transfer_stddev)}"
         actions:
           - action: VERIFY_PAYEE

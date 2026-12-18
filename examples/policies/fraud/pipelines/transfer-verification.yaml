@@ -1,8 +1,8 @@
 import:
   models:
-    - models/transfer.yaml
+    - models/transfer-fraud-risk.yaml
   services:
-    - services/identity.yaml
+    - services/transfer-identity.yaml
   actions:
     - actions/verification.yaml
 
@@ -12,9 +12,12 @@ pipeline:
 
   step:
     - id: proof
-      service: identity.verify
+      service: transfer_identity.verify
       output: vars.proof
-      when: model.transfer.probability >= 0.80 && model.transfer.probability < 0.95
+      when:
+        all:
+          - model.transfer_fraud_risk.probability >= 0.8
+          - model.transfer_fraud_risk.probability < 0.95
       params:
         id: ${facts.transfer_id}
         sender: ${facts.sender_id}
@@ -22,29 +25,44 @@ pipeline:
       next: end
 
   decision:
-    - when: model.transfer.probability < 0 || model.transfer.probability >= 0.95
+    - when:
+        any:
+          - model.transfer_fraud_risk.probability < 0
+          - model.transfer_fraud_risk.probability >= 0.95
       results:
         outcome: DECLINE
         reasons: [{code: TRANSFER_RISK_HIGH, visibility: INTERNAL}]
 
-    - when: model.transfer.probability < 0.80 || (vars.proof.status != null && vars.proof.status == "verified")
+    - when:
+        any:
+          - model.transfer_fraud_risk.probability < 0.8
+          - all:
+              - vars.proof.status != null
+              - vars.proof.status == "verified"
       results:
         outcome: APPROVE
         reasons: [{code: TRANSFER_VERIFIED, visibility: INTERNAL}]
 
-    - when: vars.proof.status != null && vars.proof.status == "mismatch"
+    - when:
+        all:
+          - vars.proof.status != null
+          - vars.proof.status == "mismatch"
       results:
         outcome: DECLINE
         reasons: [{code: IDENTITY_MISMATCH, visibility: INTERNAL}]
 
-    - when: vars.proof.status != null && vars.proof.status == "not_requested"
+    - when:
+        all:
+          - vars.proof.status != null
+          - vars.proof.status == "not_requested"
       results:
         outcome: HOLD
         reasons: [{code: SENDER_VERIFICATION_REQUIRED, visibility: INTERNAL}]
         actions:
           - action: REQUEST_VERIFICATION
             params:
-              operation: "${facts.operation}"
+              transfer_id: "${facts.transfer_id}"
+              method: SENDER_CONFIRMATION
 
     - default: true
       results:
@@ -53,5 +71,6 @@ pipeline:
         actions:
           - action: OPEN_MANUAL_REVIEW
             params:
+              transfer_id: "${facts.transfer_id}"
               operation: "${facts.operation}"
-              probability: "${model.transfer.probability}"
+              probability: "${model.transfer_fraud_risk.probability}"

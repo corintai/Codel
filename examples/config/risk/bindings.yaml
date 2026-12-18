@@ -1,40 +1,192 @@
 provider:
-  - id: scenario_db
+  - id: scenario_sqlite
     type: sql
     driver: sqlite
-    url: ${CORINT_SCENARIO_DB}
+    url: '${CORINT_SCENARIO_DB}'
     default_schema: main
-    trace_parameters: true
-    datasets: [profiles, repayments, balances, reservations]
+    feature_sources:
+      payroll_deposits:
+        description: "工资收入（分）"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          income_cents: {type: INTEGER, description: "单笔工资收入（分）"}
+          payer: {type: STRING, description: "工资发放方编号"}
+          occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
+          posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+        aggregate:
+          dimensions: [subject]
+          timestamp: occurred_at
+          methods: [AVG, DISTINCT, STDDEV, PERCENTILE]
+      payroll_deposits_history:
+        description: "按主体分组的工资入账时间记录"
+        fields:
+          subject: {type: STRING, description: "主体编号"}
+          occurred_at: {type: STRING, description: "工资入账时间，UTC"}
+          posted_at: {type: STRING, description: "记录可见时间，UTC"}
+        temporal:
+          dimensions: [subject]
+          timestamp: occurred_at
+      borrower_profiles:
+        table: profiles
+        description: "借款人信用档案，每位借款人一条记录。"
+        fields:
+          subject: {type: STRING, description: "借款人编号"}
+          credit_points: {type: INTEGER, description: "信用分，分数越高表示信用越好"}
+        lookup:
+          keys: [subject]
+      loan_repayments:
+        table: repayments
+        description: "借款人的还款历史，每条记录对应一次还款。"
+        fields:
+          subject: {type: STRING, description: "借款人编号"}
+          occurred_at: {type: INTEGER, description: "还款时间，UTC Unix 秒"}
+          days_late: {type: INTEGER, description: "逾期天数，0 表示按时还款"}
+        aggregate:
+          dimensions: [subject]
+          timestamp: occurred_at
+          methods: [MAX, COUNT, MIN, MEDIAN]
+      account_balances:
+        table: balances
+        description: "每个账户当前已占用的额度。"
+        fields:
+          account_id: {type: STRING, description: "账户编号"}
+          outstanding: {type: INTEGER, description: "已用额度，单位为分，不含待处理的预占金额"}
+        lookup:
+          keys: [account_id]
+      fund_reservations:
+        table: reservations
+        description: "账户资金预占记录，每条记录代表一次资金预占。"
+        fields:
+          account_id: {type: STRING, description: "资金所属账户的唯一标识"}
+          amount_cents: {type: INTEGER, description: "本次预占金额，单位为分"}
+          status: {type: STRING, description: "预占状态，pending 表示预占中，released 表示已释放"}
+          event_timestamp: {type: INTEGER, description: "预占发生时间，UTC Unix 时间戳，单位为秒"}
+        aggregate:
+          dimensions: [account_id]
+          timestamp: event_timestamp
+          methods: [SUM]
 
   - id: bureau_mysql
     type: sql
     driver: mysql
-    url: ${CORINT_SCENARIO_MYSQL_URL}
-    optional: true
-    timeout_ms: 8000
-    datasets: [credit_bureau_reports]
+    url: '${CORINT_SCENARIO_MYSQL_URL}'
+    feature_sources:
+      credit_bureau_reports:
+        description: "每笔申请对应的征信报告摘要。"
+        fields:
+          application_id: {type: INTEGER, description: "申请编号"}
+          inquiries_3m: {type: INTEGER, description: "近三个月的征信查询次数"}
+        lookup:
+          keys: [application_id]
 
-  - id: defaults
+  - id: borrower_defaults_memory
     type: memory
     entries: [borrower_2]
-    lists: [defaults]
+    lists:
+      defaulted_borrowers:
+        description: "有违约记录的借款人"
+        key: {type: STRING, description: "借款人编号"}
+        match_types: [EXACT]
 
-  - id: checks
+  - id: scenario_http
     type: http
-    url: ${CORINT_SCENARIO_CHECKS}
+    url: '${CORINT_SCENARIO_CHECKS}'
     services:
-      records:
-        credit:
-          method: GET
-          path: /credit/{id}
-        income:
-          method: GET
-          path: /income/{id}
-          query_params: [months]
+      borrower_records:
+        description: "信用和收入信息"
+        operations:
+          credit:
+            method: GET
+            path: /credit/{id}
+            description: "查询客户信用记录"
+            params:
+              id: {type: STRING, description: "客户编号"}
+            response:
+              score: {type: INTEGER, description: "评分"}
+              overdue: {type: BOOLEAN, description: "是否逾期"}
+          income:
+            method: GET
+            path: /income/{id}
+            query_params: [months]
+            description: "查询客户月收入"
+            params:
+              id: {type: STRING, description: "客户编号"}
+              months: {type: INTEGER, description: "收入统计月数", required: false}
+            response:
+              monthly: {type: INTEGER, description: "月收入，单位为分"}
 
-  - id: affordability_model
+  - id: affordability_http
     type: http
-    url: ${CORINT_SCENARIO_CHECKS}
-    capabilities: [model.predict]
-    models: [affordability]
+    url: '${CORINT_SCENARIO_CHECKS}'
+    models:
+      affordability_risk:
+        path: /models/affordability_risk/2026-01/predict
+        description: "预测偿付风险"
+        inputs:
+          monthly_income: {type: INTEGER, description: "月收入，单位为分"}
+          projected_debt: {type: INTEGER, description: "预计债务，单位为分"}
+        outputs:
+          probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
+
+  - id: review_http
+    type: http
+    url: '${CORINT_SCENARIO_CHECKS}'
+    path: /reviews/affordability
+    destinations:
+      affordability_review:
+        description: "偿付能力人工复核队列"
+        params:
+          applicant_id: {type: STRING, description: "申请人编号"}
+          debt_ratio: {type: NUMBER, description: "月负债占月收入的比例，0.4 表示 40%"}
+
+  - id: risk_state_sqlite
+    type: sql
+    driver: sqlite
+    path: '${CORINT_SCENARIO_QUOTA}'
+    state_stores:
+      risk_counters:
+        description: "借款人连续触发续贷复核的次数"
+        key_types: [STRING]
+        value_types: [INTEGER]
+
+  - id: guarantor_links_memory
+    type: memory
+    graph:
+      relation: guaranteed_by
+      target: defaulted
+      edges: [[linked, guarantor_9]]
+      targets: [guarantor_9]
+    graphs:
+      guarantor_links:
+        description: "两跳内有违约记录的担保人"
+        start: {type: STRING, description: "主体编号"}
+        relation: guaranteed_by
+        target: defaulted
+        max_hops: 2
+
+  - id: paused_channels_memory
+    type: memory
+    entries: ["paused/"]
+    lists:
+      paused_channels:
+        description: "暂停受理的渠道前缀"
+        key: {type: STRING, description: "暂停受理的渠道前缀的匹配键"}
+        match_types: [PREFIX]
+
+  - id: renewable_contracts_memory
+    type: memory
+    entries: ["^LN-[0-9]{6}$"]
+    lists:
+      renewable_contracts:
+        description: "可续贷的合同编号格式"
+        key: {type: STRING, description: "可续贷的合同编号格式的匹配键"}
+        match_types: [REGEX]
+
+  - id: renewal_review_counter_http
+    type: http
+    url: '${CORINT_SCENARIO_CHECKS}'
+    path: /metrics/renewal-review
+    destinations:
+      renewal_review_counter:
+        description: "统计转入复核的续贷申请总量，不发送合同和收入信息。"
+        params: {}

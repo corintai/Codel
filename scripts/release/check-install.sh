@@ -9,7 +9,7 @@ version=$(python3 -c 'import json; print(json.load(open("version.json"))["versio
 python3 -m venv "$work/env"
 py="$work/env/bin/python"
 mkdir "$work/app"
-cp tests/bindings/{request.json,expected.json,contract.js} "$work/app/"
+cp tests/bindings/{request.json,expected.json,contract.js,devices.json} "$work/app/"
 if [[ ${1:-} = --registry ]]; then
   "$py" -m pip install --only-binary=:all: "corint-codel==$version"
   (cd "$work/app" && npm install --no-audit --no-fund "@corint/codel@$version")

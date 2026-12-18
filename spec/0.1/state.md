@@ -3,10 +3,12 @@
 State stores a typed value by key across requests. A policy can read that
 value and stage changes for later requests.
 
+Check the [external contract](contracts.md#list-graph-and-state) when a catalog is supplied.
+
 ## Declaration
 
 Use a nonempty `state` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind. The required [`from`](overall.md#external-capabilities) selects a `state` asset.
+unique within this kind. The required [`from`](overall.md#external-capabilities) selects an entry in `state_stores`.
 Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.states`](import.md#2-import-groups) in each referring file.
 
@@ -34,7 +36,7 @@ subsequent writes and child calls. A failed observation aborts the request.
 Missing keys yield `found: false`. Zero, `false` and empty strings are present. A failed read, null or type mismatch stops evaluation.
 
 Require proof of presence before reading `value`. Use a guard such as
-`state.strikes.found && state.strikes.value >= 3` or a preceding write
+`all: [state.strikes.found, state.strikes.value >= 3]` or a preceding write
 on every incoming path.
 
 ## Writes
@@ -49,7 +51,10 @@ only when `inspect` completes with a match.
   state: strikes
   operation: INCREMENT
   value: 1
-  when: results.inspect.status == "COMPLETED" && results.inspect.matched
+  when:
+    all:
+      - results.inspect.status == "COMPLETED"
+      - results.inspect.matched
   next: clear_flags
 ```
 
@@ -78,7 +83,11 @@ The next step resets the counter for a completed miss.
   state: strikes
   operation: SET
   value: 0
-  when: results.inspect.status == "COMPLETED" && !results.inspect.matched
+  when:
+    all:
+      - results.inspect.status == "COMPLETED"
+      - not:
+          - results.inspect.matched
   next: end
 ```
 
@@ -102,9 +111,16 @@ decisions. Use this decision after `clear_flags` to read the staged count.
 decision:
   - when: results.inspect.status == "SKIPPED"
     results: {outcome: REVIEW}
-  - when: state.strikes.found && state.strikes.value >= 3
+  - when:
+      all:
+        - state.strikes.found
+        - state.strikes.value >= 3
     results: {outcome: DECLINE}
-  - when: results.inspect.status == "COMPLETED" && !results.inspect.matched
+  - when:
+      all:
+        - results.inspect.status == "COMPLETED"
+        - not:
+            - results.inspect.matched
     results: {outcome: APPROVE}
   - default: true
     results: {outcome: REVIEW}

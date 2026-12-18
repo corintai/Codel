@@ -1,0 +1,8 @@
+model:
+  - id: transfer_fraud_risk
+    from: transfer_fraud_risk
+    params:
+      sender: facts.sender_id
+      cents: facts.amount_cents
+    fields:
+      probability: NUMBER

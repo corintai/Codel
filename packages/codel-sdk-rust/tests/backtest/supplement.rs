@@ -169,7 +169,7 @@ fn p2a_3_5_ambiguity_indices_and_recorded_timeout_win_over_extra_data() {
 const DERIVED: &str = r#"feature:
   - id: quantity
     from: quantity
-    lookup: {key: "k"}
+    lookup: {where: id == 'k'}
     fallback: 0
   - id: doubled
     expression: feature.quantity + feature.quantity

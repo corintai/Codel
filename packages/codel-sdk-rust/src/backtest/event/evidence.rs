@@ -89,16 +89,12 @@ fn valid_for(policy: &Policy, item: &EventObservation) -> bool {
             supplement::eligible(policy, call)
                 && supplement::valid_reply(observation)
                 && match call.kind.as_str() {
-                    "model" => {
-                        (ordered || !text(&call.declaration["revision"]).is_empty())
-                            && call.args.as_object().is_some_and(|params| {
-                                params.values().all(scalar)
-                                    && params
-                                        .keys()
-                                        .eq(codel_lang::pairs(&call.declaration["params"])
-                                            .map(|(k, _)| k))
-                            })
-                    }
+                    "model" => call.args.as_object().is_some_and(|params| {
+                        params.values().all(scalar)
+                            && params
+                                .keys()
+                                .eq(codel_lang::pairs(&call.declaration["params"]).map(|(k, _)| k))
+                    }),
                     "feature" => valid_query(policy, call),
                     "lookup" => valid_lookup(call),
                     "list" => match text(&call.declaration["match_type"]) {
@@ -120,15 +116,13 @@ fn valid_lookup(call: &Call) -> bool {
     let lookup = &call.declaration["lookup"];
     let field = lookup["field"].as_str().unwrap_or(&call.id);
     let key = &call.args["key"];
-    let expected = lookup.get("key").unwrap_or(&lookup["by"]);
+    let expected = &lookup["equals"];
     call.args.as_object().is_some_and(|o| o.len() == 2)
         && call.args["field"] == field
-        && if let Some(fields) = expected.as_object() {
+        && expected.as_object().is_some_and(|fields| {
             key.as_object()
                 .is_some_and(|k| k.keys().eq(fields.keys()) && k.values().all(scalar))
-        } else {
-            !text(key).is_empty()
-        }
+        })
 }
 
 fn valid_query(policy: &Policy, call: &Call) -> bool {

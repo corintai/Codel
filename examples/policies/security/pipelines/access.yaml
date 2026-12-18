@@ -1,5 +1,5 @@
 import:
-  services: [services/checks.yaml]
+  services: [services/access-checks.yaml]
 
 pipeline:
   id: check_access
@@ -9,18 +9,21 @@ pipeline:
     - id: collect
       parallel:
         - id: identity
-          service: checks.clearance
+          service: access_checks.clearance
           params:
             subject: "${facts.subject}"
 
         - id: terminal
-          service: checks.device
+          service: access_checks.device
           params:
             subject: "${facts.subject}"
       next: end
 
   decision:
-    - when: service.identity.available != true || service.terminal.available != true
+    - when:
+        any:
+          - service.identity.available != true
+          - service.terminal.available != true
       results:
         outcome: HOLD
 

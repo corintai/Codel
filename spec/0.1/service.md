@@ -1,8 +1,10 @@
 # Codel Service
 
 A Service exposes named operations to Pipeline steps. The host resolves each
-operation within the [asset selected by `from`](overall.md#external-capabilities). The policy defines inputs, expected results
+operation within the [entry selected by `from`](overall.md#external-capabilities) in `services`. The policy defines inputs, expected results
 and recovery behavior. Transport settings are invalid in the policy.
+
+Check the [external contract](contracts.md#service-and-model) when a catalog is supplied.
 
 ## Declaration
 
@@ -64,7 +66,9 @@ pipeline:
       next: end
 
   decision:
-    - when: "!service.scan.complete"
+    - when:
+        not:
+          - service.scan.complete
       results:
         outcome: REVIEW
 

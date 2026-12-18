@@ -1,0 +1,11 @@
+service:
+  - id: tool_authorization
+    from: tool_authorization
+
+    operation:
+      - id: grant
+        response:
+          fields:
+            available: BOOLEAN
+            authorized: BOOLEAN
+          fallback: {available: false, authorized: false}

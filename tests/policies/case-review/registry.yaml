@@ -20,6 +20,7 @@ state:
 action:
   - id: NOTIFY_SUPERVISOR
     to: NOTIFY_SUPERVISOR
+
   - id: QUEUE_REVIEW
     to: QUEUE_REVIEW
 
@@ -31,7 +32,13 @@ pipeline:
     - id: authorize
       name: "Reject unassigned or invalid cases before any writes"
       route:
-        - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
+        - when:
+            any:
+              - not:
+                  - facts.assigned
+              - facts.case_id == ""
+              - facts.age_hours < 0
+              - facts.severity not in ["normal","urgent"]
           next: end
 
         - default: true
@@ -52,12 +59,24 @@ pipeline:
       next: end
 
   decision:
-    - when: '!facts.assigned || facts.case_id == "" || facts.age_hours < 0 || facts.severity not in ["normal", "urgent"]'
+    - when:
+        any:
+          - not:
+              - facts.assigned
+          - facts.case_id == ""
+          - facts.age_hours < 0
+          - facts.severity not in ["normal","urgent"]
       results:
         outcome: DECLINE
         reasons: [{code: CASE_INELIGIBLE, visibility: INTERNAL}]
 
-    - when: facts.severity == "urgent" || facts.age_hours >= 24 || (state.attempts.found && state.attempts.value >= 3)
+    - when:
+        any:
+          - facts.severity == "urgent"
+          - facts.age_hours >= 24
+          - all:
+              - state.attempts.found
+              - state.attempts.value >= 3
       results:
         outcome: REVIEW
         reasons: [{code: ESCALATE_CASE, visibility: INTERNAL}]

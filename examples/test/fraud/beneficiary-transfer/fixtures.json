@@ -1,0 +1,113 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.applicant_verification.identity": {
+      "status": 200,
+      "body": {
+        "available": true,
+        "verified": true
+      }
+    },
+    "list.blocked_payees": [
+      "^frozen-[0-9]+$"
+    ],
+    "feature.typical_transfer": [
+      {
+        "subject": "regular",
+        "status": "settled",
+        "amount": 500,
+        "occurred_at": "2025-12-31T10:00:00Z",
+        "recorded_at": "2025-12-31T10:00:30Z"
+      }
+    ],
+    "state.payee_challenges": {
+      "found": false
+    },
+    "commit": {
+      "committed": true
+    }
+  },
+  "calls": [
+    "service.applicant_verification.identity",
+    "service.applicant_verification.identity",
+    "list.blocked_payees",
+    "feature.typical_transfer",
+    "state.payee_challenges",
+    "commit"
+  ],
+  "cases": [
+    {
+      "name": "frozen payee stops before history",
+      "facts": {
+        "payee_id": "frozen-7"
+      },
+      "calls": [
+        "service.applicant_verification.identity",
+        "service.applicant_verification.identity",
+        "list.blocked_payees"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "actions": [
+          {
+            "action": "BLOCK_TRANSFER"
+          }
+        ]
+      }
+    },
+    {
+      "name": "identity outage skips screening and writes",
+      "responses": {
+        "service.applicant_verification.identity": {
+          "status": 503,
+          "body": {}
+        }
+      },
+      "calls": [
+        "service.applicant_verification.identity",
+        "service.applicant_verification.identity"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [
+          {
+            "action": "PROBE_IDENTITY_SERVICE"
+          }
+        ]
+      }
+    },
+    {
+      "name": "normal amount clears the challenge",
+      "facts": {
+        "amount": 1000
+      },
+      "responses": {
+        "state.payee_challenges": {
+          "found": true,
+          "value": 1,
+          "revision": "r1"
+        }
+      },
+      "calls": [
+        "service.applicant_verification.identity",
+        "service.applicant_verification.identity",
+        "list.blocked_payees",
+        "feature.typical_transfer",
+        "state.payee_challenges",
+        "commit"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "state_after": {
+          "payee_challenges": 0
+        },
+        "set": {
+          "transfer_limit": 1000
+        }
+      }
+    }
+  ],
+  "check_args": {
+    "state.payee_challenges": "regular"
+  }
+}

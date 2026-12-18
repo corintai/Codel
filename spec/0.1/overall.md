@@ -83,6 +83,24 @@ only in designated fields. `${facts.amount}` and `"${facts.amount}"`
 preserve the same type. Quote substitutions inside YAML flow collections.
 Use bare conditions such as `when: facts.amount > 100`.
 
+Quote the entire string when YAML punctuation would change its meaning.
+A colon followed by a space separates a mapping entry. A space before
+`#` starts a comment, even inside an expression's own string literal.
+At the start of a value, `!`, `&` and `*` introduce tags, anchors and aliases,
+and `>` and `|` introduce block text. Quote those characters when they are
+data. Inside a flow collection, also protect brackets, braces and commas
+that belong to a single expression. Escape inner double quotes and
+backslashes once for the YAML layer.
+
+```yaml
+description: "Risk: high #1"
+when: "facts.label == \"Order #1\""
+```
+
+The condition compares the label with the complete string `Order #1`.
+For [Table cells](table.md#structure), write `conditions: [">= 700", "*"]`.
+Keep actual numbers, Booleans and nulls in their original types.
+
 ## Minimal policy
 
 This single **source file** accepts a request with a required integer
@@ -274,7 +292,7 @@ apply regardless of which provider or storage backend the host binds.
 | [Feature](feature.md) | A named value such as a login count for the past hour | Evaluate dependencies and apply the declared aggregation, elapsed-time, expression or lookup rules. |
 | [List](list.md) | Whether a value belongs to a named collection | Query only when the condition is evaluated. A failed lookup cannot establish a negative match. |
 | [Service](service.md) | The result of an operation with explicit parameters | Invoke the operation at its Pipeline step, validate declared fields and store the response at `service.<step_id>` or the specified output path. |
-| [Model](model.md) | A prediction from a specific revision | Run inference on mapped facts, Features or upstream predictions and validate the declared result fields. |
+| [Model](model.md) | A prediction from a host-bound model | Run inference on mapped facts, Features or upstream predictions and validate the declared result fields. |
 | [State](state.md) | A keyed value shared across requests | Read on demand. Stage `SET` and `INCREMENT` steps. Commit through one provider before returning the decision. |
 | [Graph](graph.md) | A count of connected entities | Traverse a named relation within the hop limit. Only complete coverage exposes the distinct count. |
 
@@ -282,17 +300,17 @@ Every referenced resource requires a visible declaration, including Lists.
 An external declaration has two independent names. Its `id` identifies the
 resource inside the policy. Its required `from` selects a logical asset in
 the deployment catalog. Several declarations may read the same asset.
-Use the following asset types.
+Select the [catalog group](contracts.md#reading-a-catalog-entry) by declaration.
 
-| Declaration | Field | Catalog type |
+| Declaration | Field | Catalog group |
 |---|---|---|
-| Aggregate, temporal or lookup Feature, or Feature group | `from` | `feature` |
-| List | `from` | `list` |
-| Graph | `from` | `graph` |
-| Model | `from` | `model` |
-| Service | `from` | `service` |
-| State | `from` | `state` |
-| Action | optional `to` | `action` |
+| Aggregate, temporal or lookup Feature, or Feature group | `from` | `feature_sources` |
+| List | `from` | `lists` |
+| Graph | `from` | `graphs` |
+| Model | `from` | `models` |
+| Service | `from` | `services` |
+| State | `from` | `state_stores` |
+| Action | optional `to` | `destinations` |
 
 Use a static [asset name](schema/common.json#/definitions/asset) comprising
 one or more case-sensitive identifiers separated by dots. Dynamic paths,
@@ -305,7 +323,7 @@ destination. An intent cannot override its declaration's `to`.
 
 Check syntax and policy references independently of deployment. When a
 catalog is supplied, check the asset name, kind, required capabilities
-and available contracts. Reject a missing or incompatible asset with
+and [operation contracts](contracts.md). Reject a missing or incompatible asset with
 `E_BINDING`. Never infer an asset from a declaration ID. The host controls
 connections, authorization, caches, timeouts, wire formats and physical
 delivery. Reject `provider` and transport settings in policy source.
@@ -409,16 +427,26 @@ pipeline:
     - id: calculate
       name: "Calculate a limit only after clearance"
       table: limit_table
-      when: results.screen.status == "COMPLETED" && results.screen.signal == "PASS"
+      when:
+        all:
+          - results.screen.status == "COMPLETED"
+          - results.screen.signal == "PASS"
       next: end
   decision:
-    - when: results.screen.status == "COMPLETED" && results.screen.signal == "DECLINE"
+    - when:
+        all:
+          - results.screen.status == "COMPLETED"
+          - results.screen.signal == "DECLINE"
       results:
         outcome: DECLINE
         reasons:
           - code: BLOCKLIST_HIT
             visibility: INTERNAL
-    - when: results.calculate.status == "COMPLETED" && results.calculate.signal == "PASS" && vars.limit_fen != null
+    - when:
+        all:
+          - results.calculate.status == "COMPLETED"
+          - results.calculate.signal == "PASS"
+          - vars.limit_fen != null
       results:
         outcome: APPROVE
         reasons:
@@ -614,7 +642,7 @@ and the external calls made during evaluation.
 | Case | Expected behavior |
 |---|---|
 | `round(5 / 2)` and `trunc(-2.9)` supply integer Action parameters | Return the integers `3` and `-2`. Reject a bare division as an integer parameter. |
-| `exists(facts.text) && length(trim(facts.text)) > 0` | An absent field skips the call. Empty or whitespace-only text fails the condition. |
+| `all: [exists(facts.text), length(trim(facts.text)) > 0]` | An absent field skips the call. Empty or whitespace-only text fails the condition. |
 | `intersects(["read"], ["read", "write"])` and `subset(["read", "write"], ["read"])` | Return true and false, respectively. |
 | `max(1 / 0, 2)` | A Feature formula yields null. An ordinary expression raises `E_DIVISION_BY_ZERO`. |
 | Two assignments target `vars.z` (Model read) and `vars.a` (division by zero) | Evaluate `a` first regardless of source order. No Model call or partial write. |
@@ -629,9 +657,9 @@ and the external calls made during evaluation.
 | A first State operation sets an unread key, then a concurrent writer changes it | Compare against the first observed revision or absence. Return `E_STATE_CONFLICT` without publishing the decision. |
 | A required string array contains `["admin"]`, `[]` or `[1]` | `facts.roles contains "admin"` and `"admin" in facts.roles` are true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
-| A null Feature is read in `feature.score != null && feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
+| A null Feature is read in `all: [feature.score != null, feature.score >= 70]` | Return false. A score of 70 returns true. Each request computes the Feature once. |
 | A declared variable is unassigned, explicitly null or zero | `vars.limit == null` is true for the first two. `exists(vars.limit)` is true for the last two. |
-| A conditional Rule writes a positive limit | Allow `vars.limit != null && vars.limit > 0` even when the Rule can miss. Reject a comparison with an undeclared variable. |
+| A conditional Rule writes a positive limit | Allow `all: [vars.limit != null, vars.limit > 0]` even when the Rule can miss. Reject a comparison with an undeclared variable. |
 | A mapped `service.lookup.score` is null, the call is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | An INTEGER request contains `100000`, `100000.0` or `1e5` | All three inputs evaluate to the same integer. A fractional value fails before routing. |
@@ -654,7 +682,7 @@ and the external calls made during evaluation.
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
 | A Service times out | Only an explicit `TIMEOUT` fallback can recover. A plain fallback propagates the failure. |
-| Two calls read different fields of the same Model | Invoke the pinned revision once. Reject any missing or mistyped declared field. |
+| Two calls read different fields of the same Model | Invoke the model once. Reject any missing or mistyped declared field. |
 | Two paths reach the same target node, and a cycle returns to the start | Count the target once and exclude the start. |
 | Graph coverage is incomplete | Expose `complete: false`. Reject unguarded reads of `count`. |
 | A State counter is absent, then incremented by one | The decision sees one. A successful commit makes it visible to the next request. |

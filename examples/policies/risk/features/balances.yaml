@@ -1,15 +1,15 @@
 feature:
   - id: outstanding
-    from: balances
+    from: account_balances
     lookup:
-      by:
-        account_id: "${facts.account_id}"
+      where: account_id == facts.account_id
 
   - id: pending
-    from: reservations
+    from: fund_reservations
     aggregate:
       method: SUM
       field: amount_cents
-      by:
-        account_id: ${facts.account_id}
-      where: status == "pending"
+      where:
+        all:
+          - account_id == facts.account_id
+          - status == "pending"

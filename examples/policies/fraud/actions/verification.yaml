@@ -3,6 +3,7 @@ action:
     to: open_manual_review
 
     params:
+      transfer_id: STRING
       operation: STRING
       probability: NUMBER
 
@@ -10,4 +11,5 @@ action:
     to: request_verification
 
     params:
-      operation: STRING
+      transfer_id: STRING
+      method: STRING

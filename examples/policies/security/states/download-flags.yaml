@@ -1,0 +1,5 @@
+state:
+  - id: download_flags
+    from: security_counters
+    key: facts.subject
+    value_type: INTEGER

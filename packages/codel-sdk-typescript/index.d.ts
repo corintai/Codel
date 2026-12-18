@@ -4,6 +4,9 @@ export type Provider = (call: Data, signal?: AbortSignal) => Json | Promise<Json
 export class CodelError extends Error { readonly diagnostic: Data }
 export class StateConflict extends Error {}
 export function validate(source: string): number
+export function checkSqlSchema(bindings: string | Data, provider?: string): {
+  checked: string[], unverified: string[]
+}
 export class CodelRecord {
   constructor(raw: string)
   readonly raw: string

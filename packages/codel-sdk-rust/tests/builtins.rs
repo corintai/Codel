@@ -156,10 +156,16 @@ pipeline:
   step:
     - id: load
       service: access.roles
-      when: exists(facts.label) && length(trim(facts.label)) > 0
+      when:
+        all:
+          - exists(facts.label)
+          - length(trim(facts.label)) > 0
       next: end
   decision:
-    - when: exists(facts.label) && length(trim(facts.label)) > 0
+    - when:
+        all:
+          - exists(facts.label)
+          - length(trim(facts.label)) > 0
       results:
         outcome: APPROVE
         set:

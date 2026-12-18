@@ -1,0 +1,195 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.suspended_tenants": [
+      "suspended/"
+    ],
+    "list.text_models": [
+      "^text-(small|large)$"
+    ],
+    "service.compute_pool.health": {
+      "status": 200,
+      "body": {
+        "online": true
+      }
+    },
+    "service.compute_pool.capacity": {
+      "status": 200,
+      "body": {
+        "free": 4000
+      }
+    },
+    "feature.request_count": [
+      {
+        "subject": "assistant",
+        "tokens": 6000,
+        "occurred_at": "2025-12-31T10:00:00Z",
+        "posted_at": "2025-12-31T10:00:30Z"
+      }
+    ],
+    "feature.usage_days": [
+      {
+        "subject": "assistant",
+        "tokens": 6000,
+        "occurred_at": "2025-12-31T10:00:00Z",
+        "posted_at": "2025-12-31T10:00:30Z"
+      }
+    ],
+    "feature.used_tokens": [
+      {
+        "subject": "assistant",
+        "tokens": 6000,
+        "occurred_at": "2025-12-31T10:00:00Z",
+        "posted_at": "2025-12-31T10:00:30Z"
+      }
+    ]
+  },
+  "calls": [
+    "list.suspended_tenants",
+    "list.text_models",
+    "service.compute_pool.health",
+    "service.compute_pool.capacity"
+  ],
+  "cases": [
+    {
+      "name": "tenant suspended before model lookup",
+      "facts": {
+        "subject": "suspended/demo"
+      },
+      "calls": [
+        "list.suspended_tenants"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "MODEL_UNAVAILABLE",
+            "visibility": "PUBLIC"
+          }
+        ]
+      }
+    },
+    {
+      "name": "model context too small skips both probes",
+      "facts": {
+        "model": {
+          "id": "text-large",
+          "context_limit": 4000
+        }
+      },
+      "calls": [
+        "list.suspended_tenants"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "MODEL_UNAVAILABLE",
+            "visibility": "PUBLIC"
+          }
+        ]
+      }
+    },
+    {
+      "name": "capacity fits but health check unavailable",
+      "responses": {
+        "service.compute_pool.health": {
+          "status": 503,
+          "body": {}
+        }
+      },
+      "facts": {
+        "requested_tokens": 4000
+      },
+      "calls": [
+        "list.suspended_tenants",
+        "list.text_models",
+        "service.compute_pool.health",
+        "service.compute_pool.capacity"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [
+          {
+            "action": "PROBE_INFERENCE_POOL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "reduce the request to the unused budget",
+      "facts": {
+        "requested_tokens": 4000
+      },
+      "responses": {
+        "lookup.weekly_tokens": {
+          "found": true,
+          "value": 7000
+        }
+      },
+      "calls": [
+        "list.suspended_tenants",
+        "list.text_models",
+        "service.compute_pool.health",
+        "service.compute_pool.capacity",
+        "lookup.weekly_tokens",
+        "feature.request_count",
+        "feature.usage_days",
+        "feature.used_tokens"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [
+          {
+            "action": "REDUCE_TOKEN_REQUEST",
+            "params": {
+              "max_tokens": 1000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "wait when no tokens remain",
+      "facts": {
+        "requested_tokens": 4000
+      },
+      "responses": {
+        "lookup.weekly_tokens": {
+          "found": true,
+          "value": 6000
+        }
+      },
+      "calls": [
+        "list.suspended_tenants",
+        "list.text_models",
+        "service.compute_pool.health",
+        "service.compute_pool.capacity",
+        "lookup.weekly_tokens",
+        "feature.request_count",
+        "feature.usage_days",
+        "feature.used_tokens"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [
+          {
+            "action": "WAIT_FOR_TOKEN_BUDGET"
+          }
+        ]
+      }
+    }
+  ],
+  "check_args": {
+    "service.compute_pool.health": {
+      "params": {
+        "model": "text-large"
+      }
+    },
+    "service.compute_pool.capacity": {
+      "params": {
+        "model": "text-large"
+      }
+    }
+  }
+}

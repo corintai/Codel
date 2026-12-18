@@ -1,0 +1,7 @@
+graph:
+  - id: fraud_account_links
+    from: fraud_account_links
+    start: facts.account_id
+    relation: shares_device
+    target: confirmed_fraud
+    hops: 2

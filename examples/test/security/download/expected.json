@@ -1,0 +1,14 @@
+{
+  "outcome": "DECLINE",
+  "reasons": [
+    {
+      "code": "ISOLATED_SESSION",
+      "visibility": "INTERNAL"
+    }
+  ],
+  "actions": [
+    {
+      "action": "COUNT_ISOLATED_DOWNLOAD"
+    }
+  ]
+}

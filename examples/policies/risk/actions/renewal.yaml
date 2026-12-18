@@ -1,0 +1,13 @@
+action:
+  - id: PREPARE_RENEWAL
+    description: "由调用方按本次申请生成续贷方案。"
+
+  - id: REQUEST_PAYSLIPS
+    description: "请申请人补交指定月数的工资单。"
+
+    params:
+      months: INTEGER
+
+  - id: COUNT_RENEWAL_REVIEW
+    to: renewal_review_counter
+    description: "统计转入复核的续贷申请总量，不发送合同和收入信息。"

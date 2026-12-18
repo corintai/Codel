@@ -23,10 +23,8 @@ feature:
     aggregate:
       method: {method}
       field: {field}
-      by:
-        uid: ${{facts.uid}}
       window: {{size: 1m, on: occurred}}
-      where: {condition}
+      where: {{all: [uid == facts.uid, {condition}]}}
 "#
     );
     let doc = doc.replace("metric", name);
@@ -42,14 +40,42 @@ fn check(rt: &Runtime, p: &Program) -> Result<()> {
 }
 
 fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
-    configured(
-        Path::new("."),
-        json!({"provider":[{"id":"source","type":"sql",
-            "driver":driver,"default_schema":schema,"url":format!("${{{env}}}"),
-            "trace_parameters":show, "scope":{"region":"a"},
-            "datasets":{"attempts":{"columns":{"status":"text","amount":"integer"}}}
-        }]}),
-    )
+    let mut doc = json!({
+        "provider": [
+            {
+                "id": "source",
+                "type": "sql",
+                "driver": driver,
+                "default_schema": schema,
+                "url": format!("${{{env}}}"),
+                "trace_parameters": show,
+                "scope": {"region":"a"},
+                "feature_sources": {
+                    "attempts": {
+                        "fields": {"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
+                        "aggregate": {
+                            "dimensions": ["uid"],
+                            "timestamp": "occurred",
+                            "methods": ["COUNT","DISTINCT","SUM","AVG","MIN","MAX"]
+                        }
+                    }
+                }
+            }
+        ]
+    });
+    let bindings = Bindings::from_value(&doc).unwrap();
+    assert_eq!(
+        bindings.check_sql_schema(None).unwrap(),
+        json!({"checked":["source"],"unverified":[]})
+    );
+    doc["provider"][0]["feature_sources"]["attempts"]["fields"]["amount"] = json!("STRING");
+    let e = Bindings::from_value(&doc)
+        .unwrap()
+        .check_sql_schema(Some("source"))
+        .unwrap_err();
+    assert_eq!(e.code, "E_BINDING");
+    assert!(e.message.contains("amount"), "{e}");
+    Runtime::from_bindings(bindings, Path::new(".")).unwrap()
 }
 
 fn exercise(rt: &Runtime, show: bool) {
@@ -109,17 +135,13 @@ fn exercise(rt: &Runtime, show: bool) {
         run(&programs[0], 121).unwrap_err().code,
         "E_AS_OF_UNAVAILABLE"
     );
-    let p = program(
-        "SUM",
-        "amount",
-        r#"{all: ['status == "failed"', 'amount >= 5']}"#,
-    );
+    let p = program("SUM", "amount", r#"'status == "failed"', 'amount >= 5'"#);
     check(rt, &p).unwrap();
     assert_eq!(run(&p, 120).unwrap()["set"]["value"], 10);
     let avg = program(
         "AVG",
         "amount",
-        r#"{all: ['status == facts.status', 'amount >= 2', 'amount >= 2']}"#,
+        r#"'status == facts.status', 'amount >= 2', 'amount >= 2'"#,
     );
     check(rt, &avg).unwrap();
     assert_eq!(run(&avg, 120).unwrap()["set"]["value"], 5.0);
@@ -194,11 +216,41 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     );
     let rt = configured(
         dir.path(),
-        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_ADVANCED_QUERY}",
-        "datasets":{
-            "attempts":{"append_only":true,"available_at":"received","columns":{"amount":"integer","status":"text"}},
-            "block":{"table":"members","field":"entry","visible_at":"start","expires_at":"expires","cache_ttl_seconds":60}
-        }}]}),
+        json!({
+            "provider": [
+                {
+                    "id": "source",
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "default_schema": "main",
+                    "url": "${CODEL_ADVANCED_QUERY}",
+                    "feature_sources": {
+                        "attempts": {
+                            "append_only": true,
+                            "available_at": "received",
+                            "fields": {"uid":"STRING","occurred":"INTEGER","amount":"INTEGER","status":"STRING"},
+                            "aggregate": {
+                                "dimensions": ["uid"],
+                                "timestamp": "occurred",
+                                "methods": ["STDDEV","MEDIAN","PERCENTILE","COUNT"]
+                            }
+                        }
+                    },
+                    "lists": {
+                        "block": {
+                            "table": "members",
+                            "field": "entry",
+                            "visible_at": "start",
+                            "expires_at": "expires",
+                            "cache_ttl_seconds": 60,
+                            "description": "Watchlist",
+                            "key": {"type":"STRING","description":"ID"},
+                            "match_types": ["EXACT"]
+                        }
+                    }
+                }
+            ]
+        }),
     );
     for (method, expected) in [("STDDEV", 2.0), ("MEDIAN", 4.0), ("PERCENTILE", 3.0)] {
         let field = if method == "PERCENTILE" {
@@ -247,7 +299,7 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
 }
 
 #[test]
-fn aggregation_requires_no_feature_bindings_and_reports_physical_columns() {
+fn aggregates_share_one_contract_and_report_physical_columns() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("transfers.sqlite");
     let db = rusqlite::Connection::open(&path).unwrap();
@@ -263,7 +315,10 @@ provider:
     driver: sqlite
     url: "${CODEL_TEST_AUTO_AGGREGATION}"
     default_schema: main
-    datasets: [attempts]
+    feature_sources:
+      attempts:
+        fields: {uid: STRING, occurred: INTEGER, status: STRING, amount: INTEGER}
+        aggregate: {dimensions: [uid], timestamp: occurred, methods: [DISTINCT, SUM]}
     scope: {region: a}
 "#;
     let distinct = program("DISTINCT", "status", "amount > 0");
@@ -314,7 +369,82 @@ provider:
         "lookup",
         "other",
         json!({"key":{"uid":"x"}}),
-        json!({"from":"unknown","lookup":{"field":"amount","by":{"uid":"x"}}}),
+        json!({"from":"unknown","lookup":{"field":"amount","equals":{"uid":"x"}}}),
     );
     assert_eq!(rt.call(&unexpected).unwrap_err().code, "E_BINDING");
+}
+
+#[test]
+fn live_schema_checks_never_run_implicitly_or_create_a_database() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("absent.sqlite");
+    let doc = json!({
+        "provider": [
+            {
+                "id": "source",
+                "type": "sql",
+                "driver": "sqlite",
+                "url": format!("sqlite://{}", path.display()),
+                "default_schema": "main",
+                "feature_sources": {"profiles":{"fields":{"id":"INTEGER"},"lookup":{"keys":["id"]}}}
+            }
+        ]
+    });
+    let bindings = Bindings::from_value(&doc).unwrap();
+    let runtime = Runtime::from_bindings(bindings, tmp.path()).unwrap();
+    assert!(runtime.catalog().describe("profiles").is_some());
+    let err = Bindings::from_value(&doc)
+        .unwrap()
+        .check_sql_schema(None)
+        .unwrap_err();
+    assert_eq!(err.code, "E_PROVIDER");
+    assert_eq!(err.source, "source");
+    assert!(!err.message.contains("absent.sqlite"));
+    assert!(!path.exists());
+}
+
+#[test]
+fn prepared_sql_resolves_on_first_read_and_reuses_the_pool() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("lazy.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(DDL).unwrap();
+    let key = "CODEL_LAZY_ATTEMPTS_TEST_314DB";
+    let doc = json!({
+        "provider": [
+            {
+                "id": "source",
+                "type": "sql",
+                "driver": "sqlite",
+                "default_schema": "main",
+                "url": format!("${{{key}}}"),
+                "scope": {"region":"a"},
+                "feature_sources": {
+                    "attempts": {
+                        "fields": {"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
+                        "aggregate": {"dimensions":["uid"],"timestamp":"occurred","methods":["SUM"]}
+                    }
+                }
+            }
+        ]
+    });
+    let bindings = Bindings::from_value(&doc).unwrap();
+    let rt = Runtime::from_bindings(bindings, tmp.path()).unwrap();
+    let p = program("SUM", "amount", "status == facts.status");
+    check(&rt, &p).unwrap();
+    let eval = rt.evaluation(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(10),
+        None,
+    );
+    let run =
+        || codel_engine::execute(&p, &eval, json!({"uid":"x","status":"failed"}), 120, true).result;
+    assert_eq!(run().unwrap_err().code, "E_BINDING");
+    // Retry after a failed first resolution. Subsequent reads use the same pool.
+    std::env::set_var(key, format!("sqlite://{}", path.display()));
+    let first = run();
+    std::env::remove_var(key);
+    assert_eq!(first.unwrap()["set"]["value"], 11);
+    db.execute("UPDATE attempts SET amount = 0", []).unwrap();
+    assert_eq!(run().unwrap()["set"]["value"], 0);
 }

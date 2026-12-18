@@ -1,12 +1,13 @@
 # Codel Model
 
-A Model requests one prediction from a specific revision of a host-bound
-model. The policy decides how to use the prediction.
+A Model requests one prediction from a host-bound model. The policy decides how to use the prediction.
+
+Check the [external contract](contracts.md#service-and-model) when a catalog is supplied.
 
 ## Declaration
 
 Use a nonempty `model` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind. The required [`from`](overall.md#external-capabilities) selects a `model` asset.
+unique within this kind. The required [`from`](overall.md#external-capabilities) selects an entry in `models`.
 Optional fields are a nonblank `name` and a string `description`. For cross-file references use
 [`import.models`](import.md#2-import-groups) in each referring file.
 
@@ -14,7 +15,6 @@ Optional fields are a nonblank `name` and a string `description`. For cross-file
 model:
   - id: submission
     from: submission
-    revision: "v3"
     params:
       link_count: facts.link_count
       text: facts.text
@@ -27,9 +27,13 @@ also requires these fields.
 
 | Field | Contract |
 |---|---|
-| `revision` | Nonblank string selecting the exact model revision. Never substitute a different revision. |
 | `params` | Nonempty map from input names to scalar paths in facts, features or upstream models. Pass only these values, preserving their types. |
 | `fields` | Nonempty map from result names to `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. |
+
+The host chooses where to run the prediction. The declaration accepts
+neither `revision` nor deployment fields such as `path` or `url`.
+To request two deployments in one policy, use distinct published assets
+in `from`. Both must match their own input and output signatures.
 
 ## Input dependencies
 
@@ -67,7 +71,10 @@ A missing count prevents inference. Zero is a present value.
 rule:
   id: predicted_flag
   name: "Check the classifier when the count is available"
-  when: exists(facts.link_count) && model.submission.flagged
+  when:
+    all:
+      - exists(facts.link_count)
+      - model.submission.flagged
   score: 10
 ```
 

@@ -18,7 +18,10 @@ pub mod spec {
             .map(|(_, text)| *text)
     }
 }
-pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
+pub use codel_compiler::{
+    decode as decode_source, input as validate_input, prefer_not, quote_yaml_conflicts,
+    structured_condition, validate,
+};
 pub use codel_engine::{
     BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
     Progress, Provider, Record, StaticList, Unbound,
@@ -68,6 +71,17 @@ pub use repository::Repository;
 
 #[derive(Clone, Debug)]
 pub struct Policy(Arc<codel_lang::Program>);
+/// Discover the import graph with recoverable punctuation quoted in memory.
+pub fn resolve_for_format(root: &Path, entry: &str) -> Result<BTreeMap<String, String>> {
+    let mut originals = BTreeMap::new();
+    codel_compiler::resolve(&[entry], |name| {
+        let src = codel_compiler::read(root, name)?;
+        let repaired = quote_yaml_conflicts(&src).unwrap_or_else(|| src.clone());
+        originals.insert(name.to_owned(), src);
+        Ok(repaired)
+    })?;
+    Ok(originals)
+}
 pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
     let g = codel_compiler::resolve(&[entry], |x| codel_compiler::read(root, x))?;
     Ok(json!({"files":g.files,"registry":g.program.registry,"resources":g.program.resources}))
@@ -232,6 +246,10 @@ impl Policy {
     }
     pub fn registry(&self) -> &[Value] {
         items(&self.0.registry)
+    }
+    /// Advisory findings for this compiled revision. No policy source is rewritten.
+    pub fn warnings(&self) -> &[Value] {
+        &self.0.warnings
     }
     /// Read the compiled predicates of a decision table for diagnostics.
     pub fn table_rows(&self, id: &str) -> Option<&[Value]> {

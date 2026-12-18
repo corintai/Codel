@@ -87,18 +87,17 @@ connection for each logical asset and describes the wire format of each operatio
 ```yaml
 feature:
   - id: risk_score
-    from: profiles
+    from: customer_risk_scores
     lookup:
       field: score
-      by:
-        uid: "${facts.uid}"
+      where: uid == facts.uid
 
 list:
-  - {id: blocked, from: blocked}
+  - {id: blocked_accounts, from: blocked_accounts}
 
 service:
-  - id: checks
-    from: checks
+  - id: risk_checks
+    from: risk_checks
     operation:
       - id: assess
         read_only: true
@@ -107,52 +106,77 @@ service:
 ```
 
 Configure connections and permissions once in a trusted `bindings.yaml`.
+The examples give each provider a driver or type suffix. For instance,
+`history_postgres` publishes `customer_risk_scores` from the `profiles`
+table. Only the business ID appears in the policy.
 
 ```yaml
 provider:
-  - id: history
+  - id: history_postgres
     type: sql
     driver: postgres
-    url: "${RISK_DB}"
+    url: '${RISK_DB}'
     default_schema: risk
     pool_size: 8
-    timeout_ms: 1000
-    capabilities: [feature.lookup]
-    datasets:
-      profiles: {columns: {uid: text, score: number}}
+    feature_sources:
+      customer_risk_scores:
+        table: profiles
+        description: "One current risk score per customer."
+        fields:
+          uid: {type: STRING, description: "Customer identifier"}
+          score: {type: NUMBER, description: "Probability of default from 0 to 1"}
+        lookup:
+          keys: [uid]
     access:
       mode: read_only
-      resources: [profiles]
+      resources: [customer_risk_scores]
       schemas: [risk]
       tables:
-        profiles: {columns: [uid, score]}
-      scope: {tenant: checkout}
+        profiles:
+          columns: [uid, score]
+      scope:
+        tenant: checkout
 
-  - id: local
+  - id: blocklist_memory
     type: memory
-    lists: [blocked]
+    lists:
+      blocked_accounts:
+        description: "Blocked accounts"
+        key: {type: STRING, description: "Account ID"}
+        match_types: [EXACT]
     entries: [acct_7, acct_8]
 
-  - id: risk_api
+  - id: risk_http
     type: http
-    url: "${RISK_API}"
-    auth: {type: bearer, token: "${RISK_TOKEN}"}
-    limits: {max_concurrency: 16}
+    url: '${RISK_API}'
+    auth:
+      type: bearer
+      token: '${RISK_TOKEN}'
+    limits:
+      max_concurrency: 16
     access:
       methods: [GET]
       operations: [assess]
       paths: [/score]
     services:
-      checks:
-        assess:
-          method: GET
-          path: /score
-          mapping: {score: risk.score}
+      risk_checks:
+        description: "Risk checks"
+        operations:
+          assess:
+            method: GET
+            path: /score
+            mapping:
+              score: risk.score
+            description: "Retrieve the current score"
+            params: {}
+            response:
+              score: {type: NUMBER, description: "Risk score"}
 ```
 
 Each published asset name selects one provider for reads. Several
-Features can query `profiles` without changing this file. Omit `capabilities` to use all operations
-implemented by its configured adapters. An explicit list is an allowlist.
+Features can query `customer_risk_scores` without changing this file.
+Omit provider-level `capabilities` to use all operations implemented by
+the configured adapters. An explicit list is an allowlist.
 An empty list grants nothing. Unknown or unsupported grants fail with
 `E_BINDING`. The runtime checks each required capability before activation
 and enforces the restrictions during dispatch, including direct SDK calls,
@@ -216,32 +240,32 @@ Use the same object for a YAML file and a database JSON document.
 | Key | Operator configuration |
 |---|---|
 | `provider` | List of connections with unique `id` and `type`. Omit when unused. |
-| `freshness` | Optional publication requirements keyed by dataset name. All reads from that dataset must supply evidence. |
+| `freshness` | Optional publication requirements keyed by feature source name. All reads from that feature source must supply evidence. |
 
 A provider publishes the assets it serves. Use a unique logical name across
 all kinds. Consult the [language rules](../../spec/0.1/overall.md#external-capabilities)
 for how policies select them. There is no implicit route by policy ID.
 
-| Provider field | Example | Catalog type |
+| Provider and catalog group | Inline contract | Policy declaration |
 |---|---|---|
-| `datasets` | `[events, customers]` or a map of SQL dataset settings | `feature` |
-| `lists` | `[blocked]` or `{watch: {cache_ttl: 60}}` | `list` |
-| `graphs` | `[account_links]` | `graph` |
-| `models` | `[credit_risk]` | `model` |
-| `services` | `{checks: {assess: {method: GET, path: /score}}}` | `service` |
-| `stores` | `[counters]` | `state` |
-| `destinations` | `[manual_review]` | `action` |
+| `feature_sources` | `lookup`, `aggregate` or `temporal` alongside `fields` or `value` | `feature` |
+| `lists` | `key` and `match_types` | `list` |
+| `graphs` | `start`, `relation`, `target` and `max_hops` | `graph` |
+| `models` | `inputs` and `outputs` alongside the private `path` | `model` |
+| `services` | `operations` with typed parameters and responses | `service` |
+| `state_stores` | `key_types` and `value_types` | `state` |
+| `destinations` | `params` shared by all subscribers | `action` |
 
-Only SQL and Redis query providers can publish `datasets`. An HTTP provider
-with `datasets`, `feature.lookup`, `feature.aggregate` or `feature.temporal`
+Only SQL and Redis query providers can publish `feature_sources`. An HTTP provider
+with `feature_sources`, `feature.lookup`, `feature.aggregate` or `feature.temporal`
 fails to load with `E_BINDING`. To migrate an existing Feature, move its
-dataset to SQL and keep the same `from`. For a lookup, use `lookup.by` with
-the SQL key columns, or keep `lookup.key` with Redis. To call an HTTP API
+feature source to SQL and keep the same `from`. For SQL or Redis lookups, match
+the keys in `lookup.keys` using `lookup.where`. To call an HTTP API
 from a Pipeline, bind a Service operation under `services`.
 
 Several output providers can subscribe to one destination. The dispatcher
 visits them in provider declaration order. See [Action delivery](../../docs/domains/actions/design.md).
-Service operations are nested directly under the asset name. Each
+Declare Service operations under `services.<id>.operations`. Each
 entry is keyed by the local operation ID. Set `method` to `GET`, `POST`,
 `PUT`, `PATCH` or `DELETE` and specify a relative `path`. The runtime
 encodes `{param}` path segments and the listed `query_params`. For POST,
@@ -259,6 +283,76 @@ Only List routes accept `cache_ttl` and `reload_interval`, in seconds.
 All writes in one State commit must resolve to the same store. The runtime
 checks the complete batch before attempting any write.
 
+## Logical contracts
+
+Use a map keyed by logical ID for each resource group in
+[bindings.yaml](schema/bindings.json). The group determines the resource type.
+Declare the [logical signature](../../spec/0.1/contracts.md) alongside its physical
+settings. The runtime validates all signatures and routes before activation,
+including unused assets. It rejects the old top-level `contracts` key, lists
+of IDs and explicit resource `type` fields with `E_BINDING`.
+
+For each Action destination, put `description` and `params` on exactly one
+subscriber. Other subscribers use the same key with `{}`. Any provider
+may supply the signature. Missing or duplicate definitions fail even if
+the duplicate signatures match. See [the two-subscriber example](../../docs/domains/actions/design.md).
+A contract cannot create a route, add a capability
+or override a grant. The bindings schema covers the document envelope and
+logical contracts. The runtime checks driver settings and cross-references.
+
+```yaml
+provider:
+  - id: scenario_sqlite
+    type: sql
+    driver: sqlite
+    url: '${PROFILE_DB}'
+    default_schema: main
+    feature_sources:
+      borrower_profiles:
+        table: profiles
+        description: "Current credit profile per borrower"
+        fields:
+          subject: {type: STRING, description: "Borrower identifier"}
+          credit_points: {type: INTEGER, description: "Credit score in points", nullable: false}
+        lookup:
+          keys: [subject]
+
+  - id: transfer_review_http
+    type: http
+    url: '${REVIEW_URL}'
+    path: /review
+    fields: [operation]
+    destinations:
+      open_manual_review:
+        description: "Queue a transfer for human review"
+        params:
+          operation: {type: STRING, description: "Transfer identifier"}
+          probability: {type: NUMBER, description: "Estimated risk", required: false}
+```
+
+Use [the matching rules](../../spec/0.1/contracts.md) to check a policy.
+Use the following fields to document the deployment.
+
+| Group | Binding and published metadata |
+|---|---|
+| `feature_sources` | Keep typed `fields` alongside the query modes. Optional `nullable` describes stored values. Omit it when unknown. Declare one or more modes. SQL `lookup.keys` lists the key columns. Redis declares ordered `lookup.keys` and either a scalar `value` or a `format` with typed `fields`. Both `aggregate` and `temporal` declare `dimensions`. Supply `timestamp` for window or temporal queries and `methods` for aggregates. |
+| `lists` | Give the key a type and a description. Enumerate `match_types`. List entries stay private. |
+| `services` | Describe every operation under `operations`. Each has `description`, `params` and `response`. Declare every path, body and query parameter. Path and body placeholders are mandatory. Query parameters may be optional. Projected response names must agree with the mapping. The runtime derives `read_only` from GET. |
+| `models` | Declare a private `path`, typed `inputs` and typed `outputs`. Match an adapter signature when supplied. |
+| `graphs` | Describe the typed `start` key and supply `relation`, `target` and `max_hops`. Match the relation and target of an in-memory graph. |
+| `state_stores` | List the store's `key_types` and `value_types`. The effective capabilities determine whether writes are allowed. |
+| `destinations` | Declare one `params` map per destination. Every field selected by any subscriber must be required. Each subscriber still projects its own payload. |
+
+Every non-Feature contract includes a public `description`. Typed fields use
+`type` and `description`. Service and Action parameters default to required.
+Use `required: false` for an optional parameter. Service inputs can also
+use `ARRAY` and `OBJECT`. Those types check the container only. See the
+[Risk](../../examples/config/risk/bindings.yaml),
+[Fraud](../../examples/config/fraud/bindings.yaml),
+[Security](../../examples/config/security/bindings.yaml) and
+[Agent governance](../../examples/config/agent-governance/bindings.yaml)
+configurations for complete examples.
+
 ## Resource catalog
 
 `Bindings` is the public name for a decoded `RuntimeConfig`. Construct it from
@@ -267,29 +361,34 @@ or `from_json`, or from a database JSON object with `from_value`. Calling
 `bindings.catalog()` projects logical metadata without resolving secrets,
 opening connections or scanning databases. Apply any host restrictions first.
 After activation, `runtime.catalog()` projects the authorized assets.
-The snapshot contains `schema_version: 4`, a content hash in `revision` and
-a sorted `catalog` array. Each item has a logical `id`, a `type` and effective
-`capabilities`. Use `describe("profiles")` to retrieve one item by name.
+The [v10 snapshot](schema/catalog.json) contains `schema_version: 10`,
+a content hash in `revision` and one map per nonempty resource group.
+A resource's group and map key identify it. Read the authorized signature
+directly from the entry. For example, `describe("borrower_profiles")`
+returns the body of `feature_sources.borrower_profiles`, including
+`lookup.keys` and `fields`. Search also matches group names and permitted
+capability names such as `feature.lookup`.
 
-Version 4 renames the catalog type `dataset` to `feature`. Each name under
-`datasets` in the bindings identifies a source that one or more Features can
-select with [`from`](../../spec/0.1/overall.md#external-capabilities).
-The source ID and `feature.*` capabilities stay the same. Regenerate version
-3 snapshots from the original bindings with `bindings.catalog()` or
-[`codel catalog refresh`](../codel-cli/README.md#runtime-home-and-catalog).
+A Service operation contains `params`, `response` and the derived
+`read_only` flag. Only State stores publish explicit `capabilities`,
+either `[read]` or `[read, write]`. Provider-level capability allowlists
+still restrict what the host may expose. See the
+[matching rules](../../spec/0.1/contracts.md) for each resource kind.
 
-Where configured, the projection includes public descriptions, allowed
-dataset columns and types, Service operations and mapped result names,
-graph relation and target, and model input and output names. A missing
-signature means that metadata is unavailable. Avoid sensitive information
+Rename the old provider keys `datasets` and `stores` to `feature_sources`
+and `state_stores`. Rebuild exported snapshots from the migrated bindings.
+Older snapshots and bindings are rejected.
+See [describing Feature sources](../../docs/architecture.md#describing-feature-sources)
+for the binding formats and visibility rules.
+
+Avoid sensitive information
 in descriptions. Provider IDs, SQL tables, secrets, transport addresses,
 raw entries, graph data and physical subscribers stay private. One logical
 destination appears once even when it has several subscribers.
 
 `ResourceCatalog::from_json` checks the format and digest. The digest detects
 changes to the projected contract. It cannot establish trust or freshness.
-`Policy::check_catalog` checks required capabilities, asset IDs, operations,
-declared delivery targets, graph relations and available model signatures.
+`Policy::check_catalog` checks all referenced assets against their signatures.
 Activation still checks connector-specific rules such as SQL mappings and
 HTTP paths. Live authorization applies to every call and delivery.
 
@@ -321,21 +420,37 @@ Use references for all secrets. Hosts authorize the original reference before
 the runtime reads the environment. Names match `[A-Za-z_][A-Za-z0-9_]*`.
 Embedded references, shell defaults and recursive expansion are unsupported.
 Policy expressions such as `${facts.subject}` use a separate evaluator.
-Missing or blank values fail binding unless explicitly optional. For example, to run with a local HTTP mock and an
-isolated state file, supply the following binding and set both variables.
+A missing or blank environment value fails when the adapter resolves it.
+[SQL queries](#sql-and-redis) resolve their URL on first use. To run with a
+local HTTP mock and an isolated State file, supply the following binding
+and set both variables.
 
 ```yaml
 provider:
-  - id: checks
+  - id: risk_http
     type: http
     url: '${DEMO_CHECKS_URL}'
-    services: {checks: {assess: {method: GET, path: /score}}}
+    services:
+      risk_checks:
+        description: "Risk checks"
+        operations:
+          assess:
+            method: GET
+            path: /score
+            description: "Fetch a risk score"
+            params: {}
+            response:
+              score: {type: NUMBER, description: "Risk score"}
 
-  - id: quota
+  - id: quota_sqlite
     type: sql
     driver: sqlite
     path: '${DEMO_QUOTA_FILE}'
-    stores: [quotas]
+    state_stores:
+      usage_quotas:
+        description: "Quota by account"
+        key_types: [STRING]
+        value_types: [INTEGER]
 ```
 
 Only execute repositories that you trust or have authorized.
@@ -367,6 +482,54 @@ request headers. Neither field is accepted in a binding file. SQL `scope` adds
 constant predicates to queries. Redis `key_prefix` prefixes all lookup keys.
 Use 1–256 ASCII letters, digits, underscores or hyphens followed by a colon. The State prefix `codel:` is reserved.
 
+### Check SQL schemas
+
+Call `Bindings::check_sql_schema` explicitly on **trusted, authorized**
+bindings. It borrows the configuration, so the host can reuse it to create a
+runtime. Neither startup nor catalog generation triggers a metadata check.
+
+```rust
+let bindings = codel::Bindings::from_file(std::path::Path::new("bindings.yaml"))?;
+let one = bindings.check_sql_schema(Some("scenario_sqlite"))?;
+let all = bindings.check_sql_schema(None)?;
+```
+
+Choose one call. A named provider must publish SQL feature sources or lists and
+have a configured URL. Only that provider's connection settings are resolved.
+The whole file still has to satisfy the static binding contract. With `None`,
+every SQL query provider with feature sources or lists must pass. An unset URL
+variable, blank value or malformed URL fails the check with `E_BINDING`.
+SQL State stores manage their own storage and have no declared
+feature source schema. Other adapters stay closed.
+
+The check uses the provider's `timeout_ms` for its entire inspection. It
+resolves physical table aliases and schemas as for execution, checks table
+and column grants, and reads metadata for tables and views, including empty
+ones. It checks declared columns, fixed scope, list fields, snapshot storage,
+and configured freshness columns. Extra database columns are allowed. The
+first error stops the check. Missing or incompatible columns produce
+`E_BINDING`. Connection failures or timeouts can produce `E_PROVIDER`.
+Diagnostics identify the provider without printing its URL.
+
+| Logical type | Examples of compatible physical types |
+|---|---|
+| `STRING` | SQLite `TEXT`, PostgreSQL or MySQL `VARCHAR`, ClickHouse `String` |
+| `INTEGER` | SQLite `INTEGER`, PostgreSQL or MySQL `BIGINT`, ClickHouse `Int64` |
+| `NUMBER` | Integer types, floating-point types and supported decimal types |
+| `BOOLEAN` | Native booleans, MySQL columns reported as `BOOLEAN`, SQLite integer flags |
+
+RisingWave uses PostgreSQL wire types. ClickHouse `Nullable` and
+`LowCardinality` wrappers preserve the underlying type. The check never
+samples business rows. It cannot establish value ranges, SQLite storage
+classes for individual values, JSON content, nullability or freshness.
+
+The report contains two arrays. `checked` lists provider IDs and
+`unverified` lists `provider.asset.field` paths for SQLite columns without
+declared types and logical fields inside JSON snapshots. For snapshots the
+dimension and payload columns must still exist. A successful call can return
+empty `checked` or nonempty `unverified`. A deployment requiring full
+coverage can enforce those conditions before it starts serving requests.
+
 ### SQL and Redis
 
 Start from the [bindings fixture](../../tests/bindings/velocity.json).
@@ -377,11 +540,19 @@ ClickHouse uses its HTTP endpoint. Unqualified tables require `default_schema`
 Without a default schema Codel emits an unqualified MySQL table name, keeping
 the configured database name out of SQL traces.
 
-PostgreSQL, MySQL and RisingWave bindings may set `optional: true` when independent
-examples share a policy set. Only an absent URL variable defers the connection.
-The mapping is still validated. Reading an unconfigured source fails with
-`E_PROVIDER`. Blank or malformed URLs still fail binding. By default all URL
-variables are required. Reload the deployment after configuring the environment.
+SQL Feature and List providers require a `url` declaration. Activation
+checks the configuration structure, reference syntax and policy mappings.
+The first query to each provider resolves its URL and initializes its
+connection pool or HTTP client. A branch that never reads the provider
+needs no database credentials. A missing URL variable or invalid connection
+setting fails that read with `E_BINDING`. A later read can retry a failed
+initialization. Once initialized, concurrent queries share the same pool
+or client until the runtime is replaced. Reload to change its URL.
+
+To verify credentials and metadata before serving requests, explicitly
+[check SQL schemas](#check-sql-schemas). This opens separate connections.
+State storage, including the State adapter on a shared PostgreSQL provider,
+has its own activation lifecycle.
 
 Optional `scope` maps column names to constant values
 added to every query. The SQL pool defaults to four connections. The source
@@ -390,22 +561,34 @@ timeout defaults to 3000 ms.
 Declare a connection once. The compiled policy supplies the query plan.
 An embedding host should authorize the physical tables and columns reported
 by `sql_access` before preparing any connector. Standalone policies are
-trusted. Publish a dataset once for all Features that read it.
+trusted. Publish a feature source once for all Features that read it.
 
 ~~~yaml
 provider:
-  - id: transactions
+  - id: transactions_postgres
     type: sql
     driver: postgres
-    url: "${TRANSACTIONS_URL}"
+    url: '${TRANSACTIONS_URL}'
     default_schema: public
-    datasets: [transfers]
+    feature_sources:
+      transfer_history:
+        table: transfers
+        fields:
+          uid: STRING
+          occurred_at: INTEGER
+          amount: INTEGER
+          payee: STRING
+          status: STRING
+        aggregate:
+          dimensions: [uid]
+          timestamp: occurred_at
+          methods: [COUNT, SUM, DISTINCT]
 ~~~
 
-**SELECT** derives the table from the Feature’s `from`, keys from `lookup.by`
+**SELECT** derives the table from the Feature’s `from`, key equalities from `lookup.where`
 and the value column from `lookup.field` or the Feature ID. Bindings can
-optionally override physical table names under `datasets`. Declare non-text
-ClickHouse keys in the entity's `columns` map.
+optionally override physical table names under `feature_sources`. Declare non-text
+ClickHouse keys in the feature source’s `fields` map.
 
 **Snapshots** use `field` to select a column holding a complete JSON row
 array, shared by aggregation and elapsed-time Features. TEMPORAL defaults to
@@ -426,22 +609,10 @@ table, dimension, timestamp, projection, window and filters from the Feature.
 Use a non-null integer Unix timestamp in UTC seconds and a complete event
 source where an empty match proves zero events.
 
-Multiple Features can aggregate `transfers` using just the connection above.
-For a physical alias or explicit types, use this map instead of the list to the provider.
-
-~~~yaml
-datasets:
-  transfers:
-    table: settled_transfers
-    columns: {amount: integer, payee: text, status: text}
-~~~
-
-The runtime infers types from the method and predicate literals without
-querying database catalogs. The dimension, distinct projection and dynamic
-equality operands default to text, numeric aggregates to integers and dynamic
-ordering operands to numbers. If supplied, `columns` must include all projected
-and filtered event fields. It can also override the dimension type. Supported
-types are `integer`, `number`, `text` and `boolean`.
+Multiple Features can use this source within its declared modes. Here `transfer_history`
+selects the `transfers` table. To change tables, set `table: settled_transfers`.
+Declare the dimension, timestamp, projected and filtered fields in
+`fields`. Supported types are `INTEGER`, `NUMBER`, `STRING` and `BOOLEAN`.
 
 | Method | Supported input | Empty result |
 |---|---|---|
@@ -477,11 +648,13 @@ must agree with the mapping. Deletions and in-place edits invalidate the
 append-only guarantee. Freshness-protected resources still require snapshots.
 
 ~~~yaml
-datasets:
-  events:
+feature_sources:
+  payment_events:
+    table: events
+    aggregate: {dimensions: [uid], timestamp: event_timestamp, methods: [SUM]}
     available_at: received
     append_only: true
-    columns: {amount: integer}
+    fields: {uid: STRING, event_timestamp: INTEGER, received: INTEGER, amount: INTEGER}
 ~~~
 For replay, the engine records the tagged aggregate value.
 
@@ -506,7 +679,10 @@ results above 10,000 entries. For live-only data omit `visible_at`.
 
 ~~~yaml
 lists:
-  watch:
+  watched_accounts:
+    description: "Accounts under review"
+    key: {type: STRING, description: "Account ID"}
+    match_types: [EXACT]
     table: memberships
     field: account
     visible_at: valid_from
@@ -534,11 +710,54 @@ stops the decision.
 An entity without visibility or append-only metadata defaults to live-only reads. The requested cutoff must match the UTC
 second at evaluation or batch start. Work crossing a second boundary keeps
 that initial cutoff. A current source cannot reproduce a historical snapshot.
-For Redis use this mode with GET or HGET, `driver: "redis"` and `key_prefix`. The default
-result is a string. Set `json: true` for JSON-encoded numbers and objects.
 For unprotected SQL lookups the entity setting `cache_ttl_seconds` enables bounded reuse of found
 values, including null. Historical cache entries include the evaluation cutoff.
 No cache is enabled by default. Protected reads always recheck the source.
+
+### Redis lookup keys
+
+Set `type: kv`, `driver: redis` and a provider `key_prefix`
+such as `balance:`. The prefix already ends in a colon. Resolve the
+[lookup predicates](../../spec/0.1/feature.md#lookup-keys-and-fields) by
+name, join values in `lookup.keys` order and prepend the prefix once.
+The feature source ID contributes no text to the key.
+
+| Prefix | Ordered keys | Facts | Redis key |
+|---|---|---|---|
+| `balance:` | `[account_id]` | `account_id = A1001` | `balance:A1001` |
+| `balance:` | `[tenant_id, account_id]` | `account_id = A1001`, `tenant_id = shop42` | `balance:shop42:A1001` |
+
+Use nonempty strings. Reserve `:` as the separator in a composite key.
+A single key may contain `:`. The [example](../../docs/examples.md#redis-composite-lookup)
+uses three prefixes on one Redis instance. Feature sources that share a prefix and
+the same ordered values address the same Redis entry.
+
+Put `lookup.keys` and the result declaration on each feature source.
+Redis reads current data only.
+
+| Feature source declaration | Command | Result |
+|---|---|---|
+| `value` | `GET key` | One scalar of the declared type |
+| `format: hash` with `fields` | `HGET key field` | One hash member |
+| `format: json` with `fields` | `GET key` | One top-level member of a JSON object stored as text |
+
+For example, store `{"active":true}` under `account:A1001` and set the
+provider prefix to `account:`.
+
+~~~yaml
+feature_sources:
+  account_profiles:
+    lookup: {keys: [account_id]}
+    format: json
+    fields:
+      active: {type: BOOLEAN, description: "Whether the account is active"}
+~~~
+
+For scalar and hash reads, `STRING` preserves the stored text, including
+leading zeros. Encode numbers and booleans as JSON literals such as
+`600`, `12.5` or `true`. For JSON objects the selected member must already
+have the declared type. See [lookup results](../../spec/0.1/feature.md#lookup-results)
+for missing members, nulls and failures.
 
 ### File locations
 
@@ -593,7 +812,7 @@ resolved operation inputs. Configure the endpoint to accept these shapes.
 |---|---|---|
 | `list` | `{"key":"acct-7"}` | Boolean or array of entries |
 | `graph` | `{"start":1,"relation":"shared","target":"blocked","hops":2}` | `{"complete":true,"count":2}` |
-| `model` | Model parameters. `X-Model-Revision` carries the declared revision. | Object matching the declared fields |
+| `model` | Model parameters as JSON posted to the configured model path. | Object matching the declared fields |
 | `state` | `{"state":"quota","key":"acct-7"}` | `found` with `value` and `revision` on a hit |
 | `commit` | `{"writes":[...]}` with each State ID, `from`, key, baseline and value | `{"committed":true}` after atomic commit, HTTP 409 on conflict |
 
@@ -608,7 +827,9 @@ operations and authorize each logical destination explicitly.
 
 ### Other resources
 
-The following are independent binding examples. A file List uses its binding’s
+The following provider settings illustrate connector configuration only.
+They publish no logical assets. To expose a resource, add its
+[route and contract](#logical-contracts). A file List uses its binding’s
 `reload_interval` in seconds. A failed refresh fails the read. Graph counts
 distinct target nodes through the specified hop bound, excluding the start
 even on cycles. Use `type: http` for an external graph store. Use an HTTP REST
@@ -617,14 +838,14 @@ provider for [text inspection](../../spec/0.1/service.md#text-inspection).
 ```json
 {
   "provider": [
-    {"id":"blocked","type":"memory","entries":["acct-7"]},
-    {"id":"watch","type":"file","driver":"json","path":"watch.json"},
-    {"id":"network","type":"memory","graph":{"relation":"shared","target":"blocked","edges":[[1,2],[2,3]],"targets":[3]}},
-    {"id":"document_scanner","type":"http","url":"https://scanner.example.invalid"},
-    {"id":"local","type":"sql","driver":"sqlite","path":"state.sqlite"},
-    {"id":"shared","type":"sql","driver":"postgres","url":"${STATE_URL}","namespace":"payments"},
-    {"id":"signals","type":"http","url":"https://signals.example.invalid","auth":{"type":"bearer","token":"${SIGNALS_TOKEN}"}},
-    {"id":"remote","type":"http","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
+    {"id":"blocklist_memory","type":"memory","entries":["acct-7"]},
+    {"id":"watchlist_json","type":"file","driver":"json","path":"watch.json"},
+    {"id":"account_links_memory","type":"memory","graph":{"relation":"shared","target":"blocked","edges":[[1,2],[2,3]],"targets":[3]}},
+    {"id":"document_scanner_http","type":"http","url":"https://scanner.example.invalid"},
+    {"id":"state_sqlite","type":"sql","driver":"sqlite","path":"state.sqlite"},
+    {"id":"state_postgres","type":"sql","driver":"postgres","url":"${STATE_URL}","namespace":"payments"},
+    {"id":"signals_http","type":"http","url":"https://signals.example.invalid","auth":{"type":"bearer","token":"${SIGNALS_TOKEN}"}},
+    {"id":"remote_state_http","type":"http","url":"https://provider.example.invalid/call","status_url":"https://provider.example.invalid/status"}
   ]
 }
 ```
@@ -664,6 +885,40 @@ resubmitting frozen inputs only to the recorded HTTP models. Credentials and
 endpoint routing remain deployment settings. Custom providers own the identity
 and audit of their underlying physical connections.
 
+### HTTP prediction paths
+
+For a REST predictor, set the provider base `url` and give each model
+a `path` starting with `/`. The runtime appends it to the base path
+and posts just the named inputs. Placeholders, absolute URLs, query strings,
+fragments and parent segments are invalid. The caller sends no revision header.
+For example, one HTTP provider can route different models to different endpoints.
+
+```yaml
+provider:
+  - id: risk_http
+    type: http
+    url: https://scores.example.invalid/api
+    models:
+      payment_risk:
+        path: /payments/v2/predict
+        description: "Probability of payment fraud"
+        inputs:
+          amount: {type: INTEGER, description: "Amount in cents"}
+        outputs:
+          probability: {type: NUMBER, description: "Probability from zero to one"}
+      refund_risk:
+        path: /refunds/v1/predict
+        description: "Probability of refund abuse"
+        inputs:
+          count: {type: INTEGER, description: "Prior refunds"}
+        outputs:
+          probability: {type: NUMBER, description: "Probability from zero to one"}
+```
+
+Changing only a path preserves the policy and catalog revisions. Keep the
+deployment identity and artifact digest for audits. Use separate logical
+IDs when a policy needs both predictions at once.
+
 ### HTTP model service
 
 Use `type: http` and a `model` object for the independent Decision
@@ -696,8 +951,17 @@ from pathlib import Path
 model = json.loads(Path("test-config.json").read_text())["model"]
 binding = dict(type="http", url="http://127.0.0.1:8380",
                model=model, timeout_ms=1000, concurrency=8)
+io = model["profile"]["io"]
+contract = {
+    "path": "/",
+    "description": "Risk prediction",
+    "inputs": {f["name"]: {"type": f["kind"].upper(), "description": f["name"]}
+               for f in io["inputs"]},
+    "outputs": {f["name"]: {"type": "NUMBER", "description": f["meaning"]}
+                for f in io["outputs"]},
+}
 Path("bindings.json").write_text(json.dumps({
-    "provider": [{"id": "predictor", "models": ["risk"], **binding}]
+    "provider": [{"id": "risk_http", "models": {"payment_risk": contract}, **binding}],
 }))
 ```
 
@@ -706,19 +970,21 @@ bindings. For example, the corresponding policy can declare this model.
 
 ```yaml
 model:
-  - id: risk
-    from: risk
-    revision: fixture-v1
+  - id: payment_risk
+    from: payment_risk
     params: {age: facts.age, amount: facts.amount, count: facts.count}
     fields: {risk: NUMBER}
 ```
 
-The policy ID is a local name. The binding pins the published model ID.
-Use the exact published revision and all input and output names. The
+The dedicated protocol uses the provider's `model.identity` to verify
+the published artifact. Its version belongs to the service protocol.
+All aliases for that deployment share the same path prefix. Use `/` for
+the service root. The client appends `/v1/describe` or the prediction
+endpoint to the prefix. Match all input and output names. The
 service accepts numeric, boolean and string inputs. Missing policy facts
 still fail before prediction. Declare all outputs as `NUMBER`. The runtime
 orders named values by the schema, checks output names and ranges, and
-exposes `model.risk.risk` in this example.
+exposes `model.payment_risk.risk` in this example.
 
 - Use the service base URL. Plain HTTP permits only `127.0.0.1` and `[::1]`.
   For HTTPS set `tls` in the binding with PEM file paths `ca_path`,
@@ -745,22 +1011,34 @@ a host with read access to the `risk-models` bucket can load a single-output cla
 
 ```yaml
 provider:
-  - id: predictor
+  - id: risk_xgboost
     type: file
     driver: xgboost
-    path: s3://risk-models/risk.ubj
-    inputs: [age, amount, count]
-    output: probability
+    models:
+      payment_risk:
+        path: s3://risk-models/risk.ubj
+        input_order: [age, amount, count]
+        description: "Local risk classifier"
+        inputs:
+          age: {type: INTEGER, description: "Age in years"}
+          amount: {type: NUMBER, description: "Payment amount"}
+          count: {type: INTEGER, description: "Number of prior payments"}
+        outputs:
+          probability: {type: NUMBER, description: "Risk probability"}
 ```
 
-For `type: file`, configure `driver` (`xgboost` or `lightgbm`), `path`,
-ordered `inputs` and one numeric `output`. The optional
-`python` path selects an interpreter with NumPy and the corresponding
-inference library. Each model starts one private Python worker at load time.
-The Model declaration supplies `revision`. One file binding serves a single
-revision per runtime. The runtime computes the artifact SHA-256, compares
-any configured pin and records the actual digest and revision in model
-evidence. A computed digest alone cannot verify the publisher's identity.
+Use `type: file` and `driver: xgboost` or `driver: lightgbm`.
+The provider can set `python` to an interpreter with NumPy and the
+inference library. For each model set `path` to a file relative to the
+bindings directory, an absolute path or a supported object URI. For
+example, replace `s3://risk-models/risk.ubj` with `models/v2/risk.ubj`
+to load the artifact from disk. Inference runs locally in both cases.
+
+Each model gets its own worker. Declare numeric inputs and a single
+`NUMBER` output. For multiple inputs, `input_order` must list each
+input exactly once in the order used for training. One input needs no
+explicit order. Set `sha256` on the model to pin the artifact. The runtime
+checks the pin when present and records the actual digest in model evidence.
 The worker checks the artifact digest, input width and output shape before
 activation. The configured inputs must match all declared parameters. For a multi-output
 model use the HTTP binding above. See [the executable model example](../../tests/runtime/models.py).

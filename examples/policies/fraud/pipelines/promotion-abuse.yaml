@@ -34,7 +34,7 @@ pipeline:
         actions:
           - action: CHECK_DEVICE_SHARING
 
-    - when: facts.accounts_24h >= 0 && facts.accounts_24h % 1 == 0
+    - when: facts.accounts_24h >= 0
       results:
         outcome: APPROVE
         reasons:

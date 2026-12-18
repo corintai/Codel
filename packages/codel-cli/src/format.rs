@@ -1,4 +1,6 @@
+mod conditions;
 mod membership;
+pub(super) use conditions::format_conditions;
 pub(super) use membership::format_guards;
 use std::collections::BTreeSet;
 use yaml_rust2::{
@@ -12,6 +14,7 @@ enum Section {
     CompactResource,
     Guard,
     Resource,
+    Ruleset,
     RuleRefs,
     Entries,
     Entry,
@@ -35,9 +38,8 @@ impl Section {
             (Root, "rule" | "model" | "graph") => CompactResource,
             (Resource | CompactResource | Entry, "when") | (Guard, "all" | "any" | "not") => Guard,
             (Root, "provider") => CompactResource,
-            (Root, "pipeline" | "ruleset" | "table" | "list" | "service" | "state" | "action") => {
-                Resource
-            }
+            (Root, "ruleset") => Ruleset,
+            (Root, "pipeline" | "table" | "list" | "service" | "state" | "action") => Resource,
             (Resource, "step" | "decision" | "conclusion" | "row")
             | (Entry, "parallel" | "route") => Entries,
             (Resource, "operation") => Operations,
@@ -50,7 +52,7 @@ impl Section {
             (Root, "feature_group") => Groups,
             (Root | Group, "feature") => Features,
             (Group, "source") | (Feature, "aggregate" | "temporal" | "lookup") => Query,
-            (Query, "by" | "window") => Fields,
+            (Query, "where" | "window") => Fields,
             _ => Other,
         }
     }
@@ -84,13 +86,15 @@ impl Section {
 struct Layout {
     gaps: BTreeSet<usize>,
     guards: Vec<(usize, usize, String)>,
+    conditions: Vec<(usize, usize, std::ops::Range<usize>)>,
     compact_fields: BTreeSet<usize>,
     expand: BTreeSet<usize>,
     rule_lists: BTreeSet<(usize, usize)>,
+    ruleset_modes: Vec<(usize, usize)>,
 }
 
 // Use YAML events to distinguish declarations from import.features, fields
-// named "by", and text inside comments or literal scalars.
+// named "where", and text inside comments or literal scalars.
 impl Layout {
     fn read(src: &str) -> Option<Self> {
         let mut parser = Parser::new_from_str(src);
@@ -120,6 +124,9 @@ impl Layout {
         let mut first = true;
         match event {
             Event::MappingStart(..) => {
+                let ruleset = section == Ruleset;
+                let section = if ruleset { Resource } else { section };
+                let (mut id, mut name, mut mode) = (None, None, None);
                 let mut after_condition = false;
                 let mut previous_identity = false;
                 loop {
@@ -128,8 +135,9 @@ impl Layout {
                         break;
                     };
                     let child = section.child(&key);
-                    let identity = matches!(section, Resource | Feature | Group)
-                        && matches!(key.as_str(), "id" | "name" | "description");
+                    let identity = (matches!(section, Resource | Feature | Group)
+                        && matches!(key.as_str(), "id" | "name" | "description"))
+                        || (ruleset && key == "mode");
                     if (!first && matches!(section, CompactResource | Operation))
                         || (identity && previous_identity)
                     {
@@ -139,8 +147,30 @@ impl Layout {
                     }
                     previous_identity = identity;
                     after_condition = section == Resource && key == "when";
+                    let before = self.guards.len();
                     self.node(parser, child)?;
+                    if child == Guard && key == "when" && self.guards.len() > before {
+                        self.conditions.push((
+                            pos.line() - 1,
+                            pos.col(),
+                            before..self.guards.len(),
+                        ));
+                    }
+                    if ruleset {
+                        match key.as_str() {
+                            // Use the next key so a multiline name stays intact.
+                            "id" => id = Some(parser.peek().ok()?.1.line() - 1),
+                            "name" => name = Some(parser.peek().ok()?.1.line() - 1),
+                            "mode" => mode = Some(pos.line() - 1),
+                            _ => {}
+                        }
+                    }
                     first = false;
+                }
+                if let (Some(after), Some(mode)) = (name.or(id), mode) {
+                    if after != mode {
+                        self.ruleset_modes.push((after, mode));
+                    }
                 }
             }
             Event::SequenceStart(..) => {
@@ -148,7 +178,7 @@ impl Layout {
                     self.rule_lists.insert((start.line() - 1, start.col()));
                 }
                 let item = match section {
-                    Resource | CompactResource | Guard => section,
+                    Resource | Ruleset | CompactResource | Guard => section,
                     Entries => Entry,
                     Groups => Group,
                     Features => Feature,
@@ -168,7 +198,9 @@ impl Layout {
             }
             Event::Scalar(text, style, ..) if section == Guard => {
                 use yaml_rust2::scanner::TScalarStyle::{Folded, Literal};
-                if !matches!(style, Folded | Literal) && text.contains("in") {
+                if !matches!(style, Folded | Literal)
+                    && (text.contains("in") || conditions::may_have_operator(&text))
+                {
                     self.guards.push((start.line() - 1, start.col(), text));
                 }
             }
@@ -198,22 +230,47 @@ impl Layout {
         } else {
             Self::read(&expanded)?
         };
-        Some(layout.space_sections(&expanded))
+        if layout.ruleset_modes.is_empty() {
+            return Some(layout.space_sections(&expanded));
+        }
+        let reordered = layout.place_ruleset_modes(&expanded)?;
+        Some(Self::read(&reordered)?.space_sections(&reordered))
+    }
+
+    fn place_ruleset_modes(&self, src: &str) -> Option<String> {
+        let mut lines: Vec<_> = src.lines().map(str::to_owned).collect();
+        for &(after, mode) in &self.ruleset_modes {
+            // Keep comments on the following key and the sequence marker on
+            // the first field, even when the item starts with "- mode: ...".
+            let mut dest = with_comments(&lines, after.min(lines.len()));
+            while dest > 0 && lines[dest - 1].is_empty() {
+                dest -= 1;
+            }
+            let start = if lines[mode].trim_start().starts_with("- ") {
+                let dash = lines[mode].find('-')?;
+                lines[mode].replace_range(dash..=dash, " ");
+                let first = lines[mode + 1..]
+                    .iter_mut()
+                    .find(|line| !line.is_empty() && !line.trim_start().starts_with('#'))?;
+                first.get(dash..=dash)?;
+                first.replace_range(dash..=dash, "-");
+                mode
+            } else {
+                with_comments(&lines, mode)
+            };
+            if start >= dest {
+                lines[dest..=mode].rotate_right(mode + 1 - start);
+            } else if mode < dest {
+                lines[start..dest].rotate_left(mode + 1 - start);
+            }
+        }
+        lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+        Some(lines.join("\n").trim_end().to_owned() + "\n")
     }
 
     fn space_sections(self, src: &str) -> String {
         let lines: Vec<_> = src.lines().collect();
-        // A leading comment belongs to the declaration that follows it.
-        let with_comments = |mut i: usize| {
-            while i > 0
-                && lines
-                    .get(i - 1)
-                    .is_some_and(|line| line.trim_start().starts_with('#'))
-            {
-                i -= 1;
-            }
-            i
-        };
+        let with_comments = |i| with_comments(&lines, i);
         let gaps: BTreeSet<_> = self.gaps.into_iter().map(with_comments).collect();
         // Remove existing spacing between fields, including output from older fmt versions.
         let compact: BTreeSet<_> = self.compact_fields.into_iter().map(with_comments).collect();
@@ -230,6 +287,18 @@ impl Layout {
         }
         out
     }
+}
+
+// A leading comment belongs to the declaration that follows it.
+fn with_comments(lines: &[impl AsRef<str>], mut i: usize) -> usize {
+    while i > 0
+        && lines
+            .get(i - 1)
+            .is_some_and(|line| line.as_ref().trim_start().starts_with('#'))
+    {
+        i -= 1;
+    }
+    i
 }
 
 // Split only at YAML collection delimiters. Copy the original scalar spelling,
@@ -488,6 +557,65 @@ table:
     }
 
     #[test]
+    fn ruleset_mode_follows_name_or_id_and_keeps_its_comments() {
+        let src = r#"ruleset:
+  id: risk
+  name: "Payment risk"
+  description: "Score the payment"
+  rules: [check, flag]
+  conclusion:
+    - default: true
+      signal: PASS
+  # Run both rules
+  mode: ALL # scored
+---
+ruleset:
+  - id: gate
+    rules: [block]
+    mode: VETO
+  - id: second
+    mode: VETO
+    name: Second gate
+    rules: [other]
+"#;
+        let out = normalized(src).unwrap();
+        assert!(out.contains("  name: \"Payment risk\"\n  # Run both rules\n  mode: ALL # scored\n  description:"), "{out}");
+        assert!(
+            out.contains("  - id: gate\n    mode: VETO\n\n    rules:"),
+            "{out}"
+        );
+        assert!(
+            out.contains("    name: Second gate\n    mode: VETO\n\n    rules:"),
+            "{out}"
+        );
+        assert_eq!(
+            codel::decode_source(src).unwrap(),
+            codel::decode_source(&out).unwrap()
+        );
+        assert_eq!(normalized(&out).unwrap(), out);
+    }
+
+    #[test]
+    fn ruleset_mode_can_start_a_list_item_or_follow_a_multiline_name() {
+        let src = "ruleset:\n  - mode: VETO\n    id: gate\n    name: |-\n      Check\n      eligibility\n    rules: [block]\n";
+        let out = normalized(src).unwrap();
+        assert_eq!(out, "ruleset:\n  - id: gate\n    name: |-\n      Check\n      eligibility\n    mode: VETO\n\n    rules:\n      - block\n");
+        assert_eq!(normalized(&out).unwrap(), out);
+    }
+
+    #[test]
+    fn inline_ruleset_mode_moves_without_reordering_rule_ids_or_unrelated_fields() {
+        let src = "ruleset: {id: gate, name: Gate, rules: [z, a], mode: VETO}\nfields:\n  id: INTEGER\n  status: STRING\n  mode: STRING\n";
+        let out = normalized(src).unwrap();
+        assert!(
+            out.contains("  name: Gate\n  mode: VETO\n\n  rules:\n    - z\n    - a\n"),
+            "{out}"
+        );
+        assert!(out.ends_with("  id: INTEGER\n  status: STRING\n  mode: STRING\n"));
+        assert_eq!(normalized(&out).unwrap(), out);
+    }
+
+    #[test]
     fn rule_references_keep_order_and_comments_without_expanding_imports() {
         let src = "import:\n  rules: [rules/check.yaml]\nruleset:\n  id: check\n  rules: ['z', a] # order\n";
         let out = normalized(src).unwrap();
@@ -517,8 +645,7 @@ feature_group:
   - id: history
     from: events
     source:
-      by:
-        subject: "${facts.subject}"
+      where: subject == facts.subject
     feature:
       - id: attempts
         aggregate:
@@ -562,9 +689,9 @@ feature_group:
             assert!(out.contains("name: first\n\n  - id: b"));
             assert_eq!(normalized(&out).unwrap(), out);
         }
-        let src = "model:\n  - id: m\n    revision: v1\n\n    params: {text: facts.text}\n\n    fields: {flag: BOOLEAN, risk: NUMBER}\n  - id: next\n";
+        let src = "model:\n  - id: m\n\n    params: {text: facts.text}\n\n    fields: {flag: BOOLEAN, risk: NUMBER}\n  - id: next\n";
         let out = normalized(src).unwrap();
-        assert_eq!(out, "model:\n  - id: m\n    revision: v1\n    params:\n      text: facts.text\n    fields:\n      flag: BOOLEAN\n      risk: NUMBER\n\n  - id: next\n");
+        assert_eq!(out, "model:\n  - id: m\n    params:\n      text: facts.text\n    fields:\n      flag: BOOLEAN\n      risk: NUMBER\n\n  - id: next\n");
         assert_eq!(normalized(&out).unwrap(), out);
     }
 
@@ -630,7 +757,7 @@ pipeline:
 
     #[test]
     fn compact_queries_preserve_quotes_and_nested_maps() {
-        let src = r#"feature: [{id: orders, from: orders, name: 订单, aggregate: {method: COUNT, by: {id: "${facts.id}"}, window: {size: 1h, on: at}}}, {id: next, dependencies: [orders, count], expression: 'max(1, 2)'}]
+        let src = r#"feature: [{id: orders, from: orders, name: 订单, aggregate: {method: COUNT, where: id == facts.id, window: {size: 1h, on: at}}}, {id: next, dependencies: [orders, count], expression: 'max(1, 2)'}]
 "#;
         let expected = r#"feature:
   - id: orders
@@ -638,8 +765,7 @@ pipeline:
     name: 订单
     aggregate:
       method: COUNT
-      by:
-        id: "${facts.id}"
+      where: id == facts.id
       window:
         size: 1h
         on: at
@@ -660,27 +786,27 @@ pipeline:
 feature_group:
   - id: one
     from: attempts
-    source: {by: {id: 'a,b'}}
+    source: {where: "id == 'a,b'"}
     feature:
       - {id: n, aggregate: {method: COUNT}}
   - id: two
     from: logins
-    source: {by: {id: 'a,b'}}
+    source: {where: "id == 'a,b'"}
     feature:
       - id: m
         description: |
           - name: example
-          by: {inside: text}
+          where: {inside: text}
         aggregate: {method: COUNT}
 ---
 other:
-  by: {untouched: 1}
+  where: {untouched: 1}
 "#;
         let out = normalized(src).unwrap();
         assert!(out.contains("method: COUNT\n\n  - id: two"), "{out}");
-        assert!(out.contains("          - name: example\n          by: {inside: text}"));
+        assert!(out.contains("          - name: example\n          where: {inside: text}"));
         assert!(out.contains("  features: [first.yaml, second.yaml]"));
-        assert!(out.contains("  by: {untouched: 1}"));
+        assert!(out.contains("  where: {untouched: 1}"));
         assert_eq!(normalized(&out).unwrap(), out);
     }
 }

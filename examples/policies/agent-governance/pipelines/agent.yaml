@@ -1,17 +1,20 @@
 import:
   actions: [actions/decisions.yaml]
-  services: [services/checks.yaml, services/outbound.yaml]
-  models: [models/disclosure.yaml]
+  services: [services/tool-authorization.yaml, services/outbound-scan.yaml]
+  models: [models/disclosure-risk.yaml]
 
 pipeline:
   id: agent_tool
   name: "代理工具委托与外发内容审查"
 
-  when: exists(facts.tool) && exists(facts.text)
+  when:
+    all:
+      - exists(facts.tool)
+      - exists(facts.text)
 
   step:
     - id: permission
-      service: checks.grant
+      service: tool_authorization.grant
       params:
         subject: "${facts.subject}"
         tool: "${facts.tool}"
@@ -19,8 +22,11 @@ pipeline:
 
     - id: scan
       output: vars.inspection
-      service: outbound.inspect
-      when: service.permission.available == true && service.permission.authorized == true
+      service: outbound_scan.inspect
+      when:
+        all:
+          - service.permission.available == true
+          - service.permission.authorized == true
       params:
         text: "${facts.text}"
       next: end
@@ -44,7 +50,12 @@ pipeline:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
 
-    - when: "!exists(vars.inspection) || !vars.inspection.complete"
+    - when:
+        any:
+          - not:
+              - exists(vars.inspection)
+          - not:
+              - vars.inspection.complete
       results:
         outcome: HOLD
         actions:
@@ -62,17 +73,17 @@ pipeline:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
 
-    - when: model.disclosure.risk >= 0.7
+    - when: model.disclosure_risk.risk >= 0.7
       results:
         outcome: REVIEW
         set:
-          risk: "${model.disclosure.risk}"
+          risk: "${model.disclosure_risk.risk}"
         actions:
           - action: REQUEST_HUMAN_CONFIRMATION
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
-              risk: "${model.disclosure.risk}"
+              risk: "${model.disclosure_risk.risk}"
               queue: outbound_review
           - action: NOTIFY_REVIEWER
             params:
@@ -83,10 +94,10 @@ pipeline:
       results:
         outcome: APPROVE
         set:
-          risk: "${model.disclosure.risk}"
+          risk: "${model.disclosure_risk.risk}"
         actions:
           - action: LOG_TOOL_CALL
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
-              risk: "${model.disclosure.risk}"
+              risk: "${model.disclosure_risk.risk}"

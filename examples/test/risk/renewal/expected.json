@@ -1,0 +1,14 @@
+{
+  "outcome": "REVIEW",
+  "set": {
+    "consecutive_reviews": 1
+  },
+  "state_after": {
+    "renewal_flags": 1
+  },
+  "actions": [
+    {
+      "action": "COUNT_RENEWAL_REVIEW"
+    }
+  ]
+}

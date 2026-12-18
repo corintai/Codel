@@ -2,7 +2,7 @@ import:
   rulesets:
     - rulesets/network.yaml
   graphs:
-    - graphs/neighbors.yaml
+    - graphs/fraud-account-links.yaml
   actions:
     - actions/fraud-ring.yaml
 
@@ -23,7 +23,10 @@ pipeline:
         actions:
           - action: BLOCK_PAYOUT
 
-    - when: graph.neighbors.complete && results.assess.signal == "APPROVE"
+    - when:
+        all:
+          - graph.fraud_account_links.complete
+          - results.assess.signal == "APPROVE"
       results:
         outcome: APPROVE
         reasons: [{code: NETWORK_RISK_LOW, visibility: INTERNAL}]

@@ -19,7 +19,10 @@ pipeline:
       next: end
 
   decision:
-    - when: results.check.signal == "PASS" && facts.sensitive_content
+    - when:
+        all:
+          - results.check.signal == "PASS"
+          - facts.sensitive_content
       results:
         outcome: HOLD
         reasons:
@@ -29,7 +32,11 @@ pipeline:
         actions:
           - action: REQUIRE_REDACTION
 
-    - when: results.check.signal == "PASS" && facts.source_class == "confidential" && facts.release_verified == false
+    - when:
+        all:
+          - results.check.signal == "PASS"
+          - facts.source_class == "confidential"
+          - facts.release_verified == false
       results:
         outcome: HOLD
         reasons:
@@ -39,7 +46,10 @@ pipeline:
         actions:
           - action: REQUEST_RELEASE_APPROVAL
 
-    - when: results.check.signal == "PASS" && facts.confirmed == false
+    - when:
+        all:
+          - results.check.signal == "PASS"
+          - facts.confirmed == false
       results:
         outcome: HOLD
         reasons:

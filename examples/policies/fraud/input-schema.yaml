@@ -148,3 +148,6 @@ fields:
       max_score:
         type: INTEGER
         required: true
+  payee_id:
+    type: STRING
+    required: false

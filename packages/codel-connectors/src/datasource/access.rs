@@ -2,21 +2,21 @@
 use super::*;
 use std::collections::BTreeSet;
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SqlAccess {
     pub schemas: Option<BTreeSet<String>>,
     pub tables: Option<Tables>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub enum Tables {
     Names(BTreeSet<String>),
     Scoped(BTreeMap<String, Columns>),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Columns {
     columns: BTreeSet<String>,

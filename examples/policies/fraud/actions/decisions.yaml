@@ -40,3 +40,14 @@ action:
   - id: REQUEST_DATA
 
   - id: VERIFY_LOCATION
+
+  - id: REVIEW_RECIPIENT
+    description: "由调用方按指定队列和优先级分配收款人复核任务。"
+
+    params:
+      queue: STRING
+      priority: STRING
+
+  - id: PROBE_IDENTITY_SERVICE
+    to: identity_probe
+    description: "触发身份核验服务健康检查，不重放转账请求。"

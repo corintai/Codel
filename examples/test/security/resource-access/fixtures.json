@@ -1,22 +1,22 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "service.directory.grant": {
+    "service.document_access.grant": {
       "status": 200,
       "body": {
         "allowed": true
       }
     },
-    "list.administrators": [
+    "list.system_administrators": [
       "user/7"
     ]
   },
   "calls": [
-    "service.directory.grant",
-    "list.administrators"
+    "service.document_access.grant",
+    "list.system_administrators"
   ],
   "check_args": {
-    "service.directory.grant": {
+    "service.document_access.grant": {
       "params": {
         "project": "t1",
         "document": "report_2",
@@ -49,7 +49,7 @@
     {
       "name": "admin without grant",
       "responses": {
-        "service.directory.grant": {
+        "service.document_access.grant": {
           "status": 200,
           "body": {
             "allowed": false
@@ -57,7 +57,7 @@
         }
       },
       "calls": [
-        "service.directory.grant"
+        "service.document_access.grant"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -77,12 +77,12 @@
     {
       "name": "directory unavailable",
       "responses": {
-        "service.directory.grant": {
+        "service.document_access.grant": {
           "error": "E_TIMEOUT"
         }
       },
       "calls": [
-        "service.directory.grant"
+        "service.document_access.grant"
       ],
       "expected": {
         "outcome": "HOLD",
@@ -100,7 +100,7 @@
         "classification": "unrecognized"
       },
       "calls": [
-        "service.directory.grant"
+        "service.document_access.grant"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -123,7 +123,7 @@
         "classification": "internal"
       },
       "calls": [
-        "service.directory.grant"
+        "service.document_access.grant"
       ],
       "expected": {
         "outcome": "APPROVE",
@@ -143,11 +143,11 @@
     {
       "name": "confidential document requires admin membership",
       "responses": {
-        "list.administrators": []
+        "list.system_administrators": []
       },
       "calls": [
-        "service.directory.grant",
-        "list.administrators"
+        "service.document_access.grant",
+        "list.system_administrators"
       ],
       "expected": {
         "outcome": "DECLINE",

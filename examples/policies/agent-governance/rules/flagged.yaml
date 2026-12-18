@@ -1,6 +1,6 @@
 import:
-  graphs: [graphs/authors.yaml]
-  models: [models/submission.yaml]
+  graphs: [graphs/author-network.yaml]
+  models: [models/submission-moderation.yaml]
 
 rule:
   id: flagged_submission
@@ -8,5 +8,5 @@ rule:
   when:
     any:
       - service.scan.matched
-      - graph.authors.count >= 2
-      - model.submission.flagged
+      - graph.author_network.count >= 2
+      - model.submission_moderation.flagged

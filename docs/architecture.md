@@ -188,6 +188,61 @@ receives a scoped `CompilationCache`. The host supplies deployment checks to
 `reload_if` and controls tenant routing and rollout. The SDK publishes the
 complete candidate only after the loader succeeds.
 
+#### Local CLI daemon
+
+On Unix, separate shell calls can share a compiled policy through a local
+daemon. The first eligible command starts it on demand. The client sends
+the command and working directory over a Unix domain socket in a private
+directory owned by the current user. The daemon opens no TCP listener.
+Each worker pins the policy version for the full request. A new snapshot
+can replace it while an earlier request finishes.
+
+Try the following in an empty working directory with the built CLI on
+your PATH.
+
+```sh
+codel init -p demo
+codel execute -p demo --with-revision
+codel test -p demo
+codel daemon status
+codel daemon reload
+codel daemon stop
+```
+
+- `codel daemon start` starts an empty daemon or reports the current instance.
+  `status` and `stop` never start one. The next eligible command after a stop
+  starts a new instance. An idle instance exits after 15 minutes.
+- `compile`, `lint`, `test`, `explain`, `replay` and `execute` in its default
+  `RETURN_ONLY` mode share the cache. Use `--no-daemon` for a single call
+  or `CODEL_NO_DAEMON=1` for a script. Other commands, including explicit
+  Action simulation and dispatch, run in the calling process. Non-Unix
+  clients use the single-process path.
+- Standard results and structured errors keep the same format. Add
+  `--with-revision` to an eligible command to get a JSON object containing
+  `revision` and `result`. The revision belongs to the pinned policy. A later
+  `daemon status` can already show a newer revision.
+- The cache holds the 32 most recently used combinations of canonical policy
+  directory, Registry selection and input schema path. The daemon checks
+  content digests of tracked files every two seconds and before each request.
+  Changes to the Registry, imports or input schema trigger an SDK reload.
+  On failure the command returns a diagnostic until the source is fixed.
+  Status shows the last compiled revision, the error code, cache hits and
+  reload attempts. An earlier request can still finish on its pinned version.
+- Each request reads its own facts, fixtures, expected results and records.
+  A snapshot can reuse its latest live runtime while the binding path and
+  bytes match. A binding edit takes effect on the next live request.
+  `daemon reload` refreshes cached policies and discards prepared runtimes.
+  Use it after replacing a file referenced by an unchanged binding.
+- Use the same CLI build, runtime home and environment for successive calls.
+  Different builds, homes and environment fingerprints get separate instances.
+  Shell bookkeeping variables (`PWD`, `OLDPWD`, `SHLVL`, `_`), `CODEX_TOOL_CALL_ID`
+  and `CODEL_NO_DAEMON` are excluded from the fingerprint. Keep trusted
+  connector credentials out of these variables. Processes running as the
+  same user share the local trust boundary.
+- Eight workers process requests with up to 64 more queued. A full queue
+  returns `E_HOST_BUSY`. The client never automatically resubmits a sent
+  request after a transport failure. Live execution can write State.
+
 #### Automatic reload
 
 Each live engine can run one background worker. All SDKs share the Rust
@@ -324,6 +379,13 @@ State writes. An application can inspect the original references and the
 normalized configuration before any environment or connector access.
 The host remains responsible for approving the deployment and its credentials.
 
+SQL Feature and List adapters prepare query templates at activation.
+Each adapter resolves the database URL and initializes its pool or client
+on the first query. Independent branches can therefore share a policy
+while using different databases. An operator can run an explicit
+[SQL schema check](../packages/codel-runtime/README.md#check-sql-schemas)
+for one provider or require all declared query sources to pass before deployment.
+
 Compile from declarations alone. A host binding cannot supply an
 undeclared List or change a declared matching mode. Keep endpoints,
 credentials, backend configuration and physical data paths in the host.
@@ -370,16 +432,20 @@ Runtime derives the catalog and a private routing index from the same
 configuration. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
 to select assets. Its declaration IDs remain local to the policy. For
 example, an agent can add a one-hour count alongside a five-minute count
-using `from: attempts`. Both counts use the same catalog entry with
-`id: attempts`, `type: feature` and the `feature.aggregate` capability.
-An operator publishes that source once under `datasets` in the bindings.
+using `from: login_attempts`. Both counts use the `aggregate` signature on
+`feature_sources.login_attempts`. The operator publishes that source once
+under the provider’s `feature_sources` in the bindings.
 Adding a second count requires no binding change.
+
+The [examples](examples.md#domain-policies) name providers after connections
+such as `scenario_sqlite`. Resource IDs such as `login_attempts` keep the
+same meaning if an operator moves the data to another database.
 
 The [CLI](../packages/codel-cli/README.md#runtime-home-and-catalog) reads a
 file. An embedded host such as Decision can select a JSON object and its
 revision from its own database by tenant and environment. Both paths use
-the same typed bindings and generate the catalog in memory. Only an explicit
-CLI refresh or export writes a catalog to disk. The
+the same typed bindings and generate the catalog in memory. The CLI refreshes its home catalog on
+demand and keeps exported snapshots independent of the bindings. The
 [database example](../packages/codel-sdk-python/examples/runtime-home/decision.py) uses one policy
 and two tenants whose device lists disagree.
 
@@ -400,13 +466,82 @@ separately. A list update can change a decision while leaving the policy and
 catalog unchanged. Preserve the recorded observations for exact replay.
 Use a separate catalog for each distinct set of grants.
 
+#### Contract publication
+
+The operator must publish [logical contracts](../packages/codel-runtime/README.md#logical-contracts)
+inline under each resource ID. One subscriber defines each Action destination
+and any other subscribers refer to it by name with `{}`. The resource group
+determines the type. The runtime validates contracts before publication. This lets a single SQL provider expose a lookup on one table
+and a windowed count on another. An Action with multiple subscribers
+also has a single contract. A policy author can check the parameters
+without learning how many subscribers will receive the intent.
+
+Catalog v10 uses the same seven [groups](../spec/0.1/overall.md#external-capabilities)
+as bindings. The provider list stays private. The runtime merges authorized
+entries by group and logical ID and omits empty groups. Each entry contains
+its signature directly. For State, the published `capabilities` reflect
+the intersection of provider and host permissions. For Services the runtime
+adds `read_only` to each allowed operation. A denied operation loses its entire signature. A denied key
+removes the lookup that depends on it. Changes to visible contracts
+change the catalog revision. The
+[policy checks](../spec/0.1/contracts.md) use the request schema and the
+compiled flow of values through each caller. Activation rechecks declared
+contracts. Action simulation and dispatch check delivery separately.
+
+#### Describing Feature sources
+
+Use a feature source's `description` to explain what one record represents. For a
+view, describe the result of the join or aggregation. A feature source description
+takes precedence over the provider description. If both are absent, the
+catalog omits the description.
+
+Use double quotes around every `description` value in `bindings.yaml`,
+including provider, resource and column descriptions. This keeps text
+such as `"Status: pending #1"` intact. Escape embedded double quotes
+as `\"`. Existing unquoted YAML strings remain valid.
+
+For SQL sources, put all queryable field names under `fields`. The long form requires
+both `type` and a nonblank `description`. Include units, timestamps and
+status meanings where they affect a decision. A short type such as
+`account_id: STRING` is also valid and publishes only the type.
+
+```yaml
+feature_sources:
+  fund_reservations:
+    table: reservations
+    aggregate: {dimensions: [account_id], timestamp: event_timestamp, methods: [SUM]}
+    description: "One hold on an account per row."
+    fields:
+      account_id: STRING
+      amount_cents:
+        type: INTEGER
+        description: "Amount reserved in cents"
+      status:
+        type: STRING
+        description: "A pending hold still counts against the account limit"
+      event_timestamp:
+        type: INTEGER
+        description: "Time of the hold in UTC Unix seconds"
+```
+
+Use the same logical types in bindings and the catalog. Declare all columns the policy needs,
+including lookup keys, grouping dimensions, filters and window timestamps.
+For a JSON snapshot, describe the fields of each logical record. The
+runtime reads these declarations without inspecting the database.
+
+Only columns permitted by the SQL grants appear in the catalog. Columns
+used for the host's row scope stay private. The same rules apply to their
+descriptions. Treat every published description as public text and keep
+credentials and private identifiers out of it. A change to a visible
+description changes the catalog revision. See the [Risk example](examples.md#domain-policies).
+
 ### Provider configuration
 
 The host supplies a `provider` list in `bindings.yaml`. Each entry
 defines a connection, its permissions and the assets it publishes.
 Service templates live under `services`, List refresh settings under
 `lists` and subscriptions under `destinations`. Optional `freshness`
-rules at the document root apply to every read of the named dataset.
+rules at the document root apply to every read of the named feature source.
 The same document can come from an application database. A change of
 endpoint or credentials requires a new runtime snapshot. The policy and
 its logical replay inputs can stay unchanged.
@@ -450,8 +585,11 @@ before retrying a request.
 
 The built-in runtime uses SQL for Feature aggregation, temporal queries
 and [column-based lookups](../spec/0.1/feature.md#lookup). Redis supports
-key lookups with `GET` and field lookups with `HGET`. HTTP providers cannot
-publish Feature datasets. For an HTTP API, declare a [Service](../spec/0.1/service.md)
+scalars and JSON objects with `GET` and hash members with `HGET`.
+The [feature source format](../packages/codel-runtime/README.md#redis-lookup-keys)
+determines how to read each record. The [lookup contract](../spec/0.1/contracts.md#feature)
+tells an agent which fields it can select. HTTP providers cannot
+publish feature sources. For an HTTP API, declare a [Service](../spec/0.1/service.md)
 and bind its operations to the endpoint.
 
 Quote SQL table components separately, bind scalar
@@ -463,7 +601,10 @@ The host sets cache lifetimes. Follow the [Lookup reuse rules](../spec/0.1/featu
 and separate entries by host access scope, provider binding and method.
 For SQL, include the resolved table, selected field and all column names
 with their typed values in ASCII column order. For Redis, include the
-exact key and the resolved member for `HGET`. Keep this cache separate
+exact key, format and selected member for hash and JSON lookups. The catalog preserves
+`lookup.keys` order because reordering a composite key changes the record
+addressed. The [Redis prefix](../packages/codel-runtime/README.md#redis-lookup-keys)
+remains private to the provider. Keep this cache separate
 from the value a request has already observed.
 
 ### Resource design principles
@@ -483,7 +624,7 @@ consistency guarantee that the [existing kinds](guides/policy-authoring.md#choos
 cannot express. A new data source or protocol usually calls for a provider
 binding. A new business task can often use existing kinds. For example,
 a policy can [inspect text](../spec/0.1/service.md#text-inspection) through
-a Service or request a prediction from a specific Model revision.
+a Service or request a prediction from a bound Model.
 
 ### Execution limits
 
@@ -526,6 +667,17 @@ with valid bindings. Service integration tests are independent of this check.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Describe grouped Catalog v10 publication and effective permissions. |
+| 2026-12-18 | Describe the Catalog v9 result shapes and Redis formats. |
+| 2026-12-18 | Explain why composite Redis key order is part of the catalog. |
+| 2026-12-18 | Describe Catalog version 8 and Redis result shapes. |
+| 2026-12-18 | Describe on-demand updates to the CLI home catalog. |
+| 2026-12-18 | Describe inline signatures and Catalog version 7. |
+| 2026-12-18 | Show how a logical resource ID maps to a physical table. |
+| 2026-12-18 | Defer SQL query connections until the first read. |
+| 2026-12-18 | Describe the local CLI daemon, policy cache and reload behavior. |
+| 2026-12-18 | Explain publication of authorized logical contracts. |
+| 2026-12-17 | Document resource and column descriptions in the Feature catalog. |
 | 2026-12-17 | Show how multiple Features share a catalog entry. |
 | 2026-12-17 | Clarify which providers support Feature queries. |
 | 2026-12-17 | Describe file and in-memory bindings, catalog visibility and snapshot publication. |

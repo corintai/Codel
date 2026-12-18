@@ -154,15 +154,14 @@ impl Spec {
     }
     pub fn check(&self, d: &V) -> Result<()> {
         let io = &self.profile.io;
-        if d["revision"] != self.identity.revision
-            || d["params"].as_object().map(|m| m.len()) != Some(io.inputs.len())
+        if d["params"].as_object().map(|m| m.len()) != Some(io.inputs.len())
             || io.inputs.iter().any(|f| d["params"].get(&f.name).is_none())
             || d["fields"].as_object().map(|m| m.len()) != Some(io.outputs.len())
             || io.outputs.iter().any(|f| d["fields"][&f.name] != "NUMBER")
         {
             return Err(err(
                 "E_BINDING",
-                "model revision, inputs or outputs differ from published spec",
+                "model inputs or outputs differ from published spec",
             ));
         }
         Ok(())

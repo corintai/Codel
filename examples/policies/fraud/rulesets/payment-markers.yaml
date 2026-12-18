@@ -4,6 +4,7 @@ import:
 ruleset:
   id: preparation_markers
   name: "Preparation markers"
+  mode: ALL
 
   rules:
     - email_on_blocklist
@@ -12,4 +13,3 @@ ruleset:
   conclusion:
     - default: true
       signal: PASS
-  mode: ALL

@@ -4,6 +4,7 @@ import:
 table:
   id: base_price
   name: "按评分及期限确定基础年利率（基点）"
+  description: "匹配顺序: 先检查评分和期限，再检查仅限制评分的档位。"
 
   columns: [feature.credit_points, facts.term_months]
 

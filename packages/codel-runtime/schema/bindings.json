@@ -1,0 +1,303 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "provider": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/definitions/provider"}
+    },
+    "freshness": {"type": "object"}
+  },
+  "definitions": {
+    "provider": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": {"$ref": "contract.json#/definitions/description"},
+        "type": {"$ref": "contract.json#/definitions/description"},
+        "feature_sources": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"type": "object"}
+        },
+        "lists": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"$ref": "#/definitions/list"}
+        },
+        "services": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"$ref": "#/definitions/service"}
+        },
+        "graphs": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"$ref": "#/definitions/graph"}
+        },
+        "state_stores": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"$ref": "#/definitions/state"}
+        },
+        "models": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"$ref": "#/definitions/model"}
+        },
+        "destinations": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+          "additionalProperties": {"$ref": "#/definitions/destination"}
+        }
+      },
+      "required": ["id", "type"],
+      "not": {"anyOf": [{"required": ["optional"]}, {"required": ["json"]}, {"required": ["datasets"]}, {"required": ["stores"]}]},
+      "allOf": [
+        {
+          "if": {"required": ["feature_sources"]},
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "type": {"const": "sql"},
+                  "feature_sources": {"additionalProperties": {"$ref": "#/definitions/sqlFeature"}}
+                }
+              },
+              {
+                "required": ["driver"],
+                "properties": {
+                  "type": {"const": "kv"},
+                  "driver": {"const": "redis"},
+                  "feature_sources": {"additionalProperties": {"$ref": "#/definitions/redisLookup"}}
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {"required": ["models"]},
+          "then": {
+            "oneOf": [
+              {
+                "required": ["url"],
+                "properties": {
+                  "type": {"const": "http"},
+                  "models": {
+                    "additionalProperties": {
+                      "properties": {"path": {"pattern": "^/(?!/)(?!.*[?#{}\\\\]).*$"}},
+                      "not": {"anyOf": [{"required": ["input_order"]}, {"required": ["sha256"]}]}
+                    }
+                  }
+                }
+              },
+              {
+                "required": ["driver"],
+                "properties": {
+                  "type": {"const": "file"},
+                  "driver": {"enum": ["xgboost", "lightgbm"]},
+                  "models": {
+                    "additionalProperties": {
+                      "if": {"properties": {"inputs": {"minProperties": 2}}},
+                      "then": {"required": ["input_order"]},
+                      "properties": {"outputs": {"maxProperties": 1}}
+                    }
+                  }
+                },
+                "not": {
+                  "anyOf": [
+                    {"required": ["path"]},
+                    {"required": ["inputs"]},
+                    {"required": ["output"]},
+                    {"required": ["sha256"]}
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "redisLookup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lookup"],
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/description"},
+        "lookup": {"$ref": "contract.json#/definitions/lookup"},
+        "format": {"enum": ["hash", "json"]},
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"},
+          "additionalProperties": {"$ref": "contract.json#/definitions/field"}
+        },
+        "value": {"$ref": "contract.json#/definitions/field"}
+      },
+      "oneOf": [
+        {"required": ["value"], "not": {"anyOf": [{"required": ["fields"]}, {"required": ["format"]}]}},
+        {"required": ["fields", "format"], "not": {"required": ["value"]}}
+      ]
+    },
+    "sqlFeature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields"],
+      "properties": {
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"},
+          "additionalProperties": {
+            "oneOf": [
+              {"$ref": "contract.json#/definitions/field/properties/type"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "type": {"$ref": "contract.json#/definitions/field/properties/type"},
+                  "description": {"$ref": "contract.json#/definitions/description"},
+                  "nullable": {"type": "boolean"}
+                },
+                "required": ["type", "description"]
+              }
+            ]
+          }
+        },
+        "lookup": {"$ref": "contract.json#/definitions/lookup"},
+        "aggregate": {"$ref": "contract.json#/definitions/feature/properties/aggregate"},
+        "temporal": {"$ref": "contract.json#/definitions/feature/properties/temporal"},
+        "table": {"type": "string"},
+        "field": {"type": "string"},
+        "visible_at": {"type": "string"},
+        "expires_at": {"type": "string"},
+        "watermark": {"type": "string"},
+        "source_revision": {"type": "string"},
+        "found": {"type": "string"},
+        "available_at": {"type": "string"},
+        "json": {"type": "boolean"},
+        "append_only": {"type": "boolean"},
+        "cache_ttl_seconds": {"type": "integer", "minimum": 0},
+        "description": {"$ref": "contract.json#/definitions/description"}
+      },
+      "anyOf": [{"required": ["lookup"]}, {"required": ["aggregate"]}, {"required": ["temporal"]}]
+    },
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/list/properties/description"},
+        "key": {"$ref": "contract.json#/definitions/list/properties/key"},
+        "match_types": {"$ref": "contract.json#/definitions/list/properties/match_types"},
+        "table": {"type": "string"},
+        "field": {"type": "string"},
+        "visible_at": {"type": "string"},
+        "expires_at": {"type": "string"},
+        "watermark": {"type": "string"},
+        "source_revision": {"type": "string"},
+        "found": {"type": "string"},
+        "available_at": {"type": "string"},
+        "fields": {"type": "object", "additionalProperties": {"$ref": "contract.json#/definitions/field/properties/type"}},
+        "json": {"type": "boolean"},
+        "append_only": {"type": "boolean"},
+        "cache_ttl_seconds": {"type": "integer", "minimum": 0},
+        "cache_ttl": {"type": "integer", "minimum": 0},
+        "reload_interval": {"type": "integer", "minimum": 0}
+      },
+      "required": ["description", "key", "match_types"]
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/service/properties/description"},
+        "operations": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"},
+          "additionalProperties": {"$ref": "#/definitions/operation"}
+        }
+      },
+      "required": ["description", "operations"]
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/operation/properties/description"},
+        "params": {"$ref": "contract.json#/definitions/operation/properties/params"},
+        "response": {"$ref": "contract.json#/definitions/operation/properties/response"},
+        "method": {"enum": ["GET", "POST", "PATCH", "PUT", "DELETE"]},
+        "path": {"$ref": "contract.json#/definitions/description"},
+        "timeout_ms": {"type": "integer", "minimum": 1},
+        "query_params": {"type": "array", "items": {"$ref": "contract.json#/definitions/description"}},
+        "request_body": {"type": "string"},
+        "mapping": {
+          "type": "object",
+          "additionalProperties": {"$ref": "contract.json#/definitions/description"}
+        }
+      },
+      "required": ["description", "params", "response", "method", "path"]
+    },
+    "graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/graph/properties/description"},
+        "start": {"$ref": "contract.json#/definitions/graph/properties/start"},
+        "relation": {"$ref": "contract.json#/definitions/graph/properties/relation"},
+        "target": {"$ref": "contract.json#/definitions/graph/properties/target"},
+        "max_hops": {"$ref": "contract.json#/definitions/graph/properties/max_hops"}
+      },
+      "required": ["description", "start", "relation", "target", "max_hops"]
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/state/properties/description"},
+        "key_types": {"$ref": "contract.json#/definitions/state/properties/key_types"},
+        "value_types": {"$ref": "contract.json#/definitions/state/properties/value_types"}
+      },
+      "required": ["description", "key_types", "value_types"]
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/model/properties/description"},
+        "inputs": {"$ref": "contract.json#/definitions/model/properties/inputs"},
+        "outputs": {"$ref": "contract.json#/definitions/model/properties/outputs"},
+        "path": {"$ref": "contract.json#/definitions/description"},
+        "input_order": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "contract.json#/definitions/description"}
+        },
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "required": ["description", "inputs", "outputs", "path"]
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "contract.json#/definitions/action/properties/description"},
+        "params": {"$ref": "contract.json#/definitions/action/properties/params"}
+      },
+      "required": ["description", "params"]
+    },
+    "destination": {"oneOf": [{"$ref": "#/definitions/action"}, {"type": "object", "maxProperties": 0}]}
+  }
+}

@@ -1,27 +1,27 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "service.checks.grant": {
+    "service.tool_authorization.grant": {
       "status": 200,
       "body": {
         "available": true,
         "authorized": true
       }
     },
-    "service.outbound.inspect": {
+    "service.outbound_scan.inspect": {
       "status": 200,
       "body": {
         "complete": true,
         "matched": false
       }
     },
-    "model.disclosure": {
+    "model.disclosure_risk": {
       "risk": 0.91
     }
   },
   "calls": [
-    "service.checks.grant",
-    "service.outbound.inspect",
-    "model.disclosure"
+    "service.tool_authorization.grant",
+    "service.outbound_scan.inspect",
+    "model.disclosure_risk"
   ]
 }

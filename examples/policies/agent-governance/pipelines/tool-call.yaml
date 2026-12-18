@@ -30,7 +30,10 @@ pipeline:
           - code: REPORT_READ_ALLOWED
             visibility: INTERNAL
 
-    - when: facts.tool == "report.publish" && facts.confirmed == false
+    - when:
+        all:
+          - facts.tool == "report.publish"
+          - facts.confirmed == false
       results:
         outcome: HOLD
         reasons:
@@ -40,7 +43,10 @@ pipeline:
         actions:
           - action: REQUEST_USER_CONFIRMATION
 
-    - when: facts.tool == "report.publish" && facts.confirmed
+    - when:
+        all:
+          - facts.tool == "report.publish"
+          - facts.confirmed
       results:
         outcome: APPROVE
         reasons:

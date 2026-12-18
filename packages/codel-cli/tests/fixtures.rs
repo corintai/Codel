@@ -43,10 +43,10 @@ fn examples() -> &'static Path {
 #[test]
 fn domain_registries_have_offline_baselines_and_routed_examples() {
     for (domain, routes, cases) in [
-        ("risk", 11, 30),
-        ("fraud", 13, 34),
-        ("security", 5, 8),
-        ("agent-governance", 9, 15),
+        ("risk", 12, 37),
+        ("fraud", 14, 40),
+        ("security", 6, 14),
+        ("agent-governance", 10, 21),
     ] {
         let p = examples().join("policies").join(domain);
         assert!(!p.join("bindings.yaml").exists());
@@ -151,7 +151,7 @@ fn all_scenarios_share_their_domain_registry() {
             }
         }
     }
-    assert_eq!(count, 23);
+    assert_eq!(count, 27);
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn missing_mock_cannot_trigger_fallback_and_incorrect_assertions_fail() {
     suite["responses"]
         .as_object_mut()
         .unwrap()
-        .remove("service.identity.verify");
+        .remove("service.transfer_identity.verify");
     fs::write(&file, suite.to_string()).unwrap();
     let diagnostic = run_case(
         &p,
@@ -233,7 +233,7 @@ fn missing_mock_cannot_trigger_fallback_and_incorrect_assertions_fail() {
         match key {
             "calls" => suite["calls"] = json!([]),
             "check_args" => {
-                suite["check_args"]["service.identity.verify"]["path"] = json!("/invalid")
+                suite["check_args"]["service.transfer_identity.verify"]["path"] = json!("/invalid")
             }
             "duplicate" => suite["cases"][0]["name"] = base["cases"][1]["name"].clone(),
             "error" => suite["cases"][0]["error"] = json!("E_TIMEOUT"),
@@ -247,4 +247,240 @@ fn missing_mock_cannot_trigger_fallback_and_incorrect_assertions_fail() {
             false,
         );
     }
+}
+
+#[test]
+fn each_domain_covers_the_core_language() {
+    // Resolve imports from each Registry independently. Unused files do not count.
+    for domain in ["risk", "fraud", "security", "agent-governance"] {
+        let root = examples().join("policies").join(domain);
+        let graph = codel::resolve(&root, "registry.yaml").unwrap();
+        assert!(!graph["registry"].as_array().unwrap().is_empty());
+        let resources = &graph["resources"];
+        for kind in [
+            "pipeline", "rule", "ruleset", "table", "feature", "list", "service", "model", "graph",
+            "state", "action",
+        ] {
+            assert!(
+                resources[kind]
+                    .as_object()
+                    .is_some_and(|items| !items.is_empty()),
+                "{domain}: missing {kind}"
+            );
+        }
+        let declarations = |kind: &str| resources[kind].as_object().unwrap().values();
+        assert!(
+            declarations("rule").any(|rule| rule.get("set").is_some()),
+            "{domain}: missing Rule assignment"
+        );
+        assert!(
+            declarations("table").any(|table| table["row"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row.get("set").is_some())),
+            "{domain}: missing Table assignment"
+        );
+        let require = |kind: &str, actual: BTreeSet<&str>, expected: &[&str]| {
+            for item in expected {
+                assert!(actual.contains(item), "{domain}: missing {kind} {item}");
+            }
+        };
+        for (kind, key, expected) in [
+            ("ruleset", "mode", &["ALL", "VETO"][..]),
+            ("list", "match_type", &["EXACT", "PREFIX", "REGEX"]),
+            (
+                "feature",
+                "type",
+                &["LOOKUP", "EXPRESSION", "TEMPORAL", "AGGREGATION"],
+            ),
+            (
+                "feature",
+                "method",
+                &[
+                    "TIME_SINCE",
+                    "COUNT",
+                    "DISTINCT",
+                    "SUM",
+                    "MIN",
+                    "MAX",
+                    "AVG",
+                    "MEDIAN",
+                    "STDDEV",
+                    "PERCENTILE",
+                ],
+            ),
+        ] {
+            let values = declarations(kind).filter_map(|item| {
+                item[key]
+                    .as_str()
+                    .or_else(|| (kind == "list").then_some("EXACT"))
+            });
+            require(kind, values.collect(), expected);
+        }
+        let mut steps = BTreeSet::new();
+        let mut writes = BTreeSet::new();
+        let mut outcomes = BTreeSet::new();
+        let mut visibility = BTreeSet::new();
+        let mut actions = BTreeSet::new();
+        for pipeline in declarations("pipeline") {
+            for step in pipeline["step"].as_array().into_iter().flatten() {
+                steps.extend(step.as_object().unwrap().keys().map(String::as_str));
+                if step.get("state").is_some() {
+                    writes.insert(step["operation"].as_str().unwrap());
+                }
+            }
+            for row in pipeline["decision"].as_array().unwrap() {
+                let results = &row["results"];
+                outcomes.insert(results["outcome"].as_str().unwrap());
+                for reason in results["reasons"].as_array().into_iter().flatten() {
+                    visibility.insert(reason["visibility"].as_str().unwrap());
+                }
+                for intent in results["actions"].as_array().into_iter().flatten() {
+                    let action = &resources["action"][intent["action"].as_str().unwrap()];
+                    let has_params = intent.get("params").is_some();
+                    assert_eq!(
+                        has_params,
+                        action.get("params").is_some(),
+                        "{domain}: {intent}"
+                    );
+                    if has_params {
+                        assert!(intent["params"].as_object().is_some_and(|p| !p.is_empty()));
+                    }
+                    actions.insert(match (action["to"].is_string(), has_params) {
+                        (false, false) => "caller signal",
+                        (false, true) => "caller with params",
+                        (true, false) => "destination signal",
+                        (true, true) => "destination with params",
+                    });
+                }
+            }
+        }
+        assert!(steps.contains("output"), "{domain}: missing Service output");
+        require(
+            "step",
+            steps,
+            &[
+                "rule", "ruleset", "table", "pipeline", "service", "parallel", "route", "state",
+            ],
+        );
+        require("state operation", writes, &["SET", "INCREMENT"]);
+        require(
+            "outcome",
+            outcomes,
+            &["APPROVE", "DECLINE", "HOLD", "REVIEW", "PASS"],
+        );
+        require("reason", visibility, &["PUBLIC", "INTERNAL"]);
+        require(
+            "action",
+            actions,
+            &[
+                "caller signal",
+                "caller with params",
+                "destination signal",
+                "destination with params",
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_typed_intent_only_plans_delivery_with_a_destination() {
+    let simulate = |domain: &str, scenario: &str, case: &str| {
+        let root = examples().join("policies").join(domain);
+        let fixture = examples().join("test").join(scenario).join("fixtures.json");
+        let bindings = examples().join("config").join(domain).join("bindings.yaml");
+        run_case(
+            &root,
+            scenario,
+            &[
+                "execute",
+                "--fixture",
+                fixture.to_str().unwrap(),
+                "--fixture-case",
+                case,
+                "--bindings",
+                bindings.to_str().unwrap(),
+                "--action-mode",
+                "SIMULATE",
+            ],
+            true,
+        )
+    };
+    let risk = simulate(
+        "risk",
+        "risk/credit-admission",
+        "ratio just above forty percent",
+    );
+    let params = json!({"applicant_id":"borrower_7","debt_ratio":0.400001});
+    assert_eq!(
+        risk["decision"]["actions"],
+        json!([{"action":"REVIEW_AFFORDABILITY","params":params}])
+    );
+    assert_eq!(
+        risk["dispatch_plan"],
+        json!([{"action":"REVIEW_AFFORDABILITY","provider":"review_http","params":params}])
+    );
+    let security = simulate(
+        "security",
+        "security/data-export",
+        "security review takes precedence",
+    );
+    assert_eq!(
+        security["decision"]["actions"][0]["params"],
+        json!({"approver_role":"DATA_SECURITY_OFFICER","expires_in_minutes":30})
+    );
+    assert_eq!(security["dispatch_plan"], json!([]));
+    for (domain, scenario, case, action, provider) in [
+        (
+            "risk",
+            "risk/renewal",
+            "repeat review increments the counter",
+            "COUNT_RENEWAL_REVIEW",
+            "renewal_review_counter_http",
+        ),
+        (
+            "fraud",
+            "fraud/beneficiary-transfer",
+            "identity outage skips screening and writes",
+            "PROBE_IDENTITY_SERVICE",
+            "identity_probe_http",
+        ),
+        (
+            "security",
+            "security/download",
+            "isolated network skips graph",
+            "COUNT_ISOLATED_DOWNLOAD",
+            "isolated_download_counter_http",
+        ),
+        (
+            "agent-governance",
+            "agent-governance/inference",
+            "capacity fits but health check unavailable",
+            "PROBE_INFERENCE_POOL",
+            "inference_pool_probe_http",
+        ),
+    ] {
+        let report = simulate(domain, scenario, case);
+        assert_eq!(
+            report["decision"]["actions"],
+            json!([{"action": action}]),
+            "{domain}"
+        );
+        assert_eq!(
+            report["dispatch_plan"],
+            json!([{"action": action, "provider": provider, "params": {}}]),
+            "{domain}"
+        );
+    }
+    let local = simulate(
+        "fraud",
+        "fraud/beneficiary-transfer",
+        "frozen payee stops before history",
+    );
+    assert_eq!(
+        local["decision"]["actions"],
+        json!([{"action":"BLOCK_TRANSFER"}])
+    );
+    assert_eq!(local["dispatch_plan"], json!([]));
 }

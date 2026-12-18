@@ -1,8 +1,12 @@
 provider:
-  - id: device_screening
-    description: Devices flagged for manual review
+  - id: device_screening_memory
+    description: "Devices flagged for manual review"
     type: memory
     entries: [device-7]
-    lists: [flagged_devices]
+    lists:
+      flagged_devices:
+        description: "Devices flagged for manual review"
+        key: {type: STRING, description: "Device identifier"}
+        match_types: [EXACT]
     access:
       resources: [flagged_devices]

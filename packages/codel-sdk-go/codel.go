@@ -116,6 +116,15 @@ func Spec() (map[string]string, error) {
 	return files, err
 }
 
+// CheckSQLSchema checks a named SQL provider, or all configured SQL providers when provider is empty.
+func CheckSQLSchema(bindings, provider string) (json.RawMessage, error) {
+	args := map[string]any{"op": "check_sql_schema", "bindings": bindings}
+	if provider != "" {
+		args["provider_id"] = provider
+	}
+	return invoke(args, nil)
+}
+
 func Validate(source string) (int, error) {
 	data, err := invoke(map[string]any{"op": "validate", "source": source}, nil)
 	if err != nil {

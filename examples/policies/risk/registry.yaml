@@ -13,27 +13,56 @@ import:
     - pipelines/exposure-control.yaml
     - pipelines/overdue-management.yaml
     - pipelines/risk-pricing.yaml
+    - pipelines/renewal.yaml
 
 registry:
   - pipeline: underwrite
     when:
       all:
-        - facts.operation == "credit.apply" && exists(facts.subject) && facts.subject != ""
-        - exists(facts.income) && facts.income > 0
-        - exists(facts.monthly_debt) && facts.monthly_debt >= 0
-        - exists(facts.installment) && facts.installment > 0
+        - facts.operation == "credit.apply"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.income)
+        - facts.income > 0
+        - exists(facts.monthly_debt)
+        - facts.monthly_debt >= 0
+        - exists(facts.installment)
+        - facts.installment > 0
 
   - pipeline: credit
-    when: facts.operation == "credit.quote" && exists(facts.subject) && facts.subject != "" && exists(facts.income) && facts.income >= 0
+    when:
+      all:
+        - facts.operation == "credit.quote"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.income)
+        - facts.income >= 0
 
   - pipeline: pricing
-    when: facts.operation == "credit.price" && exists(facts.subject) && facts.subject != "" && exists(facts.term_months) && facts.term_months in [6, 12, 24, 36] && exists(facts.autopay)
+    when:
+      all:
+        - facts.operation == "credit.price"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.term_months)
+        - facts.term_months in [6,12,24,36]
+        - exists(facts.autopay)
 
   - pipeline: monitor
-    when: facts.operation == "loan.monitor" && exists(facts.subject) && facts.subject != ""
+    when:
+      all:
+        - facts.operation == "loan.monitor"
+        - exists(facts.subject)
+        - facts.subject != ""
 
   - pipeline: bureau_check
-    when: facts.operation == "bureau.check" && exists(facts.subject) && facts.subject != "" && exists(facts.application_id) && facts.application_id > 0
+    when:
+      all:
+        - facts.operation == "bureau.check"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.application_id)
+        - facts.application_id > 0
 
   - pipeline: credit_admission
     when:
@@ -80,3 +109,15 @@ registry:
         - facts.operation == "credit.rate"
         - exists(facts.grade)
         - exists(facts.term_months)
+
+  - pipeline: renewal
+    when:
+      all:
+        - facts.operation == "loan.renew"
+        - exists(facts.subject)
+        - exists(facts.channel)
+        - exists(facts.contract)
+        - trim(facts.channel) != ""
+        - exists(facts.installment)
+        - facts.subject != ""
+        - facts.installment > 0

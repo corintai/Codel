@@ -2,23 +2,28 @@ import:
   features:
     - features/devices.yaml
   graphs:
-    - graphs/neighbors.yaml
+    - graphs/fraud-account-links.yaml
   lists:
-    - lists/payout-instruments.yaml
-    - lists/verified-links.yaml
+    - lists/flagged-payout-instruments.yaml
+    - lists/fraud-linked-accounts.yaml
 
 rule:
   - id: ring_linked_accounts
     name: "Two confirmed neighbors by traversal or verified membership"
     when:
       any:
-        - graph.neighbors.complete && graph.neighbors.count >= 2
-        - "!graph.neighbors.complete && facts.account_id in list.verified_links"
+        - all:
+            - graph.fraud_account_links.complete
+            - graph.fraud_account_links.count >= 2
+        - all:
+            - not:
+                - graph.fraud_account_links.complete
+            - facts.account_id in list.fraud_linked_accounts
     score: 40
 
   - id: shared
     name: "Known payout instrument"
-    when: facts.instrument in list.payout_instruments
+    when: facts.instrument in list.flagged_payout_instruments
     score: 50
 
   - id: rotating

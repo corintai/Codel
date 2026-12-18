@@ -20,16 +20,26 @@ pipeline:
       state: reserved
       operation: INCREMENT
       value: ${facts.amount_cents}
-      when: results.check.matched && (facts.amount_cents <= 100000 || facts.confirmed)
+      when:
+        all:
+          - results.check.matched
+          - any:
+              - facts.amount_cents <= 100000
+              - facts.confirmed
       next: end
 
   decision:
-    - when: "!results.check.matched"
+    - when:
+        not:
+          - results.check.matched
       results:
         outcome: DECLINE
         reasons: [{code: PURCHASE_CHECK_FAILED, visibility: INTERNAL}]
 
-    - when: facts.amount_cents > 100000 && facts.confirmed == false
+    - when:
+        all:
+          - facts.amount_cents > 100000
+          - facts.confirmed == false
       results:
         outcome: HOLD
         reasons: [{code: PURCHASE_CONFIRMATION_REQUIRED, visibility: INTERNAL}]

@@ -1,24 +1,24 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "graph.neighbors": {"complete": true, "count": 2},
-    "list.payout_instruments": ["card_3"],
-    "list.verified_links": [],
+    "graph.fraud_account_links": {"complete": true, "count": 2},
+    "list.flagged_payout_instruments": ["card_3"],
+    "list.fraud_linked_accounts": [],
     "feature.devices": [
       {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
       {"account_id": "a9", "device": "d1", "at": "2025-12-31T22:01:00Z"},
       {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"}
     ]
   },
-  "calls": ["graph.neighbors", "list.payout_instruments", "feature.devices"],
+  "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
   "cases": [
     {
       "name": "same device counted once",
       "responses": {
-        "graph.neighbors": {"complete": true, "count": 0},
-        "list.payout_instruments": []
+        "graph.fraud_account_links": {"complete": true, "count": 0},
+        "list.flagged_payout_instruments": []
       },
-      "calls": ["graph.neighbors", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -29,10 +29,10 @@
     {
       "name": "incomplete graph never clears a payout",
       "responses": {
-        "graph.neighbors": {"complete": false},
-        "list.payout_instruments": []
+        "graph.fraud_account_links": {"complete": false},
+        "list.flagged_payout_instruments": []
       },
-      "calls": ["graph.neighbors", "list.verified_links", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.fraud_linked_accounts", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
@@ -46,9 +46,9 @@
     {
       "name": "shared instrument alone",
       "responses": {
-        "graph.neighbors": {"complete": true, "count": 0}
+        "graph.fraud_account_links": {"complete": true, "count": 0}
       },
-      "calls": ["graph.neighbors", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
@@ -62,8 +62,8 @@
     {
       "name": "three distinct devices warrant review",
       "responses": {
-        "graph.neighbors": {"complete": true, "count": 0},
-        "list.payout_instruments": [],
+        "graph.fraud_account_links": {"complete": true, "count": 0},
+        "list.flagged_payout_instruments": [],
         "feature.devices": [
           {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
           {"account_id": "a9", "device": "d1", "at": "2025-12-31T22:01:00Z"},
@@ -71,7 +71,7 @@
           {"account_id": "a9", "device": "d2", "at": "2025-12-31T22:10:00Z"}
         ]
       },
-      "calls": ["graph.neighbors", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
@@ -85,10 +85,10 @@
     {
       "name": "one neighbor without shared instrument",
       "responses": {
-        "graph.neighbors": {"complete": true, "count": 1},
-        "list.payout_instruments": []
+        "graph.fraud_account_links": {"complete": true, "count": 1},
+        "list.flagged_payout_instruments": []
       },
-      "calls": ["graph.neighbors", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -99,9 +99,9 @@
     {
       "name": "two neighbors alone",
       "responses": {
-        "list.payout_instruments": []
+        "list.flagged_payout_instruments": []
       },
-      "calls": ["graph.neighbors", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
@@ -115,9 +115,9 @@
     {
       "name": "partial coverage with shared instrument",
       "responses": {
-        "graph.neighbors": {"complete": false}
+        "graph.fraud_account_links": {"complete": false}
       },
-      "calls": ["graph.neighbors", "list.verified_links", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.fraud_linked_accounts", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
@@ -131,10 +131,10 @@
     {
       "name": "confirmed links and shared instrument override incomplete coverage",
       "responses": {
-        "graph.neighbors": {"complete": false},
-        "list.verified_links": ["a9"]
+        "graph.fraud_account_links": {"complete": false},
+        "list.fraud_linked_accounts": ["a9"]
       },
-      "calls": ["graph.neighbors", "list.verified_links", "list.payout_instruments", "feature.devices"],
+      "calls": ["graph.fraud_account_links", "list.fraud_linked_accounts", "list.flagged_payout_instruments", "feature.devices"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "INTERNAL"}],

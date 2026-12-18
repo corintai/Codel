@@ -1,0 +1,13 @@
+{
+  "operation": "loan.renew",
+  "subject": "linked",
+  "channel": "app",
+  "contract": {
+    "id": "LN-123456",
+    "consents": [
+      "income",
+      "guarantor"
+    ]
+  },
+  "installment": 2200
+}

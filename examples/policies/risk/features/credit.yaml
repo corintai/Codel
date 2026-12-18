@@ -1,6 +1,5 @@
 feature:
   - id: credit_points
-    from: profiles
+    from: borrower_profiles
     lookup:
-      by:
-        subject: "${facts.subject}"
+      where: subject == facts.subject

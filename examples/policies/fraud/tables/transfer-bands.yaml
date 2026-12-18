@@ -1,0 +1,22 @@
+import:
+  features: [features/transfer.yaml]
+
+table:
+  id: transfer_bands
+  name: "用历史转账中位数和本次金额确定是否追加核验"
+
+  columns: [feature.typical_transfer, facts.amount]
+
+  row:
+    - conditions: [">= 2000", "<= 5000"]
+      signal: PASS
+      set:
+        vars.transfer_limit: 5000
+
+    - conditions: ["*", "<= 1000"]
+      signal: PASS
+      set:
+        vars.transfer_limit: 1000
+
+    - default: true
+      signal: REVIEW

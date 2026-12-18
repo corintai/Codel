@@ -10,7 +10,10 @@ ruleset:
     - autopay_discount
 
   conclusion:
-    - when: exists(vars.rate) && vars.rate > 0
+    - when:
+        all:
+          - exists(vars.rate)
+          - vars.rate > 0
       signal: APPROVE
 
     - default: true

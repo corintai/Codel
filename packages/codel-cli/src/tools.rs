@@ -92,7 +92,7 @@ fn conditions(p: &Policy, at: &str, rows: &[Value], warnings: &mut Vec<Value>) {
     }
 }
 pub fn lint(p: &Policy) -> Value {
-    let mut warnings = Vec::new();
+    let mut warnings = p.warnings().to_vec();
     let mut used = BTreeSet::new();
     conditions(p, "registry", p.registry(), &mut warnings);
     for (id, _) in p.resources("table") {
@@ -212,13 +212,8 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
 
 pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) -> Report {
     let a = &policy.source;
-    let graph = codel::resolve(&a.root, a.entry_in(&a.root)?)?;
-    let mut names: BTreeSet<&str> = graph["files"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
+    let originals = codel::resolve_for_format(&a.root, a.entry_in(&a.root)?)?;
+    let mut names: BTreeSet<&str> = originals.keys().map(String::as_str).collect();
     names.insert(&policy.input);
     const BINDINGS: &str = "bindings.yaml";
     // Local bindings are optional and outside the Registry's import graph.
@@ -233,28 +228,61 @@ pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) 
         }
     }
     let input_source = codel::read_source(&a.root, &policy.input)?;
-    let schema = codel::validate_input(&input_source).ok();
+    let quoted_input = codel::quote_yaml_conflicts(&input_source);
+    let contract = quoted_input.as_deref().unwrap_or(&input_source);
+    let validation = codel::validate_input(contract);
+    let schema = if quoted_input.is_some() {
+        Some(validation?)
+    } else {
+        validation.ok()
+    };
     let mut changes = Vec::new();
+    let mut migrated_guard = false;
     for name in names {
         let src = if name == policy.input {
             input_source.clone()
+        } else if let Some(original) = originals.get(name) {
+            original.clone()
         } else {
             codel::read_source(&a.root, name)?
         };
-        let mut out = super::format::normalized(&src).map_err(|error| {
-            if name == BINDINGS {
-                codel::err("E_BINDING", "invalid YAML in bindings.yaml")
-            } else {
-                error
-            }
-        })?;
+        let quoted = codel::quote_yaml_conflicts(&src);
+        let mut out =
+            super::format::normalized(quoted.as_deref().unwrap_or(&src)).map_err(|error| {
+                if name == BINDINGS {
+                    codel::err("E_BINDING", "invalid YAML in bindings.yaml")
+                } else {
+                    error
+                }
+            })?;
         if name != BINDINGS && name != policy.input {
+            if let Some(updated) = super::format::format_conditions(&out) {
+                // Flow guards can now be laid out as ordinary block collections.
+                out = super::format::normalized(&updated)?;
+                migrated_guard = true;
+            }
             if let Some(schema) = &schema {
                 out = super::format::format_guards(out, schema);
             }
         }
         if src != out {
             changes.push((name, src, out));
+        }
+    }
+    if migrated_guard && schema.is_some() {
+        // Verify the proposed source set before writing. A structural change
+        // must not break a proof of availability across dependent guards.
+        let edits: BTreeMap<_, _> = changes.iter().map(|(name, _, out)| (*name, out)).collect();
+        let checked = Policy::compile(&[a.entry_in(&a.root)?], contract, |name| {
+            match edits.get(name) {
+                Some(out) => Ok((*out).clone()),
+                None => codel::read_source(&a.root, name),
+            }
+        });
+        if let Err(error) = checked {
+            if policy.load().is_ok() {
+                return Err(error.into());
+            }
         }
     }
     let paths: Vec<_> = changes.iter().map(|(name, ..)| *name).collect();

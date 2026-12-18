@@ -31,9 +31,12 @@ pipeline:
     source = b"[1]"
     pin = hashlib.sha256(source).hexdigest()
 
+    contracts = {"nums": {"description": "Blocked numbers",
+                          "key": {"type": "NUMBER", "description": "Number"}, "match_types": ["EXACT"]}}
+
     def load(uri, **settings):
         provider = dict(id="local", type="file", driver="json", path=uri, **settings)
-        bindings.write_text(json.dumps({"provider": [dict(provider, lists={"nums": {"reload_interval": 60}})]}))
+        bindings.write_text(json.dumps({"provider": [dict(provider, lists={"nums": dict(contracts["nums"], reload_interval=60)})]}))
         return Policy(root, bindings=bindings)
 
     with object_store(path.parent) as requests:

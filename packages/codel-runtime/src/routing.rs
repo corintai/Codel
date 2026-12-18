@@ -6,10 +6,82 @@ fn failure(m: &str) -> Error {
     err("E_BINDING", m)
 }
 
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FieldInfo {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nullable: Option<bool>,
+}
+
+#[derive(Clone, Default, Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FeatureOutput {
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub fields: Map<FieldInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<FieldInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+impl FeatureOutput {
+    pub fn uses_string_keys(&self) -> bool {
+        self.value.is_some() || self.format.is_some()
+    }
+
+    pub fn valid(&self) -> bool {
+        let shape = match (&self.value, self.format.as_deref()) {
+            (Some(_), None) => self.fields.is_empty(),
+            (None, None | Some("hash" | "json")) => !self.fields.is_empty(),
+            _ => false,
+        };
+        shape
+            && self.fields.keys().all(|name| {
+                !name.is_empty()
+                    && !name.as_bytes()[0].is_ascii_digit()
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            && self.fields.values().chain(self.value.iter()).all(|f| {
+                matches!(f.kind.as_str(), "STRING" | "INTEGER" | "NUMBER" | "BOOLEAN")
+                    && f.description.as_ref().is_none_or(|s| !s.trim().is_empty())
+                    && (!self.uses_string_keys()
+                        || (f.description.is_some() && f.nullable.is_none()))
+            })
+    }
+
+    pub fn redis_plan(&self) -> Option<codel_connectors::RedisPlan> {
+        use codel_connectors::RedisPlan;
+        if let Some(field) = &self.value {
+            return Some(RedisPlan::Value(field.kind.clone()));
+        }
+        let types = || {
+            self.fields
+                .iter()
+                .map(|(k, f)| (k.clone(), f.kind.clone()))
+                .collect()
+        };
+        match self.format.as_deref()? {
+            "hash" => Some(RedisPlan::Hash(types())),
+            "json" => Some(RedisPlan::Json(types())),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Resource {
     pub provider: String,
+    #[serde(skip)]
+    pub description: Option<String>,
+    #[serde(skip)]
+    pub output: FeatureOutput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub cache_ttl: Option<u64>,
     pub reload_interval: Option<u64>,
     #[serde(default)]
@@ -22,12 +94,20 @@ pub(super) struct Operation {
     pub path: String,
     timeout_ms: Option<u64>,
     #[serde(default)]
-    query_params: Vec<String>,
+    pub query_params: Vec<String>,
     request_body: Option<String>,
     #[serde(default)]
     pub mapping: Map<String>,
 }
 impl Operation {
+    pub fn required_params(&self) -> BTreeSet<String> {
+        self.path
+            .split('{')
+            .skip(1)
+            .chain(self.request_body.iter().flat_map(|s| s.split("${").skip(1)))
+            .filter_map(|s| s.split_once('}').map(|(k, _)| k.to_owned()))
+            .collect()
+    }
     fn validate(&self) -> Result<()> {
         check_path(&self.path)?;
         if self.path.trim().is_empty()
@@ -127,6 +207,7 @@ impl RuntimeConfig {
                 || !self.capabilities(&r.provider).is_some_and(|mut caps| {
                     caps.any(|cap| super::registry::asset_kind(cap) == kind)
                 })
+                || kind != "model" && r.path.is_some()
                 || (kind == "service") == r.operations.is_empty()
                 || kind != "list" && (r.cache_ttl.is_some() || r.reload_interval.is_some())
             {
@@ -192,6 +273,13 @@ impl Runtime {
         Ok(bound)
     }
 }
+pub(super) fn check_model_path(path: &str) -> Result<()> {
+    if !path.starts_with('/') || path.contains(['{', '}']) || check_path(path).is_err() {
+        return Err(failure("invalid model path"));
+    }
+    Ok(())
+}
+
 fn check_path(path: &str) -> Result<()> {
     let placeholder = regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}").unwrap();
     if placeholder.replace_all(path, "").contains(['{', '}']) {

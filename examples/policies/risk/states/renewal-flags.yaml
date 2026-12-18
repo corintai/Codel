@@ -1,0 +1,5 @@
+state:
+  - id: renewal_flags
+    from: risk_counters
+    key: facts.subject
+    value_type: INTEGER

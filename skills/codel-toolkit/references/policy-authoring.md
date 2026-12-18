@@ -39,9 +39,11 @@ Keep the logical Feature `id` stable when changing providers. Confirm the
 [lookup mapping](../../../spec/0.1/feature.md#lookup-keys-and-fields) against
 the storage contract. Never infer a Redis key or SQL predicate from `id`.
 
-- Use `key` to read the whole value. Add `field` to select a named member.
-- Set `from` on the Feature for both selectors. Use a nonempty `lookup.by` to select a row by dimensions. Use a literal
-  or whole fact binding for each value. Here `field` defaults to the Feature ID.
+- Put `from` beside `id`. Find the source in `feature_sources`. Match every `lookup.keys` entry once in
+  `lookup.where` using `column == facts.path` or a scalar literal.
+- Read `fields` on the catalog entry for SQL, hash and JSON results. Default
+  to the Feature ID or set `field` to a declared name. JSON members must be
+  top-level. A scalar entry declares `value` and takes no `field`.
 - Keep connection settings and prefixes in bindings. Check one concrete
   request against the [expected result](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
 
@@ -54,13 +56,13 @@ and [expression grammar](../../../spec/0.1/expression.md).
   reference it through `facts`. Keep ownership and deployment records outside
   the source. Use optional Registry `description` for routing rationale.
 - Prefer field-first membership in conditions. For an optional string array,
-  use `exists(facts.roles) && facts.roles contains "admin"` or
-  `exists(facts.roles) && facts.roles not contains "guest"`. Arrays compare
+  use `all: [exists(facts.roles), facts.roles contains "admin"]` or
+  `all: [exists(facts.roles), facts.roles not contains "guest"]`. Arrays compare
   whole scalar elements. Strings use substring matching. Preserve element
   types and handle empty arrays. Use `in` or `not in` for literal sets and
   external Lists. Keep provider columns first in Feature filters such as
   `status in facts.statuses`.
-- Use `feature.score != null && feature.score >= 70` for a nullable value.
+- Use `all: [feature.score != null, feature.score >= 70]` for a nullable value.
   Prove the call ran before reading a Service output. A null test cannot
   handle an absent input, a bypass or an unhandled provider failure.
 - Use `ALL` for ordered assignments and local scoring, `VETO` for first-hit
@@ -77,18 +79,22 @@ and [expression grammar](../../../spec/0.1/expression.md).
 ## Codel 0.1 authoring checklist
 
 - Declare `codel: "0.1"` only beside `registry`. Use the [YAML subset](../../../spec/0.1/overall.md#yaml-source).
-  Quote `when: "true"`, leading-zero identifiers and conditions starting
-  with `!`. Block and flow sequences preserve the same Rule order.
+  Quote `when: "true"` and leading-zero identifiers. Use `all` for conjunction
+  and `any` for disjunction. Put presence checks first. Use a `not` group with
+  one child for logical negation. Keep `!=`, `not in` and `not contains` as
+  binary operators. Block and flow sequences preserve the same Rule order.
 - Write text, display names and descriptions with double quotes, as in
   `name: "Check stock"` and `vars.label: "hello"`. Leave identifiers,
   references, numbers and Booleans bare. Use `|-` for multiline
   text or `|` to retain a final newline. Avoid triple quotes. Apply
   interpolation after YAML decoding, including any retained line breaks.
   Preserve equivalent existing quoting during unrelated edits.
+- Quote the entire value when YAML would interpret punctuation as syntax.
+  Use `description: "Risk: high"`, `when: "facts.label == \"Order #1\""`
+  and `conditions: [">= 700", "*"]`. Keep `when: facts.amount >= 100` plain.
 - Use bare uppercase enums in YAML, e.g. `mode: ALL`,
   `signal: APPROVE`, `outcome: APPROVE` and `visibility: INTERNAL`.
-  Quote expression literals, e.g. `results.risk.status == "COMPLETED" &&
-  results.risk.signal == "APPROVE"`. Preserve keys such as `all:`, identifiers,
+  Quote expression literals, e.g. `all: [results.risk.status == "COMPLETED", results.risk.signal == "APPROVE"]`. Preserve keys such as `all:`, identifiers,
   Service operation IDs and the case of business strings.
 - Declare request fields once, e.g. `amount: {type: INTEGER, required: true}`.
   Arrays use `items: STRING` or another scalar type. Objects use nested
@@ -145,9 +151,9 @@ and [expression grammar](../../../spec/0.1/expression.md).
   failure, an uncovered failure and a missing mapped field separately.
   For scalar facts, guard reads with `exists(facts.scores[0])`.
 - Keep bare paths in Model parameters, Graph start and
-  State key. Use `${facts.id}` to preserve a fact's type in `by`.
-  Redis `lookup.key` must resolve to a nonempty string and may use a text
-  template such as `"user:${facts.id}"`. SQL lookup values reject mixed text.
+  State key. Use bare fact paths in Feature `where` predicates.
+  Redis requires one nonempty string per key. For composite keys, keep the
+  components separate in `where.all` and avoid `:` in each value.
 - [Service parameters](../../../spec/0.1/service.md#operation-defaults)
   evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
   nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
@@ -155,12 +161,12 @@ and [expression grammar](../../../spec/0.1/expression.md).
 - Preserve expression-string escapes. In a regex string double
   backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
 - Choose exactly one [Feature operator](../../../spec/0.1/feature.md#field-selection)
-  per new item. Use `from` and `by` for history queries and SQL
+  per new item. Use `from` and `where` for history queries and SQL
   lookups. Give a timed aggregate a `window` with `size` and `on` fields.
-  Write `by` and other Feature mappings as indented blocks. Separate Features,
+  Use `where.all` for multiple predicates. Separate Features,
   groups and the group's `source` and `feature` sections with a blank line.
 - Share an event source through [Feature groups](../../../spec/0.1/feature.md#feature-groups).
-  Put `from`, `by` and `timestamp` in `source`, and
+  Put `from` beside the group ID, `where` and `timestamp` in `source`, and
   durations like `window: 10m` on member aggregates. Reference members as
   `feature.<id>` via `import.features`. Keep expressions outside the group.
 - Declare Lists with `id`. Directly import every

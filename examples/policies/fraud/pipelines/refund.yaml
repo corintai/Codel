@@ -16,7 +16,12 @@ pipeline:
         actions:
           - action: VERIFY_ORDER
 
-    - when: facts.refund.paid <= 0 || facts.refund.refunded < 0 || facts.refund.requested <= 0 || facts.refund.refunded > facts.refund.paid
+    - when:
+        any:
+          - facts.refund.paid <= 0
+          - facts.refund.refunded < 0
+          - facts.refund.requested <= 0
+          - facts.refund.refunded > facts.refund.paid
       results:
         outcome: HOLD
         actions:

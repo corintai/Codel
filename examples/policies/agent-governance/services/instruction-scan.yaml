@@ -1,0 +1,10 @@
+service:
+  - id: instruction_scan
+    from: instruction_scan
+
+    operation:
+      - id: inspect
+        response:
+          fields:
+            complete: BOOLEAN
+            matched: BOOLEAN

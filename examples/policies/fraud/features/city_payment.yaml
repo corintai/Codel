@@ -1,7 +1,6 @@
 feature:
   - id: city_payments_7d
-    from: city_history
+    from: city_payment_counts
     lookup:
       field: user_city_successful_payment_count_7d
-      by:
-        payment_id: "${facts.subject}"
+      where: payment_id == facts.subject

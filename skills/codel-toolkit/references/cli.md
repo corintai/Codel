@@ -25,6 +25,11 @@ Live `execute` and `explain` can use the operator's runtime home or explicit
 `--bindings FILE`. Only run trusted policies against authorized bindings.
 A replay uses only its recorded observations.
 
+For an authorized live database check, use `codel catalog check --bindings FILE`.
+Add `--provider ID` to check just one SQL source. The full check requires
+every SQL query provider to be configured. Report any unverified fields.
+The command opens database connections and leaves the offline catalog unchanged.
+
 ## Format policy files
 
 After generating or modifying policy files, run `codel fmt --policy "$POLICY_DIR"`
@@ -39,10 +44,15 @@ Use the same root, `--entry` and `--input` as compilation. The formatter
 follows imports and includes the input schema. Leave `bindings.yaml` alone
 for policy edits. Before running `fmt`, migrate `operations`, `steps`,
 `routes` and `rows` to `operation`, `step`, `route` and `row`.
-Formatting preserves the parsed document.
+Formatting converts legacy `&&`, `||` and unary `!` in single-line guards to
+`all`, `any` and `not` where it can preserve evaluation order.
+For `prefer_double_quotes` or a YAML punctuation diagnostic, inspect the
+reported line and column. Run `fmt` to quote recoverable one-line strings
+across imports, then recompile. Keep comments separate from data.
 Keep fields together in each Model, Graph and Service operation. Separate
 adjacent declarations with a blank line. Expand Service `response.fields`
-into blocks. Format `ruleset.rules` vertically with
+into blocks. In each Ruleset, `fmt` puts `mode` immediately after `name`,
+or after `id` if the Ruleset has no name. Format `ruleset.rules` vertically with
 one ID per line in evaluation order and no blank lines between IDs.
 Preserve plural path lists under `import`.
 For a declared array, `fmt` can rewrite literal membership in a one-line
@@ -93,6 +103,12 @@ example. For an existing policy keep the current root and edit in place. Run
 `codel test --policy <directory>` against the updated request and expected files.
 
 ## Compare an edit
+
+Read the optional `warnings` array on a successful `compile`. For
+`prefer_all`, `prefer_any`, `prefer_not` or `double_negation`, find the condition using `source` and
+`field`. Review any `suggestion` as a replacement for that whole condition.
+Check remaining warnings manually after formatting. Recompile after
+editing. See [advisory checks](../../../docs/guides/policy-authoring.md#advisory-checks).
 
 Run `lint` and `fmt --check` on the formatted policy with the intended root.
 Use `test --coverage` with aligned request and expectation files. Inspect

@@ -148,31 +148,18 @@
       "required": ["id", "from", "type", "lookup"]
     },
     "lookupQuery": {
-      "oneOf": [
-        {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
           "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "by": {
-              "type": "object",
-              "propertyNames": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}(?![\\s\\S])"},
-              "additionalProperties": {"$ref": "common.json#/definitions/lookupColumn"},
-              "minProperties": 1
-            },
-            "field": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}(?![\\s\\S])"}
-          },
-          "required": ["by"]
+          "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+          "additionalProperties": {"$ref": "common.json#/definitions/lookupColumn"},
+          "minProperties": 1
         },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "key": {"$ref": "common.json#/definitions/lookupKey"},
-            "field": {"$ref": "common.json#/definitions/text"}
-          },
-          "required": ["key"]
-        }
-      ]
+        "field": {"$ref": "common.json#/definitions/identifier"}
+      },
+      "required": ["equals"]
     },
     "list": {
       "type": "object",
@@ -280,12 +267,11 @@
     "model": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "from", "revision", "params", "fields"],
+      "required": ["id", "from", "params", "fields"],
       "properties": {
         "from": {"$ref": "common.json#/definitions/asset"},
         "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
-        "revision": {"$ref": "common.json#/definitions/text"},
         "params": {
           "type": "object",
           "minProperties": 1,

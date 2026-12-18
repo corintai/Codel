@@ -1,0 +1,145 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.paused_channels": [
+      "paused/"
+    ],
+    "list.renewable_contracts": [
+      "^LN-[0-9]{6}$"
+    ],
+    "graph.guarantor_links": {
+      "complete": true,
+      "count": 1
+    },
+    "state.renewal_flags": {
+      "found": false
+    },
+    "commit": {
+      "committed": true
+    }
+  },
+  "calls": [
+    "list.paused_channels",
+    "list.renewable_contracts",
+    "graph.guarantor_links",
+    "state.renewal_flags",
+    "commit"
+  ],
+  "cases": [
+    {
+      "name": "incomplete graph skips income and counter",
+      "responses": {
+        "graph.guarantor_links": {
+          "complete": false
+        }
+      },
+      "calls": [
+        "list.paused_channels",
+        "list.renewable_contracts",
+        "graph.guarantor_links"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {
+            "code": "RENEWAL_DATA_MISSING",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing consent skips all providers",
+      "facts": {
+        "contract": {
+          "id": "LN-123456",
+          "consents": [
+            "income"
+          ]
+        }
+      },
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "RENEWAL_INELIGIBLE",
+            "visibility": "PUBLIC"
+          }
+        ]
+      }
+    },
+    {
+      "name": "repeat review increments the counter",
+      "responses": {
+        "state.renewal_flags": {
+          "found": true,
+          "value": 1,
+          "revision": "r1"
+        }
+      },
+      "calls": [
+        "list.paused_channels",
+        "list.renewable_contracts",
+        "graph.guarantor_links",
+        "state.renewal_flags",
+        "commit"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "set": {
+          "consecutive_reviews": 2
+        },
+        "state_after": {
+          "renewal_flags": 2
+        },
+        "actions": [
+          {
+            "action": "COUNT_RENEWAL_REVIEW"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unverified income requires six months of payslips",
+      "responses": {
+        "graph.guarantor_links": {
+          "complete": true,
+          "count": 0
+        },
+        "service.borrower_records.income": {
+          "status": 200,
+          "body": {
+            "monthly": 0
+          }
+        }
+      },
+      "calls": [
+        "list.paused_channels",
+        "list.renewable_contracts",
+        "graph.guarantor_links",
+        "service.borrower_records.income"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {
+            "code": "RENEWAL_DATA_MISSING",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "REQUEST_PAYSLIPS",
+            "params": {
+              "months": 6
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "check_args": {
+    "state.renewal_flags": "linked"
+  }
+}

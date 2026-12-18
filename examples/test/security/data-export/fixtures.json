@@ -1,18 +1,18 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "list.export_targets": ["vault_a", "vault_b"],
-    "service.export.inspect": {
+    "list.allowed_export_targets": ["^vault_[ab]$"],
+    "service.export_scan.inspect": {
       "status": 200,
       "body": {"complete": true, "matched": false}
     }
   },
-  "calls": ["list.export_targets", "service.export.inspect"],
+  "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
   "cases": [
     {
       "name": "outside trusted destinations",
-      "facts": {"target": "public"},
-      "calls": ["list.export_targets"],
+      "facts": {"target": "vault_a_public"},
+      "calls": ["list.allowed_export_targets"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [
@@ -35,12 +35,12 @@
       "name": "truncated scan blocks even with approvals",
       "facts": {"manager_approved": true},
       "responses": {
-        "service.export.inspect": {
+        "service.export_scan.inspect": {
           "status": 200,
           "body": {"complete": false, "matched": false}
         }
       },
-      "calls": ["list.export_targets", "service.export.inspect"],
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
       "expected": {
         "outcome": "HOLD",
         "reasons": [
@@ -55,26 +55,26 @@
       "name": "security review takes precedence",
       "facts": {"security_approved": false, "text": "Synthetic personal identifier ID-42"},
       "responses": {
-        "service.export.inspect": {
+        "service.export_scan.inspect": {
           "status": 200,
           "body": {"complete": true, "matched": true}
         }
       },
-      "calls": ["list.export_targets", "service.export.inspect"],
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
           {"code": "SECURITY_APPROVAL_REQUIRED", "visibility": "INTERNAL"}
         ],
         "actions": [
-          {"action": "REQUEST_SECURITY_APPROVAL"}
+          {"action": "REQUEST_SECURITY_APPROVAL", "params": {"approver_role": "DATA_SECURITY_OFFICER", "expires_in_minutes": 30}}
         ]
       }
     },
     {
       "name": "approved export",
       "facts": {"manager_approved": true},
-      "calls": ["list.export_targets", "service.export.inspect"],
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -85,7 +85,7 @@
     {
       "name": "at maximum batch size",
       "facts": {"record_count": 100000, "manager_approved": true},
-      "calls": ["list.export_targets", "service.export.inspect"],
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -107,7 +107,7 @@
     {
       "name": "small non-sensitive batch",
       "facts": {"record_count": 1000, "security_approved": false},
-      "calls": ["list.export_targets", "service.export.inspect"],
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [

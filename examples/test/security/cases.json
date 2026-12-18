@@ -52,6 +52,7 @@
     {
       "title": "导出审批",
       "pipeline": "data_export",
+      "hint": "导出目标必须完整匹配白名单。命中敏感内容时，安全审批动作仅携带导出范围和主管审批状态。",
       "examples": [
         {
           "name": "导出审批 · REVIEW",
@@ -76,6 +77,37 @@
             "actions": [
               {
                 "action": "REQUEST_MANAGER_APPROVAL"
+              }
+            ]
+          }
+        },
+        {
+          "name": "敏感导出 · 主管已批准，仍需安全审批",
+          "request": {
+            "operation": "customer.export",
+            "export_permitted": true,
+            "managed_device": true,
+            "target": "vault_b",
+            "text": "CONFIDENTIAL quarterly report",
+            "record_count": 850,
+            "security_approved": false,
+            "manager_approved": true
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "reasons": [
+              {
+                "code": "SECURITY_APPROVAL_REQUIRED",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "REQUEST_SECURITY_APPROVAL",
+                "params": {
+                  "approver_role": "DATA_SECURITY_OFFICER",
+                  "expires_in_minutes": 30
+                }
               }
             ]
           }
@@ -178,6 +210,146 @@
         }
       ],
       "category": "安全"
+    },
+    {
+      "category": "安全",
+      "title": "下载审查",
+      "pipeline": "download",
+      "hint": "24 小时内已下载 600 MB，上限 1200 MB。对比模型告警、额度不足和会话隔离。",
+      "examples": [
+        {
+          "name": "模型与历史行为均异常",
+          "request": {
+            "operation": "download.check",
+            "subject": "staff",
+            "session": {
+              "network": "vpn",
+              "labels": [
+                "managed"
+              ]
+            },
+            "download_mb": 400
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "OPEN_DOWNLOAD_REVIEW",
+                "params": {
+                  "subject": "staff",
+                  "size_mb": 400
+                }
+              }
+            ],
+            "set": {
+              "consecutive_flags": 1,
+              "spike": true,
+              "min_mb": 100,
+              "median_mb": 200,
+              "max_mb": 300,
+              "average_mb": 200,
+              "new_account_limit_hit": false
+            }
+          }
+        },
+        {
+          "name": "老账号单笔超过新账号上限",
+          "request": {
+            "operation": "download.check",
+            "subject": "staff",
+            "session": {
+              "network": "vpn",
+              "labels": [
+                "managed"
+              ]
+            },
+            "download_mb": 200
+          },
+          "expected": {
+            "outcome": "APPROVE",
+            "set": {
+              "remaining_mb": 400
+            }
+          }
+        },
+        {
+          "name": "超出额度一兆字节",
+          "request": {
+            "operation": "download.check",
+            "subject": "staff",
+            "session": {
+              "network": "vpn",
+              "labels": [
+                "managed"
+              ]
+            },
+            "download_mb": 601
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "reasons": [
+              {
+                "code": "DOWNLOAD_LIMIT_UNCONFIRMED",
+                "visibility": "PUBLIC"
+              }
+            ]
+          }
+        },
+        {
+          "name": "隔离网段",
+          "request": {
+            "operation": "download.check",
+            "subject": "staff",
+            "session": {
+              "network": "quarantine/1",
+              "labels": []
+            },
+            "download_mb": 400
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "ISOLATED_SESSION",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "COUNT_ISOLATED_DOWNLOAD"
+              }
+            ]
+          }
+        },
+        {
+          "name": "共用失陷设备",
+          "request": {
+            "operation": "download.check",
+            "subject": "linked",
+            "session": {
+              "network": "vpn",
+              "labels": [
+                "managed"
+              ]
+            },
+            "download_mb": 400
+          },
+          "expected": {
+            "outcome": "DECLINE",
+            "reasons": [
+              {
+                "code": "ISOLATED_SESSION",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": [
+              {
+                "action": "COUNT_ISOLATED_DOWNLOAD"
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

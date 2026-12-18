@@ -1,10 +1,10 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "model.transfer": {
+    "model.transfer_fraud_risk": {
       "probability": 0.8
     },
-    "service.identity.verify": {
+    "service.transfer_identity.verify": {
       "status": 200,
       "body": {
         "status": "verified"
@@ -12,11 +12,11 @@
     }
   },
   "calls": [
-    "model.transfer",
-    "service.identity.verify"
+    "model.transfer_fraud_risk",
+    "service.transfer_identity.verify"
   ],
   "check_args": {
-    "service.identity.verify": {
+    "service.transfer_identity.verify": {
       "params": {
         "id": "tx/7",
         "sender": "u1",
@@ -28,12 +28,12 @@
     {
       "name": "low risk bypasses verification",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": 0.79
         }
       },
       "calls": [
-        "model.transfer"
+        "model.transfer_fraud_risk"
       ],
       "expected": {
         "outcome": "APPROVE",
@@ -48,12 +48,12 @@
     {
       "name": "extreme risk bypasses verification",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": 0.95
         }
       },
       "calls": [
-        "model.transfer"
+        "model.transfer_fraud_risk"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -68,7 +68,7 @@
     {
       "name": "identity mismatch",
       "responses": {
-        "service.identity.verify": {
+        "service.transfer_identity.verify": {
           "status": 200,
           "body": {
             "status": "mismatch"
@@ -76,8 +76,8 @@
         }
       },
       "calls": [
-        "model.transfer",
-        "service.identity.verify"
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -92,13 +92,13 @@
     {
       "name": "timeout triggers manual review",
       "responses": {
-        "service.identity.verify": {
+        "service.transfer_identity.verify": {
           "error": "E_TIMEOUT"
         }
       },
       "calls": [
-        "model.transfer",
-        "service.identity.verify"
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -112,6 +112,7 @@
           {
             "action": "OPEN_MANUAL_REVIEW",
             "params": {
+              "transfer_id": "tx/7",
               "operation": "transfer.submit",
               "probability": 0.8
             }
@@ -122,7 +123,7 @@
     {
       "name": "missing status cannot approve",
       "responses": {
-        "service.identity.verify": {
+        "service.transfer_identity.verify": {
           "status": 200,
           "body": {
             "status": null
@@ -130,8 +131,8 @@
         }
       },
       "calls": [
-        "model.transfer",
-        "service.identity.verify"
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -145,6 +146,7 @@
           {
             "action": "OPEN_MANUAL_REVIEW",
             "params": {
+              "transfer_id": "tx/7",
               "operation": "transfer.submit",
               "probability": 0.8
             }
@@ -155,10 +157,10 @@
     {
       "name": "manual review",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": 0.82
         },
-        "service.identity.verify": {
+        "service.transfer_identity.verify": {
           "status": 200,
           "body": {
             "status": "unavailable"
@@ -166,8 +168,8 @@
         }
       },
       "calls": [
-        "model.transfer",
-        "service.identity.verify"
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
       ],
       "expected": {
         "outcome": "REVIEW",
@@ -181,6 +183,7 @@
           {
             "action": "OPEN_MANUAL_REVIEW",
             "params": {
+              "transfer_id": "tx/7",
               "operation": "transfer.submit",
               "probability": 0.82
             }
@@ -191,10 +194,10 @@
     {
       "name": "verification pending at threshold",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": 0.8
         },
-        "service.identity.verify": {
+        "service.transfer_identity.verify": {
           "status": 200,
           "body": {
             "status": "not_requested"
@@ -202,8 +205,8 @@
         }
       },
       "calls": [
-        "model.transfer",
-        "service.identity.verify"
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
       ],
       "expected": {
         "outcome": "HOLD",
@@ -217,7 +220,8 @@
           {
             "action": "REQUEST_VERIFICATION",
             "params": {
-              "operation": "transfer.submit"
+              "transfer_id": "tx/7",
+              "method": "SENDER_CONFIRMATION"
             }
           }
         ]
@@ -226,10 +230,10 @@
     {
       "name": "verified below decline threshold",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": 0.9499
         },
-        "service.identity.verify": {
+        "service.transfer_identity.verify": {
           "status": 200,
           "body": {
             "status": "verified"
@@ -237,8 +241,8 @@
         }
       },
       "calls": [
-        "model.transfer",
-        "service.identity.verify"
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
       ],
       "expected": {
         "outcome": "APPROVE",
@@ -253,12 +257,12 @@
     {
       "name": "invalid probability",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": -0.001
         }
       },
       "calls": [
-        "model.transfer"
+        "model.transfer_fraud_risk"
       ],
       "expected": {
         "outcome": "DECLINE",
@@ -273,12 +277,12 @@
     {
       "name": "just below verification threshold",
       "responses": {
-        "model.transfer": {
+        "model.transfer_fraud_risk": {
           "probability": 0.7999
         }
       },
       "calls": [
-        "model.transfer"
+        "model.transfer_fraud_risk"
       ],
       "expected": {
         "outcome": "APPROVE",

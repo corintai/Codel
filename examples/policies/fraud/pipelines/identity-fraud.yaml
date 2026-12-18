@@ -24,7 +24,10 @@ pipeline:
           - code: IDENTITY_CONFLICT
             visibility: INTERNAL
 
-    - when: facts.document_status == "match" && facts.face_status == "match"
+    - when:
+        all:
+          - facts.document_status == "match"
+          - facts.face_status == "match"
       results:
         outcome: APPROVE
         reasons:

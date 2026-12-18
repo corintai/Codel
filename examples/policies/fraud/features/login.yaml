@@ -1,21 +1,21 @@
 feature:
   - id: failures
-    from: attempts
+    from: login_attempts
     aggregate:
       method: COUNT
-      by:
-        subject: "${facts.subject}"
-      where: status == "failed"
+      where:
+        all:
+          - subject == facts.subject
+          - status == "failed"
       window:
         size: 1h
         on: occurred_at
 
   - id: account_days
-    from: accounts
+    from: account_openings
     temporal:
       method: TIME_SINCE
-      by:
-        subject: "${facts.subject}"
+      where: subject == facts.subject
       on: occurred_at
       unit: DAYS
 

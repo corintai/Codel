@@ -74,6 +74,13 @@ public class Policy implements AutoCloseable {
     public static int validate(String source) {
         return request(Map.of("op", "validate", "source", source), null).getAsInt();
     }
+    public static JsonObject checkSqlSchema(Path bindings) {
+        return request(Map.of("op", "check_sql_schema", "bindings", bindings.toString()), null).getAsJsonObject();
+    }
+    public static JsonObject checkSqlSchema(Path bindings, String provider) {
+        return request(Map.of("op", "check_sql_schema", "bindings", bindings.toString(),
+                "provider_id", provider), null).getAsJsonObject();
+    }
     public Policy(Path root) { this(root, null); }
     public Policy(Path root, Provider provider) {
         this(root, provider, "registry.yaml", "input-schema.yaml");

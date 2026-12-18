@@ -2,6 +2,7 @@
 from base64 import b64encode
 from contextlib import ExitStack
 import json
+from case_contracts import CONTRACTS
 import os
 from pathlib import Path
 import socket
@@ -94,11 +95,11 @@ def test_delivery():
         bindings = directory / "bindings.json"
         bindings.write_text(json.dumps({
             "provider": [
-                {"id": "case_store", "stores": ["case_state"], "type": "sql",
+                {"id": "case_store", "state_stores": {"case_state": CONTRACTS["case_state"]}, "type": "sql",
                  "driver": "sqlite", "path": "state.db"},
-                {"id": "cases", "destinations": ["QUEUE_REVIEW"], "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "risk"},
-                {"id": "alerts", "destinations": ["NOTIFY_SUPERVISOR"], "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "alerts"},
-                {"id": "audit", "destinations": ["QUEUE_REVIEW"], "type": "mq", "driver": "rabbitmq", "routing_key": "cases",
+                {"id": "cases", "destinations": {"QUEUE_REVIEW": CONTRACTS["QUEUE_REVIEW"]}, "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "risk"},
+                {"id": "alerts", "destinations": {"NOTIFY_SUPERVISOR": CONTRACTS["NOTIFY_SUPERVISOR"]}, "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "alerts"},
+                {"id": "audit", "destinations": {"QUEUE_REVIEW": {}}, "type": "mq", "driver": "rabbitmq", "routing_key": "cases",
                  "url": url, "authorization": "${CODEL_TEST_ACTION_AUTH}"},
             ],
         }))

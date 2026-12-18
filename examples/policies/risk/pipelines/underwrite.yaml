@@ -6,17 +6,28 @@ pipeline:
   id: underwrite
   name: "贷前审批与偿债能力"
 
-  when: exists(facts.income) && facts.income > 0 && exists(facts.monthly_debt) && exists(facts.installment)
+  when:
+    all:
+      - exists(facts.income)
+      - facts.income > 0
+      - exists(facts.monthly_debt)
+      - exists(facts.installment)
 
   decision:
-    - when: feature.max_days_late != null && feature.max_days_late >= 30
+    - when:
+        all:
+          - feature.max_days_late != null
+          - feature.max_days_late >= 30
       results:
         outcome: DECLINE
         reasons: [{code: RECENT_ARREARS, visibility: PUBLIC}]
         actions:
           - action: DECLINE_APPLICATION
 
-    - when: feature.credit_points == null || feature.max_days_late == null
+    - when:
+        any:
+          - feature.credit_points == null
+          - feature.max_days_late == null
       results:
         outcome: HOLD
         actions:
@@ -30,7 +41,10 @@ pipeline:
           debt_pct: "${feature.debt_percent}"
         reasons: [{code: DEBT_BURDEN, visibility: PUBLIC}]
 
-    - when: feature.monthly_total * 100 > facts.income * 40 || feature.credit_points < 700
+    - when:
+        any:
+          - (feature.monthly_total * 100) > (facts.income * 40)
+          - feature.credit_points < 700
       results:
         outcome: REVIEW
         set:

@@ -10,7 +10,7 @@ use journal::{Entry, Journal, Phase};
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct DeliveryProvider {
-    fields: Option<Vec<String>>,
+    pub(crate) fields: Option<Vec<String>>,
     timeout_ms: Option<u64>,
     max_attempts: Option<u32>,
     #[serde(flatten)]
@@ -199,6 +199,7 @@ impl RuntimeConfig {
                     let Some(to) = decl["to"].as_str() else {
                         continue;
                     };
+                    self.check_destination(to, decl)?;
                     if self.targets(to).is_empty() {
                         return Err(binding(&format!("unknown Action destination {to}")));
                     }

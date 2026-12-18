@@ -1,0 +1,40 @@
+provider:
+  - id: balances_redis
+    type: kv
+    driver: redis
+    url: ${CODEL_REDIS_URL}
+    key_prefix: "balance:"
+    feature_sources:
+      account_balances:
+        description: "按租户和账户查询余额信息"
+        lookup:
+          keys: [tenant_id, account_id]
+        format: hash
+        fields:
+          outstanding: {type: INTEGER, description: "未结清金额，单位为分"}
+
+  - id: limits_redis
+    type: kv
+    driver: redis
+    url: ${CODEL_REDIS_URL}
+    key_prefix: "limit:"
+    feature_sources:
+      account_limits:
+        description: "按租户和账户查询额度"
+        lookup:
+          keys: [tenant_id, account_id]
+        value: {type: INTEGER, description: "账户额度，单位为分"}
+
+  - id: accounts_redis
+    type: kv
+    driver: redis
+    url: ${CODEL_REDIS_URL}
+    key_prefix: "account:"
+    feature_sources:
+      account_profiles:
+        description: "账户状态，存储为 JSON 对象"
+        lookup:
+          keys: [tenant_id, account_id]
+        format: json
+        fields:
+          active: {type: BOOLEAN, description: "账户是否可用"}

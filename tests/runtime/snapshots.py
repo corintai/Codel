@@ -28,8 +28,10 @@ feature_group:
   - id: user_events
     from: events
     source:
-      by:
-        user_id: ${facts.user_id}
+      where:
+        all:
+          - status == "ok"
+          - user_id == facts.user_id
     feature:
       - id: payments
         aggregate: {method: COUNT, window: 5m}
@@ -49,11 +51,17 @@ pipeline:
     - default: true
       results: {outcome: PASS, set: {minutes: "${feature.age}"}}
 """)
-    rows = dict(field="records",
+    time_fields = dict(dimensions=["user_id"], timestamp="event_timestamp")
+    contracts = dict(
+        events=dict(aggregate=dict(**time_fields, methods=["COUNT"]), temporal=time_fields),
+        watch=dict(description="Watched users", match_types=["PREFIX"],
+                   key=dict(type="STRING", description="User ID")),
+    )
+    rows = dict(field="records", fields=dict(user_id="STRING", status="STRING", event_timestamp="STRING"),
                 visible_at="at", watermark="wm", source_revision="rev")
     rule = dict(max_lag_seconds=5, source_revision="v1")
     cfg = dict(type="sql", driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
-               datasets=dict(events=rows), lists=dict(watch=dict(table="lists",
+               feature_sources=dict(events=dict(rows, **contracts["events"])), lists=dict(watch=dict(contracts["watch"], table="lists",
                    json=True, visible_at="at", cache_ttl=60)))
     binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(events=rule))))
     facts = {"user_id": "alice"}
@@ -70,7 +78,8 @@ pipeline:
         db.commit()
         assert policy.execute(facts, 120) == {"outcome": "PASS", "set": {"minutes": -1}}
         for dim in ({}, {"user_id": "other"}, facts):
-            payload = [dict(dim, event_timestamp="1970-01-01T00:00:10Z")] * 12
+            payload = [dict(dim, status="ok", event_timestamp="1970-01-01T00:00:10Z")] * 12
+            payload.append(dict(dim, status="ignored", event_timestamp="1970-01-01T00:01:59Z"))
             db.execute("UPDATE events SET records=?", (json.dumps(payload),))
             db.commit()
             if dim == facts:

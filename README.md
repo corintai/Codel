@@ -54,8 +54,9 @@ Give an agent the [authoring guide](skills/codel-toolkit/references/policy-autho
 
 ## Business scenarios
 
-The [four domain policies](docs/examples.md#domain-policies) route 38 operations.
-All 23 focused examples use those same Registries. Run 79 local cases with
+The [four domain policies](docs/examples.md#domain-policies) route 42 operations.
+Each domain has its own [language examples](docs/examples.md#find-a-language-example),
+including [all four Action combinations](docs/examples.md#action-combinations-by-domain). Run 104 local cases with
 `python3 -B examples/test/run.py test`. Eight additional cases use external databases.
 
 | Area | Decisions you can model |
@@ -279,7 +280,7 @@ or register [custom providers](packages/codel-sdk-rust/README.md#providing-data)
 Use the [RisingWave walkthrough](packages/codel-runtime/README.md#query-a-risingwave-materialized-view)
 to query a versioned materialized view from the CLI or SDK, verify the source
 watermark, and replay a decision offline. SQL bindings also support PostgreSQL,
-SQLite, MySQL and ClickHouse. Redis supports current GET and HGET lookups.
+SQLite, MySQL and ClickHouse. Redis supports current lookups of scalars, hash members and top-level JSON fields.
 
 See the [knowledge ingestion policy](examples/policies/agent-governance/pipelines/ingest.yaml)
 for a decision that combines a scanning Service, Graph, Model and State. You can embed

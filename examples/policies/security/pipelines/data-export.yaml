@@ -1,8 +1,8 @@
 import:
   lists:
-    - lists/export-targets.yaml
+    - lists/allowed-export-targets.yaml
   services:
-    - services/export.yaml
+    - services/export-scan.yaml
   actions:
     - actions/data-export.yaml
 
@@ -13,38 +13,52 @@ pipeline:
   step:
     - id: scan
       output: vars.inspection
-      service: export.inspect
+      service: export_scan.inspect
       when:
         all:
           - facts.export_permitted
           - facts.managed_device
-          - facts.record_count >= 1 && facts.record_count <= 100000
-          - facts.target in list.export_targets
+          - facts.record_count >= 1
+          - facts.record_count <= 100000
+          - facts.target in list.allowed_export_targets
       params:
         text: "${facts.text}"
       next: end
 
   decision:
-    - when: "!exists(vars.inspection)"
+    - when:
+        not:
+          - exists(vars.inspection)
       results:
         outcome: DECLINE
         reasons: [{code: EXPORT_RESTRICTED, visibility: INTERNAL}]
 
-    - when: "!vars.inspection.complete"
+    - when:
+        not:
+          - vars.inspection.complete
       results:
         outcome: HOLD
         reasons: [{code: INSPECTION_INCOMPLETE, visibility: INTERNAL}]
         actions:
           - action: RESCAN_EXPORT
 
-    - when: vars.inspection.matched && facts.security_approved == false
+    - when:
+        all:
+          - vars.inspection.matched
+          - facts.security_approved == false
       results:
         outcome: REVIEW
         reasons: [{code: SECURITY_APPROVAL_REQUIRED, visibility: INTERNAL}]
         actions:
           - action: REQUEST_SECURITY_APPROVAL
+            params:
+              approver_role: DATA_SECURITY_OFFICER
+              expires_in_minutes: 30
 
-    - when: facts.record_count > 1000 && facts.manager_approved == false
+    - when:
+        all:
+          - facts.record_count > 1000
+          - facts.manager_approved == false
       results:
         outcome: REVIEW
         reasons: [{code: MANAGER_APPROVAL_REQUIRED, visibility: INTERNAL}]

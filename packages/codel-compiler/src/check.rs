@@ -508,12 +508,11 @@ impl Code {
                 self.deps.insert(id.into(), deps);
                 let window = v["window"].as_str().map(window_seconds).transpose()?;
                 let mut predicates = Vec::new();
-                let q = v["lookup"].get("key").unwrap_or(&v["lookup"]["by"]);
+                let q = &v["lookup"]["equals"];
                 if q.is_object() && v["lookup"]["field"].is_null() && id.len() > 63 {
                     return Err(bad("SQL field exceeds 63 bytes"));
                 }
                 self.value(g, f, &v["dimension_value"])?;
-                self.value(g, f, q)?;
                 for (_, x) in pairs(q) {
                     self.value(g, f, x)?
                 }

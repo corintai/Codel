@@ -27,7 +27,7 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime},
 };
-/// A decoded binding set. No connector is opened until the host prepares a Runtime.
+/// Decoding never opens connectors. Activation and live SQL checks are explicit.
 pub use RuntimeConfig as Bindings;
 
 type Map<T> = BTreeMap<String, T>;
@@ -58,15 +58,11 @@ impl From<codel_engine::Record> for RuntimeRecord {
     }
 }
 
-enum ModelBinding {
-    Http(Box<codel_inference::HttpConfig>),
-    Local(Box<codel_inference::Model>),
-}
-
 #[derive(Default, Deserialize)]
 #[serde(try_from = "registry::Bindings")]
 pub struct RuntimeConfig {
     registry: Registry,
+    contracts: Map<V>,
     resources: Map<routing::Resource>,
     deliveries: Map<Vec<String>>,
     actions: Map<actions::DeliveryProvider>,
@@ -75,7 +71,8 @@ pub struct RuntimeConfig {
     providers: Map<Endpoint>,
     lists: Map<StaticList>,
     list_files: Map<local::FileList>,
-    models: Map<ModelBinding>,
+    models: Map<codel_inference::Model>,
+    remote: Map<codel_inference::HttpConfig>,
     graphs: Map<local::Graph>,
     states: Map<state::Store>,
     freshness: Map<freshness::Freshness>,
@@ -135,6 +132,38 @@ where
     }
 }
 impl RuntimeConfig {
+    /// Check only SQL query adapters, without activating a policy or unrelated providers.
+    /// Every selected provider must resolve its URL and pass the live check.
+    pub fn check_sql_schema(&self, provider: Option<&str>) -> Result<V> {
+        let mut checked = Vec::new();
+        let mut unverified = Vec::new();
+        for (id, source) in &self.sources {
+            if provider.is_some_and(|p| p != id) || !source.has_sql_entities() {
+                continue;
+            }
+            let until = Instant::now() + source.schema_timeout();
+            let fields = wait(until, source.check_schema(&self.contracts)).map_err(|e| {
+                let e = if e.code == "E_EXECUTION_LIMIT" {
+                    err("E_PROVIDER", "SQL schema check timed out")
+                } else {
+                    e
+                };
+                e.stage("catalog check").at(id, "")
+            })?;
+            unverified.extend(fields.into_iter().map(|field| format!("{id}.{field}")));
+            checked.push(id);
+        }
+        if let Some(id) = provider.filter(|_| checked.is_empty()) {
+            return Err(err(
+                "E_BINDING",
+                "expected a SQL provider with feature_sources or lists",
+            )
+            .stage("catalog check")
+            .at(id, ""));
+        }
+        Ok(json!({"checked":checked, "unverified":unverified}))
+    }
+
     pub fn from_yaml(bytes: &[u8]) -> Result<Self> {
         Self::from_value(&Self::decode_yaml(bytes)?)
     }
@@ -300,38 +329,30 @@ impl Runtime {
             state.prepare(base)?;
         }
         let mut sources = Map::new();
-        if !config.sources.is_empty() {
-            let _entered = executor()?.enter();
-            for (name, cfg) in std::mem::take(&mut config.sources) {
-                sources.insert(name, Source::open(cfg)?);
-            }
+        for (name, cfg) in std::mem::take(&mut config.sources) {
+            sources.insert(name, Source::open(cfg)?);
         }
         let mut remote = Map::new();
         let mut models = Map::new();
         let mut snapshots = Vec::new();
-        for (name, binding) in std::mem::take(&mut config.models) {
-            match binding {
-                ModelBinding::Http(mut cfg) => {
-                    cfg.endpoint = resolve_config_value(&cfg.endpoint)?;
-                    remote.insert(name, cfg.open(base, &config.headers)?);
+        for (name, mut cfg) in std::mem::take(&mut config.remote) {
+            cfg.endpoint = resolve_config_value(&cfg.endpoint)?;
+            remote.insert(name, cfg.open(base, &config.headers)?);
+        }
+        for (name, mut model) in std::mem::take(&mut config.models) {
+            let path = files::Location::resolve(base, &model.artifact)?;
+            model.artifact = match path {
+                files::Location::Local(path) => path,
+                remote => {
+                    let file = wait(Instant::now() + Duration::from_secs(30), remote.snapshot())?;
+                    let path = file.path().to_owned();
+                    snapshots.push(file);
+                    path
                 }
-                ModelBinding::Local(mut model) => {
-                    let path = files::Location::resolve(base, &model.artifact)?;
-                    model.artifact = match path {
-                        files::Location::Local(path) => path,
-                        remote => {
-                            let file =
-                                wait(Instant::now() + Duration::from_secs(30), remote.snapshot())?;
-                            let path = file.path().to_owned();
-                            snapshots.push(file);
-                            path
-                        }
-                    };
-                    model.prepare(Path::new(""))?;
-                    wait(Instant::now() + Duration::from_secs(30), model.warm())?;
-                    models.insert(name, *model);
-                }
-            }
+            };
+            model.prepare(Path::new(""))?;
+            wait(Instant::now() + Duration::from_secs(30), model.warm())?;
+            models.insert(name, model);
         }
         Ok(Self {
             config,
@@ -368,6 +389,9 @@ impl Runtime {
     }
     pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
         let cfg = &self.config;
+        if !cfg.contracts.is_empty() {
+            cfg.catalog().validate_for(p, required, Some(cfg))?;
+        }
         let mut activate = std::collections::BTreeSet::new();
         let mut services = std::collections::BTreeSet::new();
         for ((kind, id), write) in required {
@@ -416,7 +440,7 @@ impl Runtime {
                     )?;
                 }
                 Route::Graph => cfg.graphs[name].check(d)?,
-                Route::LocalModel => self.models[name].check(d)?,
+                Route::LocalModel => self.models.get(asset).ok_or_else(invalid)?.check(d)?,
                 Route::RemoteModel => {
                     let model = &self.remote[name];
                     model.check(d)?;
@@ -596,6 +620,7 @@ impl Runtime {
                     .config
                     .registry
                     .authorize(c)
+                    .and_then(|_| self.config.check_arguments(c))
                     .and_then(|_| self.remote[&c.binding].check(&c.declaration))
                 {
                     Ok(()) => groups.entry(c.binding.clone()).or_default().push(i),
@@ -678,6 +703,7 @@ impl Runtime {
             c
         };
         let name = &c.binding;
+        cfg.check_arguments(c)?;
         let mut request;
         let operation = if c.kind == "service" && !self.custom.contains_key(name) {
             let id = c.args["operation"].as_str().ok_or_else(invalid)?;
@@ -720,7 +746,13 @@ impl Runtime {
                 return cfg.states[name].run(&scope, c, transaction, status, until);
             }
             Route::LocalModel => {
-                return wait(until, self.models[name].predict(&c.declaration, &c.args))
+                return wait(
+                    until,
+                    self.models
+                        .get(logical(c))
+                        .ok_or_else(invalid)?
+                        .predict(&c.declaration, &c.args),
+                )
             }
             Route::RemoteModel => {
                 let model = &self.remote[name];
@@ -773,6 +805,9 @@ impl Runtime {
             wait(
                 until,
                 ep.send(Request {
+                    model_path: cfg
+                        .resource(&c.kind, logical(c))
+                        .and_then(|r| r.path.as_deref()),
                     call: c,
                     headers: &self.config.headers,
                     transaction: transaction.or(tx.as_deref()),

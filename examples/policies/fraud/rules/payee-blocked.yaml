@@ -1,0 +1,10 @@
+import:
+  lists: [lists/blocked-payees.yaml]
+
+rule:
+  id: payee_blocked
+  when:
+    any:
+      - service.sender.verified != true
+      - service.recipient.verified != true
+      - lower(trim(facts.payee_id)) in list.blocked_payees

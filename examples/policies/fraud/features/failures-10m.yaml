@@ -3,9 +3,10 @@ feature:
     from: user_login_events
     aggregate:
       method: COUNT
-      by:
-        user_id: ${facts.user_id}
-      where: status == "failed"
+      where:
+        all:
+          - user_id == facts.user_id
+          - status == "failed"
       window:
         size: 10m
         on: at

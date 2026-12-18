@@ -1,8 +1,8 @@
 import:
   lists:
-    - lists/administrators.yaml
+    - lists/system-administrators.yaml
   services:
-    - services/directory.yaml
+    - services/document-access.yaml
   actions:
     - actions/resource-access.yaml
 
@@ -12,8 +12,11 @@ pipeline:
 
   step:
     - id: grant
-      service: directory.grant
-      when: facts.subject_project != "" && facts.subject_project == facts.resource_project
+      service: document_access.grant
+      when:
+        all:
+          - facts.subject_project != ""
+          - facts.subject_project == facts.resource_project
       params:
         project: ${facts.subject_project}
         document: ${facts.document}
@@ -22,7 +25,10 @@ pipeline:
       next: end
 
   decision:
-    - when: facts.subject_project == "" || facts.subject_project != facts.resource_project
+    - when:
+        any:
+          - facts.subject_project == ""
+          - facts.subject_project != facts.resource_project
       results:
         outcome: DECLINE
         reasons: [{code: PROJECT_BOUNDARY, visibility: INTERNAL}]
@@ -34,7 +40,14 @@ pipeline:
         outcome: HOLD
         reasons: [{code: GRANT_UNKNOWN, visibility: INTERNAL}]
 
-    - when: vars.grant.allowed == true && (facts.classification == "internal" || (facts.classification == "confidential" && facts.subject in list.administrators))
+    - when:
+        all:
+          - vars.grant.allowed == true
+          - any:
+              - facts.classification == "internal"
+              - all:
+                  - facts.classification == "confidential"
+                  - facts.subject in list.system_administrators
       results:
         outcome: APPROVE
         reasons: [{code: READ_ALLOWED, visibility: INTERNAL}]

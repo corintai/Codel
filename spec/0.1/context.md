@@ -50,12 +50,12 @@ fields:
 Validate the entire request before [Registry selection](registry.md).
 Invalid input returns `E_INPUT_SCHEMA`. Prove availability on every path
 to a read, including through optional parents. For example,
-`exists(facts.verified) && facts.verified` is safe. Presence includes
+`all: [exists(facts.verified), facts.verified]` is safe. Presence includes
 `false` and zero. A missing value read at runtime raises `E_MISSING_INPUT`.
 
 Here `{"amount_fen": 0}` is valid. Adding `"customer": {}` fails input
-validation because a present customer requires an ID. The expression
-`exists(facts.customer.id) && facts.customer.id == "A"` is safe in both
+validation because a present customer requires an ID. The condition
+`all: [exists(facts.customer.id), facts.customer.id == "A"]` is safe in both
 the absence and presence of the optional parent. An undeclared path
 inside `exists` is still a compile error.
 
@@ -126,14 +126,14 @@ again. A skipped operation supplies no new output values.
 
 | Situation | What the reader can rely on |
 |---|---|
-| `a && b` or `all` | Later conditions run only after all earlier ones are true. |
-| `a` OR `b` or `any` | Later conditions run only after all earlier ones are false. |
+| `all` | Later conditions run only after all earlier ones are true. |
+| `any` | Later conditions run only after all earlier ones are false. |
 | Matched Rule | Its `set` expressions see the pre-write values. The next Rule sees all committed writes. |
 | Guarded call | Inside the call the guard holds. Afterward distinguish reached, skipped and completed [calls](pipeline.md#32-direct-call-results). |
 | Shared callee | Check every caller. A guarantee from one call site alone cannot justify a read at another. |
 | Selected table row | Earlier rows missed. This row's condition holds for its response expressions. |
 
-For example, `vars.limit != null && vars.limit > 0` checks for a positive
+For example, `all: [vars.limit != null, vars.limit > 0]` checks for a positive
 limit even if the writer skipped. To require a new limit from a particular Rule, also prove that
 the Rule completed, matched and assigned it. Recheck assumptions about
 mutable values after intervening writes. A Router bypass cannot be
@@ -227,7 +227,7 @@ None of these paths can refer to variables or Pipeline step results.
 
 Check IDs and field types even in unreachable operands. Prove availability
 on every incoming path, including across guarded calls. For example,
-`graph.authors.complete && graph.authors.count > 0` is safe. `exists`
+`all: [graph.authors.complete, graph.authors.count > 0]` is safe. `exists`
 remains limited to facts and variables.
 
 Evaluate on first use, once per request and resource ID within its kind.

@@ -307,6 +307,10 @@ impl StaticList {
         self.exact
             .get_or_init(|| self.entries.iter().map(index_key).collect())
     }
+    /// Check the advertised key type without exposing membership.
+    pub fn accepts_type(&self, ty: &str) -> bool {
+        self.entries.iter().all(|v| matches_type(v, ty))
+    }
     pub fn validate_mode(&self, mode: &str) -> Result<()> {
         if matches!(mode, "EXACT" | "") {
             self.exact();

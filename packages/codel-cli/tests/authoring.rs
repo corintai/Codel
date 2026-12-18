@@ -474,7 +474,7 @@ fn format_imported_features_and_groups() {
   - id: repayment_history
     from: repayments
     source:
-      by: {subject: "${facts.amount}", region: '${facts.amount}'} # 查询条件
+      where: {all: [subject == facts.amount, region == facts.amount]} # 查询条件
       timestamp: occurred_at
     feature:
       - id: max_days_late
@@ -508,9 +508,8 @@ feature:
     from: repayments
 
     source:
-      by:  # 查询条件
-        subject: "${facts.amount}"
-        region: '${facts.amount}'
+      where:  # 查询条件
+        all: [subject == facts.amount, region == facts.amount]
       timestamp: occurred_at
 
     feature:
@@ -555,8 +554,13 @@ fn format_optional_bindings_without_resolving_providers() {
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
-    datasets:
-      one: {table: a}
+    description: "Account history: group #1"
+    feature_sources:
+      one:
+        table: a
+        description: "One row per account"
+        fields:
+          status: {type: STRING, description: "State: \"pending\" #1"}
       two: {table: b}
   # Local fallback
   - {id: local, type: memory, entries: [a, b]}
@@ -581,8 +585,13 @@ fn format_optional_bindings_without_resolving_providers() {
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
-    datasets:
-      one: {table: a}
+    description: "Account history: group #1"
+    feature_sources:
+      one:
+        table: a
+        description: "One row per account"
+        fields:
+          status: {type: STRING, description: "State: \"pending\" #1"}
       two: {table: b}
 
   # Local fallback
@@ -679,9 +688,10 @@ pipeline:
         r#"- facts.flags contains "stolen_id" # keep this"#,
         r#"- facts.flags not contains "sim_swap""#,
         r#"- facts.flags contains "verified""#,
-        r#"- exists(facts.user.roles) && facts.user.roles contains "admin""#,
+        "- exists(facts.user.roles)",
+        r#"- facts.user.roles contains "admin""#,
         "- facts.ids not contains -2",
-        r#"- 'facts.flags contains "value: #risk"'"#,
+        r#"- "facts.flags contains \"value: #risk\"""#,
         "- facts.code in facts.flags",
         r#"- facts.code in ["one", "two"]"#,
     ] {
@@ -689,4 +699,272 @@ pipeline:
     }
     cli(root, &["format", "--check"], true);
     assert_eq!(cli(root, &["execute"], true), before);
+}
+
+#[test]
+fn compile_and_lint_return_actionable_double_negation_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {type: {type: STRING, required: true}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("registry.yaml"),
+        r#"codel: "0.1"
+import: {rules: [payment.yaml]}
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step: [{id: check, rule: payment, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+"#,
+    )
+    .unwrap();
+    let path = root.join("payment.yaml");
+    let src = r#"rule:
+  id: payment
+  name: "!! not a condition"
+  when:
+    all:
+      - facts.type != "refund"
+      - not:
+          - facts.type != "payment"
+"#;
+    fs::write(&path, src).unwrap();
+    let report = cli(root, &["compile"], true);
+    let warnings = report["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    let w = &warnings[0];
+    assert_eq!(w["code"], "double_negation");
+    assert_eq!(w["source"], "payment.yaml");
+    assert_eq!(w["field"], "/rule/payment/when/all/1");
+    assert_eq!(w["suggestion"], r#"facts.type == "payment""#);
+    assert_eq!(cli(root, &["lint"], true)["warnings"], report["warnings"]);
+    assert_eq!(cli(root, &["compile", "--no-daemon"], true), report);
+    assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    let edited = src.replace(
+        "not:\n          - facts.type != \"payment\"",
+        w["suggestion"].as_str().unwrap(),
+    );
+    fs::write(&path, edited).unwrap();
+    let clean = cli(root, &["compile"], true);
+    assert_ne!(clean["revision"], report["revision"]);
+    assert!(clean.get("warnings").is_none());
+    assert_eq!(
+        cli(root, &["lint"], true)["warnings"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn fmt_migrates_legacy_not_without_changing_short_circuiting_or_comments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {flag: {type: BOOLEAN, required: false}}\n",
+    )
+    .unwrap();
+    let path = root.join("registry.yaml");
+    let old = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: "!facts.flag"
+  decision:
+    - when: '!exists(facts.flag) || !facts.flag' # avoid a missing read
+      results: {outcome: REVIEW}
+    - when:
+        all:
+          - '!(exists(facts.flag) && facts.flag)' # negate both
+          - facts.flag != true
+      results: {outcome: DECLINE}
+    - default: true
+      results: {outcome: PASS}
+"#;
+    fs::write(&path, old).unwrap();
+    fs::write(root.join("request.json"), "{}").unwrap();
+    let report = cli(root, &["compile"], true);
+    let warnings = &report["warnings"];
+    assert_eq!(warnings[0]["code"], "prefer_not");
+    assert_eq!(warnings[0]["field"], "/pipeline/p/decision/0/when");
+    assert_eq!(warnings[1]["field"], "/pipeline/p/decision/1/when/all/0");
+    assert_eq!(cli(root, &["lint"], true)["warnings"], *warnings);
+    let before = cli(root, &["execute"], true);
+    cli(root, &["fmt", "--check"], false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    cli(root, &["fmt"], true);
+    let edited = fs::read_to_string(&path).unwrap();
+    assert!(edited.contains("name: \"!facts.flag\""));
+    assert!(edited.contains("when: # avoid a missing read\n        any:\n          - not:\n              - exists(facts.flag)\n          - not:\n              - facts.flag"), "{edited}");
+    assert!(
+        edited.contains("- not: # negate both\n              - all:"),
+        "{edited}"
+    );
+    assert!(edited.contains("facts.flag != true"));
+    cli(root, &["fmt", "--check"], true);
+    assert_eq!(cli(root, &["execute"], true), before);
+    assert_eq!(before["outcome"], "REVIEW");
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+}
+
+#[test]
+fn fmt_converts_all_and_any_in_guards_and_preserves_unrelated_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {n: {type: INTEGER, required: true}}\n",
+    )
+    .unwrap();
+    let file = root.join("registry.yaml");
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: "Keep && and ||"
+  decision:
+    - when: facts.n == 0 || facts.n > 0 && 10 / facts.n > 1 # short circuit
+      results: {outcome: REVIEW}
+    - when:
+        all:
+          - facts.n < 0 && facts.n != -3
+          - '"&&" != "||"'
+      results: {outcome: DECLINE}
+    - default: true
+      results: {outcome: PASS}
+"#;
+    fs::write(&file, src).unwrap();
+    fs::write(root.join("request.json"), r#"{"n":0}"#).unwrap();
+    let report = cli(root, &["compile"], true);
+    let warnings = &report["warnings"];
+    assert_eq!(warnings[0]["code"], "prefer_any");
+    assert_eq!(warnings[1]["code"], "prefer_all");
+    assert_eq!(cli(root, &["lint"], true)["warnings"], *warnings);
+    cli(root, &["fmt", "--check"], false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), src);
+    let decision = cli(root, &["execute"], true);
+    cli(root, &["fmt"], true);
+    let edited = fs::read_to_string(&file).unwrap();
+    assert!(edited.contains("name: \"Keep && and ||\""));
+    assert!(
+        edited.contains(
+            "when: # short circuit\n        any:\n          - facts.n == 0\n          - all:"
+        ),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("all:\n          - facts.n < 0\n          - facts.n != -3"),
+        "{edited}"
+    );
+    assert_eq!(cli(root, &["execute"], true), decision);
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+    cli(root, &["fmt", "--check"], true);
+}
+
+#[test]
+fn fmt_recovers_yaml_before_resolving_imports_and_keeps_comments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {label: {type: STRING, required: true}}\n",
+    )
+    .unwrap();
+    let registry = root.join("registry.yaml");
+    fs::write(
+        &registry,
+        r#"codel: "0.1"
+import: {rules: [check.yaml]}
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step: [{id: check, rule: check, next: end}]
+  decision:
+    - when: results.check.matched
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+"#,
+    )
+    .unwrap();
+    let path = root.join("check.yaml");
+    let old = r#"rule:
+  id: check
+  name: 风险: "高" # display
+  when: facts.label == "Order #1" # keep this
+"#;
+    fs::write(&path, old).unwrap();
+    let error = cli(root, &["compile"], false).to_string();
+    for part in ["check.yaml", "double quotes", "line 3", "codel fmt"] {
+        assert!(error.contains(part), "{error}");
+    }
+    cli(root, &["fmt", "--check"], false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    cli(root, &["fmt"], true);
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(out.contains(r#"name: "风险: \"高\"" # display"#), "{out}");
+    assert!(
+        out.contains(r#"when: "facts.label == \"Order #1\"" # keep this"#),
+        "{out}"
+    );
+    fs::write(root.join("request.json"), r#"{"label":"Order #1"}"#).unwrap();
+    assert_eq!(cli(root, &["execute"], true)["outcome"], "REVIEW");
+    cli(root, &["fmt", "--check"], true);
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+
+    let single = out.replace(r#""风险: \"高\"""#, r#"'风险: "高"'"#);
+    fs::write(&path, &single).unwrap();
+    let report = cli(root, &["compile"], true);
+    let warning = &report["warnings"][0];
+    assert_eq!(warning["code"], "prefer_double_quotes");
+    assert_eq!(warning["source"], "check.yaml");
+    assert_eq!(warning["line"], 3);
+    assert_eq!(warning["column"], 9);
+    assert_eq!(warning["suggestion"], r#""风险: \"高\"""#);
+    assert_eq!(report["warnings"], cli(root, &["lint"], true)["warnings"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), single);
+    cli(root, &["fmt"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), out);
+}
+
+#[test]
+fn fmt_repairs_table_cells_before_validation_without_editing_other_yaml() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("input-schema.yaml"),"name: demo\nfields: {points: {type: INTEGER, required: true}, n: {type: INTEGER, required: true}}\n").unwrap();
+    let path = root.join("registry.yaml");
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step: [{id: check, table: limits, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+table:
+  id: limits
+  columns: [facts.points, facts.n]
+  row:
+    - conditions: [>= 750, != 0] # first row
+      signal: APPROVE
+    - conditions: ['>= 700', *]
+      signal: REVIEW
+    - default: true
+      signal: PASS
+"#;
+    fs::write(&path, src).unwrap();
+    assert!(cli(root, &["compile"], false)
+        .to_string()
+        .contains("double quotes"));
+    cli(root, &["fmt"], true);
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(
+        out.contains(r#"conditions: [">= 750", "!= 0"] # first row"#),
+        "{out}"
+    );
+    assert!(out.contains(r#"conditions: [">= 700", "*"]"#), "{out}");
+    assert!(out.contains("default: true"));
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+    cli(root, &["fmt", "--check"], true);
 }

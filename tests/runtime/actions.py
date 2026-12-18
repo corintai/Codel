@@ -1,6 +1,7 @@
 """Crash after the receiver accepts a delivery and before the CLI records its acknowledgment."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from case_contracts import CONTRACTS
 import os
 from pathlib import Path
 import sqlite3
@@ -42,9 +43,10 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     bindings.write_text(json.dumps({
         "provider": [
             {"type": "sql", "driver": "sqlite",
-             "id": "case_store", "stores": ["case_state"], "path": "state.db"},
+             "id": "case_store", "state_stores": {"case_state": CONTRACTS["case_state"]}, "path": "state.db"},
             *[{"type": "http", "id": name,
-               "destinations": ["NOTIFY_SUPERVISOR" if name == "alerts" else "QUEUE_REVIEW"],
+               "destinations": ({"NOTIFY_SUPERVISOR": CONTRACTS["NOTIFY_SUPERVISOR"]} if name == "alerts"
+                                else {"QUEUE_REVIEW": CONTRACTS["QUEUE_REVIEW"] if name == "cases" else {}}),
                "url": f"http://127.0.0.1:{server.server_port}", "path": endpoint}
               for name, endpoint in [("cases", "/cases"), ("audit", "/audit"), ("alerts", "/alert")]],
         ],

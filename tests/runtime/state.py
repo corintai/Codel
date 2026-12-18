@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from corint_codel import Policy
+from case_contracts import STORE
 
 facts = json.loads(Path("tests/bindings/request.json").read_text())
 with TemporaryDirectory() as directory:
@@ -19,9 +20,8 @@ with TemporaryDirectory() as directory:
                 print(f"Skipping {driver}, set {key} to a disposable database")
                 continue
             store = dict(url="${" + key + "}", namespace=uuid4().hex)
-        typed = dict(store, type="kv" if driver == "redis" else "sql", driver=driver,
-                     capabilities=["state.read", "state.write"])
-        config.write_text(json.dumps({"provider": [{"id": "case_store", "stores": ["case_state"], **typed}]}))
+        typed = dict(store, type="kv" if driver == "redis" else "sql", driver=driver)
+        config.write_text(json.dumps({"provider": [{"id": "case_store", "state_stores": {"case_state": STORE}, **typed}]}))
         with Policy("tests/policies/case-review", bindings=config) as policy:
             tape = policy.record(facts, 120)
             assert policy.replay(tape)["outcome"] == "APPROVE"

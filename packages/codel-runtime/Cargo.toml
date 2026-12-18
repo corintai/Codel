@@ -17,6 +17,7 @@ file-sftp = ["codel-connectors/file-sftp"]
 file-hdfs = ["codel-connectors/file-hdfs"]
 
 [dependencies]
+jsonschema = { version = "0.53", default-features = false }
 codel-compiler.workspace = true
 codel-lang.workspace = true
 serde.workspace = true

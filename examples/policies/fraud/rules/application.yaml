@@ -1,10 +1,10 @@
 import:
-  lists: [lists/denied.yaml]
+  lists: [lists/blocked-accounts.yaml]
 
 rule:
   - id: restricted_applicant
     name: "申请人已被限制"
-    when: facts.subject in list.denied
+    when: facts.subject in list.blocked_accounts
     set:
       vars.veto: "RESTRICTED"
 

@@ -1,0 +1,7 @@
+graph:
+  - id: session_links
+    from: session_links
+    start: facts.subject
+    relation: shares_device
+    target: compromised
+    hops: 2

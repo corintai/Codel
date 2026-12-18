@@ -1,9 +1,0 @@
-model:
-  - id: transfer
-    from: transfer
-    revision: "v3"
-    params:
-      sender: facts.sender_id
-      cents: facts.amount_cents
-    fields:
-      probability: NUMBER

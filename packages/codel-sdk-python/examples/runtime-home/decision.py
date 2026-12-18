@@ -12,8 +12,13 @@ POLICY = Path(__file__).resolve().parent / "policy"
 def publish(db, tenant, revision, entries):
     document = {
         "provider": [{
-            "id": "device_screening", "type": "memory", "entries": entries, "lists": ["flagged_devices"],
+            "id": "device_screening_memory", "type": "memory", "entries": entries,
             "access": {"resources": ["flagged_devices"]},
+            "lists": {"flagged_devices": {
+                "description": "Devices flagged for manual review",
+                "key": {"type": "STRING", "description": "Device identifier"},
+                "match_types": ["EXACT"],
+            }},
         }],
     }
     db.execute("INSERT INTO bindings VALUES (?,?,?)", (tenant, revision, json.dumps(document)))

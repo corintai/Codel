@@ -1,0 +1,293 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "oneOf": [
+    {"$ref": "#/definitions/feature"},
+    {"$ref": "#/definitions/list"},
+    {"$ref": "#/definitions/service"},
+    {"$ref": "#/definitions/graph"},
+    {"$ref": "#/definitions/model"},
+    {"$ref": "#/definitions/state"},
+    {"$ref": "#/definitions/action"}
+  ],
+  "definitions": {
+    "description": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["STRING", "INTEGER", "NUMBER", "BOOLEAN"]
+        },
+        "description": {"$ref": "#/definitions/description"}
+      },
+      "required": ["type", "description"]
+    },
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["STRING", "INTEGER", "NUMBER", "BOOLEAN", "ARRAY", "OBJECT"]
+        },
+        "description": {"$ref": "#/definitions/description"},
+        "required": {"type": "boolean"}
+      },
+      "required": ["type", "description"]
+    },
+    "actionParam": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["STRING", "INTEGER", "NUMBER", "BOOLEAN"]
+        },
+        "description": {"$ref": "#/definitions/description"},
+        "required": {"type": "boolean"}
+      },
+      "required": ["type", "description"]
+    },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": ["STRING", "INTEGER"]
+        },
+        "description": {"$ref": "#/definitions/description"}
+      },
+      "required": ["type", "description"]
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": {"$ref": "#/definitions/description"},
+        "params": {
+          "type": "object",
+          "minProperties": 0,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          },
+          "additionalProperties": {"$ref": "#/definitions/param"}
+        },
+        "response": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          },
+          "additionalProperties": {"$ref": "#/definitions/field"}
+        }
+      },
+      "required": ["description", "params", "response"]
+    },
+    "lookup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "description": "Distinct lookup names. String-key stores join values in this order.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"}
+        }
+      },
+      "required": ["keys"]
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          }
+        },
+        "timestamp": {
+          "type": "string",
+          "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+        },
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["COUNT", "DISTINCT", "SUM", "AVG", "MIN", "MAX", "STDDEV", "MEDIAN", "PERCENTILE"]
+          }
+        }
+      },
+      "required": ["dimensions", "methods"]
+    },
+    "temporal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          }
+        },
+        "timestamp": {
+          "type": "string",
+          "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+        }
+      },
+      "required": ["dimensions", "timestamp"]
+    },
+    "feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "feature"},
+        "lookup": {"$ref": "#/definitions/lookup"},
+        "aggregate": {"$ref": "#/definitions/query"},
+        "temporal": {"$ref": "#/definitions/temporal"}
+      },
+      "required": ["type"],
+      "minProperties": 2
+    },
+    "list": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "list"},
+        "description": {"$ref": "#/definitions/description"},
+        "key": {"$ref": "#/definitions/field"},
+        "match_types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["EXACT", "PREFIX", "REGEX"]
+          }
+        }
+      },
+      "required": ["type", "description", "key", "match_types"]
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "service"},
+        "description": {"$ref": "#/definitions/description"},
+        "operations": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          },
+          "additionalProperties": {"$ref": "#/definitions/operation"}
+        }
+      },
+      "required": ["type", "description", "operations"]
+    },
+    "graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "graph"},
+        "description": {"$ref": "#/definitions/description"},
+        "start": {"$ref": "#/definitions/key"},
+        "relation": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "target": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "max_hops": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["type", "description", "start", "relation", "target", "max_hops"]
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "model"},
+        "description": {"$ref": "#/definitions/description"},
+        "inputs": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          },
+          "additionalProperties": {"$ref": "#/definitions/field"}
+        },
+        "outputs": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          },
+          "additionalProperties": {"$ref": "#/definitions/field"}
+        }
+      },
+      "required": ["type", "description", "inputs", "outputs"]
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "state"},
+        "description": {"$ref": "#/definitions/description"},
+        "key_types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["STRING", "INTEGER"]
+          }
+        },
+        "value_types": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["STRING", "INTEGER", "NUMBER", "BOOLEAN"]
+          }
+        }
+      },
+      "required": ["type", "description", "key_types", "value_types"]
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "action"},
+        "description": {"$ref": "#/definitions/description"},
+        "params": {
+          "type": "object",
+          "minProperties": 0,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
+          },
+          "additionalProperties": {"$ref": "#/definitions/actionParam"}
+        }
+      },
+      "required": ["type", "description", "params"]
+    }
+  }
+}

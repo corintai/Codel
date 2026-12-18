@@ -3,9 +3,10 @@ use super::{dialect::Dialect, *};
 use codel_lang::{Expression, FeatureQuery, Operator};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "UPPERCASE")]
 pub(super) enum Type {
     #[default]
+    #[serde(rename = "STRING")]
     Text,
     Integer,
     Number,
@@ -24,7 +25,7 @@ impl Type {
             Self::Boolean => "Bool",
         }
     }
-    fn of(value: &V) -> Result<Self> {
+    pub(super) fn of(value: &V) -> Result<Self> {
         match value {
             V::String(_) => Ok(Self::Text),
             V::Bool(_) => Ok(Self::Boolean),
@@ -114,7 +115,7 @@ impl Events {
 }
 
 enum Slot {
-    Key(String, Option<Type>),
+    Key(String, Option<Type>, Option<usize>),
     Dimension(Type),
     Constant(V),
     Cutoff,
@@ -133,15 +134,7 @@ impl Builder {
     fn new(cfg: &Config, m: &Mapping) -> Result<Self> {
         let dialect = Dialect::new(&cfg.driver)?;
         let table = m.table.as_deref().ok_or_else(invalid)?;
-        let (schema, table) = match table.split_once('.') {
-            Some((schema, table)) => (Some(schema), table),
-            None => (cfg.default_schema.as_deref(), table),
-        };
-        let table = match schema {
-            Some(schema) => format!("{}.{}", dialect.quote(schema), dialect.quote(table)),
-            None if dialect == Dialect::MySql => dialect.quote(table),
-            None => return Err(invalid()),
-        };
+        let table = dialect.table(cfg, table)?;
         let mut b = Self {
             dialect,
             table,
@@ -163,7 +156,12 @@ impl Builder {
                     .get(key)
                     .copied()
                     .or_else(|| (dialect == Dialect::ClickHouse).then_some(Type::Text));
-                b.filter(key, "=", ty.unwrap_or_default(), Slot::Key(key.clone(), ty));
+                b.filter(
+                    key,
+                    "=",
+                    ty.unwrap_or_default(),
+                    Slot::Key(key.clone(), ty, m.key_predicate),
+                );
             }
         }
         for (key, value) in &cfg.scope {
@@ -172,7 +170,7 @@ impl Builder {
         Ok(b)
     }
     fn filter(&mut self, key: &str, op: &str, ty: Type, slot: Slot) {
-        let col = if matches!(slot, Slot::Key(_, None)) {
+        let col = if matches!(slot, Slot::Key(_, None, _)) {
             self.dialect.quote(key)
         } else {
             self.dialect.column(key, ty)
@@ -365,9 +363,9 @@ impl Template {
         let mut values = Vec::with_capacity(self.slots.len());
         for slot in &self.slots {
             let v = match slot {
-                Slot::Key(key, ty) => {
+                Slot::Key(key, ty, index) => {
                     let value = if c.kind == "feature" {
-                        &c.args["dimension"]
+                        index.map_or(&c.args["dimension"], |i| &c.args["filters"][i][2])
                     } else {
                         &c.args["key"][key]
                     };

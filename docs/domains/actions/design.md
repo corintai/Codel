@@ -44,42 +44,72 @@ the ordered intents including typed parameters. Count occurrences by Action ID.
 The [transfer policy](../../../examples/policies/fraud/pipelines/transfer-verification.yaml)
 chooses which intents to produce. Its [Action declarations](../../../examples/policies/fraud/actions/verification.yaml)
 specify the parameters for each intent. The [bindings file](../../../examples/config/fraud/bindings.yaml)
-supplies each destination once. For example, a manual review needs a queue
+defines each destination contract once. For example, a manual review needs a queue
 and a separate audit record. Verification needs only its own queue.
 
 ```yaml
 action:
   - id: OPEN_MANUAL_REVIEW
     to: open_manual_review
-    params: {operation: STRING, probability: NUMBER}
+    params: {transfer_id: STRING, operation: STRING, probability: NUMBER}
   - id: REQUEST_VERIFICATION
     to: request_verification
-    params: {operation: STRING}
+    params: {transfer_id: STRING, method: STRING}
 ```
 
 The output portion of `bindings.yaml` is
 
 ```yaml
 provider:
-  - id: review_queue
-    destinations: [open_manual_review]
+  - id: transfer_review_kafka
+    destinations:
+      open_manual_review:
+        description: "Send a transfer to manual review"
+        params:
+          transfer_id: {type: STRING, description: "Transfer ID"}
+          operation: {type: STRING, description: "Operation name"}
+          probability: {type: NUMBER, description: "Estimated fraud probability"}
     type: mq
     driver: kafka
-    brokers: ["${CODEL_TRANSFER_KAFKA}"]
+    brokers: ['${CODEL_TRANSFER_KAFKA}']
     topic: risk.manual_review
-  - id: audit_log
-    destinations: [open_manual_review]
+
+  - id: transfer_audit_http
+    destinations:
+      open_manual_review: {}
     type: http
-    url: "${CODEL_TRANSFER_AUDIT}"
+    url: '${CODEL_TRANSFER_AUDIT}'
     path: /review
     fields: [operation]
-  - id: verification_queue
-    destinations: [request_verification]
+
+  - id: transfer_verification_kafka
+    destinations:
+      request_verification:
+        description: "Request identity verification"
+        params:
+          transfer_id: {type: STRING, description: "Transfer ID"}
+          method: {type: STRING, description: "Verification method"}
     type: mq
     driver: kafka
-    brokers: ["${CODEL_TRANSFER_KAFKA}"]
+    brokers: ['${CODEL_TRANSFER_KAFKA}']
     topic: risk.verify
 ```
+
+The Kafka subscriber defines `open_manual_review`. The HTTP subscriber
+uses `open_manual_review: {}` to share that definition. Either can be
+listed first. An empty parameter list requires an explicit `params: {}`
+on the defining subscriber. For example, the
+[identity probe](../../../examples/config/fraud/bindings.yaml) checks the
+service itself. Its Action and intent omit `params`. The receiver gets an
+empty parameter object and no transfer or account details.
+
+The [logical contract](../../../packages/codel-runtime/README.md#logical-contracts)
+for `open_manual_review` requires the transfer ID, operation name and fraud
+probability. The review queue uses the ID to find the transfer. The audit subscriber
+receives only `operation`. Every destination needs a contract, including a destination with
+`params: {}`. Every subscriber projection must use required
+parameters. A catalog check catches a missing or mistyped argument before
+simulation or dispatch.
 
 Use a stable ID for each destination, including its parameter projection and
 retry settings. Several Actions can share it if they expose every projected
@@ -105,7 +135,7 @@ A policy reference grants no authority. In `Runtime::from_repository` the
 host first approves the exact provider settings, then supplies the permitted
 provider IDs for each logical destination in `RuntimeContext.action_grants`. The
 default empty map permits no outbound delivery. Never derive grants from the
-policy. For example, permission to deliver `open_manual_review` to `audit_log`
+policy. For example, permission to deliver `open_manual_review` to `transfer_audit_http`
 applies to any Action selecting that destination. Validate which Actions
 may select it before approving a policy. Standalone callers
 using `Runtime::load` or the CLI must trust both the policy and the explicitly
@@ -408,6 +438,10 @@ of each delivered message.
 
 | Date | Changes |
 |---|---|
+| 2026-12-18 | Distinguish transfer IDs from operation names and document fixed signals. |
+| 2026-12-18 | Share one inline destination signature across subscribers. |
+| 2026-12-18 | Name the example delivery providers by transport. |
+| 2026-12-18 | Show one logical parameter contract for multiple subscribers. |
 | 2026-12-17 | Select broker drivers under MQ and HTTP destinations through Action references. |
 | 2026-12-17 | Use the original request ID throughout dispatch, recovery and delivery. |
 | 2026-12-17 | Select a logical destination with `to` and authorize its subscribers during dispatch and recovery. |

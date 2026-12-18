@@ -5,4 +5,3 @@ rule:
     any:
       - facts.proposed_depth < 1
       - facts.proposed_depth > 2
-      - facts.proposed_depth % 1 != 0

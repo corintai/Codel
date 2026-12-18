@@ -1,6 +1,6 @@
 import:
   features: [features/login.yaml]
-  graphs: [graphs/devices.yaml]
+  graphs: [graphs/restricted-account-links.yaml]
 
 rule:
   - id: rapid_failures
@@ -15,5 +15,8 @@ rule:
 
   - id: linked_accounts
     name: "两跳内关联至少两个受限账户"
-    when: graph.devices.complete && graph.devices.count >= 2
+    when:
+      all:
+        - graph.restricted_account_links.complete
+        - graph.restricted_account_links.count >= 2
     score: 40

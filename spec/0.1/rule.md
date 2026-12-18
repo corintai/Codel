@@ -52,7 +52,10 @@ Rule only when both checks are complete.
 ```yaml
 - id: inspect
   rule: flagged_submission
-  when: service.scan.complete && graph.authors.complete
+  when:
+    all:
+      - service.scan.complete
+      - graph.authors.complete
   next: record_flag
 ```
 

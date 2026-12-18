@@ -34,6 +34,7 @@ pub(crate) struct Index {
     resources: Map<routing::Resource>,
     actions: Map<Vec<String>>,
     freshness: Map<freshness::Freshness>,
+    contracts: Map<V>,
 }
 
 fn asset_id(id: &str) -> Result<()> {
@@ -48,21 +49,135 @@ fn asset_id(id: &str) -> Result<()> {
     }
 }
 
-fn definitions(value: V) -> Result<Map<V>> {
-    match value {
-        V::Array(items) => {
-            let mut entries = Map::new();
-            for item in items {
-                let id = item.as_str().ok_or_else(invalid)?;
-                if entries.insert(id.to_owned(), json!({})).is_some() {
-                    return Err(err("E_BINDING", format!("duplicate asset {id}")));
-                }
-            }
-            Ok(entries)
+// Extract only the public fields. The remaining map must deserialize as a
+// connector or route with unknown fields denied.
+fn take_fields(options: &mut V, keys: &[&str]) -> Result<V> {
+    let fields = options.as_object_mut().ok_or_else(invalid)?;
+    let mut out = json!({});
+    for &key in keys {
+        if let Some(value) = fields.remove(key) {
+            out[key] = value;
         }
-        V::Object(_) => decode(value),
-        _ => Err(invalid()),
     }
+    Ok(out)
+}
+
+fn contract(kind: &str, options: &mut V) -> Result<V> {
+    let fields: &[&str] = match kind {
+        "feature" => &["lookup", "aggregate", "temporal"],
+        "list" => &["description", "key", "match_types"],
+        "state" => &["description", "key_types", "value_types"],
+        "graph" => &["description", "start", "relation", "target", "max_hops"],
+        "model" => &["description", "inputs", "outputs"],
+        "action" => &["description", "params"],
+        "service" => &["description"],
+        _ => return Err(invalid()),
+    };
+    let mut c = take_fields(options, fields)?;
+    c["type"] = json!(kind);
+    if kind == "service" {
+        let operations = options
+            .get_mut("operations")
+            .and_then(V::as_object_mut)
+            .ok_or_else(invalid)?;
+        c["operations"] = json!({});
+        for (name, op) in operations {
+            c["operations"][name] = take_fields(op, &["description", "params", "response"])?;
+        }
+    }
+    Ok(c)
+}
+
+// Column order is part of the artifact, independent of map serialization.
+fn file_model(id: &str, signature: &V, mut settings: V) -> Result<V> {
+    let inputs = signature["inputs"].as_object().ok_or_else(invalid)?;
+    let outputs = signature["outputs"].as_object().ok_or_else(invalid)?;
+    let fields = settings.as_object_mut().ok_or_else(invalid)?;
+    let order: Vec<String> = match fields.remove("input_order") {
+        Some(order) => decode(order)?,
+        None if inputs.len() == 1 => inputs.keys().cloned().collect(),
+        None => return Err(err("E_BINDING", format!("missing input_order for {id}"))),
+    };
+    if fields
+        .keys()
+        .any(|k| !matches!(k.as_str(), "path" | "sha256"))
+        || order.len() != inputs.len()
+        || order.iter().collect::<BTreeSet<_>>() != inputs.keys().collect()
+        || inputs
+            .values()
+            .any(|v| v["type"] != "INTEGER" && v["type"] != "NUMBER")
+        || outputs.len() != 1
+        || outputs.values().any(|v| v["type"] != "NUMBER")
+    {
+        return Err(err(
+            "E_BINDING",
+            format!("invalid file model signature for {id}"),
+        ));
+    }
+    settings["inputs"] = json!(order);
+    settings["output"] = json!(outputs.keys().next().unwrap());
+    Ok(settings)
+}
+
+fn definitions(value: V) -> Result<Map<V>> {
+    if !matches!(&value, V::Object(fields) if !fields.is_empty()) {
+        return Err(err(
+            "E_BINDING",
+            "expected a nonempty map of inline resource definitions",
+        ));
+    }
+    decode(value)
+}
+
+// Retain field descriptions in the catalog and pass only the types to SQL.
+fn feature_source_metadata(
+    options: &mut V,
+    sql: bool,
+) -> Result<(Option<String>, routing::FeatureOutput)> {
+    let description = options
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("description")
+        .map(decode::<String>)
+        .transpose()?;
+    if description.as_ref().is_some_and(|s| s.trim().is_empty()) {
+        return Err(err("E_BINDING", "empty feature source description"));
+    }
+    let mut data = take_fields(options, &["fields", "value", "format"])?;
+    if data.get("fields").is_some() == data.get("value").is_some()
+        || data.get("format").is_some() != (!sql && data.get("fields").is_some())
+        || data.get("format").is_some_and(|v| !v.is_string())
+    {
+        return Err(invalid());
+    }
+    if let Some(fields) = data.get_mut("fields") {
+        for f in fields.as_object_mut().ok_or_else(invalid)?.values_mut() {
+            if sql && f.is_string() {
+                *f = json!({"type": f});
+            } else if !f["description"].is_string()
+                || f.get("nullable").is_some_and(|v| !sql || !v.is_boolean())
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    if data["value"].get("nullable").is_some() {
+        return Err(invalid());
+    }
+    let output: routing::FeatureOutput = decode(data)?;
+    if !output.valid() || (sql && output.value.is_some()) {
+        return Err(invalid());
+    }
+    if sql {
+        options["fields"] = V::Object(
+            output
+                .fields
+                .iter()
+                .map(|(name, f)| (name.clone(), json!(f.kind)))
+                .collect(),
+        );
+    }
+    Ok((description, output))
 }
 
 impl Bindings {
@@ -75,38 +190,69 @@ impl Bindings {
             if id.trim().is_empty() || b.provider.contains_key(&id) {
                 return Err(err("E_BINDING", "missing or duplicate provider ID"));
             }
+            if settings.contains_key("datasets") || settings.contains_key("stores") {
+                return Err(err(
+                    "E_BINDING",
+                    format!("provider {id}: use feature_sources and state_stores"),
+                ));
+            }
+            if settings.contains_key("json") {
+                return Err(err(
+                    "E_BINDING",
+                    format!(
+                        "provider {id}: declare value or format with fields on the feature source"
+                    ),
+                ));
+            }
             if settings.contains_key("entities") {
                 return Err(err(
                     "E_BINDING",
-                    "declare SQL assets under datasets or lists",
+                    "declare SQL assets under feature_sources or lists",
                 ));
             }
             let provider_type = settings.get("type").and_then(V::as_str);
-            if provider_type == Some("http") && settings.contains_key("datasets") {
+            if provider_type == Some("http") && settings.contains_key("feature_sources") {
                 return Err(err(
                     "E_BINDING",
-                    format!("provider {id}: HTTP cannot publish Feature datasets"),
+                    format!("provider {id}: HTTP cannot publish feature_sources"),
                 ));
             }
             let sql = provider_type == Some("sql");
+            let file = provider_type == Some("file");
+            if settings.contains_key("models")
+                && !file
+                && !settings
+                    .get("url")
+                    .and_then(V::as_str)
+                    .is_some_and(|url| !url.trim().is_empty())
+            {
+                return Err(err(
+                    "E_BINDING",
+                    format!("missing model provider URL for {id}"),
+                ));
+            }
+            let mut files = json!({});
             if let Some(values) = settings.remove("destinations") {
-                let names = decode::<Vec<String>>(values)?;
-                if names.is_empty() {
-                    return Err(invalid());
-                }
-                for name in names {
+                for (name, mut options) in definitions(values)? {
                     asset_id(&name)?;
+                    // An empty map subscribes to a contract declared on another provider.
+                    if options != json!({}) {
+                        let c = contract("action", &mut options)?;
+                        if options != json!({}) || b.contracts.insert(name.clone(), c).is_some() {
+                            return Err(err(
+                                "E_BINDING",
+                                format!("invalid or duplicate Action definition {name}"),
+                            ));
+                        }
+                    }
                     b.actions.entry(name).or_default().push(id.clone());
                 }
             }
-            for (field, kind) in [
-                ("datasets", "feature"),
-                ("lists", "list"),
-                ("models", "model"),
-                ("graphs", "graph"),
-                ("services", "service"),
-                ("stores", "state"),
-            ] {
+            for (field, kind) in catalog::GROUPS {
+                // Destinations can have multiple subscribers.
+                if kind == "action" {
+                    continue;
+                }
                 let Some(value) = settings.remove(field) else {
                     continue;
                 };
@@ -115,6 +261,44 @@ impl Bindings {
                     if !options.is_object() {
                         return Err(invalid());
                     }
+                    let c = contract(kind, &mut options).map_err(|_| {
+                        err(
+                            "E_BINDING",
+                            format!("invalid {kind} definition for {alias}"),
+                        )
+                    })?;
+                    if options.get("path").is_some() && kind != "model" {
+                        return Err(err("E_BINDING", format!("unexpected path for {alias}")));
+                    }
+                    if kind == "model" {
+                        let path = options["path"]
+                            .as_str()
+                            .filter(|v| !v.trim().is_empty())
+                            .ok_or_else(|| {
+                                err("E_BINDING", format!("missing model path for {alias}"))
+                            })?;
+                        if file {
+                            files[&alias] = file_model(&alias, &c, options.take())?;
+                            options = json!({});
+                        } else {
+                            routing::check_model_path(path)?;
+                        }
+                    }
+                    if b.contracts.insert(alias.clone(), c).is_some() {
+                        return Err(err("E_BINDING", format!("duplicate logical asset {alias}")));
+                    }
+                    let (description, output) = if kind == "feature" {
+                        feature_source_metadata(&mut options, sql).map_err(|_| {
+                            err(
+                                "E_BINDING",
+                                format!(
+                                    "invalid fields, value or format for feature source {alias}"
+                                ),
+                            )
+                        })?
+                    } else {
+                        Default::default()
+                    };
                     if sql && matches!(kind, "feature" | "list") {
                         let mut entity = options.take();
                         options = json!({});
@@ -136,18 +320,21 @@ impl Bindings {
                             return Err(err("E_BINDING", format!("duplicate SQL alias {alias}")));
                         }
                     }
-                    if kind == "service" {
-                        options = json!({"operations":options});
-                    }
                     if options.get("provider").is_some() {
                         return Err(invalid());
                     }
                     options["provider"] = json!(id);
                     let key = format!("{kind}.{alias}");
-                    if b.resources.insert(key.clone(), decode(options)?).is_some() {
+                    let mut resource: routing::Resource = decode(options)?;
+                    resource.description = description;
+                    resource.output = output;
+                    if b.resources.insert(key.clone(), resource).is_some() {
                         return Err(err("E_BINDING", format!("duplicate logical asset {key}")));
                     }
                 }
+            }
+            if files != json!({}) {
+                settings.insert("models".into(), files);
             }
             b.provider.insert(id, V::Object(settings));
         }
@@ -176,6 +363,7 @@ impl TryFrom<Index> for RuntimeConfig {
             resources: b.resources,
             deliveries: b.actions,
             freshness: b.freshness,
+            contracts: b.contracts,
             ..Default::default()
         };
         for (name, mut value) in b.provider {
@@ -184,6 +372,9 @@ impl TryFrom<Index> for RuntimeConfig {
                 .remove("description")
                 .map(decode::<String>)
                 .transpose()?;
+            if description.as_ref().is_some_and(|s| s.trim().is_empty()) {
+                return Err(err("E_BINDING", "empty provider description"));
+            }
             if value.get("protocol").is_some() {
                 return Err(err(
                     "E_BINDING",
@@ -236,6 +427,18 @@ impl TryFrom<Index> for RuntimeConfig {
             }
         }
         config.validate_routes()?;
+        config.validate_contracts()?;
+        for (key, resource) in &config.resources {
+            if let Some(id) = key.strip_prefix("feature.") {
+                if let Some(source) = config.sources.get_mut(&resource.provider) {
+                    source.set_feature_contract(
+                        id,
+                        &config.contracts[id],
+                        resource.output.redis_plan(),
+                    );
+                }
+            }
+        }
         for (id, rule) in &config.freshness {
             if config.resource("feature", id).is_none() {
                 return Err(err(
@@ -414,7 +617,21 @@ impl RuntimeConfig {
                 Route::source(&driver)
             }
             "http" if v.get("model").is_some() => {
-                self.models.insert(key, ModelBinding::Http(decode(v)?));
+                let mut cfg: codel_inference::HttpConfig = decode(v)?;
+                let paths: BTreeSet<_> = self
+                    .resources
+                    .values()
+                    .filter(|r| r.provider == name)
+                    .filter_map(|r| r.path.as_deref())
+                    .collect();
+                if paths.len() != 1 {
+                    return Err(err(
+                        "E_BINDING",
+                        "model-service aliases must share one path prefix",
+                    ));
+                }
+                cfg.prefix = paths.into_iter().next().unwrap().to_owned();
+                self.remote.insert(key, cfg);
                 Route::RemoteModel
             }
             "http" => {
@@ -423,7 +640,23 @@ impl RuntimeConfig {
                 Route::Http
             }
             "file" if matches!(driver.as_str(), "xgboost" | "lightgbm") => {
-                self.models.insert(key, ModelBinding::Local(decode(v)?));
+                let settings = v.as_object_mut().ok_or_else(invalid)?;
+                let files = definitions(settings.remove("models").ok_or_else(invalid)?)?;
+                if settings
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "driver" | "python"))
+                {
+                    return Err(err(
+                        "E_BINDING",
+                        "declare file paths and input_order on each model",
+                    ));
+                }
+                for (id, mut file) in files {
+                    file.as_object_mut()
+                        .ok_or_else(invalid)?
+                        .extend(settings.clone());
+                    self.models.insert(id, decode(file)?);
+                }
                 Route::LocalModel
             }
             "file" if driver == "json" => {

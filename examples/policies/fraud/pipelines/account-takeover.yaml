@@ -15,7 +15,10 @@ pipeline:
 
   step:
     - id: score
-      when: facts.device_id not in list.blocked_devices
+      when:
+        all:
+          - facts.device_id not in list.blocked_devices
+          - facts.device_id not in list.blocked_device_families
       ruleset: takeover_risk
       next: end
 

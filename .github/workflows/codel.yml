@@ -41,5 +41,5 @@ jobs:
           java-version: '17'
       - run: npm ci --prefix packages/codel-sdk-typescript
       - run: bash tests/bindings/run.sh
-      - name: Exercise MySQL and ClickHouse through the embedded SDK
+      - name: Exercise MySQL, ClickHouse and Redis through the embedded SDK
         run: PYTHONPATH=packages/codel-sdk-python CODEL_LIBRARY="$PWD/target/debug/libcodel_ffi.so" python3 tests/runtime/databases.py

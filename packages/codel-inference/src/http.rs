@@ -25,6 +25,8 @@ pub struct HttpConfig {
     activation_cases: Option<Vec<ActivationCase>>,
     #[serde(rename = "url")]
     pub endpoint: String,
+    #[serde(skip)]
+    pub prefix: String,
     model: Spec,
     tls: Option<Tls>,
     timeout_ms: Option<u64>,
@@ -128,7 +130,11 @@ impl HttpConfig {
                 ))
             }
         }
-        self.endpoint = url.as_str().trim_end_matches('/').to_owned();
+        self.endpoint = format!(
+            "{}{}",
+            url.as_str().trim_end_matches('/'),
+            self.prefix.trim_end_matches('/')
+        );
         Ok(HttpModel {
             budget: Duration::from_millis(ms.min(self.model.profile.timeout_ms)),
             config: self,

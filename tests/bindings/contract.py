@@ -40,6 +40,10 @@ expected = json.loads(Path("tests/bindings/expected.json").read_text())
 calls = []
 
 if os.getenv("CODEL_TEST_BINDINGS"):
+    path = Path(os.environ["CODEL_TEST_BINDINGS"])
+    provider, = codel.check_sql_schema(path)["checked"]
+    assert provider in ("velocity_sqlite", "velocity_risingwave")
+    assert codel.check_sql_schema(path, provider)["checked"] == [provider]
     with codel.Engine("tests/bindings/runtime", bindings=os.environ["CODEL_TEST_BINDINGS"]) as native:
         assert native.reload() == native.revision
         valid = {"user_id": "alice"}

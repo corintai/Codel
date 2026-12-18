@@ -355,14 +355,16 @@ fn condition(expr: &str) -> String {
 fn e3_time_window_proof_and_freshness_error() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let policy = condition("facts.amount > 0 && feature.total > 1")
+    let policy = condition("{all: [facts.amount > 0, feature.total > 1]}")
         + r#"feature:
   - id: total
     from: payments
     aggregate:
       method: COUNT
-      by: {amount: "${facts.amount}"}
-      where: 'status in ["paid", "complete"]'
+      where:
+        all:
+          - amount == facts.amount
+          - 'status in ["paid", "complete"]'
       window: {size: 24h, on: at}
       available_at: visible
 "#;
@@ -516,18 +518,17 @@ fn e7_union_of_both_revisions_and_only_actual_consumption() {
     let model = r#"model:
   - id: m
     from: m
-    revision: "v1"
     params: {amount: facts.amount}
     fields: {score: INTEGER}
 "#;
-    let base = condition("facts.amount in list.denied || model.m.score > 5")
+    let base = condition("{any: [facts.amount in list.denied, model.m.score > 5]}")
         + model
         + "list: [{id: denied, from: denied, match_type: EXACT}]\n";
     let old = write_policy(root, "old", &base, SCHEMA);
     let new = write_policy(
         root,
         "new",
-        &(condition("model.m.score > 5") + &model.replace("v1", "v2")),
+        &(condition("model.m.score > 5") + &model.replace("from: m", "from: alternate")),
         SCHEMA,
     );
     let facts = json!({"amount":1});
@@ -538,11 +539,7 @@ fn e7_union_of_both_revisions_and_only_actual_consumption() {
             freeze(0, Ok(json!(false)))
         } else {
             freeze(
-                if c.declaration["revision"] == "v1" {
-                    1
-                } else {
-                    2
-                },
+                if c.declaration["from"] == "m" { 1 } else { 2 },
                 Ok(json!({"score":1})),
             )
         };

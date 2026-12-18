@@ -42,7 +42,15 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
     fs::create_dir(&alternate).unwrap();
     fs::write(
         alternate.join("bindings.yaml"),
-        "provider: [{id: device_screening, lists: [flagged_devices], type: memory, entries: []}]",
+        r#"provider:
+  - id: device_screening_memory
+    lists:
+      flagged_devices:
+        description: "Watchlist"
+        key: {type: STRING, description: "ID"}
+        match_types: [EXACT]
+    type: memory
+    entries: []"#,
     )
     .unwrap();
     assert_eq!(
@@ -76,7 +84,22 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         "PASS"
     );
 
+    let first = cli(
+        dir,
+        &["compile", "--catalog", ".corint/codel/catalog.json"],
+        true,
+    );
     let revision = cli(dir, &["catalog", "refresh"], true)["revision"].clone();
+    assert_eq!(first["catalog_revision"], revision);
+    fs::write(home.join("catalog.json"), "broken").unwrap();
+    assert_eq!(
+        cli(
+            dir,
+            &["test", "--catalog", ".corint/codel/catalog.json"],
+            true
+        )["catalog_revision"],
+        revision
+    );
     let path = home.join("catalog.json");
     let original = fs::read(&path).unwrap();
     fs::write(&source, "invalid: [").unwrap();
@@ -84,6 +107,9 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
     assert_eq!(fs::read(&path).unwrap(), original);
     cli(dir, &["execute"], false);
     assert_eq!(cli(dir, &["test"], true)["cases"], 2);
+    cli(dir, &["catalog", "list"], false);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::copy(Path::new(EXAMPLE).join("config/bindings.yaml"), &source).unwrap();
     assert_eq!(
         cli(dir, &["catalog", "list"], true),
         json!(["flagged_devices"])
@@ -93,8 +119,8 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         json!(["flagged_devices"])
     );
     assert_eq!(
-        cli(dir, &["catalog", "describe", "flagged_devices"], true)["type"],
-        json!("list")
+        cli(dir, &["catalog", "describe", "flagged_devices"], true)["match_types"],
+        json!(["EXACT"])
     );
     cli(dir, &["catalog", "describe", "missing"], false);
     cli(
@@ -108,10 +134,11 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         false,
     );
     let compiled = cli(dir, &["compile", "--catalog", "snapshot.json"], true);
-    assert_eq!(
-        cli(dir, &["test", "--catalog", "snapshot.json"], true)["cases"],
-        2
-    );
+    assert!(compiled.get("incomplete_contracts").is_none());
+    let tested = cli(dir, &["test", "--catalog", "snapshot.json"], true);
+    assert!(tested.get("incomplete_contracts").is_none());
+    assert_eq!(tested["cases"], 2);
+    assert_eq!(tested["catalog_revision"], revision);
     assert_eq!(compiled["catalog_revision"], revision);
     assert_eq!(
         compiled["revision"],
@@ -125,6 +152,23 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
     )
     .unwrap();
     cli(dir, &["compile", "--catalog", "snapshot.json"], false);
+    fs::write(
+        &source,
+        "provider: [{id: devices, lists: {flagged_devices: {}}, type: memory, entries: []}]",
+    )
+    .unwrap();
+    let missing = cli(dir, &["catalog", "refresh"], false);
+    assert_eq!(missing["code"], "E_BINDING");
+    assert!(missing["message"]
+        .as_str()
+        .unwrap()
+        .contains("flagged_devices"));
+    cli(dir, &["catalog", "export"], false);
+    fs::write(dir.join("snapshot.json"), &text).unwrap();
+    assert_eq!(
+        cli(dir, &["compile", "--catalog", "snapshot.json"], true)["catalog_revision"],
+        revision
+    );
     fs::write(&source, "{}").unwrap();
     cli(dir, &["catalog", "refresh"], true);
     assert_eq!(
@@ -154,17 +198,31 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
         ],
         true,
     );
-    let profiles = cli(dir, &["catalog", "describe", "profiles"], true);
-    assert_eq!(profiles["type"], "feature");
+    let borrower_profiles = cli(dir, &["catalog", "describe", "borrower_profiles"], true);
+    assert_eq!(borrower_profiles["lookup"]["keys"], json!(["subject"]));
     assert_eq!(cli(dir, &["catalog", "search", "dataset"], true), json!([]));
     let mut snapshot = cli(dir, &["catalog", "export"], true);
-    assert_eq!(snapshot["schema_version"], 4);
-    let entries = snapshot["catalog"].as_array().unwrap();
-    assert!(entries.contains(&profiles));
-    for id in ["balances", "repayments", "reservations"] {
-        let entry = entries.iter().find(|entry| entry["id"] == id).unwrap();
-        assert_eq!(entry["type"], "feature");
+    assert_eq!(snapshot["schema_version"], 10);
+    assert!(snapshot.get("catalog").is_none());
+    let entries = &snapshot["feature_sources"];
+    assert_eq!(entries["borrower_profiles"], borrower_profiles);
+    for id in ["account_balances", "loan_repayments", "fund_reservations"] {
+        assert!(entries[id]["fields"].is_object());
     }
+    let fund_reservations = cli(dir, &["catalog", "describe", "fund_reservations"], true);
+    assert_eq!(entries["fund_reservations"], fund_reservations);
+    assert_eq!(
+        fund_reservations["description"],
+        "账户资金预占记录，每条记录代表一次资金预占。"
+    );
+    assert_eq!(
+        fund_reservations["fields"]["amount_cents"],
+        json!({"type":"INTEGER","description":"本次预占金额，单位为分"})
+    );
+    assert_eq!(
+        cli(dir, &["catalog", "search", "本次预占金额"], true),
+        json!(["fund_reservations"])
+    );
     let compile = [
         "compile",
         "-p",
@@ -179,7 +237,7 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
         snapshot["revision"]
     );
 
-    snapshot["schema_version"] = json!(3);
+    snapshot["schema_version"] = json!(9);
     fs::write(&path, snapshot.to_string()).unwrap();
     let error = cli(dir, &compile, false);
     assert_eq!(error["code"], "E_BINDING");
@@ -200,4 +258,224 @@ fn facts_only_execution_ignores_invalid_ambient_bindings() {
         &["execute", "--bindings", ".corint/codel/bindings.yaml"],
         false,
     );
+}
+
+#[test]
+fn schema_check_is_explicit_selective_and_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = rusqlite::Connection::open(dir.join("local.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE credit (subject VARCHAR(32), score BIGINT, ratio REAL, enabled INTEGER, region TEXT, extra BLOB);").unwrap();
+    let source = dir.join("bindings.yaml");
+    let yaml = r#"
+provider:
+  - id: local
+    type: sql
+    driver: sqlite
+    url: "sqlite://local.sqlite"
+    scope: {region: west}
+    feature_sources:
+      profiles:
+        lookup: {keys: [subject]}
+        table: main.credit
+        fields:
+          subject: {type: STRING, description: "Customer ID"}
+          score: INTEGER
+          ratio: NUMBER
+          enabled: BOOLEAN
+  - id: remote
+    type: sql
+    driver: postgres
+    default_schema: public
+    url: ${CODEL_UNSET_CHECK_72F75B}
+    feature_sources:
+      receipts:
+        lookup: {keys: [id]}
+        fields: {id: INTEGER}
+  - id: unrelated
+    type: http
+    url: ${CODEL_UNSET_SERVICE_72F75B}
+"#;
+    fs::write(&source, yaml).unwrap();
+    let all = ["catalog", "check", "--home", "."];
+    let standalone = Command::new(env!("CARGO_BIN_EXE_codel"))
+        .current_dir(dir)
+        .env_remove("HOME")
+        .env_remove("CODEL_HOME")
+        .args([
+            "catalog",
+            "check",
+            "--bindings",
+            "bindings.yaml",
+            "--provider",
+            "local",
+        ])
+        .output()
+        .unwrap();
+    assert!(standalone.status.success(), "{standalone:?}");
+    let one = |provider: &str, ok| {
+        cli(
+            dir,
+            &[
+                "catalog",
+                "check",
+                "--bindings",
+                "bindings.yaml",
+                "--provider",
+                provider,
+            ],
+            ok,
+        )
+    };
+    let missing = cli(dir, &all, false);
+    assert_eq!(missing["source"], "remote");
+    assert_eq!(missing["code"], "E_BINDING");
+    assert_eq!(
+        one("local", true),
+        json!({"checked":["local"],"unverified":[]})
+    );
+    for id in ["remote", "unrelated", "unknown"] {
+        let e = one(id, false);
+        assert_eq!(e["code"], "E_BINDING");
+        assert_eq!(e["source"], id);
+    }
+    assert!(!dir.join("catalog.json").exists());
+    for value in ["true", "false"] {
+        let legacy = yaml.replace(
+            "driver: postgres",
+            &format!("driver: postgres\n    optional: {value}"),
+        );
+        fs::write(&source, legacy).unwrap();
+        assert_eq!(
+            cli(dir, &["catalog", "refresh", "--home", "."], false)["code"],
+            "E_BINDING"
+        );
+        assert!(!dir.join("catalog.json").exists());
+    }
+    let broken = yaml.replace(
+        "${CODEL_UNSET_CHECK_72F75B}",
+        "postgres://user:SECRET@localhost:bad/",
+    );
+    fs::write(&source, broken).unwrap();
+    let e = cli(dir, &all, false);
+    assert_eq!(e["source"], "remote");
+    assert!(!e.to_string().contains("SECRET"));
+    one("local", true);
+
+    for (from, to, expected) in [
+        ("main.credit", "main.missing", "missing"),
+        (
+            "score: INTEGER",
+            "missing: INTEGER",
+            "missing column missing",
+        ),
+        (
+            "score: INTEGER",
+            "score: STRING",
+            "score expects STRING, database reports BIGINT",
+        ),
+        ("region: west", "tenant: west", "missing column tenant"),
+        ("main.credit", "main.bad.name", "invalid SQL table"),
+    ] {
+        fs::write(&source, yaml.replace(from, to)).unwrap();
+        // Refresh is always offline, even when the physical schema is wrong.
+        cli(dir, &["catalog", "refresh", "--home", "."], true);
+        let snapshot = fs::read(dir.join("catalog.json")).unwrap();
+        let e = one("local", false);
+        assert_eq!(e["code"], "E_BINDING");
+        assert_eq!(e["source"], "local");
+        assert!(e["message"].as_str().unwrap().contains(expected), "{e}");
+        assert_eq!(fs::read(dir.join("catalog.json")).unwrap(), snapshot);
+    }
+}
+
+#[test]
+fn check_distinguishes_snapshot_fields_and_view_expressions_from_physical_columns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let db = rusqlite::Connection::open(dir.join("local.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE events(uid TEXT, records TEXT);
+        CREATE VIEW summary AS SELECT uid, 42 AS score FROM events;
+        CREATE TABLE blocked(members TEXT);",
+    )
+    .unwrap();
+    let source = dir.join("bindings.yaml");
+    let yaml = r#"
+provider:
+  - id: db
+    type: sql
+    driver: sqlite
+    default_schema: main
+    url: "sqlite://local.sqlite"
+    feature_sources:
+      events: {temporal: {dimensions: [uid], timestamp: occurred}, fields: {uid: STRING, occurred: INTEGER}}
+      summary: {lookup: {keys: [uid]}, fields: {uid: STRING, score: INTEGER}}
+    lists:
+      blocked: {json: true, description: "Blocked", key: {type: STRING, description: "ID"}, match_types: [EXACT]}
+"#;
+    fs::write(&source, yaml).unwrap();
+    let args = ["catalog", "check", "--home", "."];
+    assert_eq!(
+        cli(dir, &args, true)["unverified"],
+        json!(["db.events.occurred", "db.summary.score"])
+    );
+    for (table, col) in [("events", "records"), ("blocked", "members")] {
+        db.execute_batch(&format!(
+            "ALTER TABLE {table} RENAME COLUMN {col} TO missing;"
+        ))
+        .unwrap();
+        let e = cli(dir, &args, false);
+        assert!(e["message"].as_str().unwrap().contains(col), "{e}");
+        db.execute_batch(&format!(
+            "ALTER TABLE {table} RENAME COLUMN missing TO {col};"
+        ))
+        .unwrap();
+    }
+}
+
+#[test]
+fn catalog_tracks_public_changes_and_rebuilds_invalid_caches() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let source = dir.join("custom.yaml");
+    let path = dir.join(".corint/codel/catalog.json");
+    let settings = fs::read_to_string(Path::new(EXAMPLE).join("config/bindings.yaml")).unwrap();
+    fs::write(&source, &settings).unwrap();
+    cli(
+        dir,
+        &["catalog", "refresh", "--bindings", "custom.yaml"],
+        true,
+    );
+    let export = || cli(dir, &["catalog", "export"], true);
+    let snapshot = export();
+    let old = dir.join("linked.json");
+    fs::hard_link(&path, &old).unwrap();
+    fs::write(&source, settings.replace("device-7", "private-id")).unwrap();
+    assert_eq!(export(), snapshot);
+    // Same inode means a private-only change did not replace the file.
+    fs::write(old, "invalid").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+    assert_eq!(export(), snapshot);
+    for key in ["schema_version", "catalog"] {
+        let mut invalid = snapshot.clone();
+        invalid[key] = if key == "catalog" {
+            json!([])
+        } else {
+            json!(7)
+        };
+        fs::write(&path, invalid.to_string()).unwrap();
+        assert_eq!(export(), snapshot);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
+            snapshot
+        );
+    }
+    fs::write(&source, settings.replace("flagged_devices", "new_devices")).unwrap();
+    assert_eq!(cli(dir, &["catalog", "list"], true), json!(["new_devices"]));
+    fs::remove_file(source).unwrap();
+    cli(dir, &["catalog", "list"], false);
+    fs::write(path.with_file_name("bindings.yaml"), "{}").unwrap();
+    cli(dir, &["catalog", "refresh"], true);
+    assert_eq!(cli(dir, &["catalog", "list"], true), json!([]));
 }

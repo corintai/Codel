@@ -16,13 +16,20 @@ impl Runtime {
                         .remote
                         .get(name)
                         .map(|m| m.identity())
-                        .or_else(|| self.models.get(name).map(|m| m.identity()))
+                        .or_else(|| self.models.get(logical(c)).map(|m| m.identity()))
                         .or_else(|| {
                             self.config
                                 .providers
                                 .get(name)
                                 .and_then(|e| e.address().ok())
-                                .map(|url| json!(url))
+                                .map(|url| {
+                                    json!([
+                                        url,
+                                        self.config
+                                            .resource("model", logical(c))
+                                            .and_then(|r| r.path.as_deref())
+                                    ])
+                                })
                         }),
                     "feature" | "lookup" => Some(json!([
                         self.sources.get(name).map(|s| s.binding_manifest(c)),
@@ -40,9 +47,8 @@ impl Runtime {
                     "plan_sha256":digest(&json!([record.revision,c.declaration])),
                     "observation_sha256":digest(&json!([row,proofs.get(&c.id)]))
                 });
-                if let Some(model) = self.models.get(name).filter(|_| c.kind == "model") {
+                if let Some(model) = self.models.get(logical(c)).filter(|_| c.kind == "model") {
                     evidence["artifact_sha256"] = model.identity()["sha256"].clone();
-                    evidence["model_revision"] = c.declaration["revision"].clone();
                 }
                 Some(evidence)
             })

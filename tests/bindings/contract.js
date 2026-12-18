@@ -1,12 +1,14 @@
-const { Policy, Engine } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
+const { Policy, Engine, checkSqlSchema } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
 {
-  const bindings = { provider: [{ lists: ['flagged_devices'], id: 'device_screening', type: 'memory', entries: ['device-7'] }] }
+  const bindings = require('./devices.json')
   for (const cls of [Policy, Engine]) {
     const p = cls.withBindings('packages/codel-sdk-python/examples/runtime-home/policy', bindings)
     try {
       assert.equal(p.execute({ device: 'device-7' }, 0).outcome, 'REVIEW')
-      assert.deepEqual(p.catalog().catalog[0].capabilities, ['list.contains'])
+      const catalog = p.catalog()
+      assert.equal(catalog.schema_version, 10)
+      assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }
 }
@@ -108,6 +110,9 @@ async function checkAsync() {
     } finally { slow.close() }
   }
   if (process.env.CODEL_TEST_BINDINGS) {
+    const { checked } = checkSqlSchema(process.env.CODEL_TEST_BINDINGS)
+    assert.equal(checked.length, 1)
+    assert.deepEqual(checkSqlSchema(process.env.CODEL_TEST_BINDINGS, checked[0]).checked, checked)
     const bound = Engine.withBindings('tests/bindings/runtime', process.env.CODEL_TEST_BINDINGS)
     try {
       assert.equal(bound.reload(), bound.revision)

@@ -161,8 +161,30 @@ fn intersect(a: &mut Proof, b: &Proof) {
     a.excluded.retain(|g| b.excluded.contains(g));
     a.known.retain(|x| b.contains(x))
 }
+/// Refine an already compiled program with logical types from a deployment.
+/// Reuse the same reachability, guard and writer analysis as source compilation.
+#[derive(Default)]
+pub struct ContractTypes {
+    pub features: BTreeMap<String, String>,
+    pub lists: BTreeMap<String, String>,
+    pub params: BTreeMap<(String, String), BTreeMap<String, String>>,
+    pub responses: BTreeMap<(String, String), BTreeMap<String, String>>,
+}
+impl ContractTypes {
+    pub fn check(&self, p: &Program) -> Result<()> {
+        if self.features.is_empty() && self.lists.is_empty() && self.params.is_empty() {
+            return Ok(());
+        }
+        verify_with(p, &feature::Expansion::default(), Some(self)).map_err(|mut e| {
+            e.code = "E_BINDING".into();
+            e
+        })
+    }
+}
+
 #[derive(Default)]
 struct Check<'a> {
+    contracts: Option<&'a ContractTypes>,
     p: Option<&'a Program>,
     vars: BTreeMap<String, String>,
     calls: BTreeMap<String, (String, String)>,
@@ -372,6 +394,9 @@ impl Check<'_> {
         if kind == "feature" && a.len() == 2 {
             let v = p.get("feature", id)?;
             self.feature_facts(id, b, &mut Proof::new())?;
+            if let Some(t) = self.contracts.and_then(|c| c.features.get(id)) {
+                return Ok(t.clone());
+            }
             return Ok(match text(&v["method"]) {
                 "COUNT" | "DISTINCT" | "TIME_SINCE" => "INTEGER",
                 _ => "?",
@@ -421,19 +446,13 @@ impl Check<'_> {
         for d in &p.dependencies[id] {
             self.feature_facts(d, b, seen)?
         }
-        let q = v["lookup"].get("key").unwrap_or(&v["lookup"]["by"]);
-        for val in [&v["dimension_value"], q]
-            .into_iter()
-            .chain(pairs(q).map(|x| x.1))
-        {
+        let q = &v["lookup"]["equals"];
+        for val in std::iter::once(&v["dimension_value"]).chain(pairs(q).map(|x| x.1)) {
             if let Some(s) = val.as_str() {
                 for part in &p.templates[s] {
                     if let Part::Expr(x) = part {
                         let t = self.fact(x, b, false)?;
                         scalar(&t)?;
-                        if q.is_string() && p.templates[s].len() == 1 {
-                            require(&t, "STRING")?;
-                        }
                     }
                 }
             }
@@ -571,6 +590,19 @@ impl Check<'_> {
                                 return Err(invalid("List unavailable here"));
                             }
                             let list = p.get("list", &a[1..].join("."))?;
+                            if let Some(t) =
+                                self.contracts.and_then(|c| c.lists.get(&a[1..].join(".")))
+                            {
+                                require(&left, t).map_err(|_| {
+                                    err(
+                                        "E_BINDING",
+                                        format!(
+                                            "List {} expects {t}, found {left}",
+                                            text(&list["from"])
+                                        ),
+                                    )
+                                })?;
+                            }
                             if matches!(text(&list["match_type"]), "PREFIX" | "REGEX") {
                                 require(&left, "STRING")?
                             }
@@ -974,15 +1006,33 @@ impl Check<'_> {
                         let op = &p.get("service", service)?["operations"][operation];
                         let mut params: BTreeMap<_, _> = pairs(&op["params"]).collect();
                         params.extend(pairs(&s["params"]));
-                        for val in params.values() {
-                            self.value(val, &before)?;
+                        let signature = (service.to_owned(), operation.to_owned());
+                        let expected = self.contracts.and_then(|c| c.params.get(&signature));
+                        for (param, val) in params {
+                            let actual = self.value(val, &before)?;
+                            if let Some(t) = expected.and_then(|m| m.get(param)) {
+                                let ty = if actual.starts_with("ARRAY:") {
+                                    "ARRAY"
+                                } else {
+                                    &actual
+                                };
+                                require(ty, t).map_err(|_| {
+                                    err(
+                                        "E_BINDING",
+                                        format!(
+                                            "{service}.{operation}.{param} expects {t}, found {ty}"
+                                        ),
+                                    )
+                                })?;
+                            }
                         }
                         let key = s["output"]
                             .as_str()
                             .map(str::to_owned)
                             .unwrap_or_else(|| format!("service.{}", text(&s["id"])));
                         let m = &op["response"]["fields"];
-                        let mapped = pairs(m).next().is_some();
+                        let response = self.contracts.and_then(|c| c.responses.get(&signature));
+                        let mapped = pairs(m).next().is_some() || response.is_some();
                         self.writer(&key, if mapped { "OBJECT" } else { "?" }.into())?;
                         env.retain(|x| !x.starts_with(&format!("{key}.")));
                         if mapped {
@@ -992,6 +1042,7 @@ impl Check<'_> {
                                     (k.clone(), ty.to_owned())
                                 })
                                 .collect();
+                            let fields = response.cloned().unwrap_or(fields);
                             // Keep per-field proofs for reads under the same immutable guard.
                             env.extend(fields.keys().map(|field| format!("{key}.{field}")));
                             env.mappings.insert(key.clone(), fields);
@@ -1116,7 +1167,15 @@ fn dependency_depth<'a>(
     Ok(depth)
 }
 pub fn verify(p: &Program, expansion: &feature::Expansion) -> Result<()> {
+    verify_with(p, expansion, None)
+}
+fn verify_with(
+    p: &Program,
+    expansion: &feature::Expansion,
+    contracts: Option<&ContractTypes>,
+) -> Result<()> {
     let mut c = Check {
+        contracts,
         p: Some(p),
         scope: "registry",
         ..Default::default()

@@ -1,2 +1,8 @@
 action:
   - id: REVIEW_AFFORDABILITY
+    to: affordability_review
+    description: "把申请人和负债收入比交给复核队列，不发送原始收入或模型响应。"
+
+    params:
+      applicant_id: STRING
+      debt_ratio: NUMBER

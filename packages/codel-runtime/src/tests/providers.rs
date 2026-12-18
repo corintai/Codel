@@ -3,9 +3,12 @@ use super::*;
 fn source_binding(mut def: V) -> V {
     def["id"] = json!("source");
     if def["type"] == "http" {
-        def["services"] = json!({"checks":{"read":{"method":"GET","path":"/one"},"first":{"method":"GET","path":"/one"},"second":{"method":"GET","path":"/two"}}});
+        let read = |path: &str| json!({"method":"GET","path":path,"description":"Read result","params":{},"response":{"ok":{"type":"BOOLEAN","description":"Success"}}});
+        def["services"] = json!({"checks":{"description":"Checks","operations":{
+            "read":read("/one"),"first":read("/one"),"second":read("/two")
+        }}});
     }
-    json!({"provider": [def]})
+    json!({"provider":[def]})
 }
 
 fn runtime(def: V) -> Result<Runtime> {
@@ -19,7 +22,10 @@ pipeline:
   id: p
   name: Review
   decision:
-    - when: feature.score > 40 && facts.uid in list.blocked
+    - when:
+        all:
+          - feature.score > 40
+          - facts.uid in list.blocked
       results: {outcome: REVIEW}
     - default: true
       results: {outcome: PASS}
@@ -28,7 +34,7 @@ feature:
     from: profiles
     lookup:
       field: score
-      by: {uid: "${facts.uid}"}
+      where: uid == facts.uid
 list:
   - {id: blocked, from: blocked}
 "#;
@@ -86,8 +92,8 @@ fn explicit_providers_execute_and_replay() {
     driver: sqlite
     url: "sqlite://{}"
     default_schema: main
-    datasets:
-      profiles: {{table: scores, visible_at: at}}
+    feature_sources:
+      profiles: {{lookup: {{keys: [uid]}}, table: scores, visible_at: at, fields: {{uid: STRING, score: INTEGER}}}}
     capabilities: [feature.lookup]
     access:
       mode: read_only
@@ -97,8 +103,12 @@ fn explicit_providers_execute_and_replay() {
         scores: {{columns: [uid, score, at]}}
   - id: local
     type: memory
-    lists: [blocked]
     entries: [x]
+    lists:
+      blocked:
+        description: "Blocked accounts"
+        key: {{type: STRING, description: "Account ID"}}
+        match_types: [EXACT]
 "#,
         path.display()
     );
@@ -127,13 +137,20 @@ fn explicit_providers_execute_and_replay() {
         yaml.replace("[main]", "[other]"),
         yaml.replace("scores: {columns", "profiles: {columns"),
         yaml.replace("uid, score, at", "uid, at"),
-        yaml.replace("[feature.lookup]", "[feature.aggregate]"),
     ] {
         let rt =
             Runtime::from_repository(dir.path(), Some(&bad), |_, _| Ok(RuntimeContext::default()))
                 .unwrap();
         assert_eq!(rt.check(&p, &required).unwrap_err().code, "E_BINDING");
     }
+    let incompatible = yaml.replace("[feature.lookup]", "[feature.aggregate]");
+    assert_eq!(
+        Bindings::from_yaml(incompatible.as_bytes())
+            .err()
+            .unwrap()
+            .code,
+        "E_BINDING"
+    );
     for bad in [
         DOC.replace("id: score", "id: score\n    provider: source"),
         DOC.replace("id: blocked", "id: blocked, provider: local"),
@@ -313,11 +330,14 @@ fn state_restricts_every_write_before_the_atomic_commit() {
     let mut readonly = def.clone();
     readonly["access"]["mode"] = json!("read_only");
     let mut bindings = source_binding(readonly);
-    bindings["provider"][0]["stores"] = json!(["n"]);
+    bindings["provider"][0]["state_stores"] = json!({"n": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]}});
     let rt = configured(dir.path(), bindings);
     assert_eq!(rt.call(&batch).unwrap_err().code, "E_BINDING");
     let mut bindings = source_binding(def);
-    bindings["provider"][0]["stores"] = json!(["n", "hidden"]);
+    bindings["provider"][0]["state_stores"] = json!({
+        "n": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]},
+        "hidden": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]}
+    });
     let rt = configured(dir.path(), bindings);
     batch
         .args
@@ -441,8 +461,22 @@ fn state_routes_must_resolve_to_one_store_before_any_mutation() {
     let rt = configured(
         dir.path(),
         json!({
-            "provider":[{"id":"left","stores":["a"],"type":"sql","driver":"sqlite","path":"left.db"},
-                        {"id":"right","stores":["b"],"type":"sql","driver":"sqlite","path":"right.db"}]
+            "provider": [
+                {
+                    "id": "left",
+                    "state_stores": {"a":{"description":"Counters","key_types":["INTEGER"],"value_types":["INTEGER"]}},
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "path": "left.db"
+                },
+                {
+                    "id": "right",
+                    "state_stores": {"b":{"description":"Counters","key_types":["INTEGER"],"value_types":["INTEGER"]}},
+                    "type": "sql",
+                    "driver": "sqlite",
+                    "path": "right.db"
+                }
+            ]
         }),
     );
     let mut batch = call(
@@ -467,12 +501,35 @@ fn state_routes_must_resolve_to_one_store_before_any_mutation() {
 #[test]
 fn operation_templates_keep_transport_and_projection_out_of_replay() {
     let cfg = Bindings::from_value(&json!({
-        "provider":[{"id":"api","type":"http","url":"https://private.invalid",
-        "services":{"scoring":{"assess":{
-            "method":"POST","path":"/users/{id}","query_params":["term"],"timeout_ms":1200,
-            "request_body":r#"{"amount":${amount},"label":${term}}"#,
-            "mapping":{"score":"items[0].scores[1]"}
-        }}}}]
+        "provider": [
+            {
+                "id": "api",
+                "type": "http",
+                "url": "https://private.invalid",
+                "services": {
+                    "scoring": {
+                        "description": "Scoring",
+                        "operations": {
+                            "assess": {
+                                "method": "POST",
+                                "path": "/users/{id}",
+                                "query_params": ["term"],
+                                "timeout_ms": 1200,
+                                "request_body": r#"{"amount":${amount},"label":${term}}"#,
+                                "mapping": {"score":"items[0].scores[1]"},
+                                "description": "Get score",
+                                "params": {
+                                    "id": {"type":"STRING","description":"id"},
+                                    "term": {"type":"STRING","description":"term"},
+                                    "amount": {"type":"INTEGER","description":"amount"}
+                                },
+                                "response": {"score":{"type":"INTEGER","description":"score"}}
+                            }
+                        }
+                    }
+                }
+            }
+        ]
     }))
     .unwrap();
     let op = cfg.operation("scoring", "assess").unwrap();

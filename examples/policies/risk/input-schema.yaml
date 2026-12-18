@@ -74,3 +74,17 @@ fields:
   grade:
     type: STRING
     required: false
+  channel:
+    type: STRING
+    required: false
+  contract:
+    type: OBJECT
+    required: false
+    fields:
+      id:
+        type: STRING
+        required: true
+      consents:
+        type: ARRAY
+        items: STRING
+        required: true

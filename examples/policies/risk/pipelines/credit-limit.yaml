@@ -2,7 +2,7 @@ import:
   tables:
     - tables/limit_cents_bands.yaml
   services:
-    - services/records.yaml
+    - services/borrower-records.yaml
   actions:
     - actions/credit-limit.yaml
 
@@ -14,12 +14,12 @@ pipeline:
     - id: fetch
       parallel:
         - id: bureau
-          service: records.credit
+          service: borrower_records.credit
           params:
             id: "${facts.customer_id}"
 
         - id: payroll
-          service: records.income
+          service: borrower_records.income
           params:
             id: "${facts.customer_id}"
             months: 6
@@ -29,18 +29,27 @@ pipeline:
       table: limit_cents_bands
       when:
         all:
-          - service.bureau.overdue != null && service.bureau.overdue == false
+          - service.bureau.overdue != null
+          - service.bureau.overdue == false
           - service.bureau.score != null
           - service.payroll.monthly != null
       next: end
 
   decision:
-    - when: facts.requested_cents <= 0 || (service.bureau.overdue != null && service.bureau.overdue == true)
+    - when:
+        any:
+          - facts.requested_cents <= 0
+          - all:
+              - service.bureau.overdue != null
+              - service.bureau.overdue == true
       results:
         outcome: DECLINE
         reasons: [{code: INELIGIBLE, visibility: INTERNAL}]
 
-    - when: service.bureau.score != null && service.bureau.score < 600
+    - when:
+        all:
+          - service.bureau.score != null
+          - service.bureau.score < 600
       results:
         outcome: DECLINE
         reasons: [{code: INELIGIBLE, visibility: INTERNAL}]
@@ -50,14 +59,22 @@ pipeline:
     - when:
         all:
           - service.bureau.score != null
-          - facts.requested_cents > 800000 || (service.bureau.score < 700 && facts.requested_cents > 500000)
+          - any:
+              - facts.requested_cents > 800000
+              - all:
+                  - service.bureau.score < 700
+                  - facts.requested_cents > 500000
       results:
         outcome: REVIEW
         reasons: [{code: LIMIT_REVIEW_REQUIRED, visibility: INTERNAL}]
         actions:
           - action: REVIEW_LIMIT
 
-    - when: results.price.status == "COMPLETED" && results.price.signal == "APPROVE" && vars.cap != null
+    - when:
+        all:
+          - results.price.status == "COMPLETED"
+          - results.price.signal == "APPROVE"
+          - vars.cap != null
       results:
         outcome: APPROVE
         reasons: [{code: LIMIT_ASSIGNED, visibility: INTERNAL}]

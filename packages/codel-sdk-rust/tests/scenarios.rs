@@ -52,6 +52,6 @@ fn all_entry_decisions_and_replay() {
         let policy = Policy::load_repository(&examples.join("policies").join(name)).unwrap();
         count += walk(&examples.join("test").join(name), &policy);
     }
-    // Four domain baselines, 23 scenarios, and payment preparation.
-    assert_eq!(count, 28);
+    // Four domain baselines, 27 scenarios, and payment preparation.
+    assert_eq!(count, 32);
 }

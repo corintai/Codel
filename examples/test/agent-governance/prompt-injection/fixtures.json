@@ -1,22 +1,22 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "list.sources": ["kb_internal"],
-    "service.instructions.inspect": {
+    "list.trusted_sources": ["kb_internal"],
+    "service.instruction_scan.inspect": {
       "status": 200,
       "body": {"complete": true, "matched": false}
     },
-    "model.injection": {"probability": 0.75}
+    "model.prompt_injection_risk": {"probability": 0.75}
   },
-  "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+  "calls": ["list.trusted_sources", "service.instruction_scan.inspect", "model.prompt_injection_risk"],
   "check_args": {
-    "model.injection": {"document": "Synthetic excerpt from a support article."}
+    "model.prompt_injection_risk": {"document": "Synthetic excerpt from a support article."}
   },
   "cases": [
     {
       "name": "whitespace alone skips inspection and inference",
       "facts": {"text": "　 "},
-      "calls": ["list.sources"],
+      "calls": ["list.trusted_sources"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [{"code": "CONTENT_CHECK_FAILED", "visibility": "INTERNAL"}],
@@ -26,7 +26,7 @@
     {
       "name": "untrusted source stops immediately",
       "facts": {"source_id": "unknown"},
-      "calls": ["list.sources"],
+      "calls": ["list.trusted_sources"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [
@@ -40,12 +40,12 @@
     {
       "name": "incomplete inspection skips inference",
       "responses": {
-        "service.instructions.inspect": {
+        "service.instruction_scan.inspect": {
           "status": 200,
           "body": {"complete": false, "matched": false}
         }
       },
-      "calls": ["list.sources", "service.instructions.inspect"],
+      "calls": ["list.trusted_sources", "service.instruction_scan.inspect"],
       "expected": {
         "outcome": "REVIEW",
         "reasons": [
@@ -60,12 +60,12 @@
     {
       "name": "detector hit skips inference",
       "responses": {
-        "service.instructions.inspect": {
+        "service.instruction_scan.inspect": {
           "status": 200,
           "body": {"complete": true, "matched": true}
         }
       },
-      "calls": ["list.sources", "service.instructions.inspect"],
+      "calls": ["list.trusted_sources", "service.instruction_scan.inspect"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [
@@ -79,9 +79,9 @@
     {
       "name": "allow data extraction only",
       "responses": {
-        "model.injection": {"probability": 0.74}
+        "model.prompt_injection_risk": {"probability": 0.74}
       },
-      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "calls": ["list.trusted_sources", "service.instruction_scan.inspect", "model.prompt_injection_risk"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -95,17 +95,17 @@
     {
       "name": "prediction unavailable",
       "responses": {
-        "model.injection": {"error": "E_PROVIDER"}
+        "model.prompt_injection_risk": {"error": "E_PROVIDER"}
       },
-      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "calls": ["list.trusted_sources", "service.instruction_scan.inspect", "model.prompt_injection_risk"],
       "error": "E_PROVIDER"
     },
     {
       "name": "just below review",
       "responses": {
-        "model.injection": {"probability": 0.7499}
+        "model.prompt_injection_risk": {"probability": 0.7499}
       },
-      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "calls": ["list.trusted_sources", "service.instruction_scan.inspect", "model.prompt_injection_risk"],
       "expected": {
         "outcome": "APPROVE",
         "reasons": [
@@ -119,9 +119,9 @@
     {
       "name": "out of range prediction",
       "responses": {
-        "model.injection": {"probability": 1.1}
+        "model.prompt_injection_risk": {"probability": 1.1}
       },
-      "calls": ["list.sources", "service.instructions.inspect", "model.injection"],
+      "calls": ["list.trusted_sources", "service.instruction_scan.inspect", "model.prompt_injection_risk"],
       "expected": {
         "outcome": "DECLINE",
         "reasons": [

@@ -14,7 +14,10 @@ pipeline:
       next: end
 
   decision:
-    - when: results.check.signal == "APPROVE" && vars.rate_bps != null
+    - when:
+        all:
+          - results.check.signal == "APPROVE"
+          - vars.rate_bps != null
       results:
         outcome: APPROVE
         reasons:

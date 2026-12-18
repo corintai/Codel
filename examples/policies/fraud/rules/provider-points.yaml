@@ -1,5 +1,8 @@
 rule:
   id: provider_points
   name: "Include elevated risk from the completed identity check"
-  when: exists(vars.provider_high) && vars.provider_high
+  when:
+    all:
+      - exists(vars.provider_high)
+      - vars.provider_high
   score: 40
