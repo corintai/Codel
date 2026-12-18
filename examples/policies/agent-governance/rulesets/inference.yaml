@@ -1,0 +1,18 @@
+import:
+  rules: [rules/inference.yaml]
+
+ruleset:
+  id: inference_load
+  name: "多模型或高波动租户的超常请求需要复核"
+  mode: ALL
+
+  rules:
+    - unusual_context
+    - unstable_demand
+
+  conclusion:
+    - when: total_score >= 2
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

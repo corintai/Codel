@@ -1,0 +1,5 @@
+state:
+  - id: download_flags
+    description: "按账号记录连续触发下载告警的次数，正常放行清零，未评分时不变。"
+    from: security_counters
+    key: facts.subject

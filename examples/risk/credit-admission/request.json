@@ -1,6 +1,0 @@
-{
-  "operation": "loan.apply",
-  "verified_income_cents": 1000000,
-  "projected_debt_cents": 400000,
-  "active_default": false
-}

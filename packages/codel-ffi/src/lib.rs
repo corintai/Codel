@@ -123,7 +123,24 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         )?
         .len()));
     }
+    if op == "check_sql_schema" {
+        let bindings = match &req["bindings"] {
+            Value::String(path) => codel::Bindings::from_file(path.as_ref())?,
+            doc @ Value::Object(_) => codel::Bindings::from_value(doc)?,
+            _ => return Err(bad()),
+        };
+        let provider = match &req["provider_id"] {
+            Value::Null => None,
+            Value::String(id) => Some(id.as_str()),
+            _ => return Err(bad()),
+        };
+        return bindings.check_sql_schema(provider);
+    }
     if matches!(op.as_str(), "compile" | "open") {
+        let document = req
+            .get_mut("bindings")
+            .filter(|v| v.is_object())
+            .map(Value::take);
         let root = req["root"].as_str().ok_or_else(bad)?;
         let entry = req["entry"].as_str().unwrap_or("registry.yaml");
         let input = req["input"].as_str().unwrap_or("input-schema.yaml");
@@ -132,7 +149,10 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             .filter(|v| !v.is_null())
             .map(|path| path.as_str().map(std::path::Path::new).ok_or_else(bad))
             .transpose()?;
-        if op == "compile" {
+        if req["host_provider"] == true && (bindings.is_some() || document.is_some()) {
+            return Err(err("E_BINDING", "choose bindings or a callback"));
+        }
+        if op == "compile" && document.is_none() {
             let fixed = Snapshot::load_files(root.as_ref(), entry, input, bindings)?;
             return Handle::Fixed(Arc::new(fixed)).register();
         }
@@ -142,10 +162,19 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
                 .map_err(|_| err("E_RELOAD_CONFIG", "invalid reload configuration"))?,
         };
         reload.validate()?;
-        let engine = if req["host_provider"] == true {
-            if bindings.is_some() {
-                return Err(err("E_BINDING", "choose bindings or a callback"));
+        let engine = if let Some(document) = document {
+            let engine = Engine::open_document(
+                root.as_ref(),
+                entry,
+                input,
+                document,
+                std::path::Path::new("."),
+            )?;
+            if op == "compile" {
+                return Handle::Fixed(engine.snapshot()).register();
             }
+            engine
+        } else if req["host_provider"] == true {
             Engine::open_for_provider(root.as_ref(), entry, input)?
         } else {
             Engine::open_files(root.as_ref(), entry, input, bindings)?
@@ -204,6 +233,12 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
     };
     let policy = &snapshot.policy;
     let runtime = &snapshot.runtime;
+    if op == "catalog" {
+        let runtime = runtime
+            .as_ref()
+            .ok_or_else(|| err("E_BINDING", "catalog requires managed bindings"))?;
+        return Ok(json!(runtime.catalog()));
+    }
     if op == "revision" {
         return Ok(json!(snapshot.revision()));
     }
@@ -268,6 +303,36 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         return emit(
             id,
             next.resume(resume_answer(req["response"].take(), commit)?),
+        );
+    }
+    if matches!(
+        op.as_str(),
+        "dispatch" | "recover_actions" | "action_status"
+    ) {
+        if cb.is_some() {
+            return Err(bad());
+        }
+        let journal = std::path::Path::new(req["journal"].as_str().ok_or_else(bad)?);
+        let request_id = match req.get("request_id") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_str().ok_or_else(bad)?),
+        };
+        if op == "action_status" {
+            return codel::Runtime::action_status(journal, request_id);
+        }
+        let request_id = request_id.ok_or_else(bad)?;
+        let rt = runtime
+            .as_ref()
+            .ok_or_else(|| err("E_BINDING", "Action delivery requires managed bindings"))?;
+        if op == "recover_actions" {
+            return rt.recover_actions(journal, request_id);
+        }
+        return policy.dispatch(
+            req["facts"].clone(),
+            req["as_of"].as_i64().ok_or_else(bad)?,
+            rt,
+            request_id,
+            journal,
         );
     }
     if op == "replay" {

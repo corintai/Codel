@@ -1,0 +1,116 @@
+import:
+  features: [features/payment.yaml]
+  rulesets: [rulesets/payment-markers.yaml]
+
+pipeline:
+  id: prepare_payment
+  name: "Prepare payment facts"
+
+  step:
+    - id: lookup
+      name: "Obtain provider facts"
+      service: customer_risk.assess
+      params:
+        customer_id: ${facts.customer.id}
+        amount_cents: ${facts.amount_cents}
+        currency: ${facts.currency}
+        channel: "example"
+        request_id: ${facts.request_id}
+        score_limit: ${facts.config.max_score}
+        flow: "payment"
+        note: ${facts.review_note}
+        tags: ["payment", "synthetic"]
+      next: explain
+
+    - id: explain
+      name: "Store a reusable explanation"
+      service: customer_risk.explain
+      when:
+        all:
+          - service.lookup.available != null
+          - service.lookup.available
+          - service.lookup.score != null
+          - service.lookup.reference != null
+      params:
+        reference: ${service.lookup.reference}
+        score: ${service.lookup.score}
+        note: ${facts.review_note}
+      output: vars.review_note
+      next: list_checks
+
+    - id: list_checks
+      name: "Mark blocklist and loyalty facts"
+      ruleset: preparation_markers
+      next: end
+
+  decision:
+    # A partial assessment cannot supply the next request.
+    - when:
+        any:
+          - service.lookup.available == null
+          - service.lookup.score == null
+      results:
+        outcome: HOLD
+        reasons: [{code: INCOMPLETE_ASSESSMENT, visibility: INTERNAL}]
+
+    # Omit the optional average whenever the aggregate is null.
+    - when:
+        all:
+          - service.lookup.available == false
+          - feature.average_payment_1h == null
+      results:
+        outcome: HOLD
+        reasons:
+          - code: PROVIDER_UNAVAILABLE
+            visibility: INTERNAL
+        set:
+          explanation_present: ${vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
+
+    - when: service.lookup.available == false
+      results:
+        outcome: HOLD
+        reasons:
+          - code: PROVIDER_UNAVAILABLE
+            visibility: INTERNAL
+        set:
+          explanation_present: ${vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
+          average_amount_cents: ${feature.average_payment_1h}
+
+    - when: feature.average_payment_1h == null
+      results:
+        outcome: PASS
+        reasons:
+          - code: FACTS_READY
+            visibility: INTERNAL
+        set:
+          explanation_present: ${vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
+
+    - default: true
+      results:
+        outcome: PASS
+        reasons:
+          - code: FACTS_READY
+            visibility: INTERNAL
+        set:
+          explanation_present: ${vars.review_note.text != null}
+          blocked_email: ${exists(vars.blocked_email)}
+          loyal_customer: ${exists(vars.loyal_customer)}
+          provider_available: ${service.lookup.available}
+          provider_score: ${service.lookup.score}
+          payment_count_1h: ${feature.payment_count_1h}
+          average_amount_cents: ${feature.average_payment_1h}

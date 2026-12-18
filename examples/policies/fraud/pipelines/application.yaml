@@ -1,0 +1,91 @@
+import:
+  actions: [actions/decisions.yaml]
+  rulesets: [rulesets/application.yaml]
+  pipelines: [pipelines/identity.yaml]
+
+pipeline:
+  id: application
+  name: "申请反欺诈与身份核验"
+
+  when: exists(facts.signals)
+
+  step:
+    - id: screening
+      ruleset: applicant_veto
+      next: verify
+
+    - id: verify
+      pipeline: identity
+      when: results.screening.signal == "PASS"
+      next: restricted_account_links
+
+    - id: restricted_account_links
+      graph: restricted_account_links
+      start: facts.subject
+      hops: 2
+      when:
+        all:
+          - results.verify.status == "COMPLETED"
+          - results.verify.signal == "PASS"
+      next: end
+
+  decision:
+    - when:
+        all:
+          - results.verify.status == "SKIPPED"
+          - exists(vars.veto)
+      results:
+        outcome: DECLINE
+        set:
+          first_hit: "${vars.veto}"
+        actions:
+          - action: STOP_APPLICATION
+
+    - when: results.verify.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+        actions:
+          - action: STOP_APPLICATION
+
+    - when:
+        all:
+          - results.verify.status == "COMPLETED"
+          - results.verify.signal == "HOLD"
+      results:
+        outcome: HOLD
+        actions:
+          - action: RETRY_IDENTITY
+
+    - when:
+        all:
+          - results.verify.status == "COMPLETED"
+          - results.verify.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        actions:
+          - action: REJECT_IDENTITY
+
+    - when:
+        any:
+          - results.restricted_account_links.status != "COMPLETED"
+          - not:
+              - graph.restricted_account_links.complete
+      results:
+        outcome: HOLD
+        actions:
+          - action: RECHECK_LINKS
+
+    - when:
+        all:
+          - graph.restricted_account_links.complete
+          - graph.restricted_account_links.count >= 2
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REVIEW_LINKED_APPLICATIONS
+
+    - default: true
+      results:
+        outcome: PASS
+        actions:
+          - action: CONTINUE_APPLICATION

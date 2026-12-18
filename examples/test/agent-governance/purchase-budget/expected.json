@@ -1,0 +1,9 @@
+{
+  "outcome": "APPROVE",
+  "reasons": [
+    {"code": "PURCHASE_AUTHORIZED", "visibility": "INTERNAL"}
+  ],
+  "actions": [
+    {"action": "SUBMIT_PURCHASE"}
+  ]
+}

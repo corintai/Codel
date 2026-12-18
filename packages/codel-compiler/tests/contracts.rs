@@ -136,15 +136,11 @@ fn resources_require_ids_and_allow_optional_display_metadata() {
         ("pipeline", "decision: [{default: true, results: {outcome: PASS}}]"),
         ("rule", "when: 'true'"),
         ("ruleset", "mode: VETO, rules: [check]"),
-        ("table", "columns: [facts.amount], row: [{conditions: ['> 1'], signal: REVIEW}, {default: true, signal: PASS}]"),
+        ("table", "inputs: [facts.amount], outputs: [signal], rows: [['> 1', REVIEW]], default: {signal: PASS}"),
         ("feature", "expression: '1'"),
         ("feature", "type: EXPRESSION, expression: '1'"),
-        ("feature_group", "provider: db, source: {from: events, by: {amount: '${facts.amount}'}}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
-        ("list", "provider: db"),
-        ("service", "provider: api, operation: [{id: query, method: GET, path: /}]"),
-        ("model", "provider: ml, revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}"),
-        ("state", "provider: db, key: facts.amount, value_type: INTEGER"),
-        ("graph", "provider: db, start: facts.amount, relation: links, target: banned, hops: 2"),
+        ("feature_group", "from: events, source: {where: amount == facts.amount}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
+        ("state", "from: data, key: facts.amount, value_type: INTEGER"),
     ] {
         let source = |header: &str| {
             let item = format!("{{{header}, {body}}}");
@@ -200,7 +196,7 @@ fn group_ids_are_unique_across_files() {
             } else {
                 (second, "second")
             };
-            Ok(format!("feature_group:\n  - id: {id}\n    name: Shared\n    provider: db\n    source: {{from: events, by: {{amount: '${{facts.amount}}'}}}}\n    feature: [{{id: {member}, aggregate: {{method: COUNT}}}}]\n"))
+            Ok(format!("feature_group:\n  - id: {id}\n    name: Shared\n    from: events\n    source: {{where: amount == facts.amount}}\n    feature: [{{id: {member}, aggregate: {{method: COUNT}}}}]\n"))
         })
     };
     build("group_b").unwrap();
@@ -210,32 +206,45 @@ fn group_ids_are_unique_across_files() {
 }
 
 #[test]
-fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
+fn direct_resources_reject_legacy_declarations_and_imports() {
     for (kind, options) in [
-        (
-            "model",
-            "revision: v1, params: {x: facts.amount}, fields: {risk: NUMBER}",
-        ),
+        ("model", "params: {x: facts.amount}, fields: {risk: NUMBER}"),
         (
             "graph",
             "start: facts.amount, relation: links, target: blocked, hops: 2",
         ),
-        ("state", "key: facts.amount, value_type: INTEGER"),
-        ("list", "cache_ttl: 60"),
-        (
-            "service",
-            "operation: [{id: lookup, method: GET, path: /check}]",
-        ),
+        ("list", "match_type: EXACT"),
     ] {
-        let item = format!("{{id: first, provider: backend, {options}}}");
+        assert!(validate(&format!("{kind}: [{{id: first, from: data, {options}}}]")).is_err());
+        assert!(validate(&format!("import: {{{kind}s: [other.yaml]}}\n{PIPE}")).is_err());
+    }
+    let model = PIPE.replace(
+        "  decision:",
+        r#"  step: [{id: score, model: risk, params: {x: "${facts.amount}"}, next: end}]
+  decision:"#,
+    );
+    validate(&model).unwrap();
+    for field in [
+        "revision: v1",
+        "path: /v1/predict",
+        "url: https://example.invalid",
+        "fields: {score: NUMBER}",
+        "from: m",
+        "graph: m",
+    ] {
+        assert!(validate(&model.replace("model: risk", &format!("model: risk, {field}"))).is_err());
+    }
+}
+#[test]
+fn state_sequences_resolve_and_reject_legacy_resources() {
+    let (kind, options) = ("state", "key: facts.amount, value_type: INTEGER");
+    {
+        let item = format!("{{id: first, from: data, {options}}}");
         let second = item.replace("first", "second");
         let src = format!("{PIPE}{kind}: [{item}, {second}]\n");
         let resolved = graph(ROOT, &src).unwrap();
         for name in ["first", "second"] {
-            assert_eq!(
-                resolved.program.get(kind, name).unwrap()["provider"],
-                "backend"
-            );
+            assert_eq!(resolved.program.get(kind, name).unwrap()["id"], name);
         }
         let duplicate = graph(ROOT, &src.replace("second", "first")).err().unwrap();
         assert_eq!(duplicate.code, "E_DUPLICATE_ID");
@@ -249,10 +258,7 @@ fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
             assert!(validate(&bad).is_err(), "{bad}");
         }
     }
-    assert!(
-        validate("content: {id: scan, provider: scanner, source: facts.text, detector: tags}")
-            .is_err()
-    );
+    assert!(validate("content: {id: scan, source: facts.text, detector: tags}").is_err());
     assert!(validate(&format!("import: {{contents: [scan.yaml]}}\n{PIPE}")).is_err());
 }
 
@@ -261,8 +267,6 @@ fn declarations_require_singular_keys() {
     for (key, doc) in [
         ("step", "pipeline: {id: p, step: [{id: check, rule: r, next: end}], decision: [{default: true, results: {outcome: PASS}}]}"),
         ("route", "pipeline: {id: p, step: [{id: check, route: [{default: true, next: end}]}], decision: [{default: true, results: {outcome: PASS}}]}"),
-        ("row", "table: {id: t, columns: [facts.amount], row: [{conditions: ['> 0'], signal: REVIEW}, {default: true, signal: PASS}]}"),
-        ("operation", "service: [{id: api, provider: h, operation: [{id: check, method: GET, path: /}]}]"),
     ] {
         validate(doc).unwrap();
         let old = doc.replace(&format!("{key}:"), &format!("{key}s:"));
@@ -271,51 +275,8 @@ fn declarations_require_singular_keys() {
 }
 
 #[test]
-fn service_operations_require_unique_local_ids() {
-    let declarations = r#"service:
-  - id: catalog
-    provider: api
-    operation:
-      - id: check
-        name: Check inventory
-        description: Check available items
-        method: GET
-        path: /stock
-  - id: orders
-    provider: api
-    operation:
-      - id: check
-        method: POST
-        path: /reserve
-"#;
-    validate(declarations).unwrap();
-    let duplicate = format!("{declarations}      - {{id: check, method: GET, path: /other}}\n");
-    let error = validate(&duplicate).unwrap_err();
-    assert_eq!(error.code, "E_DUPLICATE_ID");
-    assert_eq!(error.field, "/service/1/operation/1/id");
-    for invalid in [
-        "[]",
-        "{check: {method: GET, path: /stock}}",
-        "[{name: check, method: GET, path: /stock}]",
-        "[{id: invalid.id, method: GET, path: /stock}]",
-        "[{id: check, name: ' ', method: GET, path: /stock}]",
-        "[{id: check, description: false, method: GET, path: /stock}]",
-    ] {
-        assert!(
-            validate(&format!(
-                "service: [{{id: catalog, provider: api, operation: {invalid}}}]"
-            ))
-            .is_err(),
-            "{invalid}"
-        );
-    }
-}
-
-#[test]
-fn singular_declarations_keep_plural_import_groups() {
+fn direct_service_calls_reject_declarations_and_policy_transport_fields() {
     let root = r#"codel: "0.1"
-import:
-  services: [inventory.yaml]
 registry: [{when: "true", pipeline: main}]
 pipeline:
   id: main
@@ -325,36 +286,28 @@ pipeline:
     - {id: reserve, service: orders.create, next: end}
   decision: [{default: true, results: {outcome: PASS}}]
 "#;
-    let services = r#"service:
-  - id: catalog
-    provider: api
-    operation:
-      - id: stock
-        method: GET
-        path: /stock
-
-  - id: orders
-    provider: api
-    operation:
-      - id: create
-        method: POST
-        path: /reserve
-"#;
-    let build = |root: &str| {
-        compile(&["registry.yaml"], INPUT, |path| {
-            Ok(if path == "registry.yaml" {
-                root
-            } else {
-                services
-            }
-            .to_owned())
-        })
-    };
-    let program = build(root).unwrap();
+    let program = compile(&["registry.yaml"], INPUT, |_| Ok(root.into())).unwrap();
     assert_eq!(program.all("service").count(), 2);
-    assert!(build(&root.replace("services:", "service:")).is_err());
+    for old in [
+        "import: {services: [inventory.yaml]}",
+        "service: [{id: catalog, from: catalog, operation: [{id: stock}]}]",
+    ] {
+        assert!(validate(&format!("{old}\n{root}")).is_err());
+    }
+    for option in [
+        "read_only: true",
+        "response: {}",
+        "fallback: 0",
+        "on_error: NULL",
+        "method: GET",
+        "from: catalog",
+    ] {
+        assert!(
+            validate(&root.replace("catalog.stock", &format!("catalog.stock, {option}"))).is_err()
+        );
+    }
     assert!(validate("features: [{id: old, expression: '1'}]").is_err());
-    assert!(validate("feature_groups: [{id: old, provider: db, source: {from: events, by: {id: '${facts.id}'}}, feature: [{id: total, aggregate: {method: COUNT}}]}]").is_err());
+    assert!(validate("feature_groups: [{id: old, source: {from: events, where: id == facts.id}, feature: [{id: total, from: total, aggregate: {method: COUNT}}]}]").is_err());
 }
 
 #[test]
@@ -554,4 +507,201 @@ fn quoted_percent_continuations_are_not_yaml_directives() {
             .code,
         "E_INVALID_STRUCTURE"
     );
+}
+
+#[test]
+fn transport_and_provider_settings_are_rejected_in_source() {
+    for valid in [
+        "feature: [{id: x, from: x, lookup: {where: id == 'k'}}]",
+        "feature: [{id: x, from: profiles, lookup: {where: id == 1}}]",
+        "state: [{id: x, from: x, key: facts.id, value_type: INTEGER}]",
+        "action: [{id: x, params: {count: INTEGER}}]",
+        "feature_group: [{id: x, from: events, source: {where: k == 'a'}, feature: [{id: n, aggregate: {method: COUNT}}]}]",
+    ] {
+        validate(valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
+        assert!(validate(&valid.replacen("id: x", "id: x, provider: raw", 1)).is_err());
+        if let Some((prefix, rest)) = valid.split_once(", from: ") {
+            let suffix = &rest[rest.find([',', '}']).unwrap()..];
+            assert!(validate(&format!("{prefix}{suffix}")).is_err(), "{valid}");
+        }
+    }
+    for field in ["cache_ttl: 30", "reload_interval: 60"] {
+        assert!(validate(&format!("list: [{{id: x, from: x, {field}}}]")).is_err());
+    }
+    for member in [
+        "method: GET",
+        "path: /",
+        "request_body: data",
+        "query_params: [id]",
+        "timeout_ms: 1",
+        "response: {mapping: {ok: status}}",
+    ] {
+        assert!(validate(&format!(
+            "pipeline: {{id: p, step: [{{id: call, service: api.read, {member}, next: end}}], decision: [{{default: true, results: {{outcome: PASS}}}}]}}"
+        ))
+        .is_err());
+    }
+    for selector in [
+        "method: GET, key: foo",
+        "method: HGET, key: k, field: risk",
+        "table: profiles, query_key: {id: 1}",
+        "from: main.profiles, where: id == 1",
+    ] {
+        assert!(
+            validate(&format!(
+                "feature: [{{id: x, from: x, lookup: {{{selector}}}}}]"
+            ))
+            .is_err(),
+            "{selector}"
+        );
+    }
+}
+
+#[test]
+fn asset_names_are_static_and_local_expressions_and_members_have_no_source() {
+    validate("pipeline: {id: p, decision: [{default: true, results: {outcome: REVIEW, actions: [{action: review, to: ops.review}]}}]}").unwrap();
+    assert!(validate("action: [{id: review, to: ops.review, params: {a: INTEGER}}]").is_err());
+    for doc in [
+        "feature: [{id: v, from: customers, expression: '1'}]",
+        "feature: [{id: v, aggregate: {from: events, where: k == 'a', method: COUNT}}]",
+        "feature_group: [{id: g, from: events, source: {where: k == 'a'}, feature: [{id: v, from: other, aggregate: {method: COUNT}}]}]",
+        "list: [{id: x, from: '${facts.source}'}]",
+        "list: [{id: x, from: 'a..b'}]",
+        "action: [{id: review, to: '${facts.team}'}]",
+        "action: [{id: review, from: queue}]",
+        "action: [{id: review, to: [a, b]}]",
+    ] {
+        assert!(validate(doc).is_err(), "{doc}");
+    }
+}
+
+#[test]
+fn yaml_punctuation_repairs_are_reversible_and_local() {
+    use codel_compiler::quote_yaml_conflicts;
+    assert_eq!(
+        quote_yaml_conflicts("name: '!urgent'").as_deref(),
+        Some("name: \"!urgent\"")
+    );
+    for (src, expected) in [
+        (
+            "rows: [[>= 700, *, REVIEW]]",
+            json!({"rows":[[">= 700","*", "REVIEW"]]}),
+        ),
+        (
+            "rows:\n  -\n    - != null\n    - > 20\n    - *",
+            json!({"rows":[["!= null","> 20","*"]]}),
+        ),
+        ("name: @team # row", json!({"name":"@team"})),
+        (
+            "when: {all: [subset(facts.a, facts.b), facts.ok]}",
+            json!({"when":{"all":["subset(facts.a, facts.b)","facts.ok"]}}),
+        ),
+        (
+            "description: |-\n  name: @literal\nname: @demo",
+            json!({"description":"name: @literal","name":"@demo"}),
+        ),
+        (
+            "name: @demo\nrows: [['>= 750', *]]",
+            json!({"name":"@demo","rows":[[">= 750","*"]]}),
+        ),
+        (
+            r#"when:
+  all:
+    - facts.label == "Plan: one"
+    - facts.ok"#,
+            json!({"when":{"all":[r#"facts.label == "Plan: one""#,"facts.ok"]}}),
+        ),
+        ("name: %rate", json!({"name":"%rate"})),
+        ("description: 风险: 高", json!({"description":"风险: 高"})),
+        (
+            "when: !exists(facts.flag)",
+            json!({"when":"!exists(facts.flag)"}),
+        ),
+        (
+            r#"when: facts.label == "Plan #1" # test"#,
+            json!({"when":r#"facts.label == "Plan #1""#}),
+        ),
+        (
+            r#"when: facts.label == "Plan: \\daily""#,
+            json!({"when":r#"facts.label == "Plan: \\daily""#}),
+        ),
+        (
+            "set: {vars.amount: ${facts.amount}}",
+            json!({"set":{"vars.amount":"${facts.amount}"}}),
+        ),
+        (
+            r#"when: {all: [facts.id in [1, 2], facts.ok]}"#,
+            json!({"when":{"all":["facts.id in [1, 2]","facts.ok"]}}),
+        ),
+    ] {
+        let error = decode(src).unwrap_err();
+        assert!(error.message.contains("double quotes"), "{src} {error:?}");
+        let fixed = quote_yaml_conflicts(src).unwrap();
+        assert_eq!(decode(&fixed).unwrap(), [expected], "{src} -> {fixed}");
+        assert!(quote_yaml_conflicts(&fixed).is_none(), "{fixed}");
+    }
+    for src in [
+        "name: Alpha # note",
+        "when: {any: [facts.id == 1, facts.id == 2]}",
+        "url: https://example.org/x#fragment",
+        "when: facts.amount >= 10 # minimum",
+        "when: facts.amount != -3",
+        "active: true\nnone: null\nratio: -0.5",
+        "text: |-\n  name: @demo\n  when: !facts.x",
+        "text: >-\n  @team",
+        "x: &a 1\ny: *a",
+        "x: !!str 1",
+        "x: *unknown",
+        "name: # note",
+        "k: 1\nk: 2",
+    ] {
+        assert_eq!(quote_yaml_conflicts(src), None, "{src}");
+    }
+}
+
+#[test]
+fn matrix_headers_determine_row_positions_and_default_variables() {
+    let table = r#"table:
+  id: limits
+  inputs: [facts.amount]
+  outputs: [vars.limit, signal]
+  rows:
+    - ["> 1", 20, APPROVE]
+    - ["== 1", {skip: true}, REVIEW]
+  default: {vars.limit: 0}
+"#;
+    validate(table).unwrap();
+    for (from, to) in [
+        ("inputs: [facts.amount]", "inputs: []"),
+        ("outputs: [vars.limit, signal]", "outputs: []"),
+        ("vars.limit, signal", "vars.limit, vars.limit"),
+        ("vars.limit, signal", "vars.a.b, signal"),
+        ("vars.limit, signal", "signal, signal"),
+        ("vars.limit, signal", "vars.limit, outcome"),
+        ("20, APPROVE", "20"),
+        ("20, APPROVE", "20, APPROVE, 0"),
+        ("20, APPROVE", "20, REJECT"),
+        ("20, APPROVE", "20, {skip: true}"),
+        ("20, APPROVE", "null, APPROVE"),
+        ("skip: true", "skip: false"),
+        ("skip: true", "skip: true, extra: 1"),
+        ("\"== 1\"", "1"),
+        ("\"== 1\"", "{skip: true}"),
+        ("{vars.limit: 0}", "{}"),
+        ("{vars.limit: 0}", "{vars.other: 0}"),
+        ("{vars.limit: 0}", "{vars.limit: {skip: true}}"),
+        ("{vars.limit: 0}", "{signal: REJECT}"),
+        ("default: {vars.limit: 0}", ""),
+        ("rows:", "row:"),
+    ] {
+        let malformed = table.replace(from, to);
+        assert!(validate(&malformed).is_err(), "{malformed}");
+    }
+    for invalid in [
+        "table: {id: t, inputs: [facts.amount], outputs: [vars.x], rows: [['> 0', {skip: true}]], default: {signal: PASS}}",
+        "table: {id: t, inputs: [facts.amount], outputs: [signal], rows: [], default: {signal: PASS}}",
+        "table: {id: t, columns: [facts.amount], row: [{conditions: ['> 0'], signal: REVIEW}, {default: true, signal: PASS}]}",
+    ] {
+        assert!(validate(invalid).is_err(), "{invalid}");
+    }
 }

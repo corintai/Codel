@@ -1,0 +1,50 @@
+import:
+  features: [features/repayment.yaml]
+
+pipeline:
+  id: monitor
+  name: "贷后九十天还款表现"
+
+  decision:
+    - when: feature.max_days_late == null
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_REPAYMENT_HISTORY
+
+    - when: feature.max_days_late >= 30
+      results:
+        outcome: REVIEW
+        set:
+          max_days_late: "${feature.max_days_late}"
+        actions:
+          - action: PRIORITIZE_REVIEW
+          - action: PAUSE_LIMIT_INCREASE
+
+    - when: feature.late_count >= 2
+      results:
+        outcome: REVIEW
+        set:
+          late_count: "${feature.late_count}"
+          min_days_late: "${feature.min_days_late}"
+          median_days_late: "${feature.median_days_late}"
+        actions:
+          - action: REASSESS_LIMIT
+
+    - when: feature.late_count == 1
+      results:
+        outcome: PASS
+        set:
+          late_count: "${feature.late_count}"
+          max_days_late: "${feature.max_days_late}"
+        actions:
+          - action: SEND_REMINDER
+
+    - default: true
+      results:
+        outcome: PASS
+        set:
+          late_count: "${feature.late_count}"
+          max_days_late: "${feature.max_days_late}"
+        actions:
+          - action: CONTINUE_MONITORING

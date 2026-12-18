@@ -1,0 +1,145 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "graph.fraud_account_links": {"complete": true, "count": 2},
+    "list.flagged_payout_instruments": ["card_3"],
+    "list.fraud_linked_accounts": [],
+    "feature.devices": [
+      {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
+      {"account_id": "a9", "device": "d1", "at": "2025-12-31T22:01:00Z"},
+      {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"}
+    ]
+  },
+  "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
+  "cases": [
+    {
+      "name": "same device counted once",
+      "responses": {
+        "graph.fraud_account_links": {"complete": true, "count": 0},
+        "list.flagged_payout_instruments": []
+      },
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "NETWORK_RISK_LOW", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "incomplete graph never clears a payout",
+      "responses": {
+        "graph.fraud_account_links": {"complete": false},
+        "list.flagged_payout_instruments": []
+      },
+      "calls": ["graph.fraud_account_links", "list.fraud_linked_accounts", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_NETWORK"}
+        ]
+      }
+    },
+    {
+      "name": "shared instrument alone",
+      "responses": {
+        "graph.fraud_account_links": {"complete": true, "count": 0}
+      },
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_NETWORK"}
+        ]
+      }
+    },
+    {
+      "name": "three distinct devices warrant review",
+      "responses": {
+        "graph.fraud_account_links": {"complete": true, "count": 0},
+        "list.flagged_payout_instruments": [],
+        "feature.devices": [
+          {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
+          {"account_id": "a9", "device": "d1", "at": "2025-12-31T22:01:00Z"},
+          {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
+          {"account_id": "a9", "device": "d2", "at": "2025-12-31T22:10:00Z"}
+        ]
+      },
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_NETWORK"}
+        ]
+      }
+    },
+    {
+      "name": "one neighbor without shared instrument",
+      "responses": {
+        "graph.fraud_account_links": {"complete": true, "count": 1},
+        "list.flagged_payout_instruments": []
+      },
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "NETWORK_RISK_LOW", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "two neighbors alone",
+      "responses": {
+        "list.flagged_payout_instruments": []
+      },
+      "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_NETWORK"}
+        ]
+      }
+    },
+    {
+      "name": "partial coverage with shared instrument",
+      "responses": {
+        "graph.fraud_account_links": {"complete": false}
+      },
+      "calls": ["graph.fraud_account_links", "list.fraud_linked_accounts", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_NETWORK"}
+        ]
+      }
+    },
+    {
+      "name": "confirmed links and shared instrument override incomplete coverage",
+      "responses": {
+        "graph.fraud_account_links": {"complete": false},
+        "list.fraud_linked_accounts": ["a9"]
+      },
+      "calls": ["graph.fraud_account_links", "list.fraud_linked_accounts", "list.flagged_payout_instruments", "feature.devices"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "INTERNAL"}],
+        "actions": [{"action": "BLOCK_PAYOUT"}]
+      }
+    }
+  ]
+}

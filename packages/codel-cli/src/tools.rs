@@ -92,12 +92,12 @@ fn conditions(p: &Policy, at: &str, rows: &[Value], warnings: &mut Vec<Value>) {
     }
 }
 pub fn lint(p: &Policy) -> Value {
-    let mut warnings = Vec::new();
+    let mut warnings = p.warnings().to_vec();
     let mut used = BTreeSet::new();
     conditions(p, "registry", p.registry(), &mut warnings);
     for (id, _) in p.resources("table") {
         if let Some(rows) = p.table_rows(id) {
-            conditions(p, &format!("table/{id}/row"), rows, &mut warnings);
+            conditions(p, &format!("table/{id}/rows"), rows, &mut warnings);
         }
     }
     for (id, set) in p.resources("ruleset") {
@@ -160,17 +160,7 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
         }
     }
     if include_coverage {
-        let coverage = coverage(p, &hits);
-        let missed = coverage
-            .as_object()
-            .unwrap()
-            .values()
-            .any(|group| group["covered"] != group["total"]);
-        let mut report = json!({"cases":inputs.len(),"coverage":coverage});
-        if missed {
-            report["missed_reachability"] = json!("uncertain");
-        }
-        return Ok(report);
+        return coverage_report(p, inputs.len(), &hits);
     }
     if facts.is_array() {
         return Ok(json!({"cases":inputs.len()}));
@@ -178,85 +168,40 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
     Ok(last)
 }
 
-// The engine records a chosen router row immediately before its edge.
-// A default edge has no preceding row, including a skipped router guard.
-fn collect(trace: &[Value], hits: &mut BTreeSet<String>) {
-    let mut step = "";
-    for (index, event) in trace.iter().enumerate() {
-        let path = rows(&event["path"]).last().map(text).unwrap_or("");
-        let data = &event["data"];
-        match text(&event["event"]) {
-            "step" | "skipped" => {
-                step = text(data);
-                if event["event"] == "step" {
-                    hits.insert(format!("step/{path}/{step}"));
-                }
-            }
-            "rule" => {
-                hits.insert(format!("rule/{}", text(&data["id"])));
-            }
-            "row"
-                if trace
-                    .get(index + 1)
-                    .is_some_and(|next| next["event"] == "edge") =>
-            {
-                hits.insert(format!("route/{path}/{step}/{data}"));
-            }
-            "edge" if index == 0 || trace[index - 1]["event"] != "row" => {
-                hits.insert(format!("route/{path}/{step}/default"));
-            }
-            "row" if path.is_empty() => {
-                hits.insert(format!("registry/{data}"));
-            }
-            "row" => {
-                hits.insert(format!("row/{path}/{data}"));
-            }
-            _ => {}
-        }
+pub fn fixture_report(p: &Policy, records: &[codel::Record], include_coverage: bool) -> Report {
+    if !include_coverage {
+        return Ok(json!({"cases":records.len()}));
     }
+    let mut hits = BTreeSet::new();
+    for rec in records {
+        collect(&rec.trace, &mut hits);
+    }
+    coverage_report(p, records.len(), &hits)
+}
+
+fn coverage_report(p: &Policy, count: usize, hits: &BTreeSet<String>) -> Report {
+    let coverage = coverage(p, hits);
+    let missed = coverage
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|group| group["covered"] != group["total"]);
+    let mut report = json!({"cases":count,"coverage":coverage});
+    if missed {
+        report["missed_reachability"] = json!("uncertain");
+    }
+    Ok(report)
+}
+
+fn collect(trace: &[Value], hits: &mut BTreeSet<String>) {
+    hits.extend(
+        codel::coverage::path(trace)
+            .into_iter()
+            .filter(|id| !id.starts_with("skipped/")),
+    );
 }
 fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
-    let mut targets: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for i in 0..p.registry().len() {
-        targets
-            .entry("registry")
-            .or_default()
-            .push(format!("registry/{i}"));
-    }
-    for (id, _) in p.resources("rule") {
-        targets
-            .entry("rules")
-            .or_default()
-            .push(format!("rule/{id}"));
-    }
-    for (kind, field) in [
-        ("pipeline", "decision"),
-        ("ruleset", "conclusion"),
-        ("table", "row"),
-    ] {
-        for (id, obj) in p.resources(kind) {
-            for i in 0..rows(&obj[field]).len() {
-                targets
-                    .entry(if kind == "table" { "rows" } else { field })
-                    .or_default()
-                    .push(format!("row/{id}/{i}"));
-            }
-            for s in rows(&obj["step"]) {
-                let name = text(&s["id"]);
-                targets
-                    .entry("steps")
-                    .or_default()
-                    .push(format!("step/{id}/{name}"));
-                if s.get("route").is_some() {
-                    let routes = targets.entry("routes").or_default();
-                    for i in 0..rows(&s["route"]).len().saturating_sub(1) {
-                        routes.push(format!("route/{id}/{name}/{i}"));
-                    }
-                    routes.push(format!("route/{id}/{name}/default"));
-                }
-            }
-        }
-    }
+    let targets = codel::coverage::targets(p);
     let mut result = json!({});
     for (kind, all) in targets {
         let missed: Vec<_> = all.iter().filter(|k| !hits.contains(*k)).collect();
@@ -265,43 +210,75 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     result
 }
 
-pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
+pub fn format_runtime_file(path: &std::path::Path, check: bool, catalog: bool) -> Report {
+    let root = path.parent().ok_or("expected a YAML file")?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid file name")?;
+    let src = codel::read_source(root, name)?;
+    let out = super::format::runtime_yaml(&src, catalog)?;
+    let mut changes = Vec::new();
+    if src != out {
+        changes.push((name, src, out));
+    }
+    write_formatted(root, check, changes)
+}
+
+pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) -> Report {
     let a = &policy.source;
-    let graph = codel::resolve(&a.root, a.entry_in(&a.root)?)?;
-    let mut names: BTreeSet<&str> = graph["files"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
+    let originals = codel::resolve_for_format(&a.root, a.entry_in(&a.root)?)?;
+    let mut names: BTreeSet<&str> = originals.keys().map(String::as_str).collect();
     names.insert(&policy.input);
     const BINDINGS: &str = "bindings.yaml";
-    // Local bindings are optional and outside the Registry's import graph.
+    const CATALOGS: [&str; 2] = ["catalog.yaml", "catalog.yml"];
+    // Local runtime files are optional and outside the Registry's import graph.
     // Read them as source only, without preparing any runtime connectors.
-    match a.root.join(BINDINGS).symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-        Ok(_) => {
-            names.insert(BINDINGS);
+    for name in CATALOGS
+        .into_iter()
+        .chain(include_bindings.then_some(BINDINGS))
+    {
+        match a.root.join(name).symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+            Ok(_) => {
+                names.insert(name);
+            }
         }
     }
     let input_source = codel::read_source(&a.root, &policy.input)?;
-    let schema = codel::validate_input(&input_source).ok();
+    let quoted_input = codel::quote_yaml_conflicts(&input_source);
+    let contract = quoted_input.as_deref().unwrap_or(&input_source);
+    let validation = codel::validate_input(contract);
+    let schema = if quoted_input.is_some() {
+        Some(validation?)
+    } else {
+        validation.ok()
+    };
     let mut changes = Vec::new();
+    let mut migrated_guard = false;
     for name in names {
         let src = if name == policy.input {
             input_source.clone()
+        } else if let Some(original) = originals.get(name) {
+            original.clone()
         } else {
             codel::read_source(&a.root, name)?
         };
-        let mut out = super::format::normalized(&src).map_err(|error| {
-            if name == BINDINGS {
-                codel::err("E_BINDING", "invalid YAML in bindings.yaml")
-            } else {
-                error
+        let catalog =
+            CATALOGS.contains(&name) && !originals.contains_key(name) && name != policy.input;
+        let mut out = if catalog || name == BINDINGS {
+            super::format::runtime_yaml(&src, catalog)?
+        } else {
+            let quoted = codel::quote_yaml_conflicts(&src);
+            super::format::normalized(quoted.as_deref().unwrap_or(&src))?
+        };
+        if !catalog && name != BINDINGS && name != policy.input {
+            if let Some(updated) = super::format::format_conditions(&out) {
+                // Flow guards can now be laid out as ordinary block collections.
+                out = super::format::normalized(&updated)?;
+                migrated_guard = true;
             }
-        })?;
-        if name != BINDINGS && name != policy.input {
             if let Some(schema) = &schema {
                 out = super::format::format_guards(out, schema);
             }
@@ -310,15 +287,39 @@ pub fn format_sources(policy: &PolicyArgs, check: bool) -> Report {
             changes.push((name, src, out));
         }
     }
+    if migrated_guard && schema.is_some() {
+        // Verify the proposed source set before writing. A structural change
+        // must not break a proof of availability across dependent guards.
+        let edits: BTreeMap<_, _> = changes.iter().map(|(name, _, out)| (*name, out)).collect();
+        let checked = Policy::compile(&[a.entry_in(&a.root)?], contract, |name| {
+            match edits.get(name) {
+                Some(out) => Ok((*out).clone()),
+                None => codel::read_source(&a.root, name),
+            }
+        });
+        if let Err(error) = checked {
+            if policy.load().is_ok() {
+                return Err(error.into());
+            }
+        }
+    }
+    write_formatted(&a.root, check, changes)
+}
+
+fn write_formatted(
+    root: &std::path::Path,
+    check: bool,
+    changes: Vec<(&str, String, String)>,
+) -> Report {
     let paths: Vec<_> = changes.iter().map(|(name, ..)| *name).collect();
     if check && !paths.is_empty() {
         return Err(format!("format required: {paths:?}").into());
     }
     for (name, original, out) in &changes {
-        if codel::read_source(&a.root, name)? != *original {
+        if codel::read_source(root, name)? != *original {
             return Err(format!("changed during format: {name}").into());
         }
-        let dest = a.root.join(name);
+        let dest = root.join(name);
         let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
         use std::io::Write;
         tmp.write_all(out.as_bytes())?;

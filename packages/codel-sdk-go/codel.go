@@ -116,6 +116,15 @@ func Spec() (map[string]string, error) {
 	return files, err
 }
 
+// CheckSQLSchema checks a named SQL provider, or all configured SQL providers when provider is empty.
+func CheckSQLSchema(bindings, provider string) (json.RawMessage, error) {
+	args := map[string]any{"op": "check_sql_schema", "bindings": bindings}
+	if provider != "" {
+		args["provider_id"] = provider
+	}
+	return invoke(args, nil)
+}
+
 func Validate(source string) (int, error) {
 	data, err := invoke(map[string]any{"op": "validate", "source": source}, nil)
 	if err != nil {
@@ -136,6 +145,20 @@ func CompileFiles(root, entry, input string, provider Provider) (*Policy, error)
 func CompileWithBindings(root, bindings string) (*Policy, error) {
 	return CompileFilesWithBindings(root, "registry.yaml", "input-schema.yaml", bindings)
 }
+
+// CompileWithDocument uses an in-memory provider configuration.
+func CompileWithDocument(root string, bindings map[string]any) (*Policy, error) {
+	if bindings == nil {
+		return nil, errors.New("expected a bindings object")
+	}
+	return compile(map[string]any{"op": "compile", "root": root, "bindings": bindings}, nil)
+}
+
+// Catalog returns the active managed runtime's logical resource snapshot.
+func (p *runner) Catalog() (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "catalog", "handle": p.handle}, nil)
+}
+
 func CompileFilesWithBindings(root, entry, input, bindings string) (*Policy, error) {
 	return compile(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input, "bindings": bindings}, nil)
 }
@@ -191,6 +214,15 @@ func OpenFiles(root, entry, input string, provider Provider, config ...ReloadCon
 func OpenWithBindings(root, bindings string, config ...ReloadConfig) (*Engine, error) {
 	return OpenFilesWithBindings(root, "registry.yaml", "input-schema.yaml", bindings, config...)
 }
+
+// OpenWithDocument retains the supplied configuration across policy reloads.
+func OpenWithDocument(root string, bindings map[string]any, config ...ReloadConfig) (*Engine, error) {
+	if bindings == nil {
+		return nil, errors.New("expected a bindings object")
+	}
+	return openEngine(map[string]any{"op": "open", "root": root, "bindings": bindings}, nil, config...)
+}
+
 func OpenFilesWithBindings(root, entry, input, bindings string, config ...ReloadConfig) (*Engine, error) {
 	return openEngine(map[string]any{"op": "open", "root": root, "entry": entry, "input": input, "bindings": bindings}, nil, config...)
 }
@@ -226,6 +258,18 @@ func (e *Engine) Snapshot() (*Policy, error) {
 }
 func (p *runner) Execute(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "execute", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
+}
+
+func (p *runner) Dispatch(facts any, asOf int64, requestID, journal string) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "dispatch", "handle": p.handle, "facts": facts, "as_of": asOf, "request_id": requestID, "journal": journal}, p.provider)
+}
+
+func (p *runner) RecoverActions(requestID, journal string) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "recover_actions", "handle": p.handle, "request_id": requestID, "journal": journal}, p.provider)
+}
+
+func (p *runner) ActionStatus(journal, requestID string) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "action_status", "handle": p.handle, "request_id": requestID, "journal": journal}, nil)
 }
 
 type Result struct {

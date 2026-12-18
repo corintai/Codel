@@ -39,6 +39,12 @@ public final class Engine extends Policy {
     public static Engine withBindings(Path root, Path bindings) {
         return withBindings(root, bindings, "registry.yaml", "input-schema.yaml");
     }
+    private Engine(Path root, JsonObject bindings) {
+        super(null, Map.of("op", "open", "root", root.toString(), "bindings", bindings));
+    }
+    public static Engine withDocument(Path root, JsonObject bindings) {
+        return new Engine(root, bindings);
+    }
     public static Engine withBindings(Path root, Path bindings, String entry, String input) {
         return withBindings(root, bindings, entry, input, new ReloadConfig("manual"));
     }

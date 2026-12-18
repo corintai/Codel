@@ -1,7 +1,0 @@
-name: "promotion-abuse"
-
-fields:
-  operation: {type: STRING, required: true}
-  already_claimed: {type: BOOLEAN, required: true}
-  device_blocked: {type: BOOLEAN, required: true}
-  accounts_24h: {type: INTEGER, required: true}

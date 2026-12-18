@@ -1,0 +1,6 @@
+rule:
+  id: network_isolated
+  when:
+    any:
+      - intersects(facts.session.labels, ["revoked", "compromised"])
+      - lower(trim(facts.session.network)) in list.blocked_networks

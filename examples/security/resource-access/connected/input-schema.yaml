@@ -1,9 +1,0 @@
-name: resource_access
-
-fields:
-  action: {type: STRING, required: true}
-  subject_project: {type: STRING, required: true}
-  resource_project: {type: STRING, required: true}
-  subject: {type: STRING, required: true}
-  document: {type: STRING, required: true}
-  classification: {type: STRING, required: true}

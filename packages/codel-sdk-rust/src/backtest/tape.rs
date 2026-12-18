@@ -1,0 +1,214 @@
+//! Positional baseline replay and ambiguity-aware candidate simulation.
+use super::{Diagnostic, Evidence, EvidenceRef, Side, Source, Supplement};
+use crate::{err, Call, Observation, Policy, Record, Result, Value};
+
+pub(super) fn compare(
+    baseline: &Policy,
+    candidate: &Policy,
+    record: &Record,
+    extra: Option<&[Supplement]>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(Side, Side)> {
+    let traced = codel_engine::replay_traced(&baseline.0, record, cancelled)?;
+    let mut before = Side::complete(traced, (0..record.observations.len()).collect());
+    if extra.is_some() {
+        before.evidence = Some(Evidence {
+            evidence_used: before
+                .observations_used
+                .iter()
+                .copied()
+                .map(EvidenceRef::record)
+                .collect(),
+            ..Evidence::default()
+        });
+    }
+    if baseline.revision() == candidate.revision() {
+        return Ok((before.clone(), before));
+    }
+    super::check(cancelled)?;
+    let mut cursor = Cursor::default();
+    let mut missing = None;
+    let result = codel_engine::evaluate_tape(&candidate.0, record, true, |calls| {
+        super::check(cancelled)?;
+        cursor
+            .resolve(&record.observations, extra, calls)
+            .map_err(|diagnostic| {
+                missing = Some(*diagnostic);
+                err("E_INCOMPARABLE", "unresolved observation")
+            })
+    });
+    let mut after = match result {
+        Ok(record) => Side::complete(record, cursor.used),
+        Err((e, trace)) => Side::failure(trace, cursor.used, missing.ok_or(*e)?),
+    };
+    if let Some(entries) = extra {
+        let mut evidence = Evidence::default();
+        for pick in cursor.order {
+            let reference = match pick {
+                Pick::Record(i) => EvidenceRef::record(i),
+                Pick::Extra(i) => {
+                    evidence.supplement_used.push(i);
+                    let entry = &entries[i];
+                    let classification = entry.classification(baseline, record);
+                    evidence.source_substituted |= classification == "substitution";
+                    EvidenceRef {
+                        source: match entry.source {
+                            Source::Historical => "historical",
+                            Source::Mock => "mock",
+                        },
+                        index: i,
+                        source_id: Some(entry.source_id.clone()),
+                        classification: Some(classification),
+                    }
+                }
+            };
+            evidence.evidence_used.push(reference);
+        }
+        after.evidence = Some(evidence);
+    }
+    Ok((before, after))
+}
+
+enum Pick {
+    Record(usize),
+    Extra(usize),
+}
+
+#[derive(Default)]
+pub(super) struct Cursor {
+    used: Vec<usize>,
+    next_extra: usize,
+    order: Vec<Pick>,
+}
+
+// Routes are fixed before matching. A consumed, skipped or ambiguous observation
+// cannot disappear from the membership check and expose a lower priority reply.
+struct Route<'a> {
+    call: &'a Call,
+    source: Option<Source>,
+    last: usize,
+}
+
+impl Route<'_> {
+    fn lane(&self) -> usize {
+        usize::from(self.source.is_some())
+    }
+
+    fn matches(&self, i: usize, original: &[Observation], extra: &[Supplement]) -> bool {
+        match self.source {
+            None => original[i].call == *self.call,
+            Some(source) => extra[i].source == source && extra[i].observation.call == *self.call,
+        }
+    }
+}
+
+impl Cursor {
+    pub(super) fn resolve(
+        &mut self,
+        original: &[Observation],
+        supplement: Option<&[Supplement]>,
+        calls: &[Call],
+    ) -> std::result::Result<Vec<Result<Value>>, Box<Diagnostic>> {
+        let extra = supplement.unwrap_or_default();
+        let mut routes = calls
+            .iter()
+            .map(|call| {
+                let source = if extra.is_empty() || original.iter().any(|o| o.call == *call) {
+                    None
+                } else if extra
+                    .iter()
+                    .any(|s| s.source == Source::Historical && s.observation.call == *call)
+                {
+                    Some(Source::Historical)
+                } else {
+                    Some(Source::Mock)
+                };
+                Route {
+                    call,
+                    source,
+                    last: 0,
+                }
+            })
+            .collect::<Vec<_>>();
+
+        let mut next = [self.used.last().map_or(0, |i| i + 1), self.next_extra];
+        let lengths = [original.len(), extra.len()];
+        let mut end = lengths;
+        // The last feasible position leaves room for all later members in
+        // that sequence. A forward scan identifies the first missing member.
+        for r in routes.iter_mut().rev() {
+            let k = r.lane();
+            let Some(last) = (next[k]..end[k])
+                .rev()
+                .find(|&i| r.matches(i, original, extra))
+            else {
+                for member in &routes {
+                    let k = member.lane();
+                    let i = (next[k]..lengths[k])
+                        .find(|&i| member.matches(i, original, extra))
+                        .ok_or_else(|| Diagnostic::missing(member.call, vec![]))?;
+                    next[k] = i + 1;
+                }
+                unreachable!("infeasible sequence must have a gap");
+            };
+            r.last = last;
+            end[k] = last;
+        }
+
+        let mut picks = Vec::with_capacity(calls.len());
+        let mut replies = Vec::with_capacity(calls.len());
+        for r in routes {
+            let k = r.lane();
+            let indices = (next[k]..=r.last)
+                .filter(|&i| r.matches(i, original, extra))
+                .collect::<Vec<_>>();
+            let first = indices[0];
+            let response = |i: usize| {
+                if k == 0 {
+                    &original[i].response
+                } else {
+                    &extra[i].observation.response
+                }
+            };
+            let reply = response(first);
+            if indices.iter().any(|&i| response(i) != reply) {
+                let mut d = Diagnostic::missing(r.call, indices);
+                if supplement.is_some() {
+                    d.index_source = Some(if k == 0 { "record" } else { "supplement" });
+                }
+                return Err(Box::new(d));
+            }
+            if k == 1
+                && reply
+                    .as_ref()
+                    .is_err_and(|e| e.code == "E_AS_OF_UNAVAILABLE")
+            {
+                let mut d = Diagnostic::missing(r.call, vec![]);
+                d.code = "E_AS_OF_UNAVAILABLE".into();
+                d.reason = None;
+                return Err(Box::new(d));
+            }
+            next[k] = first + 1;
+            if supplement.is_some() {
+                picks.push(if k == 0 {
+                    Pick::Record(first)
+                } else {
+                    Pick::Extra(first)
+                });
+            } else {
+                // Preserve legacy P1 prefix reporting on ambiguous groups.
+                self.used.push(first);
+            }
+            replies.push(reply.clone());
+        }
+        // Only publish P2-A evidence after the entire group succeeds.
+        for pick in picks {
+            if let Pick::Record(i) = pick {
+                self.used.push(i);
+            }
+            self.order.push(pick);
+        }
+        self.next_extra = next[1];
+        Ok(replies)
+    }
+}

@@ -1,0 +1,21 @@
+import:
+  rules: [rules/login.yaml]
+
+ruleset:
+  id: login_risk
+  mode: ALL
+
+  rules:
+    - rapid_failures
+    - new_account_pressure
+    - linked_accounts
+
+  conclusion:
+    - when: total_score >= 70
+      signal: DECLINE
+
+    - when: total_score >= 40
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

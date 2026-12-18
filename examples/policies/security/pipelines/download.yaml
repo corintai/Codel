@@ -1,0 +1,125 @@
+import:
+  rules: [rules/network-isolated.yaml]
+  features: [features/download.yaml]
+  tables: [tables/download.yaml]
+  rulesets: [rulesets/download.yaml]
+  states: [states/download-flags.yaml]
+
+pipeline:
+  id: download
+  name: "检查网络、下载额度与账号行为"
+
+  step:
+    - id: isolate
+      rule: network_isolated
+      next: session_links
+
+    - id: session_links
+      graph: session_links
+      start: facts.subject
+      hops: 2
+      when: results.isolate.matched == false
+      next: window
+
+    - id: window
+      table: download_window
+      when:
+        all:
+          - not:
+              - results.isolate.matched
+          - results.session_links.status == "COMPLETED"
+          - graph.session_links.complete
+          - graph.session_links.count == 0
+          - feature.daily_mb != null
+          - feature.downloads > 0
+          - feature.projected_mb <= feature.daily_mb
+      next: download_risk
+
+    - id: download_risk
+      model: download_risk
+      params:
+        size_mb: "${facts.download_mb}"
+      when: results.window.status == "COMPLETED"
+      next: assess
+
+    - id: assess
+      ruleset: download_score
+      when: results.download_risk.status == "COMPLETED"
+      next: dispatch
+
+    - id: dispatch
+      route:
+        - when: results.assess.status == "SKIPPED"
+          next: end
+
+        - when:
+            any:
+              - all:
+                  - results.window.status == "COMPLETED"
+                  - results.window.signal == "REVIEW"
+              - results.assess.signal == "REVIEW"
+          next: flag
+
+        - default: true
+          next: reset
+
+    - id: flag
+      state: download_flags
+      operation: INCREMENT
+      value: 1
+      next: end
+
+    - id: reset
+      state: download_flags
+      operation: SET
+      value: 0
+      next: end
+
+  decision:
+    - when:
+        any:
+          - results.isolate.matched
+          - all:
+              - results.session_links.status == "COMPLETED"
+              - graph.session_links.complete
+              - graph.session_links.count > 0
+      results:
+        outcome: DECLINE
+        reasons: [{code: ISOLATED_SESSION, visibility: INTERNAL}]
+        actions:
+          - action: COUNT_ISOLATED_DOWNLOAD
+            to: isolated_download_counter
+
+    - when: results.assess.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        reasons: [{code: DOWNLOAD_LIMIT_UNCONFIRMED, visibility: PUBLIC}]
+
+    - when:
+        all:
+          - state.download_flags.found
+          - state.download_flags.value > 0
+      results:
+        outcome: REVIEW
+        actions:
+          - action: OPEN_DOWNLOAD_REVIEW
+            to: download_review
+            params:
+              subject: "${facts.subject}"
+              size_mb: "${facts.download_mb}"
+              escalate: "${state.download_flags.value >= 2}"
+        set:
+          consecutive_flags: "${state.download_flags.value}"
+          new_account_limit_hit: "${exists(vars.new_account_limit)}"
+          spike: "${exists(vars.spike)}"
+          min_mb: "${feature.min_mb}"
+          median_mb: "${feature.median_mb}"
+          max_mb: "${feature.max_mb}"
+          average_mb: "${feature.average_mb}"
+          spread_mb: "${feature.spread_mb}"
+
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          remaining_mb: "${feature.daily_mb - feature.projected_mb}"

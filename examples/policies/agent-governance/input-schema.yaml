@@ -1,0 +1,124 @@
+name: agent_governance
+description: Agent 治理。subject 是主体或交易编号。
+
+fields:
+  operation:
+    type: STRING
+    required: true
+  subject:
+    type: STRING
+    required: false
+  tool:
+    type: STRING
+    required: false
+    description: 待授权的工具
+  text:
+    type: STRING
+    required: false
+    description: 待发送的合成文本
+  delegation_valid:
+    type: BOOLEAN
+    required: false
+  all_recipients_allowed:
+    type: BOOLEAN
+    required: false
+  source_class:
+    type: STRING
+    required: false
+  scan_complete:
+    type: BOOLEAN
+    required: false
+  sensitive_content:
+    type: BOOLEAN
+    required: false
+  release_verified:
+    type: BOOLEAN
+    required: false
+  confirmed:
+    type: BOOLEAN
+    required: false
+  chain_valid:
+    type: BOOLEAN
+    required: false
+  may_delegate:
+    type: BOOLEAN
+    required: false
+  parent_permissions:
+    type: ARRAY
+    items: STRING
+    required: false
+  requested_permissions:
+    type: ARRAY
+    items: STRING
+    required: false
+  parent_remaining_seconds:
+    type: INTEGER
+    required: false
+  child_lifetime_seconds:
+    type: INTEGER
+    required: false
+  proposed_depth:
+    type: INTEGER
+    required: false
+  author_id:
+    type: STRING
+    required: false
+  link_count:
+    type: INTEGER
+    required: false
+  source_id:
+    type: STRING
+    required: false
+  scope_valid:
+    type: BOOLEAN
+    required: false
+  budget_id:
+    type: STRING
+    required: false
+    description: "采购系统核验过的预算编号，用于查询账本可用余额。"
+  vendor:
+    type: STRING
+    required: false
+  amount_cents:
+    type: INTEGER
+    required: false
+  task_active:
+    type: BOOLEAN
+    required: false
+  granted_dataset:
+    type: STRING
+    required: false
+  requested_dataset:
+    type: STRING
+    required: false
+  proposed_action:
+    type: STRING
+    required: false
+  completed_steps:
+    type: INTEGER
+    required: false
+  user_permitted:
+    type: BOOLEAN
+    required: false
+  agent_permitted:
+    type: BOOLEAN
+    required: false
+  delegation_current:
+    type: BOOLEAN
+    required: false
+  arguments_in_scope:
+    type: BOOLEAN
+    required: false
+  model:
+    type: OBJECT
+    required: false
+    fields:
+      id:
+        type: STRING
+        required: true
+      context_limit:
+        type: INTEGER
+        required: true
+  requested_tokens:
+    type: INTEGER
+    required: false

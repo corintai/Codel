@@ -5,10 +5,23 @@ edition.workspace = true
 license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
-description = "Bound SQL, Redis and HTTP connectors for Codel"
+description = "Bound SQL, Redis, file and HTTP connectors for Codel"
 exclude = ["tests/"]
 
+[features]
+opendal = ["dep:opendal", "dep:futures-util"]
+remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
+file-s3 = ["opendal", "dep:rustls", "opendal/http-transport-reqwest-rustls-no-provider", "opendal/reqsign-rustcrypto", "opendal/services-s3"]
+file-gcs = ["opendal", "dep:rustls", "opendal/http-transport-reqwest-rustls-no-provider", "opendal/reqsign-rustcrypto", "opendal/services-gcs"]
+file-oss = ["opendal", "dep:rustls", "opendal/http-transport-reqwest-rustls-no-provider", "opendal/reqsign-rustcrypto", "opendal/services-oss"]
+file-sftp = ["opendal", "opendal/services-sftp"]
+file-hdfs = ["opendal", "opendal/services-hdfs-native"]
+
 [dependencies]
+futures-util = { version = "0.3", optional = true, default-features = false }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring"] }
+opendal = { version = "0.60", optional = true, default-features = false, features = ["executors-tokio"] }
+tempfile = "3"
 num-traits = "0.2"
 codel-lang.workspace = true
 serde.workspace = true

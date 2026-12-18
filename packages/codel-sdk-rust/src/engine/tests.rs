@@ -104,11 +104,15 @@ fn readers_continue_while_a_single_writer_prepares() {
 #[test]
 fn bindings_are_prepared_again_on_cache_hit() {
     let fixture = Fixture::new();
-    let engine = Engine::open(&fixture.0).unwrap();
-    let first = engine.snapshot();
-    assert!(first.runtime.is_some());
     let path = fixture.0.join("bindings.yaml");
     fs::write(&path, "{}").unwrap();
+    let engine = Engine::builder()
+        .repository(&fixture.0)
+        .home(&fixture.0)
+        .build()
+        .unwrap();
+    let first = engine.snapshot();
+    assert!(first.runtime.is_some());
     let second = engine.reload().unwrap();
     assert!(second.runtime.is_some());
     assert!(Arc::ptr_eq(&first.policy.0, &second.policy.0));
@@ -129,10 +133,24 @@ fn removing_a_required_binding_fails_before_publication() {
     let path = fixture.0.join("bindings.yaml");
     fs::write(
         &path,
-        "provider: [{id: profiles, type: http, protocol: codel-provider, url: 'http://127.0.0.1:8088'}]",
+        r#"provider:
+  - id: profiles
+    feature_sources:
+      scores:
+        lookup:
+          keys: [id]
+        value: {type: NUMBER, description: "Score"}
+    type: kv
+    driver: redis
+    url: redis://127.0.0.1
+    key_prefix: 'test:'"#,
     )
     .unwrap();
-    let engine = Engine::open(&fixture.0).unwrap();
+    let engine = Engine::builder()
+        .repository(&fixture.0)
+        .home(&fixture.0)
+        .build()
+        .unwrap();
     let first = engine.snapshot();
     fs::remove_file(path).unwrap();
     assert!(matches!(engine.reload(), Err(ReloadError::Invalid(e)) if e.code == "E_BINDING"));

@@ -1,5 +1,9 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
+pub mod backtest;
 mod catalog;
+pub mod coverage;
+mod fixtures;
+pub use fixtures::Fixtures;
 mod engine;
 /// Offline language specification bundled with this SDK release.
 pub mod spec {
@@ -14,7 +18,10 @@ pub mod spec {
             .map(|(_, text)| *text)
     }
 }
-pub use codel_compiler::{decode as decode_source, input as validate_input, validate};
+pub use codel_compiler::{
+    decode as decode_source, input as validate_input, prefer_not, quote_yaml_conflicts,
+    structured_condition, validate,
+};
 pub use codel_engine::{
     BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
     Progress, Provider, Record, StaticList, Unbound,
@@ -53,8 +60,8 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, Capability, ManagedList, Proofs, QueryTrace, Runtime,
-    RuntimeConfig, RuntimeContext, RuntimeRecord,
+    config_env_key, resolve_config_value, Bindings, Capability, ManagedList, Proofs, QueryTrace,
+    ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome, RuntimeRecord,
 };
 
 #[cfg(feature = "runtime")]
@@ -64,6 +71,17 @@ pub use repository::Repository;
 
 #[derive(Clone, Debug)]
 pub struct Policy(Arc<codel_lang::Program>);
+/// Discover the import graph with recoverable punctuation quoted in memory.
+pub fn resolve_for_format(root: &Path, entry: &str) -> Result<BTreeMap<String, String>> {
+    let mut originals = BTreeMap::new();
+    codel_compiler::resolve(&[entry], |name| {
+        let src = codel_compiler::read(root, name)?;
+        let repaired = quote_yaml_conflicts(&src).unwrap_or_else(|| src.clone());
+        originals.insert(name.to_owned(), src);
+        Ok(repaired)
+    })?;
+    Ok(originals)
+}
 pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
     let g = codel_compiler::resolve(&[entry], |x| codel_compiler::read(root, x))?;
     Ok(json!({"files":g.files,"registry":g.program.registry,"resources":g.program.resources}))
@@ -79,6 +97,82 @@ impl Policy {
     #[cfg(feature = "runtime")]
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
         runtime.check(&self.0, &self.requirements())
+    }
+    /// Offline logical compatibility check, independent of live activation.
+    #[cfg(feature = "runtime")]
+    pub fn check_catalog(&self, catalog: &ResourceCatalog) -> Result<()> {
+        catalog.check(&self.0, &self.requirements())
+    }
+
+    /// Resolve trusted types for an offline run without mutating the cached policy.
+    #[cfg(feature = "runtime")]
+    pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
+        self.check_catalog(catalog)?;
+        let mut p = (*self.0).clone();
+        for kind in ["list", "model", "state", "action"] {
+            for d in p
+                .resources
+                .get_mut(kind)
+                .into_iter()
+                .flat_map(|group| group.values_mut())
+            {
+                let Some(id) = d[if kind == "action" { "to" } else { "from" }].as_str() else {
+                    continue;
+                };
+                let Some(c) = catalog.describe(id) else {
+                    continue;
+                };
+                match kind {
+                    "list" => d["match_type"] = c["match_type"].clone(),
+                    "state" if d.get("value_type").is_none() => {
+                        d["value_type"] = c["value_types"][0].clone()
+                    }
+                    "model" | "action" => {
+                        let (target, source) = if kind == "model" {
+                            ("fields", "outputs")
+                        } else {
+                            ("params", "params")
+                        };
+                        d[target] = json!({});
+                        for (k, v) in codel_lang::pairs(&c[source]) {
+                            d[target][k] = v["type"].clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(Self(Arc::new(p)))
+    }
+
+    /// Whether evaluation (excluding optional Action delivery) requires providers.
+    pub fn needs_bindings(&self) -> bool {
+        self.requirements().keys().any(|(kind, id)| {
+            kind != "feature"
+                || self
+                    .0
+                    .get(kind, id)
+                    .is_ok_and(|d| d["enabled"] != false && d["type"] != "EXPRESSION")
+        })
+    }
+    /// Evaluate once and deliver via a durable runtime journal. Inspect `complete`
+    /// and the individual dispatch receipts even on a successful decision.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch(
+        &self,
+        facts: Value,
+        as_of: i64,
+        runtime: &Runtime,
+        request_id: &str,
+        journal: &Path,
+    ) -> Result<Value> {
+        self.check_runtime(runtime)?;
+        runtime.dispatch_actions(&self.0, facts, as_of, request_id, journal)
+    }
+    /// Plan routes for an offline result. No provider is opened or invoked.
+    #[cfg(feature = "runtime")]
+    pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
+        RuntimeConfig::simulate_actions(bindings, &self.0, decision)
     }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
@@ -138,7 +232,7 @@ impl Policy {
             match expr {
                 FieldAccess(path) if path.len() >= 2 => {
                     let kind = path[0].as_str();
-                    if matches!(kind, "feature" | "list" | "state" | "model" | "graph") {
+                    if matches!(kind, "feature" | "list" | "state") {
                         let id = if kind == "list" {
                             path[1..].join(".")
                         } else {
@@ -156,21 +250,6 @@ impl Policy {
                 _ => {}
             }
         }
-        let targets: Vec<_> = refs
-            .keys()
-            .filter(|(kind, _)| kind == "model")
-            .map(|(_, id)| id.clone())
-            .collect();
-        for target in targets {
-            for model in &self.0.model_plans[&target] {
-                refs.insert(("model".into(), model.clone()), false);
-                for (_, v) in codel_lang::pairs(&self.0.resources["model"][model]["params"]) {
-                    if let Some(name) = codel_lang::text(v).strip_prefix("feature.") {
-                        refs.insert(("feature".into(), name.into()), false);
-                    }
-                }
-            }
-        }
         for deps in self.0.dependencies.values() {
             for id in deps {
                 refs.insert(("feature".into(), id.clone()), false);
@@ -183,6 +262,10 @@ impl Policy {
             {
                 if let Some(id) = step["state"].as_str() {
                     refs.insert(("state".into(), id.into()), true);
+                } else if let Some(id) = step["model"].as_str() {
+                    refs.insert(("model".into(), id.into()), false);
+                } else if let Some(id) = step["graph"].as_str() {
+                    refs.insert(("graph".into(), id.into()), false);
                 } else if step.get("service").is_some() {
                     let (name, _) = service_target(step).expect("compiled Service selector");
                     refs.insert(("service".into(), name.into()), false);
@@ -193,6 +276,10 @@ impl Policy {
     }
     pub fn registry(&self) -> &[Value] {
         items(&self.0.registry)
+    }
+    /// Advisory findings for this compiled revision. No policy source is rewritten.
+    pub fn warnings(&self) -> &[Value] {
+        &self.0.warnings
     }
     /// Read the compiled predicates of a decision table for diagnostics.
     pub fn table_rows(&self, id: &str) -> Option<&[Value]> {
@@ -356,26 +443,17 @@ impl Policy {
             }
             let calls = std::iter::once(call).chain(next.siblings());
             let waits = calls.map(|call| {
-                let end = call.args["timeout_ms"]
-                    .as_u64()
-                    .filter(|_| call.kind == "service")
-                    .and_then(|ms| now.checked_add(std::time::Duration::from_millis(ms)))
-                    .unwrap_or(deadline)
-                    .min(deadline);
                 let commit = call.kind == "commit";
                 let fut = provider(call);
                 async move {
-                    match timeout_at(end, fut).await {
+                    match timeout_at(deadline, fut).await {
                         Ok(reply) => Ok(reply),
                         Err(_) if commit => Err(err(
                             "E_STATE_COMMIT",
                             "deadline exceeded, commit outcome unknown",
                         )
                         .stage("execute")),
-                        Err(_) if end == deadline => Err(expired()),
-                        Err(_) => Ok(Err(
-                            err("E_TIMEOUT", "Service deadline exceeded").stage("execute")
-                        )),
+                        Err(_) => Err(expired()),
                     }
                 }
             });
@@ -403,14 +481,14 @@ impl Policy {
             for step in items(&pipeline["step"]) {
                 let writes = if step.get("service").is_some() {
                     let (name, operation) = service_target(step)?;
-                    self.0.get("service", name)?["operations"][operation]["method"] != "GET"
+                    self.0.get("service", name)?["operations"][operation]["parallel"] != true
                 } else {
                     step.get("state").is_some()
                 };
                 if writes {
                     return Err(err(
                         "E_SDK",
-                        "read batch excludes State writes and non-GET operations",
+                        "read batch excludes State writes and Service calls without a parallel read requirement",
                     ));
                 }
             }
@@ -724,12 +802,12 @@ pub fn check_sources(
 #[test]
 fn async_and_batch_share_the_compiled_policy() {
     let p = Policy::load(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/risk/risk-pricing"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/risk"),
         "registry.yaml",
         "input-schema.yaml",
     )
     .unwrap();
-    let facts = json!({"operation":"credit.quote","grade":"B","term_months":24});
+    let facts = json!({"operation":"credit.rate","grade":"B","term_months":24});
     let results = p
         .execute_batch(vec![facts.clone(), facts.clone()], 0, &Unbound)
         .unwrap();

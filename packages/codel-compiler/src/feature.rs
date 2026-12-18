@@ -20,26 +20,6 @@ impl Expansion {
             .insert(id.to_owned(), format!("/{kind}/{index}"));
     }
 
-    pub(super) fn record_operation(
-        &mut self,
-        service: &str,
-        operation: &str,
-        index: usize,
-        op_index: usize,
-    ) {
-        self.member_paths
-            .entry("operation".into())
-            .or_default()
-            .insert(
-                format!("{service}.{operation}"),
-                format!("/service/{index}/operation/{op_index}"),
-            );
-    }
-
-    pub(super) fn operation_path(&self, service: &str, operation: &str) -> &str {
-        self.path("operation", &format!("{service}.{operation}"), "/service")
-    }
-
     pub(super) fn path<'a>(&'a self, kind: &str, id: &str, fallback: &'a str) -> &'a str {
         self.member_paths
             .get(kind)
@@ -62,13 +42,68 @@ fn predicates(value: &V) -> &[V] {
     }
 }
 
-fn event(out: &mut Object, op: &V, group: Option<&V>) {
+// Compile only direct, non-null scalar equalities into provider bindings.
+// Keep quoted strings literal even if their contents look like templates.
+fn equality(predicate: &V) -> Result<Option<(String, V)>> {
+    use Expression as E;
+    let E::Binary(left, Operator::Eq, right) = ExpressionParser::predicate(text(predicate))? else {
+        return Ok(None);
+    };
+    let E::FieldAccess(path) = *left else {
+        return Ok(None);
+    };
+    if path.len() != 1 {
+        return Ok(None);
+    }
+    let value = match *right {
+        E::FieldAccess(parts) if parts.len() > 1 && parts[0] == "facts" => {
+            V::String(format!("${{{}}}", parts.join(".")))
+        }
+        E::Literal(V::String(s)) => V::String(s.replace("${", "$${")),
+        E::Literal(x) if x.is_number() || x.is_boolean() => x,
+        E::Unary(UnaryOperator::Negate, n) => {
+            let E::Literal(value) = *n else {
+                return Ok(None);
+            };
+            if !value.is_number() {
+                return Ok(None);
+            }
+            serde_json::from_str(&format!("-{value}"))
+                .map_err(|_| super::check::bad("invalid negative literal"))?
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((path[0].clone(), value)))
+}
+
+fn lookup(op: &mut V) -> Result<()> {
+    let mut bindings = Object::new();
+    for predicate in predicates(&op["where"]) {
+        let (column, value) = equality(predicate)?.ok_or_else(|| {
+            super::check::bad("lookup.where requires column == facts.path or a scalar literal")
+        })?;
+        if bindings.insert(column, value).is_some() {
+            return Err(super::check::bad("duplicate lookup key in where"));
+        }
+    }
+    let map = op.as_object_mut().expect("validated lookup");
+    map.remove("where");
+    map.insert("equals".into(), V::Object(bindings));
+    Ok(())
+}
+
+fn event(out: &mut Object, op: &V, group: Option<&V>) -> Result<()> {
     let source = group.map_or(op, |g| &g["source"]);
-    put(out, "entity", source.get("from"));
+    if let Some(g) = group {
+        put(out, "from", g.get("from"));
+    }
     put(out, "available_at_field", source.get("available_at"));
     put(out, "method", op.get("method"));
     put(out, "unit", op.get("unit"));
     put(out, "field", op.get("field"));
+    if op["method"] != "COUNT" && op["method"] != "TIME_SINCE" && !out.contains_key("field") {
+        out.insert("field".into(), out["id"].clone());
+    }
     put(out, "percentile", op.get("percentile"));
 
     let window = &op["window"];
@@ -83,26 +118,23 @@ fn event(out: &mut Object, op: &V, group: Option<&V>) {
         .or_else(|| window.get("on"));
     put(out, "timestamp_field", timestamp);
 
-    // Backend selection must not depend on the order of YAML mapping keys.
-    let mut dimensions: Vec<_> = pairs(&source["by"]).collect();
-    dimensions.sort_unstable_by_key(|(key, _)| *key);
-    let (key, value) = dimensions[0];
-    out.insert("dimension".into(), V::String(key.clone()));
-    out.insert("dimension_value".into(), value.clone());
-    let mut filters = Vec::new();
-    // For multiple dimensions the source schema admits only identifiers
-    // and whole fact paths. No request value is parsed as an expression.
-    for (column, binding) in &dimensions[1..] {
-        let path = text(binding)
-            .strip_prefix("${")
-            .and_then(|s| s.strip_suffix('}'))
-            .expect("validated fact binding");
-        filters.push(V::String(format!("{column} == {}", path.trim())));
+    let mut filters = predicates(&source["where"]).to_vec();
+    let mut dimension = None;
+    for (i, predicate) in filters.iter().enumerate() {
+        if let Some((column, value)) = equality(predicate)? {
+            dimension = Some((i, column, value));
+            break;
+        }
     }
-    if let Some(g) = group {
-        filters.extend_from_slice(predicates(&g["source"]["where"]));
+    let (i, column, value) = dimension.ok_or_else(|| {
+        super::check::bad("where requires a dimension equality with a fact or non-null scalar")
+    })?;
+    out.insert("dimension".into(), V::String(column));
+    out.insert("dimension_value".into(), value);
+    filters.remove(i);
+    if group.is_some() {
+        filters.extend_from_slice(predicates(&op["where"]));
     }
-    filters.extend_from_slice(predicates(&op["where"]));
     match filters.len() {
         0 => (),
         1 => {
@@ -112,33 +144,28 @@ fn event(out: &mut Object, op: &V, group: Option<&V>) {
             out.insert("when".into(), json!({"all": filters}));
         }
     }
+    Ok(())
 }
 
-fn lower(feature: &mut V, group: Option<&V>) {
+fn lower(feature: &mut V, group: Option<&V>) -> Result<()> {
     if feature.get("type").is_some() {
-        return;
+        return Ok(());
     }
     let out = feature.as_object_mut().expect("validated Feature");
-    if let Some(group) = group {
-        put(out, "provider", group.get("provider"));
-    }
     let kind = if let Some(aggregate) = out.remove("aggregate") {
-        event(out, &aggregate, group);
+        event(out, &aggregate, group)?;
         "AGGREGATION"
     } else if let Some(temporal) = out.remove("temporal") {
-        event(out, &temporal, group);
+        event(out, &temporal, group)?;
         "TEMPORAL"
-    } else if let Some(query) = out.get_mut("lookup").and_then(V::as_object_mut) {
-        for (source, target) in [("from", "table"), ("by", "query_key"), ("key", "query_key")] {
-            if let Some(value) = query.remove(source) {
-                query.insert(target.into(), value);
-            }
-        }
+    } else if let Some(op) = out.get_mut("lookup") {
+        lookup(op)?;
         "LOOKUP"
     } else {
         "EXPRESSION"
     };
     out.insert("type".into(), V::String(kind.into()));
+    Ok(())
 }
 
 /// A large shared predicate must not allow a small file to expand without bound.
@@ -148,7 +175,8 @@ pub(super) fn expand(doc: &mut V, expansion: &mut Expansion) -> Result<()> {
         for (index, item) in features.iter_mut().enumerate() {
             let id = text(&item["id"]);
             expansion.record_item("feature", id, index);
-            lower(item, None);
+            lower(item, None)
+                .map_err(|e| e.stage("validate").at("", &format!("/feature/{index}")))?;
         }
     }
     let Some(V::Array(groups)) = doc.as_object_mut().unwrap().remove("feature_group") else {
@@ -173,7 +201,7 @@ pub(super) fn expand(doc: &mut V, expansion: &mut Expansion) -> Result<()> {
         let V::Array(members) = group["feature"].take() else {
             unreachable!("validated group")
         };
-        let size = group["source"].to_string().len() + text(&group["provider"]).len();
+        let size = group["source"].to_string().len() + text(&group["from"]).len();
         expansion.repeated_bytes = expansion
             .repeated_bytes
             .saturating_add(size.saturating_mul(members.len() - 1));
@@ -191,7 +219,10 @@ pub(super) fn expand(doc: &mut V, expansion: &mut Expansion) -> Result<()> {
                 .entry("feature".into())
                 .or_default()
                 .insert(id.into(), format!("/feature_group/{index}/feature/{item}"));
-            lower(&mut member, Some(&group));
+            lower(&mut member, Some(&group)).map_err(|e| {
+                e.stage("validate")
+                    .at("", &format!("/feature_group/{index}/feature/{item}"))
+            })?;
             features.push(member);
         }
     }

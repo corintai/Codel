@@ -15,9 +15,9 @@ fn flat_steps_expose_service_and_state_requirements() {
         assert_eq!(states.get(&("state".into(), id.into())), Some(&true));
     }
     let service = Policy::load(
-        &root("../examples/fraud/payment"),
-        "online/registry.yaml",
-        "online/input-schema.yaml",
+        &root("../examples/policies/fraud"),
+        "registry.yaml",
+        "input-schema.yaml",
     )
     .unwrap();
     assert_eq!(
@@ -78,9 +78,9 @@ fn invalid_edits_fail_before_execution() {
 
 #[test]
 fn replay_rejects_a_changed_policy_or_a_changed_decision() {
-    let dir = "../examples/risk/risk-pricing";
+    let dir = "../examples/policies/risk";
     let p = policy(dir);
-    let facts = read(&format!("{dir}/request.json"));
+    let facts = read("../examples/test/risk/risk-pricing/request.json");
     let mut rec = run(&p, facts, &Unbound);
     let changed = Policy::compile(
         &["registry.yaml"],

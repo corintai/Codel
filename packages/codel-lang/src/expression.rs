@@ -28,6 +28,63 @@ pub enum UnaryOperator {
     Not,
     Negate,
 }
+/// Shared call signatures for compilation and evaluation. The parser only checks syntax.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    Exists,
+    Min,
+    Max,
+    Abs,
+    Sqrt,
+    Ceil,
+    Floor,
+    Round,
+    Trunc,
+    Length,
+    Trim,
+    Lower,
+    Upper,
+    Size,
+    Intersects,
+    Subset,
+}
+impl Builtin {
+    pub fn resolve(name: &str, count: usize) -> Result<Self> {
+        use Builtin::*;
+        let (function, arity) = match name {
+            "exists" => (Exists, 1),
+            "min" => (Min, 2),
+            "max" => (Max, 2),
+            "abs" => (Abs, 1),
+            "sqrt" => (Sqrt, 1),
+            "ceil" => (Ceil, 1),
+            "floor" => (Floor, 1),
+            "round" => (Round, 1),
+            "trunc" => (Trunc, 1),
+            "length" => (Length, 1),
+            "trim" => (Trim, 1),
+            "lower" => (Lower, 1),
+            "upper" => (Upper, 1),
+            "size" => (Size, 1),
+            "intersects" => (Intersects, 2),
+            "subset" => (Subset, 2),
+            _ => return Err(err("E_INVALID_REF", format!("unknown function {name}"))),
+        };
+        if arity != count {
+            return Err(err(
+                "E_TYPE",
+                format!("{name} expects {arity} argument(s), got {count}"),
+            ));
+        }
+        Ok(function)
+    }
+
+    pub fn numeric(self) -> bool {
+        use Builtin::*;
+        matches!(self, Min | Max | Abs | Sqrt | Ceil | Floor | Round | Trunc)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expression {
     Literal(Value),
@@ -37,7 +94,7 @@ pub enum Expression {
     Unary(UnaryOperator, Box<Self>),
 }
 impl Expression {
-    /// Only a direct variable path can be absent in a comparison with literal null.
+    /// Direct null guards on request variables and Service results.
     pub fn variable_null_path(&self) -> Option<&[String]> {
         let Self::Binary(left, Operator::Eq | Operator::Ne, right) = self else {
             return None;
@@ -45,7 +102,8 @@ impl Expression {
         match (left.as_ref(), right.as_ref()) {
             (Self::FieldAccess(path), Self::Literal(Value::Null))
             | (Self::Literal(Value::Null), Self::FieldAccess(path))
-                if path.len() >= 2 && path[0] == "vars" =>
+                if path.len() >= 2
+                    && matches!(path[0].as_str(), "vars" | "service" | "model" | "graph") =>
             {
                 Some(path)
             }

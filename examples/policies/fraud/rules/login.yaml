@@ -1,0 +1,21 @@
+import:
+  features: [features/login.yaml]
+
+rule:
+  - id: rapid_failures
+    name: "近一小时至少五次失败"
+    when: feature.failures >= 5
+    score: 40
+
+  - id: new_account_pressure
+    name: "短期账户的登录失败集中"
+    when: feature.pressure >= 3
+    score: 30
+
+  - id: linked_accounts
+    name: "两跳内关联至少两个受限账户"
+    when:
+      all:
+        - graph.restricted_account_links.complete
+        - graph.restricted_account_links.count >= 2
+    score: 40

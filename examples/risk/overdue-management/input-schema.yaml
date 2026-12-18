@@ -1,7 +1,0 @@
-name: "overdue-management"
-
-fields:
-  operation: {type: STRING, required: true}
-  days_past_due: {type: INTEGER, required: true}
-  disputed: {type: BOOLEAN, required: true}
-  contact_restricted: {type: BOOLEAN, required: true}

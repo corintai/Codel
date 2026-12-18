@@ -1,21 +1,34 @@
 {
   "provider": [
     {
-      "id": "velocity",
+      "id": "velocity_risingwave",
       "type": "sql",
       "driver": "risingwave",
       "default_schema": "public",
       "url": "${VELOCITY_DB}",
-      "entities": {
-        "user_counts": {
+      "feature_sources": {
+        "user_transaction_counts": {
+          "table": "user_counts",
+          "fields": {
+            "user_id": "STRING",
+            "transaction_count_5m": "INTEGER"
+          },
           "visible_at": "published_at",
           "watermark": "complete_through",
-          "source_revision": "source_rev"
+          "source_revision": "source_rev",
+          "lookup": {
+            "keys": [
+              "user_id"
+            ]
+          }
         }
       }
     }
   ],
   "freshness": {
-    "transaction_count_5m": {"source_revision": "v1", "max_lag_seconds": 5}
+    "user_transaction_counts": {
+      "source_revision": "v1",
+      "max_lag_seconds": 5
+    }
   }
 }

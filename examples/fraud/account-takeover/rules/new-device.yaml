@@ -1,5 +1,0 @@
-rule:
-  id: new_device
-  name: "Device not seen on this account"
-  when: facts.new_device
-  score: 30

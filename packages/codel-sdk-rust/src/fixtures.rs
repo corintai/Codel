@@ -1,0 +1,219 @@
+//! Synthetic provider replies for offline examples. Recorded observations
+//! continue to use Policy::simulate with exact call matching.
+use crate::{compare, err, Call, Error, Policy, Record, Result, Value};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Fields = BTreeMap<String, Value>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixtures {
+    as_of: i64,
+    responses: Fields,
+    calls: Vec<String>,
+    #[serde(default)]
+    check_args: Fields,
+    #[serde(default)]
+    cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Case {
+    name: String,
+    as_of: Option<i64>,
+    #[serde(default)]
+    facts: Fields,
+    #[serde(default)]
+    responses: Fields,
+    calls: Vec<String>,
+    expected: Option<Value>,
+    error: Option<String>,
+}
+
+fn key(call: &Call) -> String {
+    match call.kind.as_str() {
+        "service" => format!(
+            "service.{}.{}",
+            call.id,
+            call.args["operation"].as_str().unwrap_or_default()
+        ),
+        "commit" => "commit".into(),
+        _ => format!("{}.{}", call.kind, call.id),
+    }
+}
+
+fn invalid(message: impl Into<String>) -> Error {
+    err("E_FIXTURE", message).stage("fixture")
+}
+
+impl Fixtures {
+    /// Read a fixture suite, validating names and mutually exclusive expectations.
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let data: Self = serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
+        let mut names = BTreeSet::new();
+        for case in &data.cases {
+            if case.name.trim().is_empty()
+                || case.name == "baseline"
+                || !names.insert(&case.name)
+                || case.expected.is_some() == case.error.is_some()
+            {
+                return Err(invalid(format!(
+                    "invalid or duplicate fixture case: {}",
+                    case.name
+                )));
+            }
+        }
+        Ok(data)
+    }
+
+    /// Evaluate the baseline or a named case without loading any connectors.
+    pub fn record(
+        &self,
+        policy: &Policy,
+        facts: Value,
+        as_of: Option<i64>,
+        name: Option<&str>,
+    ) -> Result<Record> {
+        let case = name
+            .map(|name| {
+                self.cases
+                    .iter()
+                    .find(|c| c.name == name)
+                    .ok_or_else(|| invalid(format!("unknown fixture case: {name}")))
+            })
+            .transpose()?;
+        self.evaluate(policy, facts, as_of, case)
+    }
+
+    fn evaluate(
+        &self,
+        policy: &Policy,
+        mut facts: Value,
+        as_of: Option<i64>,
+        case: Option<&Case>,
+    ) -> Result<Record> {
+        if let Some(row) = case {
+            for (field, value) in &row.facts {
+                *facts
+                    .get_mut(field)
+                    .ok_or_else(|| invalid(format!("unknown fact override: {field}")))? =
+                    value.clone();
+            }
+        }
+        let reply = |id: &str| {
+            case.and_then(|row| row.responses.get(id))
+                .or_else(|| self.responses.get(id))
+        };
+        let provider = |call: &Call| {
+            let id = key(call);
+            let response = reply(&id).ok_or_else(|| invalid(format!("missing reply for {id}")))?;
+            if let Some(code) = response["error"].as_str() {
+                return Err(err(code, "simulated provider failure"));
+            }
+            // Without a Catalog a fixture may supply the matching mode along with its snapshot.
+            if call.kind == "list" {
+                if let Some(entries) = response["entries"].as_array() {
+                    let mode = response["match_type"]
+                        .as_str()
+                        .filter(|s| matches!(*s, "EXACT" | "PREFIX" | "REGEX"))
+                        .ok_or_else(|| invalid("invalid fixture List mode"))?;
+                    if call.declaration["match_type"]
+                        .as_str()
+                        .is_some_and(|m| m != mode)
+                    {
+                        return Err(invalid("fixture List mode differs from Catalog"));
+                    }
+                    return crate::StaticList::new(entries.clone())?
+                        .matches(mode, &call.args)
+                        .map(Value::Bool);
+                }
+            }
+            Ok(response.clone())
+        };
+        let time = case
+            .and_then(|row| row.as_of)
+            .or(as_of)
+            .unwrap_or(self.as_of);
+        let record = policy.record(facts, time, &provider);
+        // A missing fixture reply is a test setup error, even for a recoverable outage.
+        for obs in &record.observations {
+            let id = key(&obs.call);
+            if reply(&id).is_none() {
+                return Err(invalid(format!("missing reply for {id}")));
+            }
+        }
+        Ok(record)
+    }
+
+    /// Check the baseline followed by independent cases. Inspect the records
+    /// for coverage or replay. A matching expected error counts as a pass.
+    pub fn verify(
+        &self,
+        policy: &Policy,
+        facts: &Value,
+        expected: &Value,
+        as_of: Option<i64>,
+    ) -> Result<Vec<Record>> {
+        let mut records = Vec::new();
+        for case in std::iter::once(None).chain(self.cases.iter().map(Some)) {
+            let name = case.map_or("baseline", |c| c.name.as_str());
+            let rec = self
+                .evaluate(policy, facts.clone(), as_of, case)
+                .map_err(|e| invalid(format!("{name}: {}", e.message)))?;
+            let wanted = case.map_or(&self.calls, |c| &c.calls);
+            let actual: Vec<_> = rec.observations.iter().map(|o| key(&o.call)).collect();
+            if actual != *wanted {
+                return Err(invalid(format!(
+                    "{name}: calls {actual:?}, expected {wanted:?}"
+                )));
+            }
+            let mut state = serde_json::json!({});
+            for (id, obs) in actual.iter().zip(&rec.observations) {
+                if let Some(fields) = self.check_args.get(id) {
+                    if !fields.is_object() && *fields != obs.call.args {
+                        return Err(invalid(format!("{name}: unexpected arguments for {id}")));
+                    }
+                    for (field, value) in codel_lang::pairs(fields) {
+                        if obs.call.args.get(field) != Some(value) {
+                            return Err(invalid(format!("{name}: unexpected {id}.{field}")));
+                        }
+                    }
+                }
+                if id == "commit" {
+                    for write in codel_lang::items(&obs.call.args) {
+                        let read = rec.observations.iter().find(|o| {
+                            o.call.kind == "state"
+                                && o.call.id == write["id"]
+                                && o.call.args == write["key"]
+                        });
+                        if read.and_then(|o| o.response.as_ref().ok()) != Some(&write["baseline"]) {
+                            return Err(invalid(format!("{name}: State baseline mismatch")));
+                        }
+                        if obs.response.as_ref().is_ok_and(|v| v["committed"] == true) {
+                            state[write["id"]
+                                .as_str()
+                                .ok_or_else(|| invalid("missing State ID"))?] =
+                                write["value"].clone();
+                        }
+                    }
+                }
+            }
+            match (&rec.result, case.and_then(|c| c.error.as_deref())) {
+                (Err(e), Some(code)) if e.code == code => (),
+                (Err(e), _) => return Err(invalid(format!("{name}: {e}"))),
+                (Ok(_), Some(code)) => return Err(invalid(format!("{name}: expected {code}"))),
+                (Ok(value), None) => {
+                    let want = case.and_then(|c| c.expected.as_ref()).unwrap_or(expected);
+                    let fields = compare(value, want, &state);
+                    if !fields.is_empty() {
+                        return Err(invalid(format!("{name}: unexpected fields {fields:?}")));
+                    }
+                }
+            }
+            records.push(rec);
+        }
+        Ok(records)
+    }
+}

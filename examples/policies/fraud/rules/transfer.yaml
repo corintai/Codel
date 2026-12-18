@@ -1,0 +1,34 @@
+import:
+  features: [features/transfer.yaml]
+
+rule:
+  - id: high_velocity
+    name: "过去一小时累计转出至少一万元且涉及至少三名收款人"
+    when:
+      all:
+        - feature.sent_hour != null
+        - feature.sent_hour >= 10000
+        - feature.payees_hour >= 3
+    score: 55
+
+  - id: unusual_amount
+    name: "单笔金额达到过去三十天均额的五倍"
+    when:
+      all:
+        - feature.mean_transfer != null
+        - facts.amount >= (feature.mean_transfer * 5)
+    score: 45
+
+  - id: first_payee
+    name: "首次转给该收款人"
+    when: facts.new_payee
+    score: 25
+
+  - id: familiar_small_payment
+    name: "熟悉收款人的小额转账减分"
+    when:
+      all:
+        - not:
+            - facts.new_payee
+        - facts.amount <= 500
+    score: -10

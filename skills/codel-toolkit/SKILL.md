@@ -52,12 +52,13 @@ For language-dependent work, follow the [version manifest](../../spec/README.md)
 
 Read the relevant sections of `spec/<version>/overall.md` and the topic
 files in that same directory. Use the specification for semantics, its
-schemas for document shapes and [examples](../../examples/README.md) for
+schemas for document shapes and [examples](../../docs/examples.md) for
 illustrations. Select topics by the requested change.
 
 | Topic | Files |
 |---|---|
 | Entries, calls, routes, decisions | `registry.md`, `pipeline.md` |
+| Typed Action intents | `action.md`, `pipeline.md` |
 | First-match matrices and independent GETs | `table.md`, `pipeline.md`, `service.md` |
 | Conditions, assignments, scoring, conclusions | `rule.md`, `ruleset.md` |
 | Expressions, type checks, visibility | `expression.md`, `context.md` |
@@ -79,26 +80,40 @@ Use `id` for standalone Features, group IDs and member IDs. Reject
 `feature_key`. Keep the request schema's own required `name`.
 
 For a [Feature lookup](references/policy-authoring.md#map-lookup-inputs-and-results),
-choose Redis `key` or SQL `from` and `by` explicitly. Only HGET and SELECT
-default `field` to `id`. GET forbids `field`.
+select an entry under `feature_sources` that declares `lookup`. Put its key in
+`from` beside the local `id`. Supply every `lookup.keys` equality in `where`.
+Use `where.all` for multiple predicates. A column or member defaults to
+the Feature ID. Omit `field` for scalar lookups.
 
-Use singular declaration keys. Write `feature`, `feature_group`, `list`,
-`model`, `service`, `graph` and `state` as nonempty lists, including singletons.
-Use `feature` for group members. Keep file import keys plural, including
-`import.features` for groups and `import.services` for Services.
-Use `pipeline.step`, `step.route` and `table.row` for lists of steps,
-branches and table rows. Keep `ruleset.rules`, `columns` and `conditions`
-plural. In `bindings.yaml`, declare a `provider` list with a unique `id`
-and `type` per item. In a resource, `provider` is a scalar reference to that
-ID. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
+Use singular declaration keys and plural import groups. Keep `feature`,
+`feature_group` and `state` as nonempty sequences. A State with one
+published value type can omit `value_type`. Only parameterized return
+intents need an `action` declaration. Put `to` on delivery intents.
+Resolve `list.<asset>` as a membership operand. Use `model: <asset>`
+and `graph: <asset>` on Pipeline steps. Model parameters use value
+expressions. Graphs need `start` and `hops`. Check completion before
+reading outputs and coverage before `graph.<step>.count`.
+Do not declare or import Lists, Models, Graphs or Services.
+Use `pipeline.step`, `step.route` and `ruleset.rules`. For a Table, declare
+`inputs` and `outputs`, supply a rectangular `rows` matrix and a separate
+`default` mapping. Use `{skip: true}` for a variable cell that should keep its value. Look up logical assets with `codel catalog list` and
+`codel catalog describe <asset>`. Put `from` beside `id` on each external
+declaration or Feature group. Omit it on group members and expression Features.
+Check `state_stores` for read and write permissions. Use `to` only for an entry in `destinations`. Omit `provider` and transport fields.
+Match each use against its [contract](../../spec/0.1/contracts.md).
+When supplied a snapshot, run `codel compile --catalog SNAPSHOT`. Treat
+missing or incompatible contracts as errors and report the asset IDs.
+Leave bindings and catalog publication to the operator during ordinary policy authoring. Report
+missing resources and required capabilities. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
 
-Give each Service a nonempty `operation` list. Each item requires an `id`
-unique within the Service. `name` and `description` are optional. Call it
-with `service: <service_id>.<operation_id>`. Write `ruleset.rules` as a block
-list in evaluation order. Keep each Model, Graph and operation compact
-with one blank line between declarations.
+Select `service: <asset>.<operation>` directly from the Catalog. Put
+`params` on the call. Guard reads with `results.<step_id>.status == "COMPLETED"`
+or a direct null test. Handle outages explicitly in the decision.
+In a Ruleset, put `mode` immediately
+after `name`, or after `id` if there is no `name`. Write `ruleset.rules` as a block
+list in evaluation order. Keep each call and its inputs together.
 
-Read resources through singular paths such as `model.risk.score`. Use an HTTP
+Read resources through singular paths such as `model.risk.score`. Use a
 `service` operation with [typed response fields](../../spec/0.1/service.md#typed-response-fields)
 for text inspection. See [authoring guidance](references/policy-authoring.md).
 
@@ -116,6 +131,10 @@ schema validation, manual tracing, compilation and actual execution.
 Use the [stage checklist](../../spec/0.1/overall.md#from-sources-to-a-decision)
 to report which checks ran and which provider observations were simulated.
 
+Use ordered `all`, `any` and `not` groups for conditions. Review optional
+`compile` warnings. For `prefer_all`, `prefer_any`, `prefer_not` and
+`double_negation`, use the [suggested
+condition](references/cli.md#compare-an-edit) when it preserves the intended behavior.
 Fix the source of a diagnostic and rerun affected checks after each change.
 Preserve legitimate guards, input constraints and expected outcomes. When
 a problem persists, report the file, field, stage and diagnostic code where

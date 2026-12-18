@@ -1,0 +1,46 @@
+codel: "0.1"
+
+registry:
+  - when: "true"
+    pipeline: check_limit
+
+feature:
+  - id: outstanding
+    from: account_balances
+    lookup:
+      where:
+        all:
+          - account_id == facts.account_id
+          - tenant_id == facts.tenant_id
+
+  - id: credit_limit
+    from: account_limits
+    lookup:
+      where:
+        all:
+          - tenant_id == facts.tenant_id
+          - account_id == facts.account_id
+
+  - id: account_active
+    from: account_profiles
+    lookup:
+      field: active
+      where:
+        all:
+          - tenant_id == facts.tenant_id
+          - account_id == facts.account_id
+
+pipeline:
+  id: check_limit
+  decision:
+    - when:
+        any:
+          - feature.outstanding == null
+          - feature.credit_limit == null
+          - feature.account_active == null
+          - feature.account_active == false
+      results: {outcome: REVIEW}
+    - when: feature.outstanding > feature.credit_limit
+      results: {outcome: DECLINE}
+    - default: true
+      results: {outcome: PASS}

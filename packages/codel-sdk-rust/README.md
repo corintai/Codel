@@ -13,9 +13,9 @@ use codel::{Policy, Unbound};
 use std::path::Path;
 
 fn price() -> codel::Result<codel::Value> {
-    let policy = Policy::load(Path::new("examples/risk/risk-pricing"),
+    let policy = Policy::load(Path::new("examples/policies/risk"),
                               "registry.yaml", "input-schema.yaml")?;
-    let facts = serde_json::json!({"operation":"credit.quote","grade":"B","term_months":24});
+    let facts = serde_json::json!({"operation":"credit.rate","grade":"B","term_months":24});
     policy.execute(facts, 1767225600, &Unbound)
 }
 ```
@@ -25,10 +25,59 @@ can check editor files in memory and compile a Registry with an input contract.
 Check the returned `linked` flag and `policy` separately. `Policy::from_sources`
 accepts a closed map of source labels and text. Missing imports fail without a
 filesystem fallback. `Policy::revision` identifies the source and contract bytes.
+After compilation, `policy.warnings()` returns the [authoring suggestions](../../docs/guides/policy-authoring.md#advisory-checks)
+for that revision. A clean policy returns an empty slice.
+
+## Database-backed bindings
+
+With the `runtime` feature, an application can pass an already decoded JSON
+object to `Bindings::from_value(&document)?`. Use `config.catalog()` for a
+static view and `Runtime::from_bindings(config, base)?` for trusted input.
+Call `policy.check_runtime(&runtime)?` before serving requests.
+
+For an optional [live SQL schema check](../codel-runtime/README.md#check-sql-schemas)
+before activation, call `config.check_sql_schema(None)?` for all SQL sources
+or `config.check_sql_schema(Some("scenario_sqlite"))?` for one provider.
+
+For multi-tenant hosts, use `Repository::from_bindings_with` to review the
+compiled policy and restrict grants before connector initialization.
+`Runtime::from_value_with` accepts the same indexed host view independently of
+a policy. The callback receives unresolved references and returns the
+tenant's `RuntimeContext`. Its default grants no Action deliveries.
+
+```rust
+let repo = codel::Repository::from_bindings_with(
+    policy, base, document,
+    |_, config, _| {
+        config.restrict_capabilities("device_screening_memory", &[codel::Capability::List])?;
+        Ok(codel::RuntimeContext::default())
+    },
+)?;
+let catalog = repo.runtime.catalog();
+repo.policy.check_catalog(&catalog)?;
+```
+
+A database-backed application can fetch a new trusted row inside
+`Engine::with_loader` and return the repository, catalog and row revision
+as a single snapshot. Call `reload()` after publication. See the
+[fully in-memory reload test](tests/runtime_catalog.rs) for a rejected
+candidate and a pinned request. For immutable JSON plus on-disk policy
+files use `Engine::open_document`.
+
+For a separate directory use `Engine::builder().repository(root).home(dir).build()?`.
+To opt into CLI environment defaults, pass `RuntimeHome::resolve(None)?.root()`
+to `home`. Ordinary SDK handles do not discover personal or policy-local
+bindings. The explicit trusted `Repository` APIs below retain their packaged
+repository behavior.
 
 ## Providing data
 
 Enable the `runtime` feature to use the [standard bindings](../codel-runtime/README.md).
+For remote storage, select `file-s3`, `file-gcs`, `file-oss`, `file-sftp` or
+`file-hdfs`. Each enables the runtime. `remote-files` selects all five.
+See [file locations](../codel-runtime/README.md#file-locations) for credentials
+and endpoint settings. A build with just `runtime` reads local and HTTPS
+files without pulling in OpenDAL.
 Load an entire trusted directory with `let repo = codel::Repository::load(root)?;`.
 This resolves the unique Registry, input schema, imports and optional
 `bindings.yaml`. Call `repo.policy.execute(facts, now, &repo.runtime)?`.
@@ -40,7 +89,7 @@ binding file use `policy.runtime(path)?`.
 Use `record_runtime` for a tape that also includes verified source timestamps.
 
 Pass a synchronous `Provider` or a thread-safe closure to `execute` or `record`.
-The host resolves `Call.binding` within its own permissions. Use a blocking worker
+For a read, `Call.id` names the policy declaration and `Call.binding` carries its `from` asset. The host resolves this asset within its permissions. Use a blocking worker
 when integrating with an async service. The caller supplies UTC Unix seconds.
 See [the scenario providers](tests/scenarios.rs) for complete examples.
 
@@ -49,7 +98,7 @@ See [the scenario providers](tests/scenarios.rs) for complete examples.
 | `feature` | Array of source rows or a tagged aggregate, e.g. `{"aggregate":"COUNT","value":6}` |
 | `lookup` | Object with `found` and the selected `value` when found |
 | `list` | Collection of entries or an authoritative Boolean match |
-| `service` | HTTP `status` and a decoded JSON `body` when available. The engine checks [typed fields](../../spec/0.1/service.md#typed-response-fields) after mapping. |
+| `service` | For `{operation, params}`, return `status` and a decoded `body` with logical field names. Custom hosts must enforce the Catalog signature and parallel permissions. See [typed fields](../../spec/0.1/service.md#typed-response-fields). |
 | `model` | Object with the declared output fields |
 | `graph` | `complete` and, on complete coverage, `count` |
 | `state` | `found`, plus `value` and an opaque `revision` for an existing record |
@@ -59,8 +108,8 @@ The host owns data access, credentials and persistence. A decision returns
 action intents. The host chooses whether to act on them. SDK results include
 internal reasons and must be filtered before public display.
 
-For in-memory collections, construct a `StaticList` once. Pass the declaration’s
-matching mode and the query key to `matches`. Record the resulting Boolean.
+For in-memory collections, construct a `StaticList` once. Pass the Catalog
+List's `match_type` and the query key to `matches`. Record the resulting Boolean.
 Inspect the planned filters, dimension, projection and window with
 `policy.feature_query(id)`. Use `policy.runtime(path)` or call
 `policy.check_runtime(&runtime)` before executing a policy with SQL events.
@@ -82,6 +131,13 @@ reconcile with the store before retrying. A timeout can occur after a successful
 write. The engine withholds the decision and does not retry the commit.
 
 ## Replay
+
+For [synthetic provider suites](../../docs/examples.md#run-the-examples-locally),
+use `Fixtures::parse(bytes)` and `suite.verify(&policy, &facts, &expected, None)`
+to check the baseline and named cases. Use `suite.record(&policy, facts,
+None, Some("manual review"))` to inspect one case in the transfer example.
+The offline provider resolves replies by resource and operation. It never
+loads live bindings.
 
 `Policy::record` captures facts, evaluation time, ordered provider interactions,
 the execution trace and the decision or error. Protect the entire record as
@@ -110,7 +166,7 @@ indicates a State writer.
 Use `execute_with_async_provider(facts, as_of, |call| async move { ... })`
 for asynchronous I/O on any executor. With Tokio time enabled, `execute_until`
 also accepts an absolute deadline before the provider. A shorter Service
-timeout can trigger selective fallback. Request expiry stops further calls.
+timeout marks the call `FAILED` and writes null. Request expiry stops further calls.
 Expiry during commit reports an unknown outcome. CPU work is cooperative.
 
 For manual scheduling, `start(facts, as_of, limits, record)` returns
@@ -131,24 +187,116 @@ for serial dispatch. Apply host-wide limits across concurrent requests.
 `execute_read_batch` gathers a pending read or group per independent request in
 each round. A host may dispatch the vector concurrently and must return
 one reply per call in input order. Use bounded batches. Policies containing
-State writes or non-GET Service steps are rejected. Results stay in request
+State writes or Service operations without a parallel read requirement are rejected. Results stay in request
 order. Within a request, only explicit parallel groups allow overlapping calls.
 
 `compare_record` verifies the baseline and simulates the candidate offline.
 `simulate` accepts trusted recorded observations. Missing calls return
 `E_INCOMPARABLE`. Neither API accepts a live binding.
 
+For independent Record batches use `codel::backtest::run`. Supply an
+iterator of `codel::Result<backtest::Row>` with unique IDs, in input order.
+Validate the dataset before calling the runner. The following example
+assumes compiled policies and a prevalidated iterator named `rows`.
+
+```rust
+use codel::backtest::{self, Plan};
+
+let plan = Plan { baseline: &baseline, candidate: &candidate };
+let reports = backtest::run(plan, rows, |pair| {
+    // Write to private storage. Return an error to abort publication.
+    save_comparison(pair)
+}, |written| report_progress(written), || cancelled())?;
+```
+
+Each pair includes paths, Rule hits and consumed observation indices.
+Ambiguous replies give `missing` and `E_INCOMPARABLE`. An inconsistent
+baseline aborts with `E_REPLAY`. Discard the sink prefix on any run
+error. On success, `reports` contains summary, transitions and coverage.
+The [CLI](../codel-cli/README.md#backtest-independent-records) provides
+JSONL preflight validation and atomic publication.
+
+### Supplemented Records
+
+During preparation, pass the SDK a resolver over frozen data. The SDK
+replays the baseline and issues only eligible, unrecorded candidate reads
+to the resolver. Given a verified `record`, a request ID and a snapshot,
+return `Ok(None)` for unknown evidence. Preserve observed provider errors
+in `FrozenReply.response`. Pin the source ID, snapshot digest and derivation
+version outside the run. The host must verify visibility and completeness
+at the original cutoff, including any data used for pushed aggregates.
+
+```rust
+use codel::backtest::{self, FrozenReply, Plan, Source};
+
+let plan = Plan { baseline: &original, candidate: &candidate };
+let observations = backtest::prepare_supplement(plan, &record, false, |call| {
+    // Match the full typed call, including arguments, declaration and time.
+    Ok(snapshot.lookup(call)?.map(|entry| FrozenReply {
+        source: Source::Historical,
+        source_id: entry.snapshot_id,
+        available_at: Some(entry.available_at),
+        response: entry.response,
+    }))
+})?;
+let line = serde_json::json!({
+    "schema_version": 1, "kind": "supplement", "id": request_id,
+    "observations": observations
+});
+```
+
+Write one such line per supplemented ID for the CLI. For embedded runs,
+preflight the whole dataset, check unique IDs and validate each entry with
+`Supplement::validate`. Pair each Record with its ordered entries in a
+`SupplementedRow`. Pass an empty vector for an omitted ID. Use
+`backtest::run_supplemented(plan, options, rows, sink, progress, cancelled)`
+with `SupplementOptions::default()` for one worker and historical reads
+only. The cancellation callback must be thread-safe. Only preparation
+receives the resolver. Comparison consumes frozen inputs and preserves
+the original Record. See the [evidence contract](../../docs/domains/backtesting/design.md#p2-a-evidence-reporting).
+
+## Independent Events
+
+Use `backtest::EventPlan::new(&candidate)` for a single policy. Set
+`plan.baseline = Some(&original)` to simulate a pair. Use one plan for
+preparation, validation and execution. Both sides have separate evaluation
+budgets, inputs and State. The default is strict input validation.
+`InputMode::Project` selects declared fields recursively on each side.
+
+For each request, call `prepare_event_observations(&plan, &facts, as_of,
+resolve)` if you need to build the observation array. The resolver takes
+`(&Call, usize)` with a zero-based occurrence per exact Call per side.
+Return `Ok(None)` if the frozen source cannot establish visibility at
+that time. Otherwise return `Ok(Some(EventReply { position, matching,
+reply }))` with a stable request-wide source position and a `FrozenReply`.
+Use `Matching::Ordered` unless a deterministic historical read qualifies
+for [snapshot matching](../../docs/domains/backtesting/design.md#matching-event-observations).
+
+Freeze the rows, enforce unique IDs and call `EventRow::validate(&plan)`
+on each before starting. Pass an iterator of `Result<EventRow>` to
+`backtest::run_events(plan, rows, sink, progress, cancelled)`. The sink
+receives `&EventResult` in input order. Publish only on success.
+The [CLI example](../codel-cli/README.md#backtest-independent-events)
+shows the versioned file envelope.
+
 ## Snapshots and hot reload
+
+These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+Enable the `runtime` feature and run from the checkout root. The engine validates every required resource at load time.
 
 ```rust
 use codel::Engine;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let engine = Engine::open("examples/risk/risk-pricing")?;
+    let engine = Engine::builder()
+        .repository("packages/codel-sdk-python/examples/runtime-home/policy")
+        .home("packages/codel-sdk-python/examples/runtime-home/config")
+        .build()?;
     let pinned = engine.snapshot();
     let published = engine.reload()?;
     println!("{} -> {}", pinned.revision(), published.revision());
-    let facts = serde_json::json!({"operation":"credit.quote","grade":"B","term_months":24});
+    let facts = serde_json::json!({"device":"device-7"});
     println!("{}", pinned.execute(facts.clone(), 1767225600)?);
     println!("{}", engine.execute(facts, 1767225600)?);
     Ok(())
@@ -184,7 +332,8 @@ use std::time::Duration;
 
 fn main() -> codel::Result<()> {
     let engine = Engine::builder()
-        .repository("examples/risk/risk-pricing")
+        .repository("packages/codel-sdk-python/examples/runtime-home/policy")
+        .home("packages/codel-sdk-python/examples/runtime-home/config")
         .watch()
         .debounce(Duration::from_millis(500))
         .poll_interval(Duration::from_secs(5))

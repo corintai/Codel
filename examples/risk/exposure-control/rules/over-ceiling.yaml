@@ -1,4 +1,0 @@
-rule:
-  id: over_ceiling
-  name: "Include pending reservations when checking remaining headroom"
-  when: facts.requested_cents > facts.limit_cents - facts.outstanding_cents - facts.pending_cents

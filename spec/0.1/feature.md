@@ -1,9 +1,13 @@
 # Codel Feature
 
 A Feature supplies a named value. Choose one operator per Feature.
-`aggregate`, `temporal` and `lookup` read a named `provider`. An
-`expression` computes a value locally from facts and other Features.
+For `aggregate`, `temporal` and `lookup`, `from` selects a
+[catalog entry](overall.md#external-capabilities) in `feature_sources`.
+Several Features can read the same source using different operators.
+An `expression` computes a value locally from facts and other Features.
 Use [Feature groups](#feature-groups) to share a row source across queries.
+
+Check the [external contract](contracts.md#feature) when a catalog is supplied.
 
 ## Identity and dependencies
 
@@ -33,23 +37,27 @@ without computing dependencies. A missing dependency at evaluation is an error.
 On first use, evaluate the Feature and its dependencies. Reuse the resulting
 value, including null or a fallback, by Feature ID for the whole request.
 This includes repeated direct reads and child calls. A skipped read causes
-no query. For example, `feature.score != null && feature.score > 60` observes
+no query. For example, `all: [feature.score != null, feature.score > 60]` observes
 one value. This request lifetime is independent of any provider cache.
 
 ## Field selection
 
-Put identity, metadata, `dependencies`, `enabled`, `provider` and any
+Put identity, metadata, `dependencies`, `enabled` and any
 `fallback` on the Feature. Put the calculation under exactly one operator.
-A standalone query requires a nonblank provider. Only `temporal` and
-`lookup` accept a fallback. An expression rejects a provider.
+Declare `from` beside `id` for all three external operators. Omit it for `expression`. Only `temporal` and `lookup` accept
+a fallback. The following fields go inside the operator.
 
 | Operator | Required fields | Optional fields |
 |---|---|---|
-| `aggregate` | `method`, `from`, `by`, and `field` except for COUNT | `where`, `window`, `available_at`, `percentile`, ignored `field` on COUNT |
-| `temporal` | `method: TIME_SINCE`, `from`, `by`, `unit` | `where`, `on`, `available_at` |
-| `lookup` with SELECT | `method`, `from`, `by` | `field` |
-| `lookup` with GET or HGET | `method`, `key` | `field` for HGET only |
+| `aggregate` | `method`, `where` | `field`, `window`, `available_at`, `percentile` |
+| `temporal` | `method: TIME_SINCE`, `where`, `unit` | `on`, `available_at` |
+| `lookup` | `where` | `field` |
 | `expression` | A nonblank arithmetic expression string | None |
+
+Use `where` to select records and `field` to select a value. For a source
+with `fields`, lookups and field aggregates default `field` to the Feature ID.
+`COUNT` ignores `field`. Scalar lookups and temporal queries
+take no `field`. Reject `by` and `key` on all three operators and group sources.
 
 ### Collection example
 
@@ -59,24 +67,20 @@ account age, compute a rate and fetch a stored label.
 ```yaml
 feature:
   - id: orders_24h
-    provider: history
+    from: orders
     aggregate:
       method: COUNT
-      from: orders
-      by:
-        customer_id: "${facts.customer_id}"
+      where: customer_id == facts.customer_id
       window:
         size: 24h
         on: placed_at
 
   - id: age_days
-    provider: history
+    from: customers
     fallback: 0
     temporal:
       method: TIME_SINCE
-      from: customers
-      by:
-        customer_id: "${facts.customer_id}"
+      where: customer_id == facts.customer_id
       on: created_at
       unit: DAYS
 
@@ -84,11 +88,10 @@ feature:
     expression: feature.orders_24h / 24
 
   - id: tier
-    provider: profiles
+    from: tier
     fallback: "unknown"
     lookup:
-      method: GET
-      key: ${facts.customer_id}
+      where: customer_id == facts.customer_id
 ```
 
 Use `when: feature.orders_24h >= 10` in a Rule. A Feature row
@@ -97,7 +100,7 @@ predicate goes in `where`. A lookup fallback cannot replace a found null.
 ## Feature groups
 
 A [group](schema/authoring.json#/definitions/featureGroup) declares an
-`id`, a `provider`, a `source` and a nonempty `feature` sequence. Give
+`id`, a `source` and a nonempty `feature` sequence. Give
 each group a unique ID across the resolved policy. Optional `name` and
 `description` belong to the group. Each member is an
 ordinary Feature in the global Feature namespace. Read
@@ -106,12 +109,10 @@ ordinary Feature in the global Feature namespace. Read
 ```yaml
 feature_group:
   - id: card_velocity
-    provider: card_pg
+    from: card_attempts
 
     source:
-      from: card_attempts
-      by:
-        subject: ${facts.subject}
+      where: subject == facts.subject
       timestamp: occurred_at
 
     feature:
@@ -136,13 +137,13 @@ feature:
     expression: feature.declines_10m / feature.attempts_10m
 ```
 
-- Require `source.from` and `source.by`. Optional `timestamp` defaults to
+- Require group-level `from` and `source.where`. Optional `timestamp` defaults to
   `event_timestamp`. Optional `available_at` names a visibility timestamp.
 - Members use `aggregate` or `temporal`. Omit inherited fields and use
   a duration string for each aggregate window. Reject member overrides
-  of the provider, entity, dimensions or time fields.
+  of the feature source, dimensions or time fields.
 - Combine `source.where` and member `where` with AND, preserving predicate
-  order within each. A missing filter contributes no conditions.
+  order within each. Omit the member filter to use only the shared conditions.
 - Expand each member before checking references. A group gives no implicit
   dependencies or shared query results. In this example a read of
   `decline_ratio` skips `attempts_1h`. Repeated reads reuse the individual
@@ -151,51 +152,53 @@ feature:
   members, standalone declarations and imported files with `E_DUPLICATE_ID`.
   Limit additional copies of shared source data to 16 MiB per resolution
   (`E_IMPORT_LIMIT`). For each group, charge the compact JSON byte length of
-  `source` plus the UTF-8 length of `provider` for every member after the first.
+  `source` for every member after the first.
 
 ## Normalization
 
-The compiler also accepts the [flat declarations](schema/external.json#/definitions/feature)
-with explicit `type`. Use one spelling per Feature. The rules below use the
-normalized field names. Normalization preserves identity, metadata and typed
-values and produces one declaration per Feature. Original source bytes still determine the revision.
+Write external queries using the operators above. The
+[normalized declarations](schema/external.json#/definitions/feature)
+are internal. Reject flat external declarations with explicit `type`.
+Expansion produces one declaration per Feature. Original source bytes
+determine the revision.
 
 | Source | Normalized form |
 |---|---|
 | `aggregate`, `temporal`, `lookup`, `expression` | `type` is AGGREGATION, TEMPORAL, LOOKUP or EXPRESSION, respectively |
-| Aggregate and temporal `from`, `where`, `available_at` | `entity`, `when`, `available_at_field` |
+| External Feature `from` | Preserve `from` beside `id`. |
+| Aggregate and temporal `where`, `available_at` | `when`, `available_at_field` |
 | Aggregate `window: {size: 10m, on: at}` | `window: 10m`, `timestamp_field: at`. A duration alone uses the default timestamp outside a group. |
 | Temporal `on` or group `source.timestamp` | `timestamp_field` |
-| SELECT `from` and `by` | `lookup.table` and `lookup.query_key` |
-| GET or HGET `key` | `lookup.query_key` |
+| Lookup `where` | Map key names to typed operands in `lookup.equals`. |
 
-For aggregate and temporal queries, `by` maps one or more column identifiers
-to equality bindings. One entry supplies `dimension` and `dimension_value`.
-For multiple entries require a whole scalar fact substitution for each
-value. Sort keys in ASCII order. Use the first as the provider dimension
-and prepend the remaining equalities to the row filters in that order.
-The following mapping selects the `region` dimension and adds `user == facts.user`.
+For aggregate and temporal queries require at least one equality of the
+form `column == facts.path` or `column == literal` on a single column.
+Use a non-null scalar. In a group this equality must occur in `source.where`.
+With a catalog, at least one equality must bind an allowed dimension.
+For example, both conditions below constrain the same rows, regardless of order.
 
 ```yaml
-by:
-  user: "${facts.user}"
-  region: "${facts.region}"
+where:
+  all:
+    - status == "failed"
+    - subject == facts.subject
 ```
 
-Resolve fact values at execution. SELECT uses all its keys as SQL key columns.
+Lower the first eligible equality to `dimension` and `dimension_value`.
+Keep all other predicates in `when`, followed by any member predicates.
+A provider that needs a specific dimension may use another matching equality
+as its access key and must still enforce every condition.
 
 ## Aggregation
 
-Aggregation and [temporal Features](#temporal) require `provider`, `entity`, `dimension`
-and `dimension_value`. Select rows where the dimension equals the resolved
-value. This yields one result without grouping. Both support `when` and
-`timestamp_field` (default `event_timestamp`).
+Select rows satisfying all conditions. Return one result without grouping.
+Windowed queries default to `event_timestamp`.
 
 | `method` | Semantics |
 |---|---|
 | `COUNT` | Count rows. Ignore `field`. |
-| `DISTINCT` | Count distinct values of the required `field`. |
-| `SUM`, `AVG`, `MIN`, `MAX`, `STDDEV`, `MEDIAN`, `PERCENTILE` | Aggregate the required numeric `field` as defined below. |
+| `DISTINCT` | Count distinct values of the selected `field`. |
+| `SUM`, `AVG`, `MIN`, `MAX`, `STDDEV`, `MEDIAN`, `PERCENTILE` | Aggregate the selected numeric `field` as defined below. |
 
 Use `timestamp_field` for windowed aggregation. The optional `percentile` is an integer from 0 to 100 (default 50) and
 affects only the corresponding method. Reject unsupported methods. All
@@ -219,7 +222,7 @@ Bindings must honor the selected method or report `E_BINDING`.
 
 ### Row filters and templates
 
-`when` accepts one predicate string or a flat, nonempty `all` list of
+`where` accepts one predicate string or a flat, nonempty `all` list of
 predicate strings. The left operand names a provider field. Nested JSON
 access depends on the provider. Use `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`
 or `not in`. Aggregation also accepts `contains`, `not contains`, `starts_with`,
@@ -245,18 +248,9 @@ array or a declared scalar array, as in `status in facts.settled_statuses`.
 Check element compatibility even for empty arrays. An empty array makes
 `in` false and `not in` true. Reject templates in predicates.
 
-For `dimension_value` and Lookup key components, write
-`${facts.customer_id}` to preserve the fact type. Each substitution
-must contain a single scalar fact path. Bare `facts.customer_id` is
-literal text here. Dimensions and keys for `GET` and `HGET` also accept text such as
-`"customer-${facts.customer_id}"`. Follow the [value rules](expression.md#value-expressions-and-interpolation)
-for quoting, escaping and rendering. SQL column values allow only
-literals or a whole fact substitution. Reject missing or non-scalar
-inputs before querying.
-
-For an integer `facts.customer_id` of `42`, the template above produces
-the string `"customer-42"`. A whole `${facts.customer_id}` preserves the
-integer, which is valid for a dimension but invalid as a `GET` or `HGET` key.
+Use bare `facts.customer_id` to preserve the input type. A quoted
+`"facts.customer_id"` is literal text. Reject missing or non-scalar
+query keys. Interpolation does not build keys in `where`.
 
 ### Time windows
 
@@ -321,93 +315,75 @@ factor  = number | ["feature."] identifier | "facts." path
 ```
 
 Bare Feature IDs and `feature.<id>` create dependencies. `facts.path`
-reads a numeric input. The table defines `function` and its required arity.
+reads a numeric input. Only the [numeric functions](expression.md#numeric-functions)
+are valid here. Their signatures, rounding and overflow rules apply to
+all non-null operands. Reject other functions with `E_INVALID_REF` and
+incorrect argument counts with `E_TYPE`.
 
-| Functions | Arguments and result |
-|---|---|
-| `min`, `max` | Two numbers. Return the smaller or larger value. |
-| `abs`, `sqrt` | One number. Return absolute value or square root. |
-| `ceil`, `floor`, `round` | One number. Round up, down or to nearest with ties away from zero, respectively. |
-
-Reject invalid syntax, paths, functions and arity at registration.
-Evaluate arithmetic operands and function arguments left to right.
-Operands must be finite numbers or null. Null propagates after evaluating
-the operands. Use the [numeric rules](expression.md#types-and-errors) for remainder and rounding. Division or
-remainder by zero returns null in Feature arithmetic. Ordinary expressions raise `E_DIVISION_BY_ZERO`. Missing inputs,
-wrong types and nonfinite results such as `sqrt(-1)` are errors.
+Evaluate operands and arguments from left to right. Feature formulas
+propagate null after evaluating all operands. Division or remainder by
+zero produces null here. In ordinary expressions these operations raise
+`E_DIVISION_BY_ZERO`. Missing inputs, type errors and nonfinite results
+still fail. See [types and errors](expression.md#types-and-errors).
 
 ## Lookup
 
-Lookup reads a precomputed value from a required `provider`. It accepts
+Lookup reads a precomputed value from the declared feature source. It accepts
 no `when`, `window` or `as_of`. Each query sees the materialized state
 available to it. Separate queries need not share a snapshot. A historical
 read requires a suitable host snapshot or recorded observation.
 
 ### Lookup keys and fields
 
-The Feature `id` identifies the value in the policy. Use `feature.<id>`
-in a condition and the ID in `dependencies`. The nested
-[`lookup`](schema/authoring.json#/definitions/lookup) selects the source
-record and the value to return. Neither `key` nor `by` defaults to `id`.
-The display `name` never supplies a query input.
-
-| `lookup.method` | Required record selector | Value returned | Forbidden inputs |
-|---|---|---|---|
-| `GET` | `key` identifies a stored value | The entire stored value | `field`, `from`, `by` |
-| `HGET` | `key` identifies a Hash | The member named by `field`, defaulting to the Feature `id` | `from`, `by` |
-| SQL `SELECT` | `from` names the table or view. A nonempty `by` maps column names to equality values. | The column named by `field`, defaulting to the Feature `id` | `key` |
-
-An explicit `field` takes precedence. The default applies only when the
-declaration omits `field`. A missing Hash member or SQL column never causes
-a second lookup using `id`. Renaming `id` changes an implicit member or
-column name. It leaves an explicit `field`, the lookup `key` and SQL `by`
-conditions unchanged.
+Supply one equality per key in the [Feature contract](contracts.md#feature).
+Use a single predicate or a nonempty `all` list. Require a key name on the
+left and a bare fact path or non-null scalar literal on the right.
+Reject duplicate keys, range tests and extra filters. Match operands by
+name regardless of their order in `where.all`. For a composite key, supply
+each component separately. Never join the values in the policy.
+Check each effective result field, including a default
+taken from the Feature ID.
 
 ```yaml
 feature:
-  - id: user_transaction_sum_24h
-    provider: risingwave_features
+  - id: credit_points
+    from: borrower_profiles
     lookup:
-      method: SELECT
-      from: public.user_transaction_metrics
-      by:
-        user_id: "${facts.user_id}"
+      where: subject == facts.subject
+
+  - id: risk_tier
+    from: regional_profiles
+    lookup:
+      where:
+        all:
+          - subject == facts.subject
+          - region == facts.region
+      field: tier
 ```
 
-Here `user_id` selects the row and `user_transaction_sum_24h` is the
-selected column. Adding `field: total_24h` under `lookup` selects
-`total_24h` while the policy still reads `feature.user_transaction_sum_24h`.
-
-For `SELECT`, use `schema.table` or a table with a configured default schema.
-Resolve `by` entries in ascending ASCII column order. All equalities must
-hold within the host's row scope. Each value is a scalar literal or a whole
-fact substitution such as `${facts.user_id}`. Reject mixed text interpolation.
-Each column, table component and selected field matches
-`^[A-Za-z_][A-Za-z0-9_]{0,62}$`. Check the effective field at compile time,
-including a defaulted Feature ID. A missing column is a query error.
-
-For `GET` and `HGET`, `key` must resolve to a nonempty string. Use a literal,
-a template such as `"user:${facts.user_id}"` or a whole string fact binding.
-Codel adds no implicit prefix or ID. A provider may prepend a configured
-`key_prefix` to the resolved key. The prefix never applies to `field`.
-
-The compiler normalizes `from` to `table` and `by` or `key` to `query_key`.
-The [normalized form](schema/external.json#/definitions/lookupQuery) uses
-the same field defaults.
+The first query reads `credit_points`. The second reads `tier` and exposes
+it as `feature.risk_tier`. The same query can read a row, a hash or a JSON
+object with a declared `tier` field. For JSON, `{"tier":"A"}` returns `"A"`,
+`{"tier":null}` returns null and `{}` means the field is missing. Reject
+malformed JSON, a non-object document or a non-null member of the wrong
+type with `E_BINDING`. A scalar source returns the entire stored value.
+For example, the second query satisfies `keys: [region, subject]` even
+though `subject` appears first in the query. A missing record or member
+never triggers another query.
 
 ### Lookup results
 
 | Condition | Result |
 |---|---|
-| Found value, including SQL NULL | Return unchanged. |
-| No row, missing key or missing Hash member | Return `fallback` if configured, otherwise null. |
+| Found value, including null | Return unchanged. |
+| No row, missing key or missing member | Return `fallback` if configured, otherwise null. |
 | Multiple rows, query error or unavailable connection | Return `fallback` if configured, otherwise fail. |
 | Invalid configuration, binding, provider, mapping or template | Fail before querying without fallback. |
 
 An omitted or null `fallback` disables fallback. Preserve JSON types without
 interpolation. Bound each query by the provider timeout. Cache only found
 values, including null. Reuse requires the same access scope, provider binding,
-method and all resolved query inputs, including their types.
+result field and all resolved query inputs, including their types.
 Cache expiration cannot change a value already observed in this request.
 
 ### Query failures
@@ -416,7 +392,7 @@ For Lookup and Temporal, a provider reporting a query failure
 (`E_PROVIDER`), connection or transfer failure (`E_TRANSPORT`), or
 deadline expiry (`E_TIMEOUT`) uses the configured non-null fallback.
 Without a fallback, propagate the original error. These rules do not
-change [Service recovery](service.md#selective-fallback).
+change [Service recovery](service.md#failure-handling).
 
 A missing historical snapshot (`E_AS_OF_UNAVAILABLE`), invalid binding
 (`E_BINDING`) or exhausted budget (`E_EXECUTION_LIMIT`) always stops

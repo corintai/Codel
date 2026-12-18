@@ -113,11 +113,21 @@ class Policy {
     else this.provider = provider
   }
   get revision() { return this._revision }
+  catalog() { return request({ op: 'catalog', handle: this.handle }) }
   static withBindings(root, bindings, entry, input) {
     return new this(root, undefined, entry, input, bindings)
   }
   execute(facts, asOf) {
     return request({ op: 'execute', handle: this.handle, facts, as_of: asOf }, this.provider)
+  }
+  dispatch(facts, asOf, requestId, journal) {
+    return request({ op: 'dispatch', handle: this.handle, facts, as_of: asOf, request_id: requestId, journal }, this.provider)
+  }
+  recoverActions(requestId, journal) {
+    return request({ op: 'recover_actions', handle: this.handle, request_id: requestId, journal }, this.provider)
+  }
+  actionStatus(journal, requestId) {
+    return request({ op: 'action_status', handle: this.handle, request_id: requestId, journal })
   }
   executeBatch(requests, asOf) {
     return request({ op: 'execute_batch', handle: this.handle, facts: requests, as_of: asOf }, this.provider)
@@ -187,4 +197,7 @@ class Engine extends Policy {
     return pinned
   }
 }
-module.exports = { Engine, Policy, CodelRecord, CodelError, StateConflict, validate: source => request({ op: 'validate', source }) }
+function checkSqlSchema(bindings, provider) {
+  return request({ op: 'check_sql_schema', bindings, provider_id: provider })
+}
+module.exports = { Engine, Policy, CodelRecord, CodelError, StateConflict, checkSqlSchema, validate: source => request({ op: 'validate', source }) }

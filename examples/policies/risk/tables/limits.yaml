@@ -1,0 +1,17 @@
+import:
+  features: [features/credit.yaml]
+
+table:
+  id: limits
+  name: "额度分档（元）"
+
+  inputs: [feature.credit_points, facts.income]
+  outputs: [signal, vars.limit]
+
+  rows:
+    - [">= 760", ">= 15000", APPROVE, 50000]
+    - [">= 680", ">= 6000", APPROVE, 12000]
+
+  default:
+    signal: REVIEW
+    vars.limit: 0

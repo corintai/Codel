@@ -1,0 +1,14 @@
+import:
+  features:
+    - features/failures-10m.yaml
+
+rule:
+  - id: unfamiliar
+    name: "New device"
+    when: facts.new_device
+    score: 30
+
+  - id: velocity
+    name: "Five recent failures"
+    when: feature.failures_10m >= 5
+    score: 40

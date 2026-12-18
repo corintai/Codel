@@ -16,7 +16,7 @@ object per document. See the [Pipeline schema](schema/language.json#/definitions
 
 Omit `step` for a decision-only Pipeline.
 After a successful entry guard, evaluate its decision immediately with
-empty local results and Service outputs. Reject `step: []`.
+empty local results and call outputs. Reject `step: []`.
 
 ```yaml
 pipeline:
@@ -47,13 +47,15 @@ order. Reject missing targets, unreachable steps and cycles.
 | `rule: <rule_id>` | `next` | Returns status and, on completion, a Boolean match. |
 | `ruleset: <ruleset_id>` | `next` | Returns status and, on completion, a local signal. |
 | [`table: <table_id>`](table.md) | `next` | Applies the first matching row and returns status and a local signal. |
-| [`parallel`](#25-parallel-reads) | `next` | Groups independent GETs. Each member writes `service.<member_id>`. |
+| [`parallel`](#25-parallel-reads) | `next` | Groups independent reads. Each member writes `<kind>.<member_id>`. |
 | `pipeline: <pipeline_id>` | `next` | Returns status and the completed child's outcome as a signal. |
-| [`service: <service_id>.<operation_id>`](service.md#service-invocation-in-a-pipeline) | `next` | Validates [typed response fields](service.md#typed-response-fields) when declared and stores data at `service.<step_id>` or the explicit output path. |
+| [`model: <asset>`](model.md) | `params`, `next` | Writes `model.<step_id>`. |
+| [`graph: <asset>`](graph.md) | `start`, `hops`, `next` | Writes `graph.<step_id>`. |
+| [`service: <service_id>.<operation_id>`](service.md#service-invocation-in-a-pipeline) | `next` | Checks [Catalog response fields](service.md#typed-response-fields) and stores data at `service.<step_id>` or the explicit output path. |
 | [`state: <state_id>`](state.md#writes) | `operation`, `value`, `next` | Stage a typed write. Subsequent steps read the updated value through `state.<id>`. |
 | `route` (ordered list ending in one default row) | None | Selects one successor without creating a call result. |
 
-Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service steps and parallel members accept `params` and `timeout_ms`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
+Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service and Model calls accept `params`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
 [Service](service.md#call-example) and [State](state.md#writes)
 examples for their exact step forms.
 
@@ -84,7 +86,8 @@ and staged State. Each call site contributes to the expansion limits.
 The call graph allows at most 16 Pipeline levels, including the entry Pipeline,
 and at most 4096 expanded nodes per root. Count one per Pipeline,
 step, Ruleset and Rule invocation, expanding each call site separately.
-Add one per parallel member and one per row of each invoked Table.
+Add one per parallel member and one per row of each invoked Table,
+including its separate `default`.
 Count each local step once even if multiple routes reach it. Count all
 branches and all Rules in a veto. External declarations add no nodes. Recursive
 calls are forbidden. All supplied Pipelines are checked, including unregistered
@@ -98,7 +101,7 @@ See [direct-call results](#32-direct-call-results) for call scoping.
 | Registry-selected entry Pipeline's `when` | Returns `E_PIPELINE_SKIPPED`. Runs neither steps nor decision, and does not try another Registry entry. |
 | Child Pipeline's own `when` | Returns `status: SKIPPED` to its caller without running child steps or decision. The parent follows the call step's `next`. |
 | Rule/Ruleset/Table/Pipeline call step's `when` | Skips invoking the resource, records `status: SKIPPED`, and follows the step's `next`. |
-| Service or parallel step's `when` | Follow `next` without resolving parameters, calling the provider or writing an output. |
+| Service, Model, Graph or parallel step's `when` | Follow `next` without resolving parameters, calling the provider or writing an output. |
 | State step's `when` | Follow `next` without evaluating `value` or staging a write. |
 | Router step's `when` | Skips evaluation of all routes and follows the default row's `next`. |
 
@@ -118,24 +121,24 @@ step:
   - {id: price, table: limits, next: end}
 ```
 
-Declare 2–8 independent, read-only [Service](service.md) GETs. Each
-member requires `id` and `service: <service_id>.<operation_id>`. Only `params` and
-`timeout_ms` are optional. Member IDs are unique across steps and
-groups in this Pipeline. They cannot be edge targets. Use a
-[response mapping](service.md#output-scope) for optional nested fields.
-Reserve each `service.<member_id>` for its member, including against
-explicit outputs.
+Select 2–8 independent reads. Mix read-only [Service](service.md)
+operations, [Models](model.md) and [Graphs](graph.md). Each member
+supplies a unique local `id`, one selector and its inputs. Omit `next`,
+`when`, `name` and `output` on members. Members cannot be edge targets.
+Reserve their output paths. Keep the [Graph coverage guard](graph.md#traversal-and-coverage)
+even if the group completed.
 
 1. Evaluate the group guard once. A skipped group produces no outputs.
 2. Prepare requests in declaration order using only data available before
    the group. Evaluate parameter dependencies normally. If preparation or
-   the provider budget check fails, dispatch none of the group's GETs.
-3. The host may overlap the GETs. Wait for the group before following
+   the provider budget check fails, dispatch none of the group's reads.
+3. The host may overlap the reads. Wait for the group before following
    `next`. Record replies in declaration order and apply each operation's
-   mapping and fallback in that order. The first unhandled error in that
+   [failure handling](service.md#failure-handling) in that order. The first unhandled error in that
    order aborts execution, independent of completion order.
-4. On success expose all member outputs together. Neither group nor members
-   create `results` entries. Put dependent work in a subsequent step.
+4. Expose the member outputs together, including null for each failed
+   member. Publish [member and group statuses](service.md#output-scope).
+   Put dependent work in a subsequent step.
 
 ## 3. Results, decisions and actions
 
@@ -160,14 +163,16 @@ that evaluates its status. A Router bypass creates no entry.
 | Completed Ruleset | `status: COMPLETED`, `signal` from the conclusion or veto |
 | Completed [Table](table.md) | `status: COMPLETED`, `signal` from the selected row |
 | Completed child Pipeline | `status: COMPLETED`, `signal` from its selected outcome |
+| Service, Model or Graph step, parallel member or group | `status: COMPLETED` or `status: FAILED` only when executed |
 | Reached and skipped | `status: SKIPPED` only |
 
 Prove completion before reading a signal or match. For example, use
-`results.risk.status == "COMPLETED" && results.risk.signal == "PASS"`
+`all: [results.risk.status == "COMPLETED", results.risk.signal == "PASS"]`
 when the call has a guard. For `==`, `!=` and literal array membership, reject
 unknown statuses and signals outside the called resource's possible outcomes.
 String operators such as `contains` and `regex` take substrings or patterns. A parent cannot inspect child
-internals or implicitly forward child reasons, response fields or actions.
+internals or implicitly forward child reasons or response fields. Reject a call
+to a Pipeline that declares nonempty `actions`.
 Calls share [request variables](context.md#request-variables). Each Pipeline
 invocation has a separate [Service output scope](service.md#output-scope).
 
@@ -187,7 +192,7 @@ See the [credit decision fragment](overall.md#decision-results).
 | `outcome` | Required. One of the [five outcomes](overall.md#signals-and-outcomes). |
 | `reasons` | Optional nonempty ordered list. Each reason has a code matching `^[A-Z][A-Z0-9_]*$` and `PUBLIC` or `INTERNAL` visibility. Reject duplicates and conflicting visibility. The first code is primary. Only public codes may leave the trusted boundary. |
 | `set` | Optional nonempty map from plain [identifiers](expression.md#operator-precedence) to [scalar values](expression.md#value-expressions-and-interpolation). Never writes to `vars`. |
-| `actions` | Optional ordered list of unique, nonblank strings. |
+| `actions` | Optional ordered list of [typed intents](action.md). Each Action ID occurs at most once per row. |
 
 Evaluate the selected row’s values in ascending ASCII field order against one snapshot.
 A whole `${...}` preserves its scalar type. Interpolated text returns a string.
@@ -223,17 +228,24 @@ pipeline:
     - id: inspect_request
       name: "Inspect only cleared requests"
       pipeline: inspect
-      when: '!facts.manual && results.screen.signal == "PASS"'
+      when:
+        all:
+          - not:
+              - facts.manual
+          - results.screen.signal == "PASS"
       next: end
   decision:
-    - when: results.inspect_request.status == "COMPLETED" && results.inspect_request.signal == "APPROVE"
+    - when:
+        all:
+          - results.inspect_request.status == "COMPLETED"
+          - results.inspect_request.signal == "APPROVE"
       results: {outcome: APPROVE}
     - default: true
       results: {outcome: REVIEW}
 ```
 
 On the manual path `screen` is **bypassed**. There is no
-`results.screen`. The left operand prevents its read because `facts.manual` is immutable. Every path
+`results.screen`. The first condition prevents its read because `facts.manual` is immutable. Every path
 reaches `inspect_request`, so the decision can always read
 `results.inspect_request.status`. A false guard **skips** the child.
 Only a completed approval avoids review.
@@ -242,7 +254,7 @@ Only a completed approval avoids review.
 |---|---|
 | Read `results.screening.signal` | Use the step ID `screen`. |
 | Read `results.screen.status` unconditionally at the join | Prove that the path reached `screen`, or route both paths through a guarded call. |
-| Read `results.inspect_request.signal` before checking completion | Put the status check first in `&&`. |
+| Read `results.inspect_request.signal` before checking completion | Put the status check first in `all`. |
 | Add `next` to `select_path` | Put `next` on every route, including the final default. |
 | Add `results.screen.score` to the decision | Put the threshold in the Ruleset conclusion. |
 

@@ -1,0 +1,61 @@
+import:
+  features: [features/credit.yaml, features/debt.yaml, features/repayment.yaml]
+
+pipeline:
+  id: underwrite
+  name: "贷前审批与偿债能力"
+
+  when:
+    all:
+      - exists(facts.income)
+      - facts.income > 0
+      - exists(facts.monthly_debt)
+      - exists(facts.installment)
+
+  decision:
+    - when:
+        all:
+          - feature.max_days_late != null
+          - feature.max_days_late >= 30
+      results:
+        outcome: DECLINE
+        reasons: [{code: RECENT_ARREARS, visibility: PUBLIC}]
+        actions:
+          - action: DECLINE_APPLICATION
+
+    - when:
+        any:
+          - feature.credit_points == null
+          - feature.max_days_late == null
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_CREDIT_HISTORY
+
+    # 审批按原值比较，仅对展示的百分比四舍五入。
+    - when: feature.monthly_total * 100 >= facts.income * 60
+      results:
+        outcome: DECLINE
+        set:
+          debt_pct: "${feature.debt_percent}"
+        reasons: [{code: DEBT_BURDEN, visibility: PUBLIC}]
+
+    - when:
+        any:
+          - (feature.monthly_total * 100) > (facts.income * 40)
+          - feature.credit_points < 700
+      results:
+        outcome: REVIEW
+        set:
+          debt_pct: "${feature.debt_percent}"
+        actions:
+          - action: VERIFY_INCOME
+
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          debt_pct: "${feature.debt_percent}"
+          monthly_total_cny: "${feature.monthly_total}"
+        actions:
+          - action: PREPARE_OFFER

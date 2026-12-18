@@ -1,0 +1,300 @@
+//! Independent, deterministic comparisons on Records and frozen Events.
+//! Input adapters own preflight validation and publication of complete runs.
+mod event;
+pub use event::{
+    prepare_event_observations, run_events, EventDiff, EventEvidence, EventObservation, EventPlan,
+    EventReply, EventResult, EventRow, EventSide, InputMode, Matching,
+};
+mod stats;
+mod supplement;
+mod tape;
+mod workers;
+pub use supplement::{prepare_supplement, FrozenReply, Source, Supplement, SupplementedRow};
+pub use workers::{run_supplemented, SupplementOptions};
+
+use crate::{coverage, err, Call, Policy, Record, Result, Value};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Copy)]
+pub struct Plan<'a> {
+    pub baseline: &'a Policy,
+    pub candidate: &'a Policy,
+}
+
+pub struct Row {
+    pub id: String,
+    pub record: Record,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Ok,
+    Error,
+    Missing,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Diagnostic {
+    pub code: String,
+    pub stage: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub resource_id: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidate_indices: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_source: Option<&'static str>,
+}
+
+impl Diagnostic {
+    fn missing(call: &Call, indices: Vec<usize>) -> Self {
+        Self {
+            code: "E_INCOMPARABLE".into(),
+            stage: "simulate",
+            reason: Some(if indices.is_empty() {
+                "unrecorded_call"
+            } else {
+                "ambiguous_observation"
+            }),
+            kind: call.kind.clone(),
+            resource_id: call.id.clone(),
+            candidate_indices: indices,
+            index_source: None,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceRef {
+    pub source: &'static str,
+    pub index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classification: Option<&'static str>,
+}
+impl EvidenceRef {
+    fn record(index: usize) -> Self {
+        Self {
+            source: "record",
+            index,
+            source_id: None,
+            classification: None,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Evidence {
+    pub supplement_used: Vec<usize>,
+    pub evidence_used: Vec<EvidenceRef>,
+    pub source_substituted: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Side {
+    pub status: Status,
+    pub observations_used: Vec<usize>,
+    pub path: Vec<String>,
+    pub hits: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Value>,
+    #[serde(flatten)]
+    pub diagnostic: Option<Diagnostic>,
+    #[serde(flatten)]
+    pub evidence: Option<Evidence>,
+}
+
+impl Side {
+    fn from_trace(trace: &[Value], observations_used: Vec<usize>) -> Self {
+        let hits = trace
+            .iter()
+            .filter(|e| e["event"] == "rule" && e["data"]["matched"] == true)
+            .filter_map(|e| e["data"]["id"].as_str().map(str::to_owned))
+            .collect();
+        Self {
+            status: Status::Ok,
+            observations_used,
+            path: coverage::path(trace),
+            hits,
+            decision: None,
+            diagnostic: None,
+            evidence: None,
+        }
+    }
+
+    fn complete(record: Record, used: Vec<usize>) -> Self {
+        match record.result {
+            Ok(decision) => Self {
+                decision: Some(decision),
+                ..Self::from_trace(&record.trace, used)
+            },
+            Err(e) => Self::failure(
+                record.trace,
+                used,
+                Diagnostic {
+                    code: e.code,
+                    stage: "execute",
+                    reason: None,
+                    kind: String::new(),
+                    resource_id: String::new(),
+                    candidate_indices: vec![],
+                    index_source: None,
+                },
+            ),
+        }
+    }
+
+    fn failure(trace: Vec<Value>, used: Vec<usize>, diagnostic: Diagnostic) -> Self {
+        let status = if diagnostic.reason.is_some() || diagnostic.code == "E_AS_OF_UNAVAILABLE" {
+            Status::Missing
+        } else {
+            Status::Error
+        };
+        Self {
+            status,
+            diagnostic: Some(diagnostic),
+            ..Self::from_trace(&trace, used)
+        }
+    }
+}
+
+/// Structural comparison shared with historical diff. Do not use fixture
+/// equality, which intentionally relaxes numeric representation.
+pub fn changed_fields(old: &Value, new: &Value) -> (Vec<&'static str>, Vec<String>) {
+    let fields = ["outcome", "reasons", "actions", "set"]
+        .into_iter()
+        .filter(|k| old.get(k) != new.get(k))
+        .collect();
+    let keys: BTreeSet<_> = [old, new]
+        .into_iter()
+        .filter_map(|d| d["set"].as_object())
+        .flat_map(|m| m.keys())
+        .collect();
+    let outputs = keys
+        .into_iter()
+        .filter(|k| old["set"].get(*k) != new["set"].get(*k))
+        .cloned()
+        .collect();
+    (fields, outputs)
+}
+
+#[derive(Serialize, Debug)]
+pub struct Diff {
+    pub changed: bool,
+    pub outcome_changed: bool,
+    pub fields: Vec<&'static str>,
+    pub output_fields: Vec<String>,
+    pub path_changed: bool,
+    pub hits_changed: bool,
+    pub observations_changed: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Comparison {
+    pub schema_version: u32,
+    pub index: usize,
+    pub id: String,
+    pub as_of: i64,
+    pub status: &'static str,
+    pub baseline: Side,
+    pub candidate: Side,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff: Option<Diff>,
+}
+
+impl Comparison {
+    fn new(index: usize, id: String, as_of: i64, baseline: Side, candidate: Side) -> Self {
+        let (status, diff) = compare_sides(&baseline, &candidate);
+        Self {
+            schema_version: SCHEMA_VERSION,
+            index,
+            id,
+            as_of,
+            status,
+            baseline,
+            candidate,
+            diff,
+        }
+    }
+}
+
+fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Diff>) {
+    match (&baseline.decision, &candidate.decision) {
+        (Some(old), Some(new)) => {
+            let (fields, output_fields) = changed_fields(old, new);
+            (
+                "comparable",
+                Some(Diff {
+                    changed: old != new,
+                    outcome_changed: old["outcome"] != new["outcome"],
+                    fields,
+                    output_fields,
+                    path_changed: baseline.path != candidate.path,
+                    hits_changed: baseline.hits != candidate.hits,
+                    observations_changed: baseline.observations_used != candidate.observations_used
+                        || candidate
+                            .evidence
+                            .as_ref()
+                            .is_some_and(|e| !e.supplement_used.is_empty()),
+                }),
+            )
+        }
+        _ if baseline.status == Status::Error || candidate.status == Status::Error => {
+            ("error", None)
+        }
+        _ => ("missing", None),
+    }
+}
+
+pub struct RunSummary {
+    pub summary: Value,
+    pub transitions: Value,
+    pub coverage: Value,
+}
+
+fn check(cancelled: &impl Fn() -> bool) -> Result<()> {
+    if cancelled() {
+        return Err(err("E_CANCELLED", "backtest cancelled").stage("evaluate"));
+    }
+    Ok(())
+}
+
+/// Supply prevalidated, uniquely identified rows in input order. The sink
+/// sees a private prefix until this returns success. At most one row is in
+/// flight, including while the sink blocks. Progress follows sink acceptance.
+pub fn run(
+    plan: Plan<'_>,
+    rows: impl IntoIterator<Item = Result<Row>>,
+    mut sink: impl FnMut(&Comparison) -> Result<()>,
+    mut progress: impl FnMut(usize),
+    cancelled: impl Fn() -> bool,
+) -> Result<RunSummary> {
+    let mut stats = stats::Stats::default();
+    let mut rows = rows.into_iter();
+    let mut count = 0;
+    loop {
+        check(&cancelled)?;
+        let Some(row) = rows.next() else { break };
+        let Row { id, record } = row?;
+        let (base, candidate) =
+            tape::compare(plan.baseline, plan.candidate, &record, None, &cancelled)?;
+        check(&cancelled)?;
+        let row = Comparison::new(count, id, record.as_of, base, candidate);
+        sink(&row)?;
+        stats.add(&row);
+        count += 1;
+        progress(count);
+    }
+    if count == 0 {
+        return Err(err("E_DATASET", "empty backtest").stage("validate"));
+    }
+    Ok(stats.finish(plan, count))
+}

@@ -1,0 +1,119 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.allowed_export_targets": {"match_type": "REGEX", "entries": ["^vault_[ab]$"]},
+    "service.export_scan.inspect": {
+      "status": 200,
+      "body": {"complete": true, "matched": false}
+    }
+  },
+  "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
+  "cases": [
+    {
+      "name": "outside trusted destinations",
+      "facts": {"target": "vault_a_public"},
+      "calls": ["list.allowed_export_targets"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "unmanaged device skips both providers",
+      "facts": {"managed_device": false},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "truncated scan blocks even with approvals",
+      "facts": {"manager_approved": true},
+      "responses": {
+        "service.export_scan.inspect": {
+          "status": 200,
+          "body": {"complete": false, "matched": false}
+        }
+      },
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {"code": "INSPECTION_INCOMPLETE", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "RESCAN_EXPORT"}
+        ]
+      }
+    },
+    {
+      "name": "security review takes precedence",
+      "facts": {"security_approved": false, "text": "Synthetic personal identifier ID-42"},
+      "responses": {
+        "service.export_scan.inspect": {
+          "status": 200,
+          "body": {"complete": true, "matched": true}
+        }
+      },
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "SECURITY_APPROVAL_REQUIRED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REQUEST_SECURITY_APPROVAL", "params": {"approver_role": "DATA_SECURITY_OFFICER", "expires_in_minutes": 30}}
+        ]
+      }
+    },
+    {
+      "name": "approved export",
+      "facts": {"manager_approved": true},
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "EXPORT_APPROVED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "at maximum batch size",
+      "facts": {"record_count": 100000, "manager_approved": true},
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "EXPORT_APPROVED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "over maximum even after approvals",
+      "facts": {"record_count": 100001, "manager_approved": true},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "small non-sensitive batch",
+      "facts": {"record_count": 1000, "security_approved": false},
+      "calls": ["list.allowed_export_targets", "service.export_scan.inspect"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "EXPORT_APPROVED", "visibility": "INTERNAL"}
+        ]
+      }
+    }
+  ]
+}

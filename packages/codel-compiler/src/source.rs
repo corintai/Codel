@@ -7,33 +7,7 @@ use yaml_rust2::{
 fn bad(m: impl Into<String>) -> Error {
     err("E_INVALID_STRUCTURE", m).stage("validate")
 }
-// Policy data uses safe integers. Only schema-defined durations allow all u64s.
-fn duration_field(stack: &[(V, Option<String>)]) -> bool {
-    let path: Vec<_> = stack.iter().map(|(_, key)| key.as_deref()).collect();
-    matches!(
-        path.as_slice(),
-        [Some("list"), None, Some("cache_ttl" | "reload_interval")]
-            | [Some("service"), None, Some("timeout_ms")]
-            | [
-                Some("service"),
-                None,
-                Some("operation"),
-                None,
-                Some("timeout_ms")
-            ]
-            | [Some("pipeline"), Some("step"), None, Some("timeout_ms")]
-            | [
-                Some("pipeline"),
-                Some("step"),
-                None,
-                Some("parallel"),
-                None,
-                Some("timeout_ms")
-            ]
-    )
-}
-
-fn scalar(s: String, style: TScalarStyle, stack: &[(V, Option<String>)]) -> Result<V> {
+fn scalar(s: String, style: TScalarStyle) -> Result<V> {
     if style != TScalarStyle::Plain {
         return Ok(V::String(s));
     }
@@ -53,9 +27,6 @@ fn scalar(s: String, style: TScalarStyle, stack: &[(V, Option<String>)]) -> Resu
     {
         let v: V = serde_json::from_str(&s).map_err(|_| bad("number out of range"))?;
         if !matches_type(&v, "INTEGER") && !s.contains(['.', 'e', 'E']) {
-            if v.is_u64() && duration_field(stack) {
-                return Ok(v);
-            }
             if s == "-0" {
                 return Ok(json!(0));
             }
@@ -75,6 +46,31 @@ fn scalar(s: String, style: TScalarStyle, stack: &[(V, Option<String>)]) -> Resu
     Ok(V::String(s))
 }
 pub fn decode(src: &str) -> Result<Vec<V>> {
+    decode_at(src, "", None)
+}
+
+pub(super) fn decode_at(src: &str, name: &str, warnings: Option<&mut Vec<V>>) -> Result<Vec<V>> {
+    let mut edits = Vec::new();
+    let collect = warnings.is_some() && src.contains('\'');
+    let docs = decode_raw(src, collect.then_some(&mut edits)).map_err(|mut error| {
+        if error.code == "E_INVALID_STRUCTURE" {
+            if let Some((_, first)) = crate::quoting::recovery(src) {
+                error.message.push_str(". ");
+                error.message.push_str(&first.hint());
+            }
+        }
+        error
+    })?;
+    if let Some(out) = warnings {
+        out.extend(edits.iter().map(|edit| edit.warning(name)));
+    }
+    Ok(docs)
+}
+
+pub(super) fn decode_raw(
+    src: &str,
+    mut edits: Option<&mut Vec<crate::quoting::Edit>>,
+) -> Result<Vec<V>> {
     if src.len() > 1 << 20 {
         return Err(err("E_IMPORT_LIMIT", "source exceeds 1 MiB").stage("validate"));
     }
@@ -96,6 +92,7 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
     let mut docs = vec![];
     let mut stack: Vec<(V, Option<String>)> = vec![];
     let chars: Vec<char> = src.chars().collect();
+    let mut bytes = src.char_indices().enumerate().peekable();
     loop {
         let (ev, pos) = parser.next_token().map_err(|x| bad(x.to_string()))?;
         if stack.len() > 256 {
@@ -120,7 +117,44 @@ pub fn decode(src: &str) -> Result<Vec<V>> {
                 {
                     return Err(bad("empty YAML node"));
                 }
-                scalar(s, style, &stack)?
+                let value = matches!(
+                    stack.last(),
+                    Some((V::Array(_), _)) | Some((V::Object(_), Some(_)))
+                );
+                if (value && style == TScalarStyle::SingleQuoted && edits.is_some())
+                    || (style == TScalarStyle::Plain && s.contains(['\'', '"', '(']))
+                {
+                    while bytes.peek().is_some_and(|(i, _)| *i < pos.index()) {
+                        bytes.next();
+                    }
+                    if let Some(&(_, (byte, _))) = bytes.peek() {
+                        let key = stack.iter().rev().find_map(|(_, k)| k.as_deref());
+                        let guard = matches!(key, Some("when" | "all" | "any" | "not"));
+                        if style == TScalarStyle::SingleQuoted {
+                            if let (Some(out), Some(edit)) = (
+                                edits.as_mut(),
+                                crate::quoting::single_quoted(
+                                    src,
+                                    &s,
+                                    pos.line(),
+                                    pos.col(),
+                                    byte,
+                                    guard,
+                                ),
+                            ) {
+                                out.push(edit);
+                            }
+                        } else if (guard || matches!(key, Some("where" | "expression" | "rows")))
+                            && crate::quoting::split_expression(src, &s, byte)
+                        {
+                            return Err(bad(format!(
+                                "YAML punctuation interrupts an expression at line {}",
+                                pos.line()
+                            )));
+                        }
+                    }
+                }
+                scalar(s, style)?
             }
             _ => return Err(bad("tags, aliases and anchors forbidden")),
         };
@@ -255,6 +289,78 @@ fn check(k: &str, v: &V) -> Result<()> {
     }
     Ok(())
 }
+// Draft 7 cannot bind cell positions to the two header lengths.
+fn table_shape(table: &V) -> Result<()> {
+    let inputs = items(&table["inputs"]).len();
+    let outputs = items(&table["outputs"]);
+    let width = inputs + outputs.len();
+    let names: std::collections::BTreeSet<_> = outputs.iter().map(text).collect();
+    for (name, _) in pairs(&table["default"]) {
+        if name != "signal" && !names.contains(name.as_str()) {
+            return Err(bad("default variable must appear in outputs")
+                .at("", &format!("/table/default/{name}")));
+        }
+    }
+    static SIGNALS: OnceLock<V> = OnceLock::new();
+    let signals = SIGNALS.get_or_init(|| schema!("common")["definitions"]["signal"]["enum"].take());
+    let signal = outputs
+        .iter()
+        .position(|name| name == "signal")
+        .map(|j| inputs + j);
+    let mut tested = vec![false; inputs];
+    let mut bytes = 0;
+    for (i, row) in items(&table["rows"]).iter().enumerate() {
+        let cells = items(row);
+        let path = format!("/table/rows/{i}");
+        if cells.len() != width {
+            return Err(bad(format!("expected {width} cells, got {}", cells.len())).at("", &path));
+        }
+        let mut conditional = false;
+        for (j, cell) in cells[..inputs].iter().enumerate() {
+            let value = text(cell);
+            if value == "*" {
+                continue;
+            }
+            if !["==", "!=", ">=", "<=", ">", "<"].iter().any(|op| {
+                value
+                    .strip_prefix(op)
+                    .is_some_and(|rhs| !rhs.trim().is_empty())
+            }) {
+                return Err(bad("expected a comparison or *").at("", &format!("{path}/{j}")));
+            }
+            tested[j] = true;
+            conditional = true;
+            bytes += text(&table["inputs"][j]).len() + 1 + value.len();
+        }
+        if !conditional {
+            return Err(bad("use default for an unconditional row").at("", &path));
+        }
+        if let Some(j) = signal {
+            if !items(signals).contains(&cells[j]) {
+                return Err(bad("invalid table signal").at("", &format!("{path}/{j}")));
+            }
+        }
+        let values = &cells[inputs..];
+        if values.iter().all(V::is_object) {
+            return Err(bad("a row must return a signal or assign a variable").at("", &path));
+        }
+        // Bound copies of long output names as well as expanded comparisons.
+        for (name, cell) in outputs.iter().zip(values) {
+            if name != "signal" && !cell.is_object() {
+                bytes += text(name).len();
+            }
+        }
+        if bytes > 1 << 20 {
+            return Err(err("E_IMPORT_LIMIT", "expanded table exceeds 1 MiB")
+                .stage("validate")
+                .at("", &path));
+        }
+    }
+    if let Some(j) = tested.iter().position(|used| !used) {
+        return Err(bad("unused table input").at("", &format!("/table/inputs/{j}")));
+    }
+    Ok(())
+}
 // Draft 7 accepts integral JSON numbers written as 1.0. Canonicalize only
 // schema-defined integer fields. User payloads and expressions retain their types.
 fn normalize_resources(doc: &mut V) -> Result<()> {
@@ -277,65 +383,27 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
             V::Array(xs) => xs.as_mut_slice(),
             x => std::slice::from_mut(x),
         };
-        for (index, item) in group.iter_mut().enumerate() {
+        for item in group {
             match kind.as_str() {
                 "rule" => integer_at(item, "score")?,
-                "graph" => integer_at(item, "hops")?,
-                "list" => {
-                    integer_at(item, "cache_ttl")?;
-                    integer_at(item, "reload_interval")?;
+                "pipeline" => {
+                    if let Some(steps) = item.get_mut("step").and_then(V::as_array_mut) {
+                        for step in steps {
+                            integer_at(step, "hops")?;
+                            if let Some(members) =
+                                step.get_mut("parallel").and_then(V::as_array_mut)
+                            {
+                                for m in members {
+                                    integer_at(m, "hops")?;
+                                }
+                            }
+                        }
+                    }
                 }
                 "feature" => {
                     integer_at(item, "percentile")?;
                     if item["type"] == "TEMPORAL" {
                         integer_at(item, "fallback")?;
-                    }
-                }
-                "service" => {
-                    integer_at(item, "timeout_ms")?;
-                    let service_id = text(&item["id"]).to_owned();
-                    if let Some(ops) = item.get_mut("operation").and_then(V::as_array_mut) {
-                        let mut ids = std::collections::BTreeSet::new();
-                        for (op_index, op) in ops.iter_mut().enumerate() {
-                            let id = text(&op["id"]);
-                            if !ids.insert(id.to_owned()) {
-                                return Err(err(
-                                    "E_DUPLICATE_ID",
-                                    format!("duplicate operation {service_id}.{id}"),
-                                )
-                                .stage("validate")
-                                .at("", &format!("/service/{index}/operation/{op_index}/id")));
-                            }
-                            integer_at(op, "timeout_ms")?;
-                            if let Some(response) = op.get_mut("response") {
-                                if response.get("mapping").is_none() {
-                                    if let Some(fields) =
-                                        response.get("fields").and_then(V::as_object)
-                                    {
-                                        response["mapping"] = V::Object(
-                                            fields
-                                                .keys()
-                                                .map(|k| (k.clone(), V::String(k.clone())))
-                                                .collect(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                "pipeline" => {
-                    if let Some(steps) = item.get_mut("step").and_then(V::as_array_mut) {
-                        for step in steps {
-                            integer_at(step, "timeout_ms")?;
-                            if let Some(members) =
-                                step.get_mut("parallel").and_then(V::as_array_mut)
-                            {
-                                for member in members {
-                                    integer_at(member, "timeout_ms")?;
-                                }
-                            }
-                        }
                     }
                 }
                 _ => (),
@@ -378,13 +446,19 @@ pub(super) fn validate_documents(
             return Err(bad("empty import header file"));
         }
         check(if header { "import-header" } else { "authoring" }, d)?;
+        if let Some(table) = d.get("table") {
+            table_shape(table)?;
+        }
         super::feature::expand(d, expansion)?;
         normalize_resources(d)?;
     }
     Ok(docs)
 }
 pub fn input(src: &str) -> Result<V> {
-    let mut ds = decode(src)?;
+    input_with_warnings(src, None)
+}
+pub(super) fn input_with_warnings(src: &str, warnings: Option<&mut Vec<V>>) -> Result<V> {
+    let mut ds = decode_at(src, "input-schema", warnings)?;
     if ds.len() != 1 {
         return Err(bad("expected one input contract"));
     }

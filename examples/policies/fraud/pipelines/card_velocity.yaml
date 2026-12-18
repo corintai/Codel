@@ -1,0 +1,41 @@
+import:
+  actions: [actions/decisions.yaml]
+  features: [features/card_velocity.yaml]
+  rulesets: [rulesets/card_velocity.yaml]
+
+pipeline:
+  id: card_velocity
+  name: "PostgreSQL · 试卡识别"
+
+  step:
+    - id: evaluate
+      ruleset: card_velocity_risk
+      when: feature.declines_10m != null
+      next: end
+
+  decision:
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        actions:
+          - action: VERIFY_CARD
+        set:
+          declines_10m: "${feature.declines_10m}"
+
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "PASS"
+      results:
+        outcome: PASS
+        set:
+          declines_10m: "${feature.declines_10m}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_DATA

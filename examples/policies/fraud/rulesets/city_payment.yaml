@@ -1,0 +1,16 @@
+import:
+  rules: [rules/city_payment.yaml]
+
+ruleset:
+  id: city_payment_risk
+  mode: ALL
+
+  rules:
+    - unfamiliar_city
+
+  conclusion:
+    - when: total_score >= 1
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

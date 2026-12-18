@@ -1,0 +1,9 @@
+{
+  "outcome": "APPROVE",
+  "reasons": [
+    {"code": "READ_ALLOWED", "visibility": "INTERNAL"}
+  ],
+  "actions": [
+    {"action": "READ_DOCUMENT"}
+  ]
+}

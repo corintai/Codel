@@ -1,0 +1,11 @@
+{
+  "outcome": "APPROVE",
+  "actions": [
+    {
+      "action": "MASK_IDENTIFIERS"
+    },
+    {
+      "action": "AUDIT_EXPORT"
+    }
+  ]
+}

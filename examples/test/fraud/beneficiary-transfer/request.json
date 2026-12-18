@@ -1,0 +1,6 @@
+{
+  "operation": "beneficiary.transfer",
+  "subject": "regular",
+  "payee_id": "normal",
+  "amount": 1800
+}

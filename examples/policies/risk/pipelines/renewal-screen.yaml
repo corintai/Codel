@@ -1,0 +1,38 @@
+pipeline:
+  id: renewal_screen
+  name: "检查受理渠道、合同和担保关系"
+
+  step:
+    - id: guarantor_links
+      graph: guarantor_links
+      start: facts.subject
+      hops: 2
+      when:
+        all:
+          - subset(["income", "guarantor"], facts.contract.consents)
+          - lower(trim(facts.channel)) not in list.paused_channels
+          - upper(trim(facts.contract.id)) in list.renewable_contracts
+      next: end
+
+  decision:
+    - when: results.guarantor_links.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+
+    - when: results.guarantor_links.status != "COMPLETED"
+      results:
+        outcome: HOLD
+
+    - when:
+        not:
+          - graph.guarantor_links.complete
+      results:
+        outcome: HOLD
+
+    - when: graph.guarantor_links.count > 0
+      results:
+        outcome: REVIEW
+
+    - default: true
+      results:
+        outcome: PASS

@@ -1,6 +1,7 @@
 mod access;
 pub use access::SqlAccess;
 mod dialect;
+mod schema;
 mod sql;
 use super::*;
 use codel_engine::Call;
@@ -33,15 +34,15 @@ fn default_pool() -> u32 {
 fn default_timeout() -> u64 {
     3000
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(skip)]
     pub access: Option<SqlAccess>,
+    #[serde(skip)]
+    queries: BTreeMap<String, DatasetPlan>,
     pub driver: String,
     pub url: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    optional: bool,
     #[serde(default = "default_pool")]
     pool_size: u32,
     #[serde(default = "default_timeout")]
@@ -54,15 +55,13 @@ pub struct Config {
     pub trace_parameters: bool,
     #[serde(default)]
     entities: BTreeMap<String, Entity>,
-    /// Decode JSON strings returned by Redis.
-    #[serde(default)]
-    json: bool,
 }
 
-#[derive(Default, Deserialize, serde::Serialize)]
+#[derive(Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Entity {
     table: Option<String>,
+    #[serde(rename = "fields")]
     columns: BTreeMap<String, sql::Type>,
     // A JSON snapshot or list can be stored in one physical column.
     field: Option<String>,
@@ -77,8 +76,19 @@ struct Entity {
     available_at: Option<String>,
 }
 
+#[derive(Clone, Default)]
+struct DatasetPlan {
+    redis: Option<RedisPlan>,
+    lookup_keys: Vec<String>,
+    aggregate: Vec<String>,
+    temporal: Vec<String>,
+}
+
 #[derive(Default)]
 struct Mapping {
+    redis: Option<RedisRead>,
+    // A snapshot can be keyed by a later equality in where.all.
+    key_predicate: Option<usize>,
     table: Option<String>,
     events: Option<Events>,
     field: Option<String>,
@@ -93,27 +103,212 @@ struct Mapping {
     cache_ttl_seconds: u64,
     json: bool,
 }
+
+#[derive(Clone, serde::Serialize)]
+pub enum RedisPlan {
+    Value(String),
+    Hash(BTreeMap<String, String>),
+    Json(BTreeMap<String, String>),
+}
+
+enum RedisRead {
+    Value(String),
+    Hash(String, String),
+    Json(String, String),
+}
+
+impl RedisPlan {
+    fn select(&self, field: Option<&V>, id: &str) -> Result<RedisRead> {
+        let name = match field {
+            Some(f) => f.as_str().ok_or_else(invalid)?,
+            None => id,
+        };
+        let select =
+            |fields: &BTreeMap<String, String>| fields.get(name).cloned().ok_or_else(invalid);
+        Ok(match self {
+            Self::Value(ty) if field.is_none() => RedisRead::Value(ty.clone()),
+            Self::Value(_) => return Err(invalid()),
+            Self::Hash(fields) => RedisRead::Hash(name.into(), select(fields)?),
+            Self::Json(fields) => RedisRead::Json(name.into(), select(fields)?),
+        })
+    }
+}
+
+impl RedisRead {
+    fn command(&self, key: &str) -> redis::Cmd {
+        let mut cmd = redis::Cmd::new();
+        match self {
+            Self::Hash(field, _) => cmd.arg("HGET").arg(key).arg(field),
+            _ => cmd.arg("GET").arg(key),
+        };
+        cmd
+    }
+
+    fn result(&self, raw: Option<String>) -> Result<V> {
+        let missing = || json!({"found":false});
+        let Some(raw) = raw else {
+            return Ok(missing());
+        };
+        let (value, ty) = match self {
+            Self::Json(field, ty) => {
+                let mut doc: V = serde_json::from_str(&raw).map_err(|_| invalid())?;
+                let Some(value) = doc.as_object_mut().ok_or_else(invalid)?.remove(field) else {
+                    return Ok(missing());
+                };
+                (value, ty)
+            }
+            Self::Value(ty) | Self::Hash(_, ty) => {
+                let value = if ty == "STRING" {
+                    V::String(raw)
+                } else {
+                    serde_json::from_str(&raw).map_err(|_| invalid())?
+                };
+                (value, ty)
+            }
+        };
+        if !value.is_null() && !codel_lang::matches_type(&value, ty) {
+            return Err(err("E_BINDING", format!("Redis lookup expected {ty}")));
+        }
+        Ok(json!({"found":true,"value":value}))
+    }
+}
+
+impl Mapping {
+    fn redis_key(&self, prefix: &str, values: &V) -> Result<String> {
+        let values = values.as_object().ok_or_else(invalid)?;
+        if self.keys.is_empty() || values.len() != self.keys.len() {
+            return Err(invalid());
+        }
+        let mut out = prefix.to_owned();
+        for (i, name) in self.keys.iter().enumerate() {
+            let part = values
+                .get(name)
+                .and_then(V::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    err(
+                        "E_BINDING",
+                        format!("Redis key {name} requires a nonempty string"),
+                    )
+                })?;
+            // ("a:b", "c") and ("a", "b:c") must not address the same record.
+            if self.keys.len() > 1 && part.contains(':') {
+                return Err(err(
+                    "E_BINDING",
+                    format!("Redis key component {name} cannot contain ':'"),
+                ));
+            }
+            if i != 0 {
+                out.push(':');
+            }
+            out.push_str(part);
+        }
+        Ok(out)
+    }
+}
+
 impl Config {
+    pub fn set_feature_contract(&mut self, id: &str, contract: &V, redis: Option<RedisPlan>) {
+        let names = |values: &V| {
+            codel_lang::items(values)
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        };
+        self.queries.insert(
+            id.to_owned(),
+            DatasetPlan {
+                redis,
+                lookup_keys: names(&contract["lookup"]["keys"]),
+                aggregate: names(&contract["aggregate"]["dimensions"]),
+                temporal: names(&contract["temporal"]["dimensions"]),
+            },
+        );
+    }
+
+    /// Only logical aliases and declared input types. Apply the same physical
+    /// table/column grants used by the query planner, without connecting.
+    pub fn catalog_datasets(&self) -> BTreeMap<String, BTreeMap<String, String>> {
+        self.dataset_types(true)
+    }
+    /// Check contract references before projecting the host's grants.
+    pub fn declared_dataset_types(&self) -> BTreeMap<String, BTreeMap<String, String>> {
+        self.dataset_types(false)
+    }
+    fn dataset_types(&self, authorized: bool) -> BTreeMap<String, BTreeMap<String, String>> {
+        let mut datasets = BTreeMap::new();
+        if self.driver == "redis" {
+            return datasets;
+        }
+        for (alias, entity) in &self.entities {
+            let mut mapping = Mapping {
+                table: Some(entity.table.as_ref().unwrap_or(alias).clone()),
+                ..Mapping::default()
+            };
+            let allowed = |m: &Mapping| {
+                self.access
+                    .as_ref()
+                    .is_none_or(|a| a.check(self, m).is_ok())
+            };
+            if authorized && !allowed(&mapping) {
+                continue;
+            }
+            let mut fields = BTreeMap::new();
+            for (name, ty) in &entity.columns {
+                mapping.field = Some(name.clone());
+                if !authorized || (!self.scope.contains_key(name) && allowed(&mapping)) {
+                    let kind = match ty {
+                        sql::Type::Text => "STRING",
+                        sql::Type::Integer => "INTEGER",
+                        sql::Type::Number => "NUMBER",
+                        sql::Type::Boolean => "BOOLEAN",
+                    };
+                    fields.insert(name.clone(), kind.to_owned());
+                }
+            }
+            datasets.insert(alias.clone(), fields);
+        }
+        datasets
+    }
+
     // The host and the executor lower the same immutable policy declarations.
     // No connection, environment access or schema probe is needed for authorization.
     fn mapping(&self, kind: &str, id: &str, d: &V, plan: Option<&FeatureQuery>) -> Result<Mapping> {
         let lookup = &d["lookup"];
         if self.driver == "redis" {
-            if kind != "lookup" || !matches!(lookup["method"].as_str(), Some("GET" | "HGET")) {
+            let dataset = self
+                .queries
+                .get(codel_lang::text(&d["from"]))
+                .ok_or_else(invalid)?;
+            let equals = lookup["equals"].as_object().ok_or_else(invalid)?;
+            if kind != "lookup"
+                || equals.is_empty()
+                || dataset.lookup_keys.len() != equals.len()
+                || !dataset
+                    .lookup_keys
+                    .iter()
+                    .all(|name| equals.contains_key(name))
+            {
                 return Err(invalid());
             }
             return Ok(Mapping {
+                // The binding, never predicate order or map iteration, defines the physical key.
+                keys: dataset.lookup_keys.clone(),
+                redis: Some(
+                    dataset
+                        .redis
+                        .as_ref()
+                        .ok_or_else(invalid)?
+                        .select(lookup.get("field"), id)?,
+                ),
                 current: true,
-                json: self.json,
                 ..Mapping::default()
             });
         }
         let logical = match kind {
-            "lookup" if lookup["method"] == "SELECT" => {
-                lookup["table"].as_str().ok_or_else(invalid)?
-            }
-            "feature" => d["entity"].as_str().ok_or_else(invalid)?,
-            "list" => id,
+            "lookup" if lookup["equals"].is_object() => d["from"].as_str().ok_or_else(invalid)?,
+            "feature" => d["from"].as_str().ok_or_else(invalid)?,
+            "list" => d["from"].as_str().unwrap_or(id),
             _ => return Err(invalid()),
         };
         let defaults = Entity::default();
@@ -137,7 +332,7 @@ impl Config {
                 }
                 let field = lookup["field"].as_str().unwrap_or(id);
                 m.field = Some(field.into());
-                m.keys = lookup["query_key"]
+                m.keys = lookup["equals"]
                     .as_object()
                     .ok_or_else(invalid)?
                     .keys()
@@ -160,6 +355,26 @@ impl Config {
                     m.events = Some(Events::from_query(q, d, entity)?);
                 } else {
                     // TEMPORAL and pre-grouped event histories use a row-array snapshot.
+                    if let (Some(dataset), Some(query)) = (self.queries.get(logical), plan) {
+                        let dims = if d["type"] == "TEMPORAL" {
+                            &dataset.temporal
+                        } else {
+                            &dataset.aggregate
+                        };
+                        if !dims.iter().any(|k| k == dimension) {
+                            let (i, k) = query
+                                .predicates
+                                .iter()
+                                .enumerate()
+                                .find_map(|(i, p)| {
+                                    let col = p.equality_column()?;
+                                    dims.iter().any(|k| k == col).then_some((i, col))
+                                })
+                                .ok_or_else(invalid)?;
+                            m.keys[0] = k.to_owned();
+                            m.key_predicate = Some(i);
+                        }
+                    }
                     m.field = Some(entity.field.as_deref().unwrap_or("records").into());
                     m.json = true;
                 }
@@ -293,7 +508,6 @@ struct Prepared {
 }
 
 enum Database {
-    Unconfigured,
     Pg(sqlx::PgPool),
     Sqlite(sqlx::SqlitePool),
     MySql(sqlx::MySqlPool),
@@ -303,7 +517,7 @@ enum Database {
 pub struct Source {
     config: Config,
     lists: Mutex<BTreeMap<String, ListSnapshot>>,
-    db: Database,
+    db: tokio::sync::OnceCell<Database>,
     prepared_only: bool,
     queries: RwLock<BTreeMap<String, Vec<Arc<Prepared>>>>,
     // Per binding and per Runtime. Only authoritative positive Lookup observations are reusable.
@@ -334,11 +548,7 @@ impl Source {
     /// Excludes the database URL and connection credentials.
     pub fn binding_manifest(&self, call: &Call) -> V {
         let cfg = &self.config;
-        let logical = if call.kind == "lookup" {
-            &call.declaration["lookup"]["table"]
-        } else {
-            &call.declaration["entity"]
-        };
+        let logical = &call.declaration["from"];
         json!([
             cfg.driver,
             config_env_key(&cfg.url)
@@ -352,20 +562,26 @@ impl Source {
             cfg.default_schema,
             cfg.key_prefix,
             cfg.scope,
-            logical.as_str().and_then(|name| cfg.entities.get(name)),
-            cfg.json
+            if cfg.driver == "redis" {
+                json!(logical
+                    .as_str()
+                    .and_then(|name| cfg.queries.get(name))
+                    .map(|q| (&q.lookup_keys, &q.redis)))
+            } else {
+                json!(logical.as_str().and_then(|name| cfg.entities.get(name)))
+            }
         ])
     }
+    // A successful initialization pins one pool to this provider and runtime.
+    // A failed URL resolution leaves the cell empty for a later attempt.
+    async fn database(&self) -> Result<&Database> {
+        self.db
+            .get_or_try_init(|| async { Self::connect(&self.config) })
+            .await
+    }
+
     fn connect(config: &Config) -> Result<Database> {
-        if config.optional && !matches!(config.driver.as_str(), "postgres" | "mysql" | "risingwave")
-        {
-            return Err(invalid());
-        }
-        let url = match resolve_optional(&config.url)? {
-            Some(url) => url,
-            None if config.optional => return Ok(Database::Unconfigured),
-            None => return Err(err("E_BINDING", "required provider URL is unset")),
-        };
+        let url = resolve_config_value(&config.url)?;
         let size = config.pool_size;
         Ok(match config.driver.as_str() {
             "risingwave" | "postgres" => Database::Pg(
@@ -419,12 +635,11 @@ impl Source {
             || !(1..=120000).contains(&config.timeout_ms)
             || (config.driver == "redis"
                 && (!config.entities.is_empty() || !config.scope.is_empty()))
-            || (config.driver != "redis" && config.json)
         {
             return Err(invalid());
         }
-        let db = Self::connect(&config)?;
-        if matches!(db, Database::Redis(_)) {
+        config_env_key(&config.url)?;
+        let db = if config.driver == "redis" {
             let prefix = config
                 .key_prefix
                 .as_deref()
@@ -439,9 +654,14 @@ impl Source {
             {
                 return Err(invalid());
             }
-        } else if config.key_prefix.is_some() {
-            return Err(invalid());
-        }
+            tokio::sync::OnceCell::new_with(Some(Self::connect(&config)?))
+        } else {
+            dialect::Dialect::new(&config.driver)?;
+            if config.key_prefix.is_some() || config.url.trim().is_empty() {
+                return Err(invalid());
+            }
+            tokio::sync::OnceCell::new()
+        };
         if let Some(schema) = &config.default_schema {
             identifier(schema)?;
         }
@@ -668,23 +888,13 @@ impl Source {
     async fn fetch(&self, c: &Call, prepared: &Prepared, trace: Option<&QueryTrace>) -> Result<V> {
         let m = &prepared.mapping;
         let strict = prepared.strict;
-        if let Database::Redis(client) = &self.db {
-            let key = c.args["key"]
-                .as_str()
-                .filter(|k| !k.is_empty())
-                .ok_or_else(invalid)?;
-            let key = format!(
-                "{}{key}",
-                self.config.key_prefix.as_deref().ok_or_else(invalid)?
-            );
-            let mut cmd = redis::cmd("GET");
-            if c.declaration["lookup"]["method"] == "HGET" {
-                cmd = redis::cmd("HGET");
-                cmd.arg(key)
-                    .arg(c.args["field"].as_str().ok_or_else(invalid)?);
-            } else {
-                cmd.arg(key);
-            }
+        if let Some(Database::Redis(client)) = self.db.get() {
+            let key = m.redis_key(
+                self.config.key_prefix.as_deref().ok_or_else(invalid)?,
+                &c.args["key"],
+            )?;
+            let read = m.redis.as_ref().ok_or_else(invalid)?;
+            let cmd = read.command(&key);
             let mut conn = client
                 .get_multiplexed_async_connection()
                 .await
@@ -693,10 +903,7 @@ impl Source {
                 .query_async(&mut conn)
                 .await
                 .map_err(|_| unavailable())?;
-            return match value {
-                None => Ok(json!({"found":false})),
-                Some(s) => Ok(json!({"found":true,"value":decode(V::String(s),m.json)?})),
-            };
+            return read.result(value);
         }
         let template = prepared.template.as_ref().ok_or_else(invalid)?;
         let (sql, values) = template.bind(c)?;
@@ -800,7 +1007,9 @@ impl Source {
                 if c.kind == "feature"
                     && rows.iter().any(|row| {
                         let key = &row[&m.keys[0]];
-                        let expected = &c.args["dimension"];
+                        let expected = m
+                            .key_predicate
+                            .map_or(&c.args["dimension"], |i| &c.args["filters"][i][2]);
                         if key.is_number() && expected.is_number() {
                             !codel_lang::matches_type(key, "NUMBER")
                                 || key.as_f64() != expected.as_f64()
@@ -847,8 +1056,7 @@ impl Source {
                     .collect()
             }};
         }
-        match &self.db {
-            Database::Unconfigured => Err(unavailable()),
+        match self.database().await? {
             Database::Pg(pool) => fetch!(pool, pg),
             Database::Sqlite(pool) => fetch!(pool, sqlite),
             Database::MySql(pool) => fetch!(pool, mysql),
@@ -977,36 +1185,131 @@ fn mysql(row: &sqlx::mysql::MySqlRow, i: usize) -> Result<V> {
 mod tests {
     use super::*;
 
-    fn missing_url(driver: &str, optional: bool) -> Config {
+    fn missing_url(driver: &str) -> Config {
         serde_json::from_value(json!({
-            "driver":driver,"optional":optional,"url":"${CODEL_TEST_MISSING_SQL_URL_97B13}",
+            "driver":driver,"url":"${CODEL_TEST_MISSING_SQL_URL_97B13}",
             "default_schema":"demo"
         }))
         .unwrap()
     }
 
     #[test]
-    fn optional_sql_still_validates_and_fails_on_use() {
-        for driver in ["mysql", "postgres", "risingwave"] {
-            assert!(Source::open(missing_url(driver, false)).is_err());
-            let source = Source::open(missing_url(driver, true)).unwrap();
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .build()
-                .unwrap();
-            assert!(runtime.block_on(source.query("SELECT 1", vec![])).is_err());
-            let mut bad = missing_url(driver, true);
+    fn redis_reads_decode_the_declared_scalar_and_only_the_selected_member() {
+        let found = |v: V| json!({"found":true, "value":v});
+        let missing = json!({"found":false});
+        for (kind, raw, expected) in [
+            ("STRING", "00123", json!("00123")),
+            ("STRING", "true", json!("true")),
+            ("INTEGER", "42", json!(42)),
+            ("NUMBER", "42.5", json!(42.5)),
+            ("BOOLEAN", "false", json!(false)),
+        ] {
+            let value = RedisRead::Value(kind.into());
+            let hash = RedisRead::Hash("amount".into(), kind.into());
+            for read in [value, hash] {
+                assert_eq!(
+                    read.result(Some(raw.into())).unwrap(),
+                    found(expected.clone())
+                );
+                assert_eq!(read.result(None).unwrap(), missing);
+            }
+            let read = RedisRead::Json("amount".into(), kind.into());
+            let doc = json!({"amount":expected,"ignored":{"other":1}});
+            assert_eq!(read.result(Some(doc.to_string())).unwrap(), found(expected));
+        }
+        let read = RedisRead::Json("amount".into(), "INTEGER".into());
+        assert_eq!(read.result(None).unwrap(), missing);
+        assert_eq!(read.result(Some(r#"{"other":1}"#.into())).unwrap(), missing);
+        assert_eq!(
+            read.result(Some(r#"{"amount":null}"#.into())).unwrap(),
+            found(V::Null)
+        );
+        for bad in [
+            "{",
+            "null",
+            "[]",
+            "123",
+            r#"{"amount":"42"}"#,
+            r#"{"amount":{}}"#,
+            r#"{"amount":false}"#,
+        ] {
+            assert_eq!(read.result(Some(bad.into())).unwrap_err().code, "E_BINDING");
+        }
+        let scalar = RedisRead::Value("INTEGER".into());
+        for bad in ["", "oops", "true", "1.5", "9007199254740992"] {
+            assert_eq!(
+                scalar.result(Some(bad.into())).unwrap_err().code,
+                "E_BINDING"
+            );
+        }
+    }
+
+    #[test]
+    fn redis_keys_follow_declared_order_and_keep_single_keys_intact() {
+        let mut m = Mapping {
+            keys: vec!["tenant_id".into(), "account_id".into()],
+            ..Mapping::default()
+        };
+        let both = json!({"account_id":"A1001", "tenant_id":"shop42"});
+        assert_eq!(
+            m.redis_key("balance:", &both).unwrap(),
+            "balance:shop42:A1001"
+        );
+        m.keys.reverse();
+        assert_eq!(
+            m.redis_key("balance:", &both).unwrap(),
+            "balance:A1001:shop42"
+        );
+        for malformed in [
+            json!({"tenant_id":"shop42"}),
+            json!({"tenant_id":"shop42","other":"A1001"}),
+            json!({"tenant_id":"shop42","account_id":"A1001","extra":"B"}),
+            json!({"tenant_id":"shop42","account_id":1}),
+            json!({"tenant_id":"","account_id":"A1001"}),
+            json!({"tenant_id":"shop42","account_id":"a:b"}),
+        ] {
+            assert_eq!(
+                m.redis_key("balance:", &malformed).unwrap_err().code,
+                "E_BINDING"
+            );
+        }
+        m.keys.truncate(1);
+        assert_eq!(
+            m.redis_key("balance:", &json!({"account_id":"a:b"}))
+                .unwrap(),
+            "balance:a:b"
+        );
+    }
+
+    #[test]
+    fn all_sql_drivers_defer_environment_resolution_but_validate_structure() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for driver in ["sqlite", "mysql", "postgres", "risingwave", "clickhouse"] {
+            let source = Source::open(missing_url(driver)).unwrap();
+            assert!(!source.db.initialized());
+            let e = runtime
+                .block_on(source.query("SELECT 1", vec![]))
+                .unwrap_err();
+            assert_eq!(e.code, "E_BINDING");
+            assert!(!source.db.initialized());
+            let mut bad = missing_url(driver);
             bad.default_schema = Some("bad schema".into());
             assert!(Source::open(bad).is_err());
+            let mut bad = missing_url(driver);
+            bad.url = "${URL}/db".into();
+            assert!(Source::open(bad).is_err());
         }
-        assert!(Source::open(missing_url("sqlite", true)).is_err());
     }
 
     #[test]
     fn only_mysql_can_use_the_url_database_for_unqualified_tables() {
         for driver in ["mysql", "postgres", "risingwave"] {
-            let mut config = missing_url(driver, true);
+            let mut config = missing_url(driver);
             config.default_schema = None;
-            let d = json!({"lookup":{"method":"SELECT","table":"reports","query_key":{"id":1}}});
+            let d = json!({"from":"reports","lookup":{"equals":{"id":1}}});
             assert_eq!(
                 config.sql_access("lookup", "score", &d, None).is_ok(),
                 driver == "mysql"

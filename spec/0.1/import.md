@@ -38,30 +38,24 @@ members in group and member declaration order. Remove imports. Emit a
 splitting grouped Rules and Rulesets into one
 document per item. Keep `codel` only on the normalized Registry. Carry the
 effective language version in the resolution context without inserting
-fields into other resources. Keep `registry`, `feature`, `list`, `service`,
-`model`, `state` and `graph` as arrays.
+fields into other resources. Keep `registry`, `feature`, `state` and `action` as arrays.
 Validate each document. Imports neither merge fields nor change execution order.
 
 ## 2. Import groups
 
 Declaration keys are singular. Each import group uses a plural name and
-contains file paths. For example, `import.services` can point to one file
-with several named Services. A step uses `service: catalog.stock` to select
-operation `stock` within Service `catalog`.
+contains file paths. List membership and Service, Model and Graph calls reference the Catalog directly. Reject imports for those four kinds.
 Reject singular import groups and plural resource declarations.
 
 | Group | Required declaration in each target file |
 |---|---|
+| `import.actions` | An [`action`](action.md) sequence |
 | `import.rules` | At least one `rule` |
 | `import.tables` | At least one [`table`](table.md) |
 | `import.rulesets` | At least one `ruleset` |
 | `import.pipelines` | At least one `pipeline` |
 | `import.features` | A `feature` or `feature_group` collection |
-| `import.lists` | A `list` collection |
-| `import.services` | A [`service`](service.md) sequence |
-| `import.models` | A [`model`](model.md) sequence |
 | `import.states` | A [`state`](state.md) sequence |
-| `import.graphs` | A [`graph`](graph.md) sequence |
 
 An `import` must contain at least one group. Each group contains 1–256
 unique paths. Any resource may declare dependencies. A Registry is an entry
@@ -145,24 +139,11 @@ feature:
     expression: facts.batch_size - 100
 ```
 
-A read in a condition or value expression counts as a reference, as does
-a State step's `state` selector. For example, if each resource in the
-[guarded Rule call](rule.md#guarded-rule-call) and its [State steps](state.md#writes)
-occupies a separate file, the direct imports are as follows.
-
-| Referring file | Required import groups and target IDs |
-|---|---|
-| Pipeline | `services` for `document`, `graphs` for `authors`, `rules` for `flagged_submission` and `states` for `strikes` |
-| Rule | `graphs` for `authors` and `models` for `submission` |
-
-Both files read the Graph. Only the Pipeline calls the Service. The Rule
-reads the existing step output `service.scan.matched` without importing
-the Service.
-
-All external references require source declarations. This includes a List
-whose data comes entirely from the host. Resolve the declaration before
-binding. If a reachable declaration lacks a required direct import, report
-`E_IMPORT_REQUIRED`. An ID absent from the resolved set is unresolved.
+A read of a Feature or State counts as a reference. For the
+[guarded Rule call](rule.md#guarded-rule-call) and [State steps](state.md#writes)
+in separate files, the Pipeline imports the Rule and State. The Rule reads
+existing step outputs without importing the corresponding assets.
+Report a missing required direct import as `E_IMPORT_REQUIRED`.
 
 | Limit | Maximum |
 |---|---|

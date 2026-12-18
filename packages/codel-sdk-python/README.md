@@ -13,8 +13,8 @@ to read its version manifest offline.
 ```python
 from corint_codel import Policy
 
-with Policy("examples/risk/risk-pricing") as policy:
-    facts = {"operation": "credit.quote", "grade": "B", "term_months": 24}
+with Policy("examples/policies/risk") as policy:
+    facts = {"operation": "credit.rate", "grade": "B", "term_months": 24}
     print(policy.execute(facts, 1767225600)["set"])
 ```
 
@@ -29,12 +29,32 @@ Report timeouts with `TimeoutError` and transfer failures with `ConnectionError`
 Raise `AsOfUnavailable` when the requested historical snapshot is unavailable.
 Wait for completion before leaving the context manager.
 
+## In-memory bindings
+
+Pass a Python dictionary as `bindings` to `Policy` or `Engine`. Call
+`policy.catalog()` to read the active provider metadata.
+Use a trusted document. Reloading policy files retains that document.
+To publish a new binding revision, prepare a new handle before switching
+requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+
+To [check SQL schemas](../codel-runtime/README.md#check-sql-schemas)
+before loading a policy, use `from corint_codel import check_sql_schema`.
+Call `check_sql_schema(path)` for all SQL sources or
+`check_sql_schema(path, "scenario_sqlite")` for one provider. Pass a trusted
+bindings file path or dictionary. This check runs only when requested.
+
+See the [catalog contract](../codel-runtime/README.md#resource-catalog).
+
 ## Snapshots and hot reload
+
+These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+Run from the checkout root. The engine validates every required resource at load time.
 
 ```python
 from corint_codel import Engine
 
-with Engine("examples/risk/risk-pricing") as engine:
+with Engine("packages/codel-sdk-python/examples/runtime-home/policy", bindings="packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml") as engine:
     with engine.snapshot() as pinned:
         revision = engine.reload()
         print(pinned.revision, engine.revision)
@@ -57,7 +77,7 @@ Use the context manager for the lifetime of the application.
 ```python
 from corint_codel import Engine
 
-with Engine("examples/risk/risk-pricing", reload="watch",
+with Engine("packages/codel-sdk-python/examples/runtime-home/policy", bindings="packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml", reload="watch",
             debounce_ms=500, poll_interval_ms=5000) as engine:
     print(engine.reload_status())
 ```

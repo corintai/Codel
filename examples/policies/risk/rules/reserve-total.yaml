@@ -1,0 +1,6 @@
+rule:
+  id: reserve_total
+  name: "Treat an empty reservation set as zero"
+  when: "true"
+  set:
+    vars.pending: 0

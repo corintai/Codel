@@ -1,0 +1,121 @@
+import:
+  rules: [rules/payee-blocked.yaml]
+  tables: [tables/transfer-bands.yaml]
+  features: [features/transfer.yaml]
+  states: [states/payee-challenges.yaml]
+  actions: [actions/decisions.yaml]
+
+pipeline:
+  id: beneficiary_transfer
+  name: "分别核验双方身份，同一付款人连续两次异常则转人工"
+
+  step:
+    - id: identities
+      parallel:
+        - id: sender
+          service: applicant_verification.identity
+          params:
+            subject: "${facts.subject}"
+
+        - id: recipient
+          service: applicant_verification.identity
+          params:
+            subject: "${facts.payee_id}"
+      next: screen
+
+    - id: screen
+      rule: payee_blocked
+      when:
+        all:
+          - results.identities.status == "COMPLETED"
+          - service.sender.available
+          - service.recipient.available
+      next: classify
+
+    - id: classify
+      table: transfer_bands
+      when:
+        all:
+          - results.screen.status == "COMPLETED"
+          - not:
+              - results.screen.matched
+          - feature.typical_transfer != null
+      next: challenge
+
+    - id: challenge
+      state: payee_challenges
+      operation: INCREMENT
+      value: 1
+      when:
+        all:
+          - results.classify.status == "COMPLETED"
+          - results.classify.signal == "REVIEW"
+      next: clear
+
+    - id: clear
+      state: payee_challenges
+      operation: SET
+      value: 0
+      when:
+        all:
+          - results.classify.status == "COMPLETED"
+          - results.classify.signal == "PASS"
+      next: end
+
+  decision:
+    - when: results.screen.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: PROBE_IDENTITY_SERVICE
+            to: identity_probe
+
+    - when:
+        all:
+          - results.screen.status == "COMPLETED"
+          - results.screen.matched
+      results:
+        outcome: DECLINE
+        actions:
+          - action: BLOCK_TRANSFER
+
+    - when: results.classify.status != "COMPLETED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: VERIFY_FIRST_TRANSFER
+
+    - when:
+        all:
+          - results.classify.status == "COMPLETED"
+          - results.classify.signal == "REVIEW"
+          - state.payee_challenges.found
+          - state.payee_challenges.value >= 2
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REVIEW_RECIPIENT
+            params:
+              queue: beneficiary_risk
+              priority: HIGH
+        set:
+          consecutive_challenges: "${state.payee_challenges.value}"
+          smallest_30d: "${feature.smallest_transfer}"
+          median_30d: "${feature.typical_transfer}"
+          largest_30d: "${feature.largest_transfer}"
+
+    - when:
+        all:
+          - results.classify.status == "COMPLETED"
+          - results.classify.signal == "PASS"
+          - exists(vars.transfer_limit)
+      results:
+        outcome: APPROVE
+        set:
+          transfer_limit: "${vars.transfer_limit}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        actions:
+          - action: VERIFY_PAYEE

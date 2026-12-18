@@ -1,0 +1,71 @@
+codel: "0.1"
+
+import:
+  pipelines:
+    - pipelines/export.yaml
+    - pipelines/data-export.yaml
+    - pipelines/data-protection.yaml
+    - pipelines/privileged-operation.yaml
+    - pipelines/resource-access.yaml
+    - pipelines/download.yaml
+
+registry:
+  - pipeline: export_data
+    when:
+      all:
+        - facts.operation == "data.export"
+        - exists(facts.subject)
+        - facts.subject != ""
+
+  - pipeline: data_export
+    when:
+      all:
+        - facts.operation == "customer.export"
+        - exists(facts.export_permitted)
+        - exists(facts.managed_device)
+        - exists(facts.target)
+        - exists(facts.text)
+        - exists(facts.record_count)
+        - exists(facts.security_approved)
+        - exists(facts.manager_approved)
+
+  - pipeline: data_protection
+    when:
+      all:
+        - facts.operation == "support.respond"
+        - exists(facts.case_access)
+        - exists(facts.scan_complete)
+        - exists(facts.contains_secret)
+        - exists(facts.unmasked_personal_data)
+
+  - pipeline: privileged_operation
+    when:
+      all:
+        - facts.operation == "admin.role_change"
+        - exists(facts.grant_current)
+        - exists(facts.approved_change)
+        - exists(facts.requester_id)
+        - exists(facts.approver_id)
+        - exists(facts.mfa_verified)
+        - exists(facts.mfa_age_seconds)
+
+  - pipeline: resource_access
+    when:
+      all:
+        - facts.operation == "document.read"
+        - exists(facts.subject_project)
+        - exists(facts.resource_project)
+        - exists(facts.subject)
+        - exists(facts.document)
+        - exists(facts.classification)
+
+  - pipeline: download
+    when:
+      all:
+        - facts.operation == "download.check"
+        - exists(facts.subject)
+        - exists(facts.session)
+        - exists(facts.download_mb)
+        - facts.subject != ""
+        - trim(facts.session.network) != ""
+        - facts.download_mb > 0

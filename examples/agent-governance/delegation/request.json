@@ -1,9 +1,0 @@
-{
-  "operation": "agent.delegate",
-  "chain_valid": true,
-  "may_delegate": true,
-  "scope_subset": true,
-  "parent_remaining_seconds": 600,
-  "child_lifetime_seconds": 600,
-  "proposed_depth": 2
-}

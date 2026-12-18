@@ -1,0 +1,42 @@
+import:
+  tables: [tables/limits.yaml]
+  features: [features/credit.yaml]
+
+pipeline:
+  id: credit
+  name: "查询征信分并确定试算额度"
+
+  when: exists(facts.income)
+
+  step:
+    - id: offer
+      table: limits
+      when: feature.credit_points != null
+      next: end
+
+  decision:
+    - when: results.offer.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        reasons: [{code: PROFILE_MISSING, visibility: PUBLIC}]
+        actions:
+          - action: REQUEST_PROFILE
+
+    - when:
+        all:
+          - results.offer.status == "COMPLETED"
+          - results.offer.signal == "APPROVE"
+          - exists(vars.limit)
+      results:
+        outcome: APPROVE
+        set:
+          limit_cny: "${vars.limit}"
+          points: "${feature.credit_points}"
+        actions:
+          - action: PRESENT_LIMIT
+
+    - default: true
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REVIEW_INCOME

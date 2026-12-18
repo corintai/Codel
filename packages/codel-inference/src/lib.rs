@@ -1,4 +1,4 @@
-//! Revision-bound inference with local workers or an independent model service.
+//! Inference with local workers or an independent model service.
 mod contract;
 mod http;
 use codel_lang::{err, json, Error, Result, V};
@@ -20,10 +20,9 @@ use tokio::{
 #[serde(deny_unknown_fields)]
 pub struct Model {
     driver: String,
-    revision: String,
     #[serde(rename = "path")]
     pub artifact: PathBuf,
-    sha256: String,
+    sha256: Option<String>,
     inputs: Vec<String>,
     output: String,
     python: Option<PathBuf>,
@@ -43,8 +42,7 @@ fn failed() -> Error {
 impl Model {
     pub fn prepare(&mut self, base: &Path) -> Result<()> {
         self.artifact = base.join(&self.artifact);
-        if self.revision.trim().is_empty()
-            || self.inputs.is_empty()
+        if self.inputs.is_empty()
             || self.inputs.iter().collect::<BTreeSet<_>>().len() != self.inputs.len()
             || !matches!(self.driver.as_str(), "xgboost" | "lightgbm")
         {
@@ -53,14 +51,18 @@ impl Model {
         let mut file = std::fs::File::open(&self.artifact).map_err(|_| bad())?;
         let mut hash = Sha256::new();
         std::io::copy(&mut file, &mut hash).map_err(|_| bad())?;
-        if format!("{:x}", hash.finalize()) != self.sha256 {
+        let actual = format!("{:x}", hash.finalize());
+        if self.sha256.as_ref().is_some_and(|pin| pin != &actual) {
             return Err(bad());
         }
+        self.sha256 = Some(actual);
         Ok(())
     }
+    pub fn identity(&self) -> V {
+        json!({"driver":self.driver, "sha256":self.sha256, "inputs":self.inputs, "output":self.output})
+    }
     pub fn check(&self, d: &V) -> Result<()> {
-        if d["revision"] != self.revision
-            || d["params"].as_object().map(|p| p.len()) != Some(self.inputs.len())
+        if d["params"].as_object().map(|p| p.len()) != Some(self.inputs.len())
             || !self.inputs.iter().all(|k| d["params"].get(k).is_some())
             || d["fields"][&self.output] != "NUMBER"
             || d["fields"].as_object().map(|o| o.len()) != Some(1)
@@ -79,7 +81,7 @@ impl Model {
         let mut child = Command::new(self.python.as_deref().unwrap_or(Path::new("python3")))
             .args(["-I", "-c", include_str!("predict.py"), &self.driver])
             .arg(&self.artifact)
-            .arg(&self.sha256)
+            .arg(self.sha256.as_deref().ok_or_else(bad)?)
             .arg(self.inputs.len().to_string())
             .env("OMP_NUM_THREADS", "1")
             .stdin(Stdio::piped())

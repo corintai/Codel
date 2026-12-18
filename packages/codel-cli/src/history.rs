@@ -4,11 +4,19 @@ use std::{collections::BTreeMap, fs, io::Write, path::Path};
 pub fn simulate(
     policy: &Policy,
     facts: Value,
-    as_of: i64,
+    time: &super::RequestTime,
     path: &Path,
+    case: Option<&str>,
 ) -> Result<Record, Box<dyn std::error::Error>> {
-    let tape: Vec<codel::Observation> = serde_json::from_slice(&fs::read(path)?)?;
-    Ok(policy.simulate(facts, as_of, Default::default(), &tape, true)?)
+    let bytes = fs::read(path)?;
+    if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{') {
+        return Ok(codel::Fixtures::parse(&bytes)?.record(policy, facts, time.cutoff, case)?);
+    }
+    if case.is_some() {
+        return Err("--fixture-case requires a synthetic fixture suite".into());
+    }
+    let tape: Vec<codel::Observation> = serde_json::from_slice(&bytes)?;
+    Ok(policy.simulate(facts, time.as_of, Default::default(), &tape, true)?)
 }
 type Counts = BTreeMap<String, usize>;
 fn count(map: &mut Counts, key: &str) {
@@ -62,12 +70,12 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
             total += 1;
             // Labels are supplied by the journal owner. They never enter execution.
             let label = if let Some(feedback) = row.get("feedback") {
-                let id = feedback["decision_id"]
+                let id = feedback["request_id"]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
-                    .ok_or("missing feedback decision_id")?;
+                    .ok_or("missing feedback request_id")?;
                 if !labels.insert(id.to_owned()) {
-                    return Err("duplicate feedback decision_id".into());
+                    return Err("duplicate feedback request_id".into());
                 }
                 let outcome = feedback["expected_outcome"]
                     .as_str()
@@ -122,27 +130,17 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter_map(Value::as_str)
+                    .filter_map(|a| a["action"].as_str())
                 {
                     count(&mut actions[side], action);
                 }
             }
             if old != new {
-                let names: std::collections::BTreeSet<_> = [&old, &new]
-                    .into_iter()
-                    .filter_map(|d| d["set"].as_object())
-                    .flat_map(|map| map.keys())
-                    .collect();
-                for key in names {
-                    if old["set"].get(key) != new["set"].get(key) {
-                        count(&mut output_fields, key);
-                    }
+                let (keys, outputs) = codel::backtest::changed_fields(&old, &new);
+                for key in outputs {
+                    count(&mut output_fields, &key);
                 }
                 changed += 1;
-                let keys: Vec<_> = ["outcome", "reasons", "actions", "set"]
-                    .into_iter()
-                    .filter(|k| old.get(k) != new.get(k))
-                    .collect();
                 for k in &keys {
                     count(&mut fields, k);
                 }

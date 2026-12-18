@@ -1,0 +1,5 @@
+feature:
+  - id: credit_points
+    from: borrower_profiles
+    lookup:
+      where: subject == facts.subject

@@ -1,0 +1,23 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.access_checks.clearance": {
+      "status": 200,
+      "body": {
+        "available": true,
+        "allowed": true
+      }
+    },
+    "service.access_checks.device": {
+      "status": 200,
+      "body": {
+        "available": true,
+        "trusted": true
+      }
+    }
+  },
+  "calls": [
+    "service.access_checks.clearance",
+    "service.access_checks.device"
+  ]
+}

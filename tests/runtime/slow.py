@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from corint_codel import CodelError, Policy
+from corint_codel import Policy
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -36,15 +36,21 @@ path = Path(sys.argv[1])
 with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     endpoint = {"id": "signals", "type": "http", "url": f"http://127.0.0.1:{server.server_port}", "timeout_ms": 20}
+    def operation(path, param, output):
+        return {"description": output, "method": "GET", "path": path, "query_params": [param],
+                "params": {param: {"type": "INTEGER", "description": param}},
+                "response": {output: {"type": "NUMBER", "description": output}}}
+
+    endpoint["services"] = {"signals": {
+        "description": "Credit checks",
+        "operations": {"credit": operation("/credit", "amount", "score"),
+                       "income": operation("/income", "months", "monthly")},
+    }}
     settings = {"provider": [endpoint]}
     config = path.with_suffix(".tmp")
     config.write_text(json.dumps(settings))
     with Policy("tests/policies/parallel-table", bindings=config) as policy:
-        try:
-            policy.execute({"amount": 10}, 120)
-            raise AssertionError("binding timeout ignored")
-        except CodelError as e:
-            assert e.diagnostic["code"] == "E_TIMEOUT", e
+        assert policy.execute({"amount": 10}, 120)["outcome"] == "REVIEW"
     del endpoint["timeout_ms"]
     config.write_text(json.dumps(settings))
     with Policy("tests/policies/parallel-table", bindings=config) as policy:

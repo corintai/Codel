@@ -1,0 +1,12 @@
+rule:
+  id: untrusted_chain
+  name: "Require a valid chain with explicit delegation rights"
+  when:
+    any:
+      - facts.chain_valid == false
+      - facts.may_delegate == false
+      - size(facts.requested_permissions) == 0
+      # The parent must exercise these permissions itself.
+      - intersects(facts.requested_permissions, ["credentials.export", "roles.grant"])
+      - not:
+          - subset(facts.requested_permissions, facts.parent_permissions)

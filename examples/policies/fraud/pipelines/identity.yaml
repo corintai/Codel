@@ -1,0 +1,26 @@
+pipeline:
+  id: identity
+  name: "核验申请人身份"
+
+  step:
+    - id: verify
+      service: applicant_verification.identity
+      params:
+        subject: "${facts.subject}"
+      next: end
+
+  decision:
+    - when:
+        any:
+          - results.verify.status != "COMPLETED"
+          - service.verify.available != true
+      results:
+        outcome: HOLD
+
+    - when: service.verify.verified == true
+      results:
+        outcome: PASS
+
+    - default: true
+      results:
+        outcome: DECLINE

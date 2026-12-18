@@ -1,0 +1,8 @@
+import:
+  features: [features/bureau_check.yaml]
+
+rule:
+  - id: frequent_inquiries
+    name: "近三个月征信查询至少五次"
+    when: feature.inquiries_3m >= 5
+    score: 1

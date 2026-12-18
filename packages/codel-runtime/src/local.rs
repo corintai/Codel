@@ -7,8 +7,8 @@ use std::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Graph {
-    relation: String,
-    target: String,
+    pub(super) relation: String,
+    pub(super) target: String,
     edges: Vec<[V; 2]>,
     targets: Vec<V>,
     #[serde(skip)]
@@ -68,6 +68,9 @@ impl Graph {
 #[serde(deny_unknown_fields)]
 pub(super) struct FileList {
     pub path: PathBuf,
+    sha256: Option<String>,
+    #[serde(skip)]
+    location: Option<files::Location>,
     #[serde(skip)]
     pub directory: bool,
     #[serde(skip)]
@@ -77,7 +80,17 @@ pub(super) fn mode(d: &V) -> &str {
     d["match_type"].as_str().unwrap_or("EXACT")
 }
 impl FileList {
-    pub fn lookup(&self, id: &str, d: &V, key: Option<&V>) -> Result<bool> {
+    pub fn prepare(&mut self, base: &Path) -> Result<()> {
+        let location = files::Location::resolve(base, &self.path)?;
+        if self.directory
+            && (self.sha256.is_some() || !matches!(location, files::Location::Local(_)))
+        {
+            return Err(invalid());
+        }
+        self.location = Some(location);
+        Ok(())
+    }
+    pub fn lookup(&self, id: &str, d: &V, key: Option<&V>, until: Instant) -> Result<bool> {
         let error = || err("E_LIST_UNAVAILABLE", "cannot load list snapshot");
         let mut active = self.active.lock().map_err(|_| error())?;
         let ttl = Duration::from_secs(d["reload_interval"].as_u64().unwrap_or(0));
@@ -85,7 +98,8 @@ impl FileList {
             .get(id)
             .is_none_or(|(time, _)| !ttl.is_zero() && time.elapsed() >= ttl);
         if refresh {
-            let path = if self.directory {
+            let location = self.location.as_ref().ok_or_else(invalid)?;
+            let data = if self.directory {
                 if id.is_empty()
                     || !id
                         .bytes()
@@ -93,15 +107,26 @@ impl FileList {
                 {
                     return Err(invalid());
                 }
-                let file = self.path.join(format!("{id}.json"));
+                let files::Location::Local(root) = location else {
+                    return Err(invalid());
+                };
+                let file = root.join(format!("{id}.json"));
                 if file.is_symlink() {
                     return Err(invalid());
                 }
-                file
+                std::fs::read(file).map_err(|_| error())?
             } else {
-                self.path.clone()
+                wait(
+                    until.min(Instant::now() + Duration::from_secs(30)),
+                    location.read(),
+                )
+                .map_err(|_| error())?
             };
-            let data = std::fs::read(path).map_err(|_| error())?;
+            if let Some(pin) = &self.sha256 {
+                if *pin != format!("{:x}", Sha256::digest(&data)) {
+                    return Err(error());
+                }
+            }
             let replacement: StaticList = serde_json::from_slice(&data).map_err(|_| error())?;
             replacement.validate_mode(mode(d))?;
             active.insert(id.to_string(), (Instant::now(), replacement));

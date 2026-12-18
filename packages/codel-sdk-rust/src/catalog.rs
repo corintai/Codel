@@ -62,10 +62,6 @@ impl Policy {
         }
         json!(index)
     }
-    pub fn model_plan(&self, id: &str) -> Result<&[String]> {
-        self.0.get("model", id)?;
-        Ok(&self.0.model_plans[id])
-    }
     /// Conservative comparison of the two deployments' declared requirements.
     pub fn compatibility(&self, candidate: &Policy) -> Value {
         let old = self.requirements();
@@ -80,6 +76,22 @@ impl Policy {
                 _ => continue,
             };
             changed.push(json!({"kind":kind,"id":name,"reason":reason}));
+        }
+        for (id, decl) in candidate.resources("action") {
+            let previous = self.0.get("action", id);
+            if previous.as_ref().ok().copied() != Some(decl) {
+                let reason = if previous.is_err() {
+                    "added"
+                } else {
+                    "declaration_changed"
+                };
+                changed.push(json!({"kind":"action","id":id,"reason":reason}));
+            }
+        }
+        for (id, _) in self.resources("action") {
+            if candidate.0.get("action", id).is_err() {
+                changed.push(json!({"kind":"action","id":id,"reason":"removed"}));
+            }
         }
         let schema = self.0.input != candidate.0.input;
         json!({"requires_review":schema||!changed.is_empty(),"input_changed":schema,"resources":changed})

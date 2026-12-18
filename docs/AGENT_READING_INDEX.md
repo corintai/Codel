@@ -8,7 +8,14 @@ Use when a task touches policy authoring, host responsibilities or example decis
 - docs/getting-started.md
 - docs/domain-modeling.md
 - spec/0.1/overall.md
-- examples/README.md
+- docs/examples.md
+- [External contract checks](../spec/0.1/contracts.md)
+- [Generate from a Resource Catalog](guides/policy-authoring.md#generate-from-a-resource-catalog)
+
+## Actions and recovery
+
+For decision outputs, Action providers and delivery recovery read
+[Action design](domains/actions/design.md) and [Action semantics](../spec/0.1/action.md).
 
 ## Language and implementation
 
@@ -23,10 +30,18 @@ Add when the task involves SDK or CLI usage in an application or workflow.
 
 - skills/codel-toolkit/SKILL.md
 
+Add when the task involves historical comparisons, offline backtesting or State simulation.
+
+- docs/domains/backtesting/design.md
+
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Update the Resource Catalog authoring link. |
+| 2026-12-18 | Link required external contracts and policy generation. |
+| 2026-12-17 | Document typed Actions and reliable dispatch. |
+| 2026-12-16 | Route offline evaluation work to the backtesting proposal. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Route policy, SDK and CLI usage to Codel Toolkit. |
 | 2026-12-14 | Route policy authoring tasks to the repository skill. |

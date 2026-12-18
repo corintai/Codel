@@ -31,9 +31,9 @@ cat > "$work/src/main.rs" <<'RS'
 use codel::{Policy, Unbound, Value};
 fn main() {
     let _ = codel::Runtime::default();
-    let policy = Policy::load(std::path::Path::new("examples/risk/risk-pricing"),
+    let policy = Policy::load(std::path::Path::new("examples/policies/risk"),
                               "registry.yaml", "input-schema.yaml").unwrap();
-    let facts: Value = r#"{"operation":"credit.quote","grade":"B","term_months":24}"#.parse().unwrap();
+    let facts: Value = r#"{"operation":"credit.rate","grade":"B","term_months":24}"#.parse().unwrap();
     assert_eq!(policy.execute(facts, 1767225600, &Unbound).unwrap()["outcome"], "APPROVE");
     assert_eq!(codel::VERSION_JSON, std::fs::read_to_string("version.json").unwrap());
     assert_eq!(codel::spec::get("versions.json").unwrap(),

@@ -1,8 +1,0 @@
-name: "exposure-control"
-
-fields:
-  operation: {type: STRING, required: true}
-  limit_cents: {type: INTEGER, required: true}
-  outstanding_cents: {type: INTEGER, required: true}
-  pending_cents: {type: INTEGER, required: true}
-  requested_cents: {type: INTEGER, required: true}

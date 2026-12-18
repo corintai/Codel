@@ -2,20 +2,15 @@ use crate::support::{db::Db, *};
 use codel::{err, Call, Policy, Provider, Record, Unbound};
 use serde_json::{json, Value};
 
-const DIR: &str = "../examples/fraud/payment";
+const DIR: &str = "../examples/test/fraud/payment";
 fn online() -> Policy {
-    Policy::load(
-        &root(DIR),
-        "online/registry.yaml",
-        "online/input-schema.yaml",
-    )
-    .unwrap()
+    policy("../examples/policies/fraud")
 }
 fn request() -> Value {
-    read(&format!("{DIR}/request.json"))
+    read(&format!("{DIR}/online/request.json"))
 }
 fn healthy() -> Value {
-    json!({"status":200,"body":{"risk":{"score":20},"available":true,"reference":"assessment/001"}})
+    json!({"status":200,"body":{"score":20,"available":true,"reference":"assessment/001"}})
 }
 fn prepare(db: &Db, facts: Value, assessment: Value) -> Record {
     let provider = |c: &Call| {
@@ -23,19 +18,17 @@ fn prepare(db: &Db, facts: Value, assessment: Value) -> Record {
         match (c.kind.as_str(), c.args["operation"].as_str()) {
             ("service", Some("assess")) => {
                 assert_eq!(c.binding, "customer_risk");
-                assert_eq!(c.args["method"], "POST");
-                assert_eq!(c.args["timeout_ms"], 1000);
-                assert_eq!(c.args["query"], "currency=USD&channel=example");
-                assert_eq!(c.args["body"]["amount_cents"], facts["amount_cents"]);
-                assert_eq!(c.args["body"]["note"], facts["review_note"]);
-                assert_eq!(c.args["body"]["tags"], json!(["payment", "synthetic"]));
+
+                assert_eq!(c.args["params"]["amount_cents"], facts["amount_cents"]);
+                assert_eq!(c.args["params"]["note"], facts["review_note"]);
+                assert_eq!(c.args["params"]["tags"], json!(["payment", "synthetic"]));
                 Ok(assessment.clone())
             }
             ("service", Some("explain")) => {
-                assert_eq!(c.args["path"], "/assessments/assessment%2F001/explanation");
-                assert_eq!(c.args["timeout_ms"], 5000);
-                assert_eq!(c.args["body"]["score"], assessment["body"]["risk"]["score"]);
-                Ok(json!({"status":200,"body":{"explanation":"Synthetic explanation"}}))
+                assert_eq!(c.args["params"]["reference"], "assessment/001");
+
+                assert_eq!(c.args["params"]["score"], assessment["body"]["score"]);
+                Ok(json!({"status":200,"body":{"text":"Synthetic explanation"}}))
             }
             _ => db.call(c),
         }
@@ -52,7 +45,7 @@ fn prepared(request: &Value, record: &Record) -> Option<Value> {
         .unwrap()
         .remove("explanation_present");
     evidence["provider_required"] = json!(true);
-    let mut out = json!({"evidence":evidence});
+    let mut out = json!({"operation":"payment.decide","evidence":evidence});
     for key in ["type", "customer", "amount_cents", "currency", "device"] {
         if let Some(v) = request.get(key) {
             out[key] = v.clone()
@@ -63,7 +56,7 @@ fn prepared(request: &Value, record: &Record) -> Option<Value> {
 fn screen(facts: &Value, rec: &Record, expected: Value) {
     expect(
         "screen",
-        &run(&policy(DIR), prepared(facts, rec).unwrap(), &Unbound),
+        &run(&online(), prepared(facts, rec).unwrap(), &Unbound),
         &expected,
     )
 }
@@ -78,8 +71,8 @@ fn sqlite_history_to_final_payment_and_replay() {
         &read(&format!("{DIR}/online/expected.json")),
     );
     assert_eq!(
-        rec.observations[0].call.args["path"],
-        "/customers/customer%2F001/risk"
+        rec.observations[0].call.args["params"]["customer_id"],
+        "customer/001"
     );
     // The count is needed by the formula and the result, but read just once.
     for id in ["payment_count_1h", "payment_amount_1h"] {
@@ -89,7 +82,7 @@ fn sqlite_history_to_final_payment_and_replay() {
         );
     }
     let mut actual = prepared(&facts, &rec).unwrap();
-    let fixed = read(&format!("{DIR}/prepared-input.json"));
+    let fixed = read(&format!("{DIR}/request.json"));
     // Treat the integral fixture value and the computed number as numerically equal.
     let average = &mut actual["evidence"]["average_amount_cents"];
     assert_eq!(
@@ -154,7 +147,7 @@ fn loyalty_thresholds_and_blocklist_short_circuit() {
 }
 
 #[test]
-fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
+fn http_outage_never_fabricates_an_assessment() {
     let db = Db::new();
     for empty in [false, true] {
         let mut facts = request();
@@ -164,20 +157,13 @@ fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
         let rec = prepare(&db, facts.clone(), json!({"status":503}));
         let result = rec.result.as_ref().unwrap();
         assert_eq!(result["outcome"], "HOLD");
-        assert_eq!(result["reasons"][0]["code"], "PROVIDER_UNAVAILABLE");
-        assert_eq!(result["set"]["provider_available"], false);
-        assert_eq!(result["set"]["provider_score"], 0);
-        assert_eq!(result["set"].get("average_amount_cents").is_none(), empty);
+        assert_eq!(result["reasons"][0]["code"], "INCOMPLETE_ASSESSMENT");
+        assert!(prepared(&facts, &rec).is_none());
         assert_eq!(calls(&rec).iter().filter(|k| **k == "service").count(), 1);
-        screen(
-            &facts,
-            &rec,
-            decision("HOLD", "PROVIDER_UNAVAILABLE", &["REQUEST_IDENTITY_CHECK"]),
-        );
     }
     for body in [
-        json!({"available":true}),
-        json!({"available":null,"risk":{"score":50}}),
+        json!({"available":true,"score":null}),
+        json!({"available":null,"score":50}),
     ] {
         let rec = prepare(&db, request(), json!({"status":200,"body":body}));
         expect(
@@ -191,7 +177,7 @@ fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
     let rec = prepare(
         &db,
         request(),
-        json!({"status":200,"body":{"available":true,"risk":{"score":20}}}),
+        json!({"status":200,"body":{"available":true,"score":20,"reference":null}}),
     );
     assert_eq!(rec.result.unwrap()["set"]["explanation_present"], false);
 }
@@ -209,6 +195,9 @@ fn failed_providers_never_imply_safe_payment() {
                 return Err(err(code, "synthetic provider failure"));
             }
             if c.kind == "service" {
+                if c.args["operation"] == "explain" {
+                    return Ok(json!({"status":200,"body":{"text":"ok"}}));
+                }
                 return Ok(healthy());
             }
             db.call(c)
@@ -253,19 +242,16 @@ fn all_nine_aggregates_and_their_empty_sets() {
         ("STDDEV", (800000000.0_f64 / 3.0).sqrt()),
     ] {
         let source = r#"codel: "0.1"
-registry: [{when: "true", pipeline: measure}]
+registry: [{when: {all: [exists(facts.customer), exists(facts.settled_statuses), exists(facts.currency)]}, pipeline: measure}]
 feature:
   - id: payment_amount_1h
-    provider: payment_history
+    from: payments
     aggregate:
       method: METHOD
       field: amount_cents
-      from: payments
-      by:
-        customer_id: ${facts.customer.id}
       window: {size: 1h, on: occurred_at}
       where:
-        all: [status in facts.settled_statuses, currency == facts.currency]
+        all: [customer_id == facts.customer.id, status in facts.settled_statuses, currency == facts.currency]
 pipeline:
   id: measure
   name: "Measure recent payments"
@@ -288,7 +274,7 @@ pipeline:
         );
         let p = Policy::compile(
             &["registry.yaml"],
-            include_str!("../examples/fraud/payment/online/input-schema.yaml"),
+            include_str!("../examples/policies/fraud/input-schema.yaml"),
             |_| Ok(source.clone()),
         )
         .unwrap();
@@ -359,7 +345,7 @@ fn late_arrival_does_not_change_the_recorded_cutoff() {
     let p = online();
     let provider = |c: &Call| match c.kind.as_str() {
         "service" if c.args["operation"] == "assess" => Ok(healthy()),
-        "service" => Ok(json!({"status":200,"body":{"explanation":"ok"}})),
+        "service" => Ok(json!({"status":200,"body":{"text":"ok"}})),
         _ => db.call(c),
     };
     // Moving forward one second excludes the 60,000 lower-bound row and

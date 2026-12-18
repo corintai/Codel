@@ -63,37 +63,51 @@ fn compare_and_check_a_policy_edit() {
 
 #[test]
 fn same_outcome_different_output_counts_as_change() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/risk/risk-pricing");
-    let report = cli(&root, &["test", "--coverage"], true);
-    assert_eq!(report["coverage"]["rules"]["covered"], 3);
-    assert_eq!(
-        report["coverage"]["conclusion"]["missed"][0],
-        "row/price_offer/1"
-    );
-    let temp = tempfile::tempdir().unwrap();
-    let candidate = temp.path();
-    for name in [
-        "registry.yaml",
-        "input-schema.yaml",
-        "rules/grade-a-rate.yaml",
-        "rules/grade-b-rate.yaml",
-        "rules/term-premium.yaml",
-        "rulesets/price-offer.yaml",
-        "pipelines/risk-pricing.yaml",
-    ] {
-        let path = candidate.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            path,
-            fs::read_to_string(root.join(name))
-                .unwrap()
-                .replace("550", "560"),
-        )
-        .unwrap();
-    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/risk");
+    let data = "../../test/risk/risk-pricing";
+    let facts = format!("{data}/request.json");
+    let expected = format!("{data}/expected.json");
     let report = cli(
         &root,
-        &["diff", "--against", candidate.to_str().unwrap()],
+        &["test", "--coverage", "-f", &facts, "--expected", &expected],
+        true,
+    );
+    assert_eq!(report["coverage"]["rules"]["covered"], 3);
+    assert!(report["coverage"]["conclusion"]["missed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "row/price_offer/1"));
+    let temp = tempfile::tempdir().unwrap();
+    let candidate = temp.path();
+    fn copy(source: &Path, target: &Path) {
+        for file in fs::read_dir(source).unwrap() {
+            let file = file.unwrap();
+            let dest = target.join(file.file_name());
+            if file.path().is_dir() {
+                fs::create_dir(&dest).unwrap();
+                copy(&file.path(), &dest);
+            } else {
+                fs::copy(file.path(), dest).unwrap();
+            }
+        }
+    }
+    copy(&root, candidate);
+    let rule = candidate.join("rules/grade-b-rate.yaml");
+    fs::write(
+        &rule,
+        fs::read_to_string(&rule).unwrap().replace("550", "560"),
+    )
+    .unwrap();
+    let report = cli(
+        &root,
+        &[
+            "diff",
+            "-f",
+            &facts,
+            "--against",
+            candidate.to_str().unwrap(),
+        ],
         true,
     );
     assert_eq!(report["samples"][0]["fields"][0], "set");
@@ -200,7 +214,7 @@ fn historical_diff_verifies_baseline_and_preserves_report() {
     );
     cli(&candidate, &args[..5], false);
     let mut labelled = record;
-    labelled["feedback"] = serde_json::json!({"decision_id":"case-1","expected_outcome":"REVIEW"});
+    labelled["feedback"] = serde_json::json!({"request_id":"case-1","expected_outcome":"REVIEW"});
     fs::write(&tape, serde_json::to_vec(&labelled).unwrap()).unwrap();
     let info = cli(&baseline, &args[..5], true);
     assert_eq!(info["feedback"]["regressed"], 1);
@@ -279,7 +293,7 @@ fields:
         serde_json::json!({
             "outcome":"APPROVE","set":{"credit_limit":limit},
             "reasons":[{"code":"LIMIT_ASSIGNED","visibility":"PUBLIC"}],
-            "actions":["CREATE_OFFER"]
+            "actions":[{"action":"CREATE_OFFER"}]
         })
     };
     let expected = serde_json::json!([
@@ -295,7 +309,7 @@ fields:
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w["at"] == "table/limit_table/row"
+        .any(|w| w["at"] == "table/limit_table/rows"
             && w["index"] == 1
             && w["code"] == "unreachable_row"));
 }
@@ -458,10 +472,9 @@ fn format_imported_features_and_groups() {
     let history = root.join("history.yaml");
     let source = r#"feature_group:
   - id: repayment_history
-    provider: scenario_db
+    from: repayments
     source:
-      from: repayments
-      by: {subject: "${facts.amount}", region: '${facts.amount}'} # 查询条件
+      where: {all: [subject == facts.amount, region == facts.amount]} # 查询条件
       timestamp: occurred_at
     feature:
       - id: max_days_late
@@ -492,13 +505,11 @@ feature:
     );
     let expected = r#"feature_group:
   - id: repayment_history
-    provider: scenario_db
+    from: repayments
 
     source:
-      from: repayments
-      by:  # 查询条件
-        subject: "${facts.amount}"
-        region: '${facts.amount}'
+      where:  # 查询条件
+        all: [subject == facts.amount, region == facts.amount]
       timestamp: occurred_at
 
     feature:
@@ -543,8 +554,13 @@ fn format_optional_bindings_without_resolving_providers() {
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
-    entities:
-      one: {table: a}
+    description: "Account history: group #1"
+    feature_sources:
+      one:
+        table: a
+        description: "One row per account"
+        fields:
+          status: {type: STRING, description: "State: \"pending\" #1"}
       two: {table: b}
   # Local fallback
   - {id: local, type: memory, entries: [a, b]}
@@ -555,19 +571,28 @@ fn format_optional_bindings_without_resolving_providers() {
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
     fs::write(&path, original).unwrap();
-    let check = cli(root, &["fmt", "--check"], false);
+    cli(root, &["fmt", "--check"], true);
+    cli(root, &["fmt"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let check = cli(root, &["fmt", "--include-bindings", "--check"], false);
     assert!(check.to_string().contains("bindings.yaml"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
-    let changed = cli(root, &["format"], true);
+    let changed = cli(root, &["format", "--include-bindings"], true);
     assert_eq!(changed["changed"], serde_json::json!(["bindings.yaml"]));
     let expected = r#"provider:
   - id: history
     type: sql
     driver: postgres
     url: "${CODEL_TEST_UNSET_HISTORY_URL}"
-    entities:
-      one: {table: a}
+    description: "Account history: group #1"
+    feature_sources:
+      one:
+        table: a
+        description: "One row per account"
+        fields:
+          status: {type: STRING, description: "State: \"pending\" #1"}
+
       two: {table: b}
 
   # Local fallback
@@ -580,8 +605,120 @@ fn format_optional_bindings_without_resolving_providers() {
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-    cli(root, &["fmt", "--check"], true);
+    cli(root, &["fmt", "--include-bindings", "--check"], true);
     assert_eq!(cli(root, &["fmt"], true)["changed"], serde_json::json!([]));
+}
+
+#[test]
+fn fmt_catalog_header_spacing_and_descriptions_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    cli(root, &["init"], true);
+    cli(root, &["fmt"], true);
+    let path = root.join("catalog.yaml");
+    let original = r#"# Resource Catalog
+destinations:
+  review:
+    description: 风险
+      "复核" # keep
+    params: {}
+  # Signal only
+  counter:
+    description: 'Review
+      counter' # totals
+    params: {}
+feature_sources:
+  account_balances:
+    description: |-
+      Balance
+      in cents
+    fields:
+      account_id: {type: STRING, description: 账户编号}
+    lookup:
+      keys:
+        - account_id
+  borrower_profiles:
+    description: "Profile"
+    fields: {}
+revision: abc123 # snapshot
+
+schema_version: 11
+services:
+  records: {}
+"#;
+    fs::write(&path, original).unwrap();
+    assert!(cli(root, &["fmt", "--check"], false)
+        .to_string()
+        .contains("catalog.yaml"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(
+        cli(root, &["fmt"], true)["changed"],
+        serde_json::json!(["catalog.yaml"])
+    );
+    let formatted = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        formatted,
+        r#"# Resource Catalog
+schema_version: 11
+revision: abc123 # snapshot
+
+destinations:
+  review:
+    description: "风险 \"复核\"" # keep
+    params: {}
+
+  # Signal only
+  counter:
+    description: "Review counter" # totals
+    params: {}
+
+feature_sources:
+  account_balances:
+    description: "Balance\nin cents"
+    fields:
+      account_id: {type: STRING, description: "账户编号"}
+    lookup:
+      keys:
+        - account_id
+
+  borrower_profiles:
+    description: "Profile"
+    fields: {}
+
+services:
+  records: {}
+"#
+    );
+    assert_eq!(
+        codel::decode_source(&formatted).unwrap(),
+        codel::decode_source(original).unwrap()
+    );
+    cli(root, &["fmt", "--check"], true);
+}
+
+#[test]
+fn fmt_standalone_runtime_yaml_needs_no_registry_or_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (flag, name, src, expected) in [
+        ("--catalog", "flow.yaml",
+         "{lists: {}, revision: abc, schema_version: 11} # snapshot\n",
+         "# snapshot\nschema_version: 11\nrevision: abc\n\nlists: {}\n"),
+        ("--catalog", "snapshot.yml",
+         "revision: v1\nlists: {a: {description: A}, b: {description: B}}\nschema_version: 11\n",
+         "schema_version: 11\nrevision: v1\n\nlists:\n  a:\n    description: \"A\"\n\n  b:\n    description: \"B\"\n"),
+        ("--bindings", "bindings.yaml",
+         "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: 'It''s a review'\n        params: {}\n      metric: {}\n",
+         "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: \"It's a review\"\n        params: {}\n\n      metric: {}\n"),
+    ] {
+        let path = root.join(name);
+        fs::write(&path, src).unwrap();
+        cli(root, &["fmt", flag, name, "--check"], false);
+        assert_eq!(fs::read_to_string(&path).unwrap(), src);
+        cli(root, &["fmt", flag, name], true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        cli(root, &["fmt", flag, name, "--check"], true);
+    }
 }
 
 #[test]
@@ -595,7 +732,7 @@ fn malformed_bindings_stop_formatting_without_exposing_values() {
     let registry = root.join("registry.yaml");
     let unformatted = format!("{}\n", fs::read_to_string(&registry).unwrap());
     fs::write(&registry, &unformatted).unwrap();
-    let error = cli(root, &["fmt"], false).to_string();
+    let error = cli(root, &["fmt", "--include-bindings"], false).to_string();
     assert!(error.contains("bindings.yaml"));
     assert!(!error.contains("private_marker"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -664,9 +801,10 @@ pipeline:
         r#"- facts.flags contains "stolen_id" # keep this"#,
         r#"- facts.flags not contains "sim_swap""#,
         r#"- facts.flags contains "verified""#,
-        r#"- exists(facts.user.roles) && facts.user.roles contains "admin""#,
+        "- exists(facts.user.roles)",
+        r#"- facts.user.roles contains "admin""#,
         "- facts.ids not contains -2",
-        r#"- 'facts.flags contains "value: #risk"'"#,
+        r#"- "facts.flags contains \"value: #risk\"""#,
         "- facts.code in facts.flags",
         r#"- facts.code in ["one", "two"]"#,
     ] {
@@ -674,4 +812,271 @@ pipeline:
     }
     cli(root, &["format", "--check"], true);
     assert_eq!(cli(root, &["execute"], true), before);
+}
+
+#[test]
+fn compile_and_lint_return_actionable_double_negation_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {type: {type: STRING, required: true}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("registry.yaml"),
+        r#"codel: "0.1"
+import: {rules: [payment.yaml]}
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step: [{id: check, rule: payment, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+"#,
+    )
+    .unwrap();
+    let path = root.join("payment.yaml");
+    let src = r#"rule:
+  id: payment
+  name: "!! not a condition"
+  when:
+    all:
+      - facts.type != "refund"
+      - not:
+          - facts.type != "payment"
+"#;
+    fs::write(&path, src).unwrap();
+    let report = cli(root, &["compile"], true);
+    let warnings = report["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    let w = &warnings[0];
+    assert_eq!(w["code"], "double_negation");
+    assert_eq!(w["source"], "payment.yaml");
+    assert_eq!(w["field"], "/rule/payment/when/all/1");
+    assert_eq!(w["suggestion"], r#"facts.type == "payment""#);
+    assert_eq!(cli(root, &["lint"], true)["warnings"], report["warnings"]);
+    assert_eq!(cli(root, &["compile", "--no-daemon"], true), report);
+    assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    let edited = src.replace(
+        "not:\n          - facts.type != \"payment\"",
+        w["suggestion"].as_str().unwrap(),
+    );
+    fs::write(&path, edited).unwrap();
+    let clean = cli(root, &["compile"], true);
+    assert_ne!(clean["revision"], report["revision"]);
+    assert!(clean.get("warnings").is_none());
+    assert_eq!(
+        cli(root, &["lint"], true)["warnings"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn fmt_migrates_legacy_not_without_changing_short_circuiting_or_comments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {flag: {type: BOOLEAN, required: false}}\n",
+    )
+    .unwrap();
+    let path = root.join("registry.yaml");
+    let old = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: "!facts.flag"
+  decision:
+    - when: '!exists(facts.flag) || !facts.flag' # avoid a missing read
+      results: {outcome: REVIEW}
+    - when:
+        all:
+          - '!(exists(facts.flag) && facts.flag)' # negate both
+          - facts.flag != true
+      results: {outcome: DECLINE}
+    - default: true
+      results: {outcome: PASS}
+"#;
+    fs::write(&path, old).unwrap();
+    fs::write(root.join("request.json"), "{}").unwrap();
+    let report = cli(root, &["compile"], true);
+    let warnings = &report["warnings"];
+    assert_eq!(warnings[0]["code"], "prefer_not");
+    assert_eq!(warnings[0]["field"], "/pipeline/p/decision/0/when");
+    assert_eq!(warnings[1]["field"], "/pipeline/p/decision/1/when/all/0");
+    assert_eq!(cli(root, &["lint"], true)["warnings"], *warnings);
+    let before = cli(root, &["execute"], true);
+    cli(root, &["fmt", "--check"], false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    cli(root, &["fmt"], true);
+    let edited = fs::read_to_string(&path).unwrap();
+    assert!(edited.contains("name: \"!facts.flag\""));
+    assert!(edited.contains("when: # avoid a missing read\n        any:\n          - not:\n              - exists(facts.flag)\n          - not:\n              - facts.flag"), "{edited}");
+    assert!(
+        edited.contains("- not: # negate both\n              - all:"),
+        "{edited}"
+    );
+    assert!(edited.contains("facts.flag != true"));
+    cli(root, &["fmt", "--check"], true);
+    assert_eq!(cli(root, &["execute"], true), before);
+    assert_eq!(before["outcome"], "REVIEW");
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+}
+
+#[test]
+fn fmt_converts_all_and_any_in_guards_and_preserves_unrelated_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {n: {type: INTEGER, required: true}}\n",
+    )
+    .unwrap();
+    let file = root.join("registry.yaml");
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  name: "Keep && and ||"
+  decision:
+    - when: facts.n == 0 || facts.n > 0 && 10 / facts.n > 1 # short circuit
+      results: {outcome: REVIEW}
+    - when:
+        all:
+          - facts.n < 0 && facts.n != -3
+          - '"&&" != "||"'
+      results: {outcome: DECLINE}
+    - default: true
+      results: {outcome: PASS}
+"#;
+    fs::write(&file, src).unwrap();
+    fs::write(root.join("request.json"), r#"{"n":0}"#).unwrap();
+    let report = cli(root, &["compile"], true);
+    let warnings = &report["warnings"];
+    assert_eq!(warnings[0]["code"], "prefer_any");
+    assert_eq!(warnings[1]["code"], "prefer_all");
+    assert_eq!(cli(root, &["lint"], true)["warnings"], *warnings);
+    cli(root, &["fmt", "--check"], false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), src);
+    let decision = cli(root, &["execute"], true);
+    cli(root, &["fmt"], true);
+    let edited = fs::read_to_string(&file).unwrap();
+    assert!(edited.contains("name: \"Keep && and ||\""));
+    assert!(
+        edited.contains(
+            "when: # short circuit\n        any:\n          - facts.n == 0\n          - all:"
+        ),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("all:\n          - facts.n < 0\n          - facts.n != -3"),
+        "{edited}"
+    );
+    assert_eq!(cli(root, &["execute"], true), decision);
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+    cli(root, &["fmt", "--check"], true);
+}
+
+#[test]
+fn fmt_recovers_yaml_before_resolving_imports_and_keeps_comments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {label: {type: STRING, required: true}}\n",
+    )
+    .unwrap();
+    let registry = root.join("registry.yaml");
+    fs::write(
+        &registry,
+        r#"codel: "0.1"
+import: {rules: [check.yaml]}
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step: [{id: check, rule: check, next: end}]
+  decision:
+    - when: results.check.matched
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+"#,
+    )
+    .unwrap();
+    let path = root.join("check.yaml");
+    let old = r#"rule:
+  id: check
+  name: 风险: "高" # display
+  when: facts.label == "Order #1" # keep this
+"#;
+    fs::write(&path, old).unwrap();
+    let error = cli(root, &["compile"], false).to_string();
+    for part in ["check.yaml", "double quotes", "line 3", "codel fmt"] {
+        assert!(error.contains(part), "{error}");
+    }
+    cli(root, &["fmt", "--check"], false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    cli(root, &["fmt"], true);
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(out.contains(r#"name: "风险: \"高\"" # display"#), "{out}");
+    assert!(
+        out.contains(r#"when: "facts.label == \"Order #1\"" # keep this"#),
+        "{out}"
+    );
+    fs::write(root.join("request.json"), r#"{"label":"Order #1"}"#).unwrap();
+    assert_eq!(cli(root, &["execute"], true)["outcome"], "REVIEW");
+    cli(root, &["fmt", "--check"], true);
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+
+    let single = out.replace(r#""风险: \"高\"""#, r#"'风险: "高"'"#);
+    fs::write(&path, &single).unwrap();
+    let report = cli(root, &["compile"], true);
+    let warning = &report["warnings"][0];
+    assert_eq!(warning["code"], "prefer_double_quotes");
+    assert_eq!(warning["source"], "check.yaml");
+    assert_eq!(warning["line"], 3);
+    assert_eq!(warning["column"], 9);
+    assert_eq!(warning["suggestion"], r#""风险: \"高\"""#);
+    assert_eq!(report["warnings"], cli(root, &["lint"], true)["warnings"]);
+    assert_eq!(fs::read_to_string(&path).unwrap(), single);
+    cli(root, &["fmt"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), out);
+}
+
+#[test]
+fn fmt_repairs_table_cells_before_validation_without_editing_other_yaml() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("input-schema.yaml"),"name: demo\nfields: {points: {type: INTEGER, required: true}, n: {type: INTEGER, required: true}}\n").unwrap();
+    let path = root.join("registry.yaml");
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step: [{id: check, table: limits, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+table:
+  id: limits
+  inputs: [facts.points, facts.n]
+  outputs: [signal]
+  rows:
+    - [>= 750, != 0, APPROVE] # first row
+    - ['>= 700', *, REVIEW]
+  default:
+    signal: PASS
+"#;
+    fs::write(&path, src).unwrap();
+    assert!(cli(root, &["compile"], false)
+        .to_string()
+        .contains("double quotes"));
+    cli(root, &["fmt"], true);
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(
+        out.contains(r#"- [">= 750", "!= 0", APPROVE] # first row"#),
+        "{out}"
+    );
+    assert!(out.contains(r#"- [">= 700", "*", REVIEW]"#), "{out}");
+    assert!(out.contains("default: true"));
+    assert!(cli(root, &["compile"], true).get("warnings").is_none());
+    cli(root, &["fmt", "--check"], true);
 }

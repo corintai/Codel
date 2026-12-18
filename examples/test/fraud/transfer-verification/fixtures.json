@@ -1,0 +1,298 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "model.transfer_fraud_risk": {
+      "probability": 0.8
+    },
+    "service.transfer_identity.verify": {
+      "status": 200,
+      "body": {
+        "status": "verified"
+      }
+    }
+  },
+  "calls": [
+    "model.transfer_fraud_risk",
+    "service.transfer_identity.verify"
+  ],
+  "check_args": {
+    "service.transfer_identity.verify": {
+      "params": {
+        "id": "tx/7",
+        "sender": "u1",
+        "amount": 125000
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "low risk bypasses verification",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": 0.79
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "TRANSFER_VERIFIED",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "extreme risk bypasses verification",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": 0.95
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "TRANSFER_RISK_HIGH",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "identity mismatch",
+      "responses": {
+        "service.transfer_identity.verify": {
+          "status": 200,
+          "body": {
+            "status": "mismatch"
+          }
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "IDENTITY_MISMATCH",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "timeout triggers manual review",
+      "responses": {
+        "service.transfer_identity.verify": {
+          "error": "E_TIMEOUT"
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "VERIFICATION_UNAVAILABLE",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "OPEN_MANUAL_REVIEW",
+            "params": {
+              "transfer_id": "tx/7",
+              "operation": "transfer.submit",
+              "probability": 0.8
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing status cannot approve",
+      "responses": {
+        "service.transfer_identity.verify": {
+          "status": 200,
+          "body": {
+            "status": null
+          }
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "VERIFICATION_UNAVAILABLE",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "OPEN_MANUAL_REVIEW",
+            "params": {
+              "transfer_id": "tx/7",
+              "operation": "transfer.submit",
+              "probability": 0.8
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "manual review",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": 0.82
+        },
+        "service.transfer_identity.verify": {
+          "status": 200,
+          "body": {
+            "status": "unavailable"
+          }
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "VERIFICATION_UNAVAILABLE",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "OPEN_MANUAL_REVIEW",
+            "params": {
+              "transfer_id": "tx/7",
+              "operation": "transfer.submit",
+              "probability": 0.82
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "verification pending at threshold",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": 0.8
+        },
+        "service.transfer_identity.verify": {
+          "status": 200,
+          "body": {
+            "status": "not_requested"
+          }
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {
+            "code": "SENDER_VERIFICATION_REQUIRED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "REQUEST_VERIFICATION",
+            "params": {
+              "transfer_id": "tx/7",
+              "method": "SENDER_CONFIRMATION"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "verified below decline threshold",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": 0.9499
+        },
+        "service.transfer_identity.verify": {
+          "status": 200,
+          "body": {
+            "status": "verified"
+          }
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk",
+        "service.transfer_identity.verify"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "TRANSFER_VERIFIED",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid probability",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": -0.001
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "TRANSFER_RISK_HIGH",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "just below verification threshold",
+      "responses": {
+        "model.transfer_fraud_risk": {
+          "probability": 0.7999
+        }
+      },
+      "calls": [
+        "model.transfer_fraud_risk"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "TRANSFER_VERIFIED",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    }
+  ]
+}

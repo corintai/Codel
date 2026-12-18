@@ -1,0 +1,10 @@
+{
+  "operation": "agent.delegate",
+  "chain_valid": true,
+  "may_delegate": true,
+  "parent_permissions": ["dataset.read", "report.draft"],
+  "requested_permissions": ["dataset.read"],
+  "parent_remaining_seconds": 600,
+  "child_lifetime_seconds": 600,
+  "proposed_depth": 2
+}

@@ -1,0 +1,97 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.defaulted_borrowers": ["borrower_2"],
+    "model.affordability_risk": {"probability": 0.12}
+  },
+  "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+  "cases": [
+    {
+      "name": "default bypasses model",
+      "responses": {
+        "list.defaulted_borrowers": ["borrower_7"]
+      },
+      "calls": ["list.defaulted_borrowers"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "ADMISSION_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "ratio just above forty percent",
+      "facts": {"debt_cents": 400001},
+      "calls": ["list.defaulted_borrowers"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_AFFORDABILITY", "params": {"applicant_id": "borrower_7", "debt_ratio": 0.400001}}
+        ]
+      }
+    },
+    {
+      "name": "probability boundary",
+      "responses": {
+        "model.affordability_risk": {"probability": 0.2}
+      },
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_AFFORDABILITY", "params": {"applicant_id": "borrower_7", "debt_ratio": 0.4}}
+        ]
+      }
+    },
+    {
+      "name": "invalid prediction type",
+      "responses": {
+        "model.affordability_risk": {"probability": ["low"]}
+      },
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "error": "E_PROVIDER"
+    },
+    {
+      "name": "over half of income bypasses inference",
+      "facts": {"debt_cents": 500001},
+      "calls": ["list.defaulted_borrowers"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "DEBT_EXCESSIVE", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "zero income",
+      "facts": {"income_cents": 0},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "ADMISSION_FAILED", "visibility": "INTERNAL"}
+        ]
+      }
+    },
+    {
+      "name": "half of income",
+      "facts": {"debt_cents": 500000},
+      "calls": ["list.defaulted_borrowers"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "REVIEW_AFFORDABILITY", "params": {"applicant_id": "borrower_7", "debt_ratio": 0.5}}
+        ]
+      }
+    }
+  ]
+}

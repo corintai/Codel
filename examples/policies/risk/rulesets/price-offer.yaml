@@ -1,0 +1,21 @@
+import:
+  rules:
+    - rules/grade-a-rate.yaml
+    - rules/grade-b-rate.yaml
+    - rules/term-premium.yaml
+
+ruleset:
+  id: price_offer
+  mode: ALL
+
+  rules:
+    - grade_a_rate
+    - grade_b_rate
+    - rate_term_premium
+
+  conclusion:
+    - when: vars.rate_bps != null
+      signal: APPROVE
+
+    - default: true
+      signal: DECLINE

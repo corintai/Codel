@@ -1,0 +1,5 @@
+feature:
+  - id: inquiries_3m
+    from: credit_bureau_reports
+    lookup:
+      where: application_id == facts.application_id

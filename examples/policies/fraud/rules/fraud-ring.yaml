@@ -1,0 +1,27 @@
+import:
+  features:
+    - features/devices.yaml
+
+rule:
+  - id: ring_linked_accounts
+    name: "Two confirmed neighbors by traversal or verified membership"
+    when:
+      any:
+        - all:
+            - graph.fraud_account_links.complete
+            - graph.fraud_account_links.count >= 2
+        - all:
+            - not:
+                - graph.fraud_account_links.complete
+            - facts.account_id in list.fraud_linked_accounts
+    score: 40
+
+  - id: shared
+    name: "Known payout instrument"
+    when: facts.instrument in list.flagged_payout_instruments
+    score: 50
+
+  - id: rotating
+    name: "Three distinct devices"
+    when: feature.devices >= 3
+    score: 20

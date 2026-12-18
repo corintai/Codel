@@ -1,0 +1,96 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.document_scan.inspect": {
+      "status": 200,
+      "body": {
+        "complete": true,
+        "matched": false
+      }
+    },
+    "graph.author_network": {
+      "complete": true,
+      "count": 1
+    },
+    "model.submission_moderation": {
+      "flagged": true
+    },
+    "state.strikes": {
+      "found": true,
+      "value": 2,
+      "revision": "initial"
+    },
+    "commit": {
+      "committed": true
+    }
+  },
+  "calls": [
+    "service.document_scan.inspect",
+    "graph.author_network",
+    "model.submission_moderation",
+    "state.strikes",
+    "commit"
+  ],
+  "check_args": {
+    "state.strikes": "author_42"
+  },
+  "cases": [
+    {
+      "name": "incomplete graph skips prediction and State",
+      "responses": {
+        "graph.author_network": {
+          "complete": false
+        }
+      },
+      "calls": [
+        "service.document_scan.inspect",
+        "graph.author_network"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {
+            "code": "INCOMPLETE_COVERAGE",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "clean submission resets strikes",
+      "responses": {
+        "model.submission_moderation": {
+          "flagged": false
+        }
+      },
+      "calls": [
+        "service.document_scan.inspect",
+        "graph.author_network",
+        "model.submission_moderation",
+        "state.strikes",
+        "commit"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "state_after": {
+          "strikes": 0
+        }
+      }
+    },
+    {
+      "name": "prediction timeout leaves the prior strikes unchanged",
+      "responses": {"model.submission_moderation": {"error": "E_TIMEOUT"}},
+      "calls": ["service.document_scan.inspect", "graph.author_network", "model.submission_moderation"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "INCOMPLETE_COVERAGE", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "invalid model response aborts without writing strikes",
+      "responses": {"model.submission_moderation": {"error": "E_PROVIDER"}},
+      "calls": ["service.document_scan.inspect", "graph.author_network", "model.submission_moderation"],
+      "error": "E_PROVIDER"
+    }
+  ]
+}

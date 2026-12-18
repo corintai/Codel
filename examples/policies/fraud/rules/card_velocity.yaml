@@ -1,0 +1,8 @@
+import:
+  features: [features/card_velocity.yaml]
+
+rule:
+  - id: frequent_declines
+    name: "十分钟内至少三次交易被拒"
+    when: feature.declines_10m >= 3
+    score: 1

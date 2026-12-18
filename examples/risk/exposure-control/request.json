@@ -1,7 +1,0 @@
-{
-  "operation": "exposure.reserve",
-  "limit_cents": 1000000,
-  "outstanding_cents": 800000,
-  "pending_cents": 50000,
-  "requested_cents": 150000
-}

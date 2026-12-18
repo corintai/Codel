@@ -1,7 +1,0 @@
-name: "credit-scoring"
-
-fields:
-  operation: {type: STRING, required: true}
-  late_payments_12m: {type: INTEGER, required: true}
-  utilization_bps: {type: INTEGER, required: true}
-  history_months: {type: INTEGER, required: true}

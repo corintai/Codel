@@ -1,0 +1,15 @@
+import:
+  features: [features/inference.yaml]
+
+table:
+  id: inference_tier
+  name: "新租户优先分配小模型"
+
+  inputs: [feature.usage_days, facts.model.id]
+  outputs: [signal, vars.suggested_model]
+
+  rows:
+    - ["< 14", '== "text-large"', REVIEW, text-small]
+
+  default:
+    signal: PASS

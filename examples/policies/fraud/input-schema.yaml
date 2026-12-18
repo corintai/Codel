@@ -1,0 +1,153 @@
+name: fraud
+description: 反欺诈。subject 是主体或交易编号。
+
+fields:
+  operation:
+    type: STRING
+    required: true
+  subject:
+    type: STRING
+    required: false
+  amount:
+    type: INTEGER
+    required: false
+    description: 本次转账金额（元）
+  new_payee:
+    type: BOOLEAN
+    required: false
+    description: 是否首次转给该收款人
+  signals:
+    type: ARRAY
+    items: STRING
+    required: false
+    description: 申请核验的合成风险标记
+  refund:
+    type: OBJECT
+    required: false
+    description: 模拟由订单系统提供的退款上下文，金额单位为元
+    fields:
+      order_id:
+        type: STRING
+        required: true
+      paid:
+        type: INTEGER
+        required: true
+      refunded:
+        type: INTEGER
+        required: true
+      requested:
+        type: INTEGER
+        required: true
+      destination:
+        type: STRING
+        required: true
+  user_id:
+    type: STRING
+    required: false
+  device_id:
+    type: STRING
+    required: false
+  new_device:
+    type: BOOLEAN
+    required: false
+  account_id:
+    type: STRING
+    required: false
+  instrument:
+    type: STRING
+    required: false
+  document_status:
+    type: STRING
+    required: false
+  face_status:
+    type: STRING
+    required: false
+  document_revoked:
+    type: BOOLEAN
+    required: false
+  type:
+    type: STRING
+    required: false
+  amount_cents:
+    type: INTEGER
+    required: false
+  currency:
+    type: STRING
+    required: false
+  customer:
+    type: OBJECT
+    required: false
+    fields:
+      id:
+        type: STRING
+        required: true
+      email:
+        type: STRING
+        required: true
+  device:
+    type: OBJECT
+    required: false
+    fields:
+      id:
+        type: STRING
+        required: true
+  evidence:
+    type: OBJECT
+    required: false
+    fields:
+      blocked_email:
+        type: BOOLEAN
+        required: true
+      loyal_customer:
+        type: BOOLEAN
+        required: true
+      payment_count_1h:
+        type: INTEGER
+        required: true
+      average_amount_cents:
+        type: NUMBER
+        required: false
+      provider_required:
+        type: BOOLEAN
+        required: true
+      provider_available:
+        type: BOOLEAN
+        required: true
+      provider_score:
+        type: NUMBER
+        required: true
+  already_claimed:
+    type: BOOLEAN
+    required: false
+  device_blocked:
+    type: BOOLEAN
+    required: false
+  accounts_24h:
+    type: INTEGER
+    required: false
+  transfer_id:
+    type: STRING
+    required: false
+  sender_id:
+    type: STRING
+    required: false
+  request_id:
+    type: STRING
+    required: false
+  review_note:
+    type: STRING
+    required: false
+  settled_statuses:
+    type: ARRAY
+    items: STRING
+    required: false
+  config:
+    type: OBJECT
+    required: false
+    fields:
+      max_score:
+        type: INTEGER
+        required: true
+  payee_id:
+    type: STRING
+    required: false

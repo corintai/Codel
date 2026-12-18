@@ -1,0 +1,38 @@
+pipeline:
+  id: check_access
+  name: "并行核验权限与设备"
+
+  step:
+    - id: collect
+      parallel:
+        - id: identity
+          service: access_checks.clearance
+          params:
+            subject: "${facts.subject}"
+
+        - id: terminal
+          service: access_checks.device
+          params:
+            subject: "${facts.subject}"
+      next: end
+
+  decision:
+    - when:
+        any:
+          - results.collect.status != "COMPLETED"
+          - service.identity.available != true
+          - service.terminal.available != true
+      results:
+        outcome: HOLD
+
+    - when: service.identity.allowed != true
+      results:
+        outcome: DECLINE
+
+    - when: service.terminal.trusted == true
+      results:
+        outcome: PASS
+
+    - default: true
+      results:
+        outcome: REVIEW

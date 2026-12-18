@@ -1,0 +1,8 @@
+rule:
+  id: eligible
+  name: "先核对委托权限、金额和供应商资格"
+  when:
+    all:
+      - facts.scope_valid
+      - facts.amount_cents > 0
+      - facts.vendor in list.approved_vendors

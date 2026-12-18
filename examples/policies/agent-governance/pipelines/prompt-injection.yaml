@@ -1,0 +1,82 @@
+pipeline:
+  id: prompt_injection
+  name: "Admit retrieved text only as untrusted data"
+
+  step:
+    - id: scan
+      output: vars.inspection
+      service: instruction_scan.inspect
+      when:
+        all:
+          - facts.source_id in list.trusted_sources
+          - length(trim(facts.text)) > 0
+      params:
+        text: "${facts.text}"
+      next: prompt_injection_risk
+
+    - id: prompt_injection_risk
+      model: prompt_injection_risk
+      params:
+        document: "${facts.text}"
+      when:
+        all:
+          - results.scan.status == "COMPLETED"
+          - vars.inspection.complete
+          - vars.inspection.matched == false
+      next: end
+
+  decision:
+    - when: results.scan.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+
+    - when:
+        any:
+          - results.scan.status != "COMPLETED"
+          - not:
+              - vars.inspection.complete
+      results:
+        outcome: REVIEW
+        reasons: [{code: SCAN_INCOMPLETE, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+          - action: REQUEST_FULL_SCAN
+
+    - when: vars.inspection.matched
+      results:
+        outcome: DECLINE
+        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+
+    - when: results.prompt_injection_risk.status != "COMPLETED"
+      results:
+        outcome: REVIEW
+
+    - when:
+        any:
+          - model.prompt_injection_risk.probability < 0
+          - model.prompt_injection_risk.probability > 1
+      results:
+        outcome: DECLINE
+        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+
+    - when: model.prompt_injection_risk.probability >= 0.75
+      results:
+        outcome: REVIEW
+        reasons: [{code: INSPECTION_REQUIRED, visibility: INTERNAL}]
+        actions:
+          - action: ISOLATE_CONTENT
+          - action: REVIEW_SOURCE
+
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons: [{code: EXTRACTION_ONLY, visibility: INTERNAL}]
+        actions:
+          - action: USE_AS_UNTRUSTED_DATA

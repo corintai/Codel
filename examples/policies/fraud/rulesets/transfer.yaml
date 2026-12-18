@@ -1,0 +1,22 @@
+import:
+  rules: [rules/transfer.yaml]
+
+ruleset:
+  id: transfer_score
+  mode: ALL
+
+  rules:
+    - high_velocity
+    - unusual_amount
+    - first_payee
+    - familiar_small_payment
+
+  conclusion:
+    - when: total_score >= 80
+      signal: DECLINE
+
+    - when: total_score >= 50
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

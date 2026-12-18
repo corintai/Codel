@@ -1,0 +1,18 @@
+import:
+  rules: [rules/download.yaml]
+
+ruleset:
+  id: download_score
+  name: "结合模型和近期行为识别异常下载"
+  mode: ALL
+
+  rules:
+    - likely_exfiltration
+    - download_spike
+
+  conclusion:
+    - when: total_score >= 60
+      signal: REVIEW
+
+    - default: true
+      signal: PASS

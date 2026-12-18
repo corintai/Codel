@@ -1,0 +1,88 @@
+import:
+  pipelines: [pipelines/pool-health.yaml]
+  features: [features/inference.yaml]
+  tables: [tables/inference.yaml]
+  rulesets: [rulesets/inference.yaml]
+  actions: [actions/inference.yaml]
+
+pipeline:
+  id: inference
+  name: "推理请求准入和周预算检查"
+
+  step:
+    - id: pool
+      pipeline: pool_health
+      when:
+        all:
+          - facts.subject not in list.suspended_tenants
+          - facts.requested_tokens <= facts.model.context_limit
+          - facts.model.id in list.text_models
+      next: tier
+
+    - id: tier
+      table: inference_tier
+      when:
+        all:
+          - results.pool.status == "COMPLETED"
+          - results.pool.signal == "PASS"
+          - feature.weekly_tokens != null
+          - feature.request_count > 0
+      next: load
+
+    - id: load
+      ruleset: inference_load
+      when:
+        all:
+          - results.tier.status == "COMPLETED"
+          - feature.projected_tokens <= feature.weekly_tokens
+      next: end
+
+  decision:
+    - when: results.pool.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+        reasons: [{code: MODEL_UNAVAILABLE, visibility: PUBLIC}]
+
+    - when: results.pool.signal == "HOLD"
+      results:
+        outcome: HOLD
+        actions:
+          - action: PROBE_INFERENCE_POOL
+            to: inference_pool_probe
+
+    - when: results.tier.status == "SKIPPED"
+      results:
+        outcome: HOLD
+
+    - when: feature.used_tokens >= feature.weekly_tokens
+      results:
+        outcome: HOLD
+        actions:
+          - action: WAIT_FOR_TOKEN_BUDGET
+
+    - when: results.load.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: REDUCE_TOKEN_REQUEST
+            params:
+              max_tokens: "${feature.weekly_tokens - feature.used_tokens}"
+
+    - when:
+        any:
+          - results.tier.signal == "REVIEW"
+          - results.load.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        set:
+          smaller_model_suggested: "${exists(vars.suggested_model)}"
+          above_p95: "${exists(vars.above_p95)}"
+          minimum: "${feature.min_tokens}"
+          typical: "${feature.typical_tokens}"
+          peak: "${feature.peak_tokens}"
+
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          projected: "${feature.projected_tokens}"

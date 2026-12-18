@@ -6,12 +6,12 @@ mod driver;
 mod profile;
 pub use profile::{profile, Metrics};
 mod eval;
-pub use driver::{start, Continuation, Progress};
+pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
 pub use external::StaticList;
 mod feature;
-pub use feature::integer_average;
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub use feature::{integer_average, validate_aggregate_response};
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Call {
     pub kind: String,
     pub id: String,
@@ -35,7 +35,7 @@ pub trait Provider: Send + Sync {
     fn model_batch_reader(&self) -> Option<Box<BatchReader<'_>>> {
         None
     }
-    /// Dispatch a bounded group of GETs and return one reply per call in input order.
+    /// Dispatch a bounded group of reads and return one reply per call in input order.
     fn parallel(&self, calls: &[Call]) -> Vec<Result<V>> {
         std::thread::scope(|scope| {
             let tasks: Vec<_> = calls
@@ -124,7 +124,7 @@ struct Run<'a> {
     collect: bool,
     remaining: ExecutionLimits,
     vars: V,
-    service: V,
+    outputs: V,
     results: V,
     total: i32,
     stack: Vec<String>,
@@ -233,6 +233,27 @@ pub fn execute_with(
         None,
     ))
 }
+/// Internal commit boundary for a durable coordinator. Never expose the tentative
+/// response to a caller until the exact returned batch has committed.
+pub fn prepare(
+    p: &Program,
+    provider: &dyn Provider,
+    facts: V,
+    as_of: i64,
+) -> Result<(V, Option<Call>)> {
+    let request = provider.begin_request();
+    let mut run = new_run(
+        p,
+        driver::Driver::Inline(request.as_deref().unwrap_or(provider)),
+        facts,
+        as_of,
+        ExecutionLimits::default(),
+        false,
+        false,
+        None,
+    );
+    driver::complete(run.prepare_decision())
+}
 /// Evaluate a named projection using a single request clock, budget and feature cache.
 pub fn feature_values(
     p: &Program,
@@ -282,7 +303,7 @@ fn new_run<'a>(
         trace,
         vars: json!({}),
         results: json!({}),
-        service: json!({}),
+        outputs: json!({}),
         total: 0,
         stack: vec![],
         cache: BTreeMap::new(),
@@ -322,19 +343,35 @@ async fn run_policy(
         trace,
         diagnostics,
     );
-    let result = run.decision().await.map_err(|mut e| {
-        e.operation = "execute".into();
-        e
-    });
-    if let Err(e) = &result {
-        run.event("error", json!(e.code))
+    let result = run.decision().await;
+    run.finish(result)
+}
+impl Run<'_> {
+    fn finish(mut self, result: Result<V>) -> Record {
+        if let Err(e) = &result {
+            self.event("error", json!(e.code))
+        }
+        self.record.result = result.map_err(|e| e.stage("execute"));
+        self.record
     }
-    run.record.result = result;
-    run.record
 }
 /// Replay through a closed, ordered tape. No live provider is accepted.
 pub fn replay(p: &Program, rec: &Record) -> Result<Record> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    verify_record(p, rec, false, || false)
+}
+
+/// Strict replay followed by positional trace reconstruction for an
+/// untraced record. Cancellation stops before returning any more replies.
+pub fn replay_traced(p: &Program, rec: &Record, cancelled: impl Fn() -> bool) -> Result<Record> {
+    verify_record(p, rec, true, cancelled)
+}
+
+fn verify_record(
+    p: &Program,
+    rec: &Record,
+    require_trace: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Record> {
     let mismatch = || {
         err(
             "E_REPLAY",
@@ -345,29 +382,40 @@ pub fn replay(p: &Program, rec: &Record) -> Result<Record> {
     if p.revision != rec.revision {
         return Err(mismatch());
     }
-    let cursor = AtomicUsize::new(0);
-    let tape = |call: &Call| {
-        let i = cursor.fetch_add(1, Ordering::Relaxed);
-        let item = rec
-            .observations
-            .get(i)
-            .filter(|v| v.call == *call)
-            .ok_or_else(mismatch)?;
-        item.response.clone()
+    let reproduce = |trace| {
+        let mut tape = rec.observations.iter();
+        let actual = evaluate_tape(p, rec, trace, |calls| {
+            if cancelled() {
+                return Err(err("E_CANCELLED", "replay cancelled").stage("replay"));
+            }
+            calls
+                .iter()
+                .map(|call| {
+                    tape.next()
+                        .filter(|o| o.call == *call)
+                        .map(|o| o.response.clone())
+                        .ok_or_else(mismatch)
+                })
+                .collect()
+        })
+        .map_err(|(error, _)| *error)?;
+        if tape.len() != 0 {
+            return Err(mismatch());
+        }
+        Ok(actual)
     };
-    let mut actual = execute_with(
-        p,
-        &OrderedProvider(tape),
-        rec.facts.clone(),
-        rec.as_of,
-        rec.limits.clone(),
-        true,
-        rec.trace_enabled.unwrap_or(!rec.trace.is_empty()),
-    );
+    let traced = rec.trace_enabled.unwrap_or(!rec.trace.is_empty());
+    let mut actual = reproduce(traced)?;
     // Preserve the wire representation when replaying recordings predating the flag.
     actual.trace_enabled = rec.trace_enabled;
-    if cursor.load(Ordering::Relaxed) != rec.observations.len() || actual != *rec {
+    if actual != *rec {
         return Err(mismatch());
+    }
+    if require_trace && !traced {
+        actual = reproduce(true)?;
+        if actual.observations != rec.observations || actual.result != rec.result {
+            return Err(mismatch());
+        }
     }
     Ok(actual)
 }
@@ -379,12 +427,12 @@ impl Run<'_> {
                 .push(json!({"path":self.stack,"event":kind,"data":data}));
         }
     }
-    async fn call(&mut self, k: &str, id: &str, binding: &str, decl: &V, args: V) -> Result<V> {
+    async fn call(&mut self, k: &str, id: &str, decl: &V, args: V) -> Result<V> {
         self.reserve_calls(1)?;
         let call = Call {
             kind: k.into(),
             id: id.into(),
-            binding: binding.into(),
+            binding: text(&decl["from"]).into(),
             declaration: decl.clone(),
             args,
             as_of: self.record.as_of,
@@ -413,7 +461,7 @@ impl Run<'_> {
         decode_request(&self.p.input["fields"], &mut self.record.facts);
         check_fields(&self.p.input["fields"], &self.record.facts)
     }
-    async fn decision(&mut self) -> Result<V> {
+    async fn prepare_decision(&mut self) -> Result<(V, Option<Call>)> {
         self.validate_facts()?;
         let p = self.p;
         let row = self
@@ -425,28 +473,29 @@ impl Run<'_> {
             .await?
             .ok_or_else(|| err("E_PIPELINE_SKIPPED", "entry guard failed"))?;
         if !self.writes.is_empty() {
-            let mut providers = BTreeSet::new();
             let mut batch = Vec::new();
             for (id, value) in &self.writes {
                 let d = p.get("state", id)?;
-                providers.insert(text(&d["provider"]));
-                batch.push(json!({"id":id,"key":self.fact(text(&d["key"]))?,"baseline":self.baseline[id],"value":value}));
+                batch.push(json!({"id":id,"from":d["from"],"key":self.fact(text(&d["key"]))?,"baseline":self.baseline[id],"value":value}));
             }
-            if providers.len() != 1 {
-                return Err(err(
-                    "E_STATE_COMMIT",
-                    "commit not attempted: multiple State providers",
-                ));
-            }
-            let result = self
-                .call(
-                    "commit",
-                    "",
-                    providers.first().unwrap(),
-                    &V::Null,
-                    json!(batch),
-                )
-                .await;
+            self.reserve_calls(1)?;
+            let commit = Call {
+                kind: "commit".into(),
+                id: String::new(),
+                binding: String::new(),
+                declaration: V::Null,
+                args: json!(batch),
+                as_of: self.record.as_of,
+            };
+            return Ok((result, Some(commit)));
+        }
+        Ok((result, None))
+    }
+    async fn decision(&mut self) -> Result<V> {
+        let (result, commit) = self.prepare_decision().await?;
+        if let Some(call) = commit {
+            let result = self.provider.invoke(&call).await;
+            self.record_reply(call, &result);
             // After dispatch, only an explicit rejection establishes that no writes occurred.
             let result = match result {
                 Ok(v) if v["committed"] == true => Ok(()),
@@ -459,6 +508,7 @@ impl Run<'_> {
                 {
                     Err(e)
                 }
+                Err(e) if e.code == "E_STATE_ROUTE" => Err(err("E_STATE_COMMIT", e.message)),
                 Err(e) => Err(err(
                     "E_STATE_COMMIT",
                     format!("commit outcome unknown: {}", e.message),
@@ -612,7 +662,7 @@ impl Run<'_> {
     }
     async fn pipeline(&mut self, id: &str) -> Result<Option<V>> {
         let p = self.p.get("pipeline", id)?;
-        let old_service = std::mem::replace(&mut self.service, json!({}));
+        let old_outputs = std::mem::replace(&mut self.outputs, json!({}));
         let old_results = std::mem::replace(&mut self.results, json!({}));
         self.stack.push(id.into());
         let result = self.run_steps(id, p).await.map_err(|e| {
@@ -622,7 +672,7 @@ impl Run<'_> {
             )
         });
         self.stack.pop();
-        self.service = old_service;
+        self.outputs = old_outputs;
         self.results = old_results;
         result
     }
@@ -684,13 +734,30 @@ impl Run<'_> {
                     }
                 }
                 "parallel" => {
-                    if run {
-                        self.parallel(items(&step["parallel"])).await?
-                    }
+                    let members = items(&step["parallel"]);
+                    let status = if run {
+                        self.parallel(members).await?;
+                        if members
+                            .iter()
+                            .any(|m| self.results[text(&m["id"])]["status"] == "FAILED")
+                        {
+                            "FAILED"
+                        } else {
+                            "COMPLETED"
+                        }
+                    } else {
+                        for member in members {
+                            self.results[text(&member["id"])] = json!({"status":"SKIPPED"});
+                        }
+                        "SKIPPED"
+                    };
+                    self.results[text(&step["id"])] = json!({"status":status});
                 }
-                "service" => {
+                "service" | "model" | "graph" => {
                     if run {
-                        self.service_step(step).await?
+                        self.external_step(step).await?
+                    } else {
+                        self.results[text(&step["id"])] = json!({"status":"SKIPPED"});
                     }
                 }
                 _ => {
@@ -733,6 +800,24 @@ impl Run<'_> {
         let mut response = row["results"].clone();
         if let Some(v) = response.get_mut("set") {
             *v = self.values(v).await?
+        }
+        if let Some(intents) = response.get_mut("actions").and_then(V::as_array_mut) {
+            for intent in intents {
+                intent.as_object_mut().unwrap().remove("to");
+                let decl = self.p.get("action", text(&intent["action"]))?;
+                if let Some(params) = intent.get_mut("params") {
+                    *params = self.values(params).await?;
+                    for (key, value) in pairs(params) {
+                        eval::scalar(value)?;
+                        if decl["params"][key]
+                            .as_str()
+                            .is_some_and(|t| !matches_type(value, t))
+                        {
+                            return Err(failure("invalid Action parameter type"));
+                        }
+                    }
+                }
+            }
         }
         Ok(Some(response))
     }

@@ -1,0 +1,22 @@
+import:
+  rules:
+    - rules/fraud-ring.yaml
+
+ruleset:
+  id: network
+  mode: ALL
+
+  rules:
+    - ring_linked_accounts
+    - shared
+    - rotating
+
+  conclusion:
+    - when: total_score >= 90
+      signal: DECLINE
+
+    - when: total_score >= 20
+      signal: REVIEW
+
+    - default: true
+      signal: APPROVE

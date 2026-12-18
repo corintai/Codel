@@ -1,0 +1,63 @@
+import:
+  actions: [actions/decisions.yaml]
+  rulesets: [rulesets/transfer.yaml]
+  features: [features/transfer.yaml]
+
+pipeline:
+  id: transfer
+  name: "转账行为与收款人风险"
+
+  when:
+    all:
+      - exists(facts.amount)
+      - exists(facts.new_payee)
+
+  step:
+    - id: score
+      ruleset: transfer_score
+      when: feature.mean_transfer != null
+      next: end
+
+  decision:
+    - when: results.score.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: VERIFY_FIRST_TRANSFER
+
+    - when:
+        all:
+          - results.score.status == "COMPLETED"
+          - results.score.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        set:
+          sent_1h_cny: "${feature.sent_hour}"
+          payees_1h: "${feature.payees_hour}"
+          mean_30d_cny: "${feature.mean_transfer}"
+        actions:
+          - action: BLOCK_TRANSFER
+        reasons: [{code: TRANSFER_RISK, visibility: PUBLIC}]
+
+    - when:
+        all:
+          - results.score.status == "COMPLETED"
+          - results.score.signal == "PASS"
+      results:
+        outcome: APPROVE
+        set:
+          payees_1h: "${feature.payees_hour}"
+          mean_30d_cny: "${feature.mean_transfer}"
+        actions:
+          - action: ALLOW_TRANSFER
+
+    - default: true
+      results:
+        outcome: REVIEW
+        set:
+          payees_1h: "${feature.payees_hour}"
+          mean_30d_cny: "${feature.mean_transfer}"
+          p95_30d_cny: "${feature.transfer_p95}"
+          stddev_30d_cny: "${round(feature.transfer_stddev)}"
+        actions:
+          - action: VERIFY_PAYEE

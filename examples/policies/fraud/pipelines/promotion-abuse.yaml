@@ -1,0 +1,48 @@
+import:
+  rulesets:
+    - rulesets/coupon-exclusions.yaml
+
+pipeline:
+  id: promotion_abuse
+  name: "Protect a welcome coupon"
+
+  step:
+    - id: check
+      name: "Evaluate coupon exclusions"
+      ruleset: coupon_exclusions
+      next: end
+
+  decision:
+    - when: results.check.signal != "PASS"
+      results:
+        outcome: DECLINE
+        reasons:
+          # Campaign exclusion matched.
+          - code: CAMPAIGN_EXCLUSION
+            visibility: INTERNAL
+
+    - when: facts.accounts_24h >= 3
+      results:
+        outcome: REVIEW
+        reasons:
+          # Multiple accounts have used this device.
+          - code: SHARED_DEVICE
+            visibility: INTERNAL
+        actions:
+          - action: CHECK_DEVICE_SHARING
+
+    - when: facts.accounts_24h >= 0
+      results:
+        outcome: APPROVE
+        reasons:
+          # Eligible for a single claim.
+          - code: CLAIM_ELIGIBLE
+            visibility: INTERNAL
+
+    - default: true
+      results:
+        outcome: DECLINE
+        reasons:
+          # Invalid account count.
+          - code: INVALID_ACCOUNT_COUNT
+            visibility: INTERNAL

@@ -1,0 +1,12 @@
+feature:
+  - id: declines_10m
+    from: card_attempts
+    aggregate:
+      method: COUNT
+      where:
+        all:
+          - subject == facts.subject
+          - status == "declined"
+      window:
+        size: 10m
+        on: occurred_at

@@ -1,0 +1,151 @@
+codel: "0.1"
+
+import:
+  pipelines:
+    - pipelines/transfer.yaml
+    - pipelines/application.yaml
+    - pipelines/refund.yaml
+    - pipelines/login.yaml
+    - pipelines/card_velocity.yaml
+    - pipelines/city_payment.yaml
+    - pipelines/account-takeover.yaml
+    - pipelines/fraud-ring.yaml
+    - pipelines/identity-fraud.yaml
+    - pipelines/payment.yaml
+    - pipelines/unhandled.yaml
+    - pipelines/promotion-abuse.yaml
+    - pipelines/transfer-verification.yaml
+    - pipelines/prepare-payment.yaml
+    - pipelines/beneficiary-transfer.yaml
+
+registry:
+  - pipeline: transfer
+    when:
+      all:
+        - facts.operation == "transfer.check"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.amount)
+        - facts.amount > 0
+        - exists(facts.new_payee)
+
+  - pipeline: application
+    when:
+      all:
+        - facts.operation == "application.verify"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.signals)
+
+  - pipeline: refund
+    when:
+      all:
+        - facts.operation == "refund.check"
+        - exists(facts.subject)
+        - facts.subject != ""
+        - exists(facts.refund)
+
+  - pipeline: login
+    when:
+      all:
+        - facts.operation == "login.check"
+        - exists(facts.subject)
+        - facts.subject != ""
+
+  - pipeline: card_velocity
+    when:
+      all:
+        - facts.operation == "card.velocity"
+        - exists(facts.subject)
+        - facts.subject != ""
+
+  - pipeline: city_payment
+    when:
+      all:
+        - facts.operation == "payment.city"
+        - exists(facts.subject)
+        - facts.subject != ""
+
+  - pipeline: account_takeover
+    when:
+      all:
+        - facts.operation == "login"
+        - exists(facts.user_id)
+        - exists(facts.device_id)
+        - exists(facts.new_device)
+
+  - pipeline: fraud_ring
+    when:
+      all:
+        - facts.operation == "payout.screen"
+        - exists(facts.account_id)
+        - exists(facts.instrument)
+
+  - pipeline: identity_fraud
+    when:
+      all:
+        - facts.operation == "identity.verify"
+        - exists(facts.document_status)
+        - exists(facts.face_status)
+        - exists(facts.document_revoked)
+
+  - pipeline: payment
+    when:
+      all:
+        - facts.operation == "payment.decide"
+        - exists(facts.type)
+        - exists(facts.amount_cents)
+        - exists(facts.currency)
+        - exists(facts.customer)
+        - exists(facts.evidence)
+        - facts.type == "payment"
+
+  - pipeline: unhandled_event
+    when:
+      all:
+        - facts.operation == "payment.decide"
+        - exists(facts.type)
+        - exists(facts.amount_cents)
+        - exists(facts.currency)
+        - exists(facts.customer)
+        - exists(facts.evidence)
+
+  - pipeline: promotion_abuse
+    when:
+      all:
+        - facts.operation == "claim_coupon"
+        - exists(facts.already_claimed)
+        - exists(facts.device_blocked)
+        - exists(facts.accounts_24h)
+
+  - pipeline: transfer_verification
+    when:
+      all:
+        - facts.operation == "transfer.submit"
+        - exists(facts.transfer_id)
+        - exists(facts.sender_id)
+        - exists(facts.amount_cents)
+
+  - pipeline: prepare_payment
+    when:
+      all:
+        - facts.operation == "payment.prepare"
+        - exists(facts.type)
+        - exists(facts.amount_cents)
+        - exists(facts.currency)
+        - exists(facts.customer)
+        - exists(facts.request_id)
+        - exists(facts.review_note)
+        - exists(facts.settled_statuses)
+        - exists(facts.config)
+
+  - pipeline: beneficiary_transfer
+    when:
+      all:
+        - facts.operation == "beneficiary.transfer"
+        - exists(facts.subject)
+        - exists(facts.payee_id)
+        - exists(facts.amount)
+        - facts.subject != ""
+        - trim(facts.payee_id) != ""
+        - facts.amount > 0

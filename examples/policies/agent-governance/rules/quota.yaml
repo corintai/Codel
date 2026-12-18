@@ -1,0 +1,10 @@
+import:
+  states: [states/calls.yaml]
+
+rule:
+  id: quota_reached
+  name: "检查任务是否已获得两次调用授权"
+  when:
+    all:
+      - state.calls.found
+      - state.calls.value >= 2

@@ -1,0 +1,9 @@
+rule:
+  id: rate_term_premium
+  name: "Apply the long term premium once"
+  when:
+    all:
+      - vars.rate_bps != null
+      - facts.term_months > 12
+  set:
+    vars.rate_bps: ${vars.rate_bps + 100}

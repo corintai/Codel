@@ -1,0 +1,51 @@
+import:
+  rules:
+    - rules/reserve-total.yaml
+    - rules/include-holds.yaml
+  features:
+    - features/balances.yaml
+
+pipeline:
+  id: exposure_control
+  name: "Check projected exposure with open reservations"
+
+  step:
+    - id: start
+      rule: reserve_total
+      next: count
+
+    - id: count
+      rule: include_holds
+      next: end
+
+  decision:
+    - when:
+        any:
+          - feature.outstanding == null
+          - feature.outstanding < 0
+          - vars.pending < 0
+      results:
+        outcome: HOLD
+        reasons: [{code: BALANCE_UNKNOWN, visibility: INTERNAL}]
+
+    - when:
+        any:
+          - facts.requested_cents <= 0
+          - ((facts.requested_cents + vars.pending) + feature.outstanding) > facts.limit_cents
+      results:
+        outcome: DECLINE
+        reasons: [{code: CEILING_EXCEEDED, visibility: INTERNAL}]
+
+    - when: (facts.requested_cents + vars.pending + feature.outstanding) * 10 >= facts.limit_cents * 9
+      results:
+        outcome: REVIEW
+        reasons: [{code: HIGH_UTILIZATION, visibility: INTERNAL}]
+        actions:
+          - action: REVIEW_CONCENTRATION
+
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons: [{code: HEADROOM_AVAILABLE, visibility: INTERNAL}]
+        actions:
+          - action: RESERVE_EXPOSURE

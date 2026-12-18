@@ -1,0 +1,10 @@
+{
+  "outcome": "REVIEW",
+  "reasons": [
+    {"code": "LOGIN_VELOCITY", "visibility": "INTERNAL"}
+  ],
+  "actions": [
+    {"action": "CHALLENGE_LOGIN"}
+  ],
+  "set": {"failures": 5}
+}

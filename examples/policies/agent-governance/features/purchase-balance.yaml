@@ -1,0 +1,5 @@
+feature:
+  - id: available_cents
+    from: purchase_balances
+    lookup:
+      where: budget_id == facts.budget_id

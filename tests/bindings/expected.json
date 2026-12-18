@@ -1,5 +1,5 @@
 {
-  "numeric": {"outcome":"APPROVE","set":{"half":325.0,"label":"审批","limit":9007199254740991}},
+  "numeric": {"outcome":"APPROVE","set":{"half":325.0,"label":"审批","characters":2,"rounded":163,"matches":true,"limit":9007199254740991}},
   "parallel": {"outcome":"APPROVE","set":{"limit":500000}},
   "batchError": "E_INPUT_SCHEMA",
   "unknownCommit": "E_STATE_COMMIT"

@@ -1,0 +1,12 @@
+{
+  "outcome": "REVIEW",
+  "reasons": [
+    {
+      "code": "PAYMENT_PATTERN_REVIEW",
+      "visibility": "INTERNAL"
+    }
+  ],
+  "actions": [
+    {"action": "OPEN_REVIEW"}
+  ]
+}

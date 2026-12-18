@@ -1,0 +1,15 @@
+feature:
+  - id: outstanding
+    from: account_balances
+    lookup:
+      where: account_id == facts.account_id
+
+  - id: pending
+    from: fund_reservations
+    aggregate:
+      method: SUM
+      field: amount_cents
+      where:
+        all:
+          - account_id == facts.account_id
+          - status == "pending"

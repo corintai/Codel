@@ -1,0 +1,83 @@
+feature_group:
+  - id: download_history
+    from: download_log
+
+    source:
+      timestamp: occurred_at
+      available_at: posted_at
+      where: subject == facts.subject
+
+    feature:
+      - id: downloads
+        aggregate:
+          method: COUNT
+          window: 24h
+
+      - id: device_count
+        aggregate:
+          method: DISTINCT
+          field: device
+          window: 24h
+
+      - id: used_mb
+        aggregate:
+          method: SUM
+          field: size_mb
+          window: 24h
+
+      - id: average_mb
+        aggregate:
+          method: AVG
+          field: size_mb
+          window: 24h
+
+      - id: min_mb
+        aggregate:
+          method: MIN
+          field: size_mb
+          window: 24h
+
+      - id: max_mb
+        aggregate:
+          method: MAX
+          field: size_mb
+          window: 24h
+
+      - id: median_mb
+        aggregate:
+          method: MEDIAN
+          field: size_mb
+          window: 24h
+
+      - id: p95_mb
+        aggregate:
+          method: PERCENTILE
+          percentile: 95
+          field: size_mb
+          window: 24h
+
+      - id: spread_mb
+        aggregate:
+          method: STDDEV
+          field: size_mb
+          window: 24h
+
+feature:
+  - id: download_days
+    from: download_log_history
+    fallback: 0
+    temporal:
+      method: TIME_SINCE
+      on: occurred_at
+      available_at: posted_at
+      where: subject == facts.subject
+      unit: DAYS
+
+  - id: daily_mb
+    from: download_log_limits
+    lookup:
+      where: subject == facts.subject
+
+  - id: projected_mb
+    expression: feature.used_mb + facts.download_mb
+    dependencies: [used_mb]

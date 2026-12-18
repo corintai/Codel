@@ -1,0 +1,12 @@
+{
+  "outcome": "APPROVE",
+  "set": {
+    "limit_cny": 50000,
+    "points": 780
+  },
+  "actions": [
+    {
+      "action": "PRESENT_LIMIT"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "operation": "purchase.submit",
+  "scope_valid": true,
+  "budget_id": "project_8",
+  "vendor": "stationery",
+  "amount_cents": 150000,
+  "confirmed": true
+}

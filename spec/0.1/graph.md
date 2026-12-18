@@ -3,32 +3,30 @@
 A Graph counts distinct matching nodes reachable from a starting node
 within a bounded number of hops.
 
+Check the [external contract](contracts.md#list-graph-and-state) when a catalog is supplied.
+
 ## Declaration
 
-Use a nonempty `graph` sequence. Each item requires a [resource ID](overall.md#document-and-resource-constraints)
-unique within this kind and a nonblank `provider` binding name.
-Optional fields are a nonblank `name` and a string `description`. For cross-file references use
-[`import.graphs`](import.md#2-import-groups) in each referring file.
+Use a [Pipeline step](pipeline.md#2-supported-steps) or
+[parallel member](schema/language.json#/definitions/graphCall).
+Resolve `graph` in the Catalog group `graphs`. The Catalog supplies
+`relation` and `target`. Reject either field on a step, a standalone
+Graph declaration or a Graph import.
 
 ```yaml
-graph:
-  - id: authors
-    provider: account_network
-    start: facts.author_id
-    relation: shares_device
-    target: blocked_account
-    hops: 2
+- id: authors
+  graph: author_network
+  start: facts.author_id
+  hops: 2
+  next: end
 ```
 
-The [Graph definition](schema/external.json#/definitions/graph)
-also requires these fields.
-
-| Field | Contract |
-|---|---|
-| `start` | Fact path to a string or integer node ID. |
-| `relation` | Nonblank name of the edge relation to follow in its defined direction. |
-| `target` | Nonblank name of the provider's predicate on destination nodes. |
-| `hops` | Positive [exact integer](context.md#numeric-values). Reject unsupported depths. Never silently lower the bound. |
+`start` is a bare fact path to a string or integer node ID of the
+published type. `hops` is a positive [exact integer](context.md#numeric-values)
+at most `max_hops`. Reject excess depth without lowering it.
+Each reached, enabled call performs one traversal. Use
+[call statuses](service.md#output-scope) to handle failures and skips.
+A completed call may still return incomplete coverage.
 
 ## Traversal and coverage
 
@@ -38,10 +36,10 @@ nodes. Exclude the start even on cycles. Count each node ID once across
 all paths and depths. In this example two paths to the same blocked
 account contribute one.
 
-Read `graph.<id>.complete` first. Only a complete traversal exposes
+After success read `graph.<id>.complete` first. Only a complete traversal exposes
 `graph.<id>.count`, a nonnegative exact integer. A complete empty result
 has count zero. Truncation or incomplete coverage yields `complete: false`
-with no count. A provider failure raises an error. See
+with no count. Malformed responses abort evaluation. See
 [guard requirements](context.md#external-reads).
 
 ### Using a count
@@ -52,7 +50,11 @@ Incomplete coverage goes to review.
 
 ```yaml
 decision:
-  - when: graph.authors.complete && graph.authors.count < 2
+  - when:
+      all:
+        - results.authors.status == "COMPLETED"
+        - graph.authors.complete
+        - graph.authors.count < 2
     results: {outcome: PASS}
   - default: true
     results: {outcome: REVIEW}

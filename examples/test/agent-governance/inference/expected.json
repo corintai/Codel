@@ -1,0 +1,8 @@
+{
+  "outcome": "HOLD",
+  "actions": [
+    {
+      "action": "PROBE_INFERENCE_POOL"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+state:
+  - id: renewal_flags
+    description: "按借款人记录策略连续转复核的次数，通过清零，跳过评估时不变。"
+    from: risk_counters
+    key: facts.subject

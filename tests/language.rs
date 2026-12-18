@@ -5,6 +5,11 @@ use serde_json::json;
 
 const SCHEMA: &str = "name: sample\nfields: {n: {type: INTEGER, required: true}}";
 fn source(when: &str) -> String {
+    // Keep YAML quoting diagnostics independent of the expression under test.
+    source_yaml(&json!(when).to_string())
+}
+
+fn source_yaml(when: &str) -> String {
     format!(
         r#"codel: "0.1"
 registry: [{{pipeline: sample, when: 'true'}}]
@@ -13,7 +18,7 @@ pipeline:
   id: sample
   name: Sample
   decision:
-    - when: '{when}'
+    - when: {when}
       results: {{outcome: APPROVE}}
     - default: true
       results: {{outcome: DECLINE}}
@@ -191,4 +196,149 @@ fields:
     ] {
         assert!(build(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn double_negation_suggestions_preserve_decisions_and_short_circuiting() {
+    for (guard, expected) in [
+        ("{not: ['facts.n != 3']}", "facts.n == 3"),
+        ("{not: [{all: ['facts.n != 3']}]}", "facts.n == 3"),
+        ("{not: ['!exists(facts.n)']}", "exists(facts.n)"),
+        ("{not: [{not: ['facts.n < 1']}]}", "facts.n < 1"),
+        ("'!!(facts.n > 0)'", "facts.n > 0"),
+        ("'!(facts.n not in [1, 2])'", "facts.n in [1,2]"),
+        ("'!(facts.n not_in [1, 2])'", "facts.n in [1,2]"),
+        ("'!([1, 2] not contains facts.n)'", "[1,2] contains facts.n"),
+        ("'exists(facts.n) != false'", "exists(facts.n)"),
+        ("'!(exists(facts.n) == false)'", "exists(facts.n)"),
+        ("'!exists(facts.n) == false'", "exists(facts.n)"),
+        ("'false == !exists(facts.n)'", "exists(facts.n)"),
+    ] {
+        let original = compile(&source_yaml(guard)).unwrap();
+        let warnings = original.warnings();
+        assert_eq!(warnings.len(), 1, "{guard}");
+        assert_eq!(warnings[0]["field"], "/pipeline/sample/decision/0/when");
+        assert_eq!(warnings[0]["suggestion"], expected, "{guard}");
+        let edited = compile(&source(expected)).unwrap();
+        assert!(edited.warnings().is_empty());
+        for n in [-1, 0, 1, 2, 3] {
+            let facts = json!({"n": n});
+            assert_eq!(
+                original.execute(facts.clone(), AS_OF, &Unbound).unwrap(),
+                edited.execute(facts, AS_OF, &Unbound).unwrap(),
+                "{guard}, n={n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn named_negation_literals_and_binary_operators_have_no_suggestion() {
+    for guard in [
+        "facts.n != 0",
+        "facts.n not in [1, 2]",
+        "[1, 2] not contains facts.n",
+        r#""!!" != "not in""#,
+        "null != false",
+    ] {
+        assert!(
+            compile(&source(guard)).unwrap().warnings().is_empty(),
+            "{guard}"
+        );
+    }
+    let grouped = source_yaml("{not: ['facts.n < 1']}");
+    assert!(compile(&grouped).unwrap().warnings().is_empty());
+}
+
+#[test]
+fn legacy_not_warns_with_a_condition_tree_and_preserves_quoted_data() {
+    for (legacy, replacement) in [
+        ("!exists(facts.n)", json!({"not":["exists(facts.n)"]})),
+        (
+            "!(facts.n != 1 && facts.n != 2)",
+            json!({"not":[{"all":["facts.n != 1","facts.n != 2"]}]}),
+        ),
+        (
+            "!exists(facts.n) || facts.n != 0 && !(facts.n < 2)",
+            json!({"any":[{"not":["exists(facts.n)"]},{"all":["facts.n != 0",{"not":["facts.n < 2"]}]}]}),
+        ),
+        (
+            r#"!(",!" contains "!")"#,
+            json!({"not":[r#"",!" contains "!""#]}),
+        ),
+    ] {
+        let p = compile(&source(legacy)).unwrap();
+        let w = p.warnings();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0]["code"], "prefer_not");
+        assert_eq!(w[0]["suggestion"], replacement, "{legacy}");
+        let updated = compile(&source_yaml(&replacement.to_string())).unwrap();
+        assert!(updated.warnings().is_empty());
+        for n in [0, 1, 2, 3] {
+            let facts = json!({"n": n});
+            assert_eq!(
+                p.execute(facts.clone(), AS_OF, &Unbound),
+                updated.execute(facts, AS_OF, &Unbound)
+            );
+        }
+    }
+    // A condition group cannot replace a scalar operand of equality.
+    let p = compile(&source("!exists(facts.n) == exists(facts.n)")).unwrap();
+    assert_eq!(p.warnings()[0]["code"], "prefer_not");
+    assert!(p.warnings()[0].get("suggestion").is_none());
+}
+
+#[test]
+fn legacy_boolean_operators_suggest_one_ordered_condition_tree() {
+    for (expr, code, expected) in [
+        (
+            "facts.n > 0 && facts.n < 3 && facts.n != 2",
+            "prefer_all",
+            json!({"all":["facts.n > 0","facts.n < 3","facts.n != 2"]}),
+        ),
+        (
+            "facts.n == 0 || facts.n > 1 && facts.n < 3",
+            "prefer_any",
+            json!({"any":["facts.n == 0",{"all":["facts.n > 1","facts.n < 3"]}]}),
+        ),
+        (
+            "(facts.n == 0 || facts.n > 1) && facts.n < 3",
+            "prefer_all",
+            json!({"all":[{"any":["facts.n == 0","facts.n > 1"]},"facts.n < 3"]}),
+        ),
+        (
+            "!(facts.n == 0 || facts.n == 2) && 10 / facts.n > 1",
+            "prefer_not",
+            json!({"all":[{"not":[{"any":["facts.n == 0","facts.n == 2"]}]},"(10 / facts.n) > 1"]}),
+        ),
+        (
+            "!(facts.n != 0) || !!(10 / facts.n > 1)",
+            "double_negation",
+            json!({"any":["facts.n == 0","(10 / facts.n) > 1"]}),
+        ),
+    ] {
+        let original = compile(&source(expr)).unwrap();
+        let [w] = original.warnings() else {
+            panic!("expected one warning for {expr}")
+        };
+        assert_eq!(w["code"], code);
+        assert_eq!(w["source"], "registry.yaml");
+        assert_eq!(w["field"], "/pipeline/sample/decision/0/when");
+        assert_eq!(w["suggestion"], expected);
+        let edited = compile(&source_yaml(&expected.to_string())).unwrap();
+        assert!(edited.warnings().is_empty());
+        for n in [-1, 0, 1, 2, 3] {
+            let facts = json!({"n":n});
+            assert_eq!(
+                original.execute(facts.clone(), AS_OF, &Unbound).unwrap(),
+                edited.execute(facts, AS_OF, &Unbound).unwrap(),
+                "{expr}, n={n}"
+            );
+        }
+    }
+    let literal = compile(&source(r#""&&" != "||""#)).unwrap();
+    assert!(literal.warnings().is_empty());
+    let operand = compile(&source("(facts.n == 1 || facts.n == 2) == true")).unwrap();
+    assert_eq!(operand.warnings()[0]["code"], "prefer_any");
+    assert!(operand.warnings()[0].get("suggestion").is_none());
 }

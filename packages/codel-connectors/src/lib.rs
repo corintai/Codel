@@ -1,11 +1,12 @@
 //! Host-owned physical connections. A policy can select only configured resources.
 mod datasource;
+pub mod files;
 mod http;
 mod state;
 pub use state::RemoteStore;
 
 use codel_lang::{err, Error, Result, V};
-pub use datasource::{Config as SourceConfig, QueryTrace, Source, SqlAccess};
+pub use datasource::{Config as SourceConfig, QueryTrace, RedisPlan, Source, SqlAccess};
 pub use http::{Endpoint, Request};
 
 pub fn invalid() -> Error {
@@ -41,25 +42,22 @@ pub fn config_env_key(value: &str) -> Result<Option<&str>> {
     Ok(Some(key))
 }
 
-fn resolve_optional(value: &str) -> Result<Option<String>> {
+/// Resolve one configuration scalar, without shell expansion or recursion.
+pub fn resolve_config_value(value: &str) -> Result<String> {
     let resolved = match config_env_key(value)? {
         None => value.to_owned(),
         Some(key) => match std::env::var(key) {
             Ok(s) => s,
-            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(std::env::VarError::NotPresent) => {
+                return Err(err("E_BINDING", "required environment variable is unset"))
+            }
             Err(_) => return Err(invalid()),
         },
     };
     if resolved.trim().is_empty() {
         return Err(invalid());
     }
-    Ok(Some(resolved))
-}
-
-/// Resolve one configuration scalar, without shell expansion or recursion.
-pub fn resolve_config_value(value: &str) -> Result<String> {
-    resolve_optional(value)?
-        .ok_or_else(|| err("E_BINDING", "required environment variable is unset"))
+    Ok(resolved)
 }
 
 pub fn terminal(body: &V) -> Result<()> {

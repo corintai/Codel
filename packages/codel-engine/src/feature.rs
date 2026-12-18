@@ -70,8 +70,8 @@ fn reduce_numeric(method: &str, xs: &[f64]) -> Result<V> {
     })
 }
 
-// Both live results and recorded observations cross this validation boundary.
-fn pushed_value(method: &str, response: &V) -> Result<V> {
+/// Check and decode a pushed aggregate using the same rules for live and offline reads.
+pub fn validate_aggregate_response(method: &str, response: &V) -> Result<V> {
     let invalid = || provider_error("invalid aggregate response");
     if response["aggregate"] != method || !response.as_object().is_some_and(|o| o.len() == 2) {
         return Err(invalid());
@@ -210,7 +210,6 @@ impl Run<'_> {
             }
             return Ok(x);
         }
-        let binding = text(&d["provider"]);
         let fb = &d["fallback"];
         let fallback = |e: Error| {
             if !fb.is_null()
@@ -223,19 +222,10 @@ impl Run<'_> {
         };
         if kind == "LOOKUP" {
             let lookup = &d["lookup"];
-            let q = &lookup["query_key"];
-            let key = if q.is_object() {
-                self.values(q).await?
-            } else {
-                let key = self.value(q).await?;
-                if text(&key).is_empty() {
-                    return Err(failure("invalid Redis key"));
-                }
-                key
-            };
+            let key = self.values(&lookup["equals"]).await?;
             let field = lookup["field"].as_str().unwrap_or(id);
             let raw = match self
-                .call("lookup", id, binding, d, json!({"key":key,"field":field}))
+                .call("lookup", id, d, json!({"key":key,"field":field}))
                 .await
             {
                 Ok(x) => x,
@@ -278,12 +268,12 @@ impl Run<'_> {
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
         let args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
-        let v = match self.call("feature", id, binding, d, args).await {
+        let v = match self.call("feature", id, d, args).await {
             Err(e) if kind == "TEMPORAL" => return fallback(e),
             result => result?,
         };
         if kind == "AGGREGATION" && v.is_object() {
-            return pushed_value(&plan.method, &v);
+            return validate_aggregate_response(&plan.method, &v);
         }
         let rows = v
             .as_array()

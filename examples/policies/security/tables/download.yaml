@@ -1,0 +1,15 @@
+import:
+  features: [features/download.yaml]
+
+table:
+  id: download_window
+  name: "历史不足一周的账号只能小批量下载"
+
+  inputs: [feature.download_days, facts.download_mb]
+  outputs: [signal, vars.new_account_limit]
+
+  rows:
+    - ["< 7", "> 100", REVIEW, 100]
+
+  default:
+    signal: PASS

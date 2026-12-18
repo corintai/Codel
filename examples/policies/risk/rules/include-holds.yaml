@@ -1,0 +1,10 @@
+import:
+  features:
+    - features/balances.yaml
+
+rule:
+  id: include_holds
+  name: "Include reservations before checking the ceiling"
+  when: feature.pending != null
+  set:
+    vars.pending: "${feature.pending}"

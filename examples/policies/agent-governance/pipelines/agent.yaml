@@ -1,0 +1,123 @@
+pipeline:
+  id: agent_tool
+  name: "代理工具委托与外发内容审查"
+
+  when:
+    all:
+      - exists(facts.tool)
+      - exists(facts.text)
+
+  step:
+    - id: permission
+      service: tool_authorization.grant
+      params:
+        subject: "${facts.subject}"
+        tool: "${facts.tool}"
+      next: scan
+
+    - id: scan
+      output: vars.inspection
+      service: outbound_scan.inspect
+      when:
+        all:
+          - results.permission.status == "COMPLETED"
+          - service.permission.available == true
+          - service.permission.authorized == true
+      params:
+        text: "${facts.text}"
+      next: disclosure_risk
+
+    - id: disclosure_risk
+      model: disclosure_risk
+      params:
+        text: "${facts.text}"
+      when:
+        all:
+          - results.scan.status == "COMPLETED"
+          - vars.inspection.complete
+          - vars.inspection.matched == false
+      next: end
+
+  decision:
+    - when:
+        any:
+          - results.permission.status != "COMPLETED"
+          - service.permission.available != true
+      results:
+        outcome: HOLD
+        actions:
+          - action: RETRY_AUTHORIZATION
+            to: retry_authorization
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: service.permission.authorized != true
+      results:
+        outcome: DECLINE
+        actions:
+          - action: DENY_TOOL_CALL
+            to: deny_tool_call
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when:
+        any:
+          - results.scan.status != "COMPLETED"
+          - not:
+              - vars.inspection.complete
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_INSPECTION
+            to: request_inspection
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: vars.inspection.matched
+      results:
+        outcome: DECLINE
+        actions:
+          - action: REDACT_CONTENT
+            to: redact_content
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+
+    - when: results.disclosure_risk.status != "COMPLETED"
+      results:
+        outcome: REVIEW
+
+    - when: model.disclosure_risk.risk >= 0.7
+      results:
+        outcome: REVIEW
+        set:
+          risk: "${model.disclosure_risk.risk}"
+        actions:
+          - action: REQUEST_HUMAN_CONFIRMATION
+            to: request_human_confirmation
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+              risk: "${model.disclosure_risk.risk}"
+              queue: outbound_review
+          - action: NOTIFY_REVIEWER
+            to: notify_reviewer
+            params:
+              recipient_group: disclosure_on_call
+              template_id: outbound_review_pending
+
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          risk: "${model.disclosure_risk.risk}"
+        actions:
+          - action: LOG_TOOL_CALL
+            to: log_tool_call
+            params:
+              agent_id: "${facts.subject}"
+              tool: "${facts.tool}"
+              risk: "${model.disclosure_risk.risk}"

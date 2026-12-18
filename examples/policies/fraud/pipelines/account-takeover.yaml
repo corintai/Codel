@@ -1,0 +1,48 @@
+import:
+  rulesets:
+    - rulesets/login-risk.yaml
+  features:
+    - features/failures-10m.yaml
+  actions: [actions/decisions.yaml]
+
+pipeline:
+  id: account_takeover
+  name: "Block confirmed devices before looking up history"
+
+  step:
+    - id: score
+      when:
+        all:
+          - facts.device_id not in list.blocked_devices
+          - facts.device_id not in list.blocked_device_families
+      ruleset: takeover_risk
+      next: end
+
+  decision:
+    - when: results.score.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+        reasons: [{code: DEVICE_BLOCKED, visibility: INTERNAL}]
+        actions:
+          - action: BLOCK_LOGIN
+
+    - when: results.score.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        reasons: [{code: LOGIN_VELOCITY, visibility: INTERNAL}]
+        set:
+          failures: "${feature.failures_10m}"
+        actions:
+          - action: CHALLENGE_LOGIN
+
+    - when: results.score.signal == "HOLD"
+      results:
+        outcome: HOLD
+        reasons: [{code: UNFAMILIAR_DEVICE, visibility: INTERNAL}]
+        actions:
+          - action: VERIFY_DEVICE
+
+    - default: true
+      results:
+        outcome: APPROVE
+        reasons: [{code: LOGIN_ALLOWED, visibility: INTERNAL}]

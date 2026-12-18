@@ -1,0 +1,63 @@
+import:
+  actions: [actions/decisions.yaml]
+  features: [features/login.yaml]
+  rulesets: [rulesets/login.yaml]
+
+pipeline:
+  id: login
+  name: "登录名单、设备关联及短时行为筛查"
+
+  step:
+    - id: restricted_account_links
+      graph: restricted_account_links
+      start: facts.subject
+      hops: 2
+      when: facts.subject not in list.blocked_accounts
+      next: evaluate
+
+    - id: evaluate
+      ruleset: login_risk
+      when:
+        all:
+          - results.restricted_account_links.status == "COMPLETED"
+          - graph.restricted_account_links.complete
+      next: end
+
+  decision:
+    - when: results.restricted_account_links.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+        reasons: [{code: ACCOUNT_RESTRICTED, visibility: PUBLIC}]
+        actions:
+          - action: BLOCK_LOGIN
+
+    - when: results.evaluate.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: VERIFY_DEVICE
+
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        actions:
+          - action: BLOCK_LOGIN
+        set:
+          failures: "${feature.failures}"
+          age_days: "${feature.account_days}"
+
+    - when:
+        all:
+          - results.evaluate.status == "COMPLETED"
+          - results.evaluate.signal == "PASS"
+      results:
+        outcome: PASS
+
+    - default: true
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REQUIRE_MFA

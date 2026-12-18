@@ -1,0 +1,9 @@
+{
+  "operation": "inference.allocate",
+  "subject": "assistant",
+  "model": {
+    "id": "text-large",
+    "context_limit": 8192
+  },
+  "requested_tokens": 4001
+}

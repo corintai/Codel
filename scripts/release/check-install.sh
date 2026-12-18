@@ -9,7 +9,7 @@ version=$(python3 -c 'import json; print(json.load(open("version.json"))["versio
 python3 -m venv "$work/env"
 py="$work/env/bin/python"
 mkdir "$work/app"
-cp tests/bindings/{request.json,expected.json,contract.js} "$work/app/"
+cp tests/bindings/{request.json,expected.json,contract.js,devices.json} "$work/app/"
 if [[ ${1:-} = --registry ]]; then
   "$py" -m pip install --only-binary=:all: "corint-codel==$version"
   (cd "$work/app" && npm install --no-audit --no-fund "@corint/codel@$version")
@@ -20,10 +20,13 @@ else
   python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
   "${cli[0]}" init --policy "$work/demo"
   "${cli[0]}" test --policy "$work/demo"
-  for example in risk/risk-pricing fraud/identity-fraud agent-governance/tool-call security/data-export; do
-    "${cli[0]}" test --policy "examples/$example" --as-of 1767225600
+  for example in risk/risk-pricing fraud/identity-fraud agent-governance/tool-call security/data-export fraud/payment; do
+    data="$PWD/examples/test/$example"
+    args=(--as-of 1767225600)
+    if [[ -f "$data/fixtures.json" ]]; then args+=(--fixture "$data/fixtures.json"); fi
+    "${cli[0]}" test -p "examples/policies/${example%/*}" -f "$data/request.json" \
+      --expected "$data/expected.json" "${args[@]}"
   done
-  "${cli[0]}" test -p examples/fraud/payment -f prepared-input.json --as-of 1767225600
   "${cli[0]}" version --json | python3 -c 'import json,sys; assert json.load(sys.stdin)==json.load(open("version.json"))'
   "$py" -m pip install --no-index "$dest"/corint_codel-"$version"-*.whl
   (cd "$work/app" && npm install --no-audit --no-fund "$dest/corint-codel-$version.tgz" \

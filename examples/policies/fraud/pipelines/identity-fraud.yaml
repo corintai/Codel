@@ -1,0 +1,54 @@
+import:
+  rulesets:
+    - rulesets/identity-conflicts.yaml
+
+pipeline:
+  id: identity_fraud
+  name: "Route identity checks during onboarding"
+
+  step:
+    - id: check
+      name: "Evaluate identity conflicts"
+      ruleset: identity_conflicts
+      next: end
+
+  decision:
+    - when: results.check.signal != "PASS"
+      results:
+        outcome: DECLINE
+        reasons:
+          # Revoked document or conflicting identity evidence.
+          - code: IDENTITY_CONFLICT
+            visibility: INTERNAL
+
+    - when:
+        all:
+          - facts.document_status == "match"
+          - facts.face_status == "match"
+      results:
+        outcome: APPROVE
+        reasons:
+          # Both required identity checks succeeded.
+          - code: IDENTITY_VERIFIED
+            visibility: INTERNAL
+
+    - when:
+        all:
+          - facts.document_status in ["match", "unavailable"]
+          - facts.face_status in ["match", "unavailable"]
+      results:
+        outcome: REVIEW
+        reasons:
+          # At least one check was unavailable.
+          - code: CHECK_UNAVAILABLE
+            visibility: INTERNAL
+        actions:
+          - action: REQUEST_IDENTITY_REVIEW
+
+    - default: true
+      results:
+        outcome: DECLINE
+        reasons:
+          # Unsupported verification state.
+          - code: UNSUPPORTED_VERIFICATION_STATE
+            visibility: INTERNAL

@@ -8,7 +8,16 @@ repository.workspace = true
 description = "Configurable resource bindings for the Codel SDK"
 exclude = ["tests/"]
 
+[features]
+remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
+file-s3 = ["codel-connectors/file-s3"]
+file-gcs = ["codel-connectors/file-gcs"]
+file-oss = ["codel-connectors/file-oss"]
+file-sftp = ["codel-connectors/file-sftp"]
+file-hdfs = ["codel-connectors/file-hdfs"]
+
 [dependencies]
+jsonschema = { version = "0.53", default-features = false }
 codel-compiler.workspace = true
 codel-lang.workspace = true
 serde.workspace = true
@@ -22,5 +31,7 @@ uuid = { version = "1", features = ["v4"] }
 regex.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
 
-[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rskafka = { version = "0.6", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tempfile = "3"

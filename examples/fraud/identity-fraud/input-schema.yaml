@@ -1,7 +1,0 @@
-name: "identity-fraud"
-
-fields:
-  operation: {type: STRING, required: true}
-  document_status: {type: STRING, required: true}
-  face_status: {type: STRING, required: true}
-  document_revoked: {type: BOOLEAN, required: true}

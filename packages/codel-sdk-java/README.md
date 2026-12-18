@@ -25,14 +25,35 @@ With `executeAsync`, independent GETs in an explicit `parallel` group may overla
 Use a provider that supports concurrent calls. The engine consumes replies in
 declaration order. Synchronous ABI callbacks run serially.
 
+## In-memory bindings
+
+Use `Policy.withDocument(root, jsonObject)` or `Engine.withDocument(root, jsonObject)`
+with a Gson `JsonObject`. Call `policy.catalog()` for the active provider metadata.
+Use a trusted document. Reloading policy files retains that document.
+To publish a new binding revision, prepare a new handle before switching
+requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+
+To [check SQL schemas](../codel-runtime/README.md#check-sql-schemas)
+before loading a policy, call `Policy.checkSqlSchema(path)` for all SQL sources
+or `Policy.checkSqlSchema(path, "scenario_sqlite")` for one provider. Pass the trusted
+bindings file path. This check runs only when requested.
+
+See the [catalog contract](../codel-runtime/README.md#resource-catalog).
+
 ## Snapshots and hot reload
+
+These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+Run from the checkout root. The engine validates every required resource at load time.
 
 ```java
 import ai.corint.codel.Engine;
 import ai.corint.codel.Policy;
 import java.nio.file.Path;
 
-try (Engine engine = new Engine(Path.of("examples/risk/risk-pricing"));
+try (Engine engine = Engine.withBindings(
+        Path.of("packages/codel-sdk-python/examples/runtime-home/policy"),
+        Path.of("packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml"));
      Policy pinned = engine.snapshot()) {
     String published = engine.reload();
     System.out.println(pinned.revision() + " -> " + engine.revision());
@@ -56,7 +77,10 @@ milliseconds. `reloadStatus()` returns a Gson `JsonObject`.
 
 ```java
 var config = new Engine.ReloadConfig("watch", 500, 5000);
-try (Engine engine = new Engine(Path.of("examples/risk/risk-pricing"), config)) {
+try (Engine engine = Engine.withBindings(
+        Path.of("packages/codel-sdk-python/examples/runtime-home/policy"),
+        Path.of("packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml"),
+        "registry.yaml", "input-schema.yaml", config)) {
     System.out.println(engine.reloadStatus());
 }
 ```

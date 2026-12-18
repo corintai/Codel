@@ -8,30 +8,6 @@ registry:
     pipeline: pricing
 
 ---
-service:
-  - id: signals
-    provider: signals
-
-    operation:
-      - id: credit
-        method: GET
-        path: /credit
-        query_params: [amount]
-        response:
-          mapping:
-            score: score
-          fallback: {on: [TIMEOUT], value: {score: 0}}
-
-      - id: income
-        method: GET
-        path: /income
-        params: {months: 12}
-        query_params: [months]
-        response:
-          mapping:
-            monthly: monthly
-
----
 pipeline:
   id: pricing
   name: "Evaluate a credit limit"
@@ -60,10 +36,15 @@ pipeline:
 
     - id: price
       table: limits
+      when: results.collect.status == "COMPLETED"
       next: end
 
   decision:
-    - when: facts.amount > 0 && results.price.signal == "APPROVE"
+    - when:
+        all:
+          - facts.amount > 0
+          - results.price.status == "COMPLETED"
+          - results.price.signal == "APPROVE"
       results:
         outcome: APPROVE
         set:

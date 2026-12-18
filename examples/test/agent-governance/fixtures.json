@@ -1,0 +1,52 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "state.calls": {"found": false},
+    "commit": {"committed": true}
+  },
+  "calls": ["state.calls", "commit"],
+  "check_args": {"state.calls": "task"},
+  "cases": [
+    {
+      "name": "consume final authorization",
+      "responses": {"state.calls": {"found": true, "revision": "r1", "value": 1}},
+      "calls": ["state.calls", "commit"],
+      "expected": {
+        "outcome": "APPROVE",
+        "set": {"reserved": 2},
+        "actions": [{"action": "RESERVE_CALL", "params": {"task_id": "task", "reserved": 2}}],
+        "state_after": {"calls": 2}
+      }
+    },
+    {
+      "name": "exhausted quota does not write",
+      "responses": {"state.calls": {"found": true, "revision": "r2", "value": 2}},
+      "calls": ["state.calls"],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [{"action": "REQUEST_MORE_QUOTA", "params": {"task_id": "task"}}]
+      }
+    },
+    {
+      "name": "concurrent authorization wins the last slot",
+      "responses": {
+        "state.calls": {"found": true, "revision": "r1", "value": 1},
+        "commit": {"error": "E_STATE_CONFLICT"}
+      },
+      "calls": ["state.calls", "commit"],
+      "error": "E_STATE_CONFLICT"
+    },
+    {
+      "name": "read failure cannot grant a first authorization",
+      "responses": {"state.calls": {"error": "E_PROVIDER"}},
+      "calls": ["state.calls"],
+      "error": "E_PROVIDER"
+    },
+    {
+      "name": "failed commit withholds authorization",
+      "responses": {"commit": {"error": "E_STATE_COMMIT"}},
+      "calls": ["state.calls", "commit"],
+      "error": "E_STATE_COMMIT"
+    }
+  ]
+}

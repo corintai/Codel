@@ -30,6 +30,22 @@ impl Dialect {
         }
     }
 
+    pub fn table(self, cfg: &Config, table: &str) -> Result<String> {
+        let (schema, name) = match table.split_once('.') {
+            Some((schema, name)) => (Some(schema), name),
+            None => (cfg.default_schema.as_deref(), table),
+        };
+        identifier(name)?;
+        match schema {
+            Some(schema) => {
+                identifier(schema)?;
+                Ok(format!("{}.{}", self.quote(schema), self.quote(name)))
+            }
+            None if self == Self::MySql => Ok(self.quote(name)),
+            None => Err(invalid()),
+        }
+    }
+
     pub fn parameter(self, index: usize, ty: Type) -> String {
         match self {
             Self::Postgres | Self::RisingWave => format!("${index}"),

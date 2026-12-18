@@ -1,0 +1,6 @@
+action:
+  - id: REDUCE_TOKEN_REQUEST
+    description: "提示调用方缩短输入后重试。"
+
+    params:
+      max_tokens: INTEGER

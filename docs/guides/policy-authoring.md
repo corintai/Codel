@@ -12,6 +12,12 @@ tier to a policy split across files. The first example shows how a Rule
 affects a decision. The second shows why the order of Rules matters even
 when every file is valid YAML.
 
+The [domain policies](../examples.md#domain-policies) show how to
+route several operations through one Registry. Check `examples/policies/<domain>/input-schema.yaml`
+and the route guards in `registry.yaml`. Keep the corresponding Studio presets
+in `examples/test/<domain>/cases.json` and the offline requests in sync.
+Check the units of each field before reusing an expression.
+
 ## Steps
 
 ### 1. Write a batch review policy
@@ -88,11 +94,11 @@ before renaming references. Review string literals separately from expressions.
 
 ### 3. Add a pricing tier
 
-Work in a copy of the [pricing example](../../examples/risk/risk-pricing/).
+Work in a copy of the [Risk policy](../../examples/policies/risk/).
 Start by [tracing a grade B quote](../getting-started.md). Keep the
-[request contract](../../examples/risk/risk-pricing/input-schema.yaml),
-[request](../../examples/risk/risk-pricing/request.json) and
-[expected result](../../examples/risk/risk-pricing/expected.json) together. The base Rule
+[request contract](../../examples/policies/risk/input-schema.yaml),
+[request](../../examples/test/risk/risk-pricing/request.json) and
+[expected result](../../examples/test/risk/risk-pricing/expected.json) together. The base Rule
 writes a rate to `vars.rate_bps`. A later Rule adds 100 basis points for
 terms longer than 12 months.
 
@@ -101,18 +107,21 @@ the same terms as grades A and B. At 24 months, the premium should bring
 the quote to 800 basis points (8%).
 
 Add `rules/grade-c-rate.yaml` under the scenario root. It inherits the
-language version from the [pricing Registry](../../examples/risk/risk-pricing/registry.yaml).
+language version from the [pricing Registry](../../examples/policies/risk/registry.yaml).
 
 ```yaml
 rule:
   id: grade_c_rate
   name: "Set the grade C base rate"
-  when: facts.grade == "C" && facts.term_months in [6, 12, 24]
+  when:
+    all:
+      - facts.grade == "C"
+      - facts.term_months in [6, 12, 24]
   set:
     vars.rate_bps: 700
 ```
 
-In [price-offer.yaml](../../examples/risk/risk-pricing/rulesets/price-offer.yaml)
+In [price-offer.yaml](../../examples/policies/risk/rulesets/price-offer.yaml)
 make both changes.
 
 ```diff
@@ -126,15 +135,15 @@ make both changes.
      - grade_a_rate
      - grade_b_rate
 +    - grade_c_rate
-     - term_premium
+     - rate_term_premium
 ```
 
-Put the writer before the reader. The [premium Rule](../../examples/risk/risk-pricing/rules/term-premium.yaml)
+Put the writer before the reader. The [premium Rule](../../examples/policies/risk/rules/term-premium.yaml)
 depends on a base rate, so check `vars.rate_bps != null` if the base-rate
 Rules can all miss. See [variable availability](../../spec/0.1/context.md#availability-at-a-read).
 
 The first insertion establishes the direct import. The second controls
-execution. Appending the ID after `term_premium` would yield 700 at
+execution. Appending the ID after `rate_term_premium` would yield 700 at
 24 months because the premium would see no rate. Keep the existing
 conclusion and Pipeline because they already handle any assigned rate.
 
@@ -143,7 +152,7 @@ conclusion and Pipeline because they already handle any assigned rate.
 Try this request against the original and edited policies.
 
 ```json
-{"operation": "credit.quote", "grade": "C", "term_months": 24}
+{"operation": "credit.rate", "grade": "C", "term_months": 24}
 ```
 
 The original policy declines. In the edited policy, the new Rule assigns
@@ -165,57 +174,101 @@ cases check that existing customers still receive the same quotes.
 
 Follow the [language naming rules](../../spec/0.1/overall.md#declaration-and-collection-names)
 when writing a policy. Use the shape of a field to distinguish a declaration
-from a reference. For example, a Service declares its operations, while a
-Ruleset lists the IDs of existing Rules.
+from a reference. For example, a Pipeline selects a Service operation from the Catalog
+and a Ruleset lists the IDs of existing Rules.
 
 | Purpose | Current syntax | Migration |
 |---|---|---|
-| Declare operations in a Service | `service.operation` | Rename `operations` and keep each operation's `id`. |
 | Declare Pipeline steps | `pipeline.step` | Rename `steps` and preserve step IDs and `next` targets. |
 | Define branches in a router | `step.route` | Rename `routes` and keep the final default branch last. |
-| Define decision table rows | `table.row` | Rename `rows` and preserve row order and column positions. |
+| Define decision table rows | `table.inputs`, `outputs`, `rows`, `default` | Put input tests before output values in each row. Keep the fallback separate. |
 | Declare providers in `bindings.yaml` | `provider` | Convert the `providers` map to a list and move each key into `id`. |
-| Refer to a provider in a resource | `provider: inventory_api` | Keep the scalar ID. |
-| Import files or reference IDs | `import.services`, `ruleset.rules`, `access.operations` | Keep the plural keys and the original items. |
-| Supply data or return results | `params`, `fields`, `columns`, `conditions`, `results`, `reasons`, `actions` | Keep the existing names and value types. |
+| Refer to a Service | `service: product_catalog.stock` | Use the Catalog asset and operation directly. |
+| Import files or reference IDs | `import.rules`, `ruleset.rules`, `access.operations` | Keep the plural keys and the original items. |
+| Supply data or return results | `params`, `fields`, `results`, `reasons`, `actions` | Keep the existing names and value types. |
 
-For [Service operations](../../spec/0.1/service.md#operation-fields),
-move each former map key into the operation's `id`. Keep the Pipeline selector
-`service: catalog.stock` and any provider permissions unchanged.
+Call a [Service](../../spec/0.1/service.md) directly. Move any default
+arguments used by a former declaration into each step that needs them.
+Remove the declaration and its import. Guard each field with a null
+check or check the call status before using the response.
 
 ```yaml
-service:
-  - id: catalog
-    provider: inventory_api
-
-    operation:
-      - id: stock
-        name: Check stock
-        method: GET
-        path: /stock
-        response:
-          fields:
-            available: BOOLEAN
+step:
+  - id: check
+    service: product_catalog.stock
+    params: {item: "${facts.item}"}
+    next: end
+decision:
+  - when: results.check.status != "COMPLETED"
+    results: {outcome: REVIEW}
+  - when: service.check.available
+    results: {outcome: APPROVE}
+  - default: true
+    results: {outcome: DECLINE}
 ```
 
-Each operation ID is local to the Service. A second Service may also
-declare `stock`. Use `name` and `description` for optional display text.
+A failed lookup gives no evidence of stock availability. Keep a separate
+branch for an unavailable service. In a parallel group, check each member
+when one result is useful on its own. Check the group when all are needed.
 
-In `bindings.yaml`, declare the provider that `catalog` references. The host
+Check `codel catalog describe product_catalog` against the deployment's
+[Resource Catalog](../architecture.md#resource-catalog). Use the ID and
+allowed operations from that snapshot. If a required capability is missing,
+report the dependency to the operator. Keep credentials and connector
+configuration out of policy changes.
+
+The operator supplies the following binding for this example. The host
 resolves `INVENTORY_URL` when it opens the connection.
 
 ```yaml
 provider:
-  - id: inventory_api
+  - id: inventory_http
     type: http
-    url: "${INVENTORY_URL}"
+    url: '${INVENTORY_URL}'
     access:
       operations: [stock]
+    services:
+      product_catalog:
+        description: "Current inventory"
+        operations:
+          stock:
+            method: GET
+            path: /stock/{item}
+            description: "Check stock availability"
+            params:
+              item: {type: STRING, description: "Item ID"}
+            response:
+              available: {type: BOOLEAN, description: "An item is in stock"}
 ```
 
 See [provider configuration](../architecture.md#provider-configuration). Keep
 `operation: SET` and `operation: INCREMENT` as scalar values on State steps.
-Run `codel fmt` after migrating both files, then compile and test the policy.
+Run `codel fmt` on the policy. Use `codel compile --catalog catalog.json`
+and `codel test --catalog catalog.json` with an exported snapshot if available.
+
+## Generate from a Resource Catalog
+
+Give the agent the business rules, the input schema, the versioned
+specification and a Resource Catalog for the intended deployment. Operators
+maintain the [Resource Bindings](../architecture.md#resource-bindings) that
+connect each logical ID to its provider. Start with the [matching rules](../../spec/0.1/contracts.md). For each external read
+or delivery, select the group for that declaration and read the entry
+under its exact logical ID. Inspect `state_stores` for write access and
+`destinations` for Action parameters. Check column
+units, key types, operation parameters, Model inputs and output names
+before writing expressions. Declare only parameterized return intents. Delivery intents take their signature from `destinations`.
+
+For example, `borrower_profiles` in the [Risk Resource Catalog](../examples.md#domain-policies)
+expects `where: subject == facts.subject` with a string `subject`. Read `credit_points` with an
+explicit `field` when the local Feature has a different ID. Use
+`loan_repayments` for a maximum over a history window. Run
+`codel compile -p POLICY --catalog SNAPSHOT`. Treat `E_BINDING` as a failed check. Report the affected asset ID and
+the missing or incompatible constraint to the operator.
+Do not guess at missing names or units.
+
+In the Risk example the Pipeline calls `service: borrower_records.credit`
+using the Catalog ID followed by the operation. The provider ID
+`scenario_http` stays in the host configuration.
 
 ## Choosing a resource
 
@@ -229,84 +282,130 @@ contains a verified value, read it directly from `facts`.
 | A calculated value, such as a windowed count | [Feature](../../spec/0.1/feature.md) | Count failed logins in the last ten minutes. |
 | An existing attribute selected by key | [Feature lookup](../../spec/0.1/feature.md#lookup) | Look up a customer's risk tier. |
 | A membership test | [List](../../spec/0.1/list.md) | Check whether a device is blocked. |
-| A prediction from a specific revision | [Model](../../spec/0.1/model.md) | Estimate the probability of fraud. |
+| A prediction from a bound model | [Model](../../spec/0.1/model.md) | Estimate the probability of fraud. |
 | A count of distinct entities reached through a relation | [Graph](../../spec/0.1/graph.md) | Count blocked accounts within two hops, after checking coverage. |
 | An operation at a specific Pipeline step | [Service](../../spec/0.1/service.md) | Submit a document for inspection and read the response. |
-| A value the policy maintains across requests | [State](#when-to-use-state) | Reserve part of a shared budget. |
-| A follow-up action for the host | [`actions` in a decision row's `results`](../../spec/0.1/pipeline.md#33-decision-rows-and-action-intents) | Ask the host to submit the purchase after approval. |
+| A value the policy maintains across requests | [State](#when-to-use-state) | Count tool calls authorized for a task. |
+| A follow-up action | [Write an intent](../../spec/0.1/action.md) in `results.actions` | Use `to` for a catalog [destination](../domains/actions/design.md). Include `params` only for arguments the handler needs. |
 
-The [payment policy](../../examples/fraud/payment/guide.md) uses a Feature,
+Keep a value in `results.set` if it would still be useful without the Action.
+For example, a renewal ceiling remains useful to the caller. The number
+of payslips to collect belongs to the collection request. A remote handler
+may need a transfer ID that the local caller already has. A fixed counter
+needs no business fields. Compare [all four combinations](../examples.md#action-combinations-by-domain).
+
+Use one decision policy per example. Put business request fields in
+`facts`, declare external resources in their own files and import them
+where referenced. Put synthetic replies, call assertions and named cases
+in the [offline suite](../examples.md#run-the-examples-locally).
+Use trusted bindings for real providers. Keep the same Registry, Pipeline
+and input contract in both environments. A policy using only request
+facts needs no mock providers.
+
+The [payment policy](payment.md) uses a Feature,
 a List and a Service to prepare a decision.
-The [purchase budget policy](../../examples/agent-governance/purchase-budget/connected/registry.yaml)
-reads the amount from `facts`. For an approved purchase it reserves funds
-with State and returns `SUBMIT_PURCHASE` for the host to execute.
+The [purchase budget policy](../../examples/policies/agent-governance/pipelines/purchase-budget.yaml)
+reads the amount from `facts` and looks up the available balance by
+`budget_id`. The host handles `SUBMIT_PURCHASE` and rechecks the
+balance in the transaction that reserves funds.
+
+### Changing a threshold or a window
+
+The [login rules](../../examples/policies/fraud/rules/account-takeover.yaml)
+read `facts.new_device` from the host and compare `feature.failures_10m`
+with five. The host identifies new devices. The policy defines
+[which login attempts count](../../examples/policies/fraud/features/failures-10m.yaml).
+This [division of responsibility](../architecture.md#when-are-request-facts-enough)
+determines what an author or agent can change in the policy alone.
+
+**Raise the threshold from five failures to six.** Update the `velocity`
+Rule condition and display name. Keep the Feature unchanged. For a known,
+unblocked device, five failures should now produce `APPROVE`. Six should
+still trigger `REVIEW` and `CHALLENGE_LOGIN`.
+
+**Extend the window from ten minutes to 30.** Check that the provider
+can supply 30 minutes of history. Define `failures_30m` with a `30m` window
+and update both the Rule and the [Pipeline](../../examples/policies/fraud/pipelines/account-takeover.yaml)
+that returns the count. Keep the original Feature if other callers need
+it. In the [offline cases](../../examples/test/fraud/account-takeover/fixtures.json),
+check the requested window and the returned count with failures exactly
+30 minutes old and one second older. See [time windows](../../spec/0.1/feature.md#time-windows).
+
+If the host supplies only a ten-minute count, a threshold change still
+fits in the Rule. A 30-minute count needs additional evidence. Ask the
+data owner for the new metric or use an approved source of login events.
+Renaming the input field cannot recover the missing twenty minutes.
 
 ### Map a Feature to a stored value
 
-Suppose a Rule reads `feature.payment_count_7d >= 5` and the request
-supplies `facts.user_id` as the string `"10001"`. The three declarations below
-are alternatives. Choose one for the storage layout you have. All three
-keep the same Feature ID and Rule. See the [lookup key and field rules](../../spec/0.1/feature.md#lookup-keys-and-fields).
-
-The comparison expects a numeric count. For both Redis examples, assume
-counts are stored as JSON numbers and the [Redis provider](../../packages/codel-runtime/README.md#sql-and-redis)
-uses `json: true`. The default Redis result is a string.
-
-**Redis GET** reads one value per key. With the provider prefix `risk:`,
-this reads `GET risk:user:10001:paid_7d`. The key template includes the
-stored suffix `paid_7d` explicitly. Omit `field` because GET returns the
-whole value.
+Find an entry with `lookup` under `feature_sources` in the
+[Resource Catalog](../architecture.md#resource-catalog). Use its ID for `from` and
+give the result a local `id`. Read `lookup.keys` and supply one
+equality for each key. For a composite key, put the predicates in `where.all`.
+Match components by name. The [Redis example](../examples.md#redis-composite-lookup)
+shows two queries with the same keys in different predicate orders.
+Check types and units in the entry’s `fields` or `value`. Keep physical table
+names, Redis prefixes and connections in bindings.
 
 ```yaml
 feature:
-  - id: payment_count_7d
-    provider: feature_redis
+  - id: credit_points
+    from: borrower_profiles
     lookup:
-      method: GET
-      key: "user:${facts.user_id}:paid_7d"
+      where: subject == facts.subject
+  - id: trust_score
+    from: customer_profiles
+    lookup:
+      where:
+        all:
+          - customer == facts.customer
+          - region == facts.region
+      field: score
 ```
 
-**Redis HGET** uses a Hash for each user. With the same prefix, this reads
-`HGET risk:user:10001 payment_count_7d`. Omitting `field` selects the member
-whose name matches `id`. If the Hash uses `paid_7d`, add `field: paid_7d`
-beside `key`. Keep the provider prefix out of the template.
+The first query reads the column matching its ID. The second gives the
+stored `score` a different name. Use the same convention for a Redis hash
+member, a top-level JSON member or a numeric aggregate. For an entry
+with `value`, omit `field`. See the [result shapes](../../spec/0.1/contracts.md#feature).
+See [Lookup](../../spec/0.1/feature.md#lookup) for parameter rules.
+
+### Referencing Catalog resources
+
+Use `facts.device in list.blocked_devices` for membership. The binding
+selects the mode. Use separate published names for different matching modes.
+For a prediction or graph traversal, add a Pipeline step with a local ID.
+Each executed step issues a call. Put expensive calls after eligibility checks
+and use a parallel group only for independent reads. For example, this
+fragment uses two entries in the [risk bindings](../../examples/config/risk/bindings.yaml).
 
 ```yaml
-feature:
-  - id: payment_count_7d
-    provider: feature_redis
-    lookup:
-      method: HGET
-      key: "user:${facts.user_id}"
+- id: assess
+  parallel:
+    - id: risk
+      model: affordability_risk
+      params:
+        monthly_income: "${facts.income_cents}"
+        projected_debt: "${facts.debt_cents}"
+    - id: links
+      graph: guarantor_links
+      start: facts.subject
+      hops: 2
+  next: end
 ```
 
-**RisingWave or PostgreSQL SELECT** uses `by` to find the user's row and
-`field` to choose the result column. Here the request field `user_id`
-matches the view column `customer_id`. The result comes from `paid_7d`.
-Omitting `field` would select the column `payment_count_7d` instead.
-
-```yaml
-feature:
-  - id: payment_count_7d
-    provider: payment_metrics
-    lookup:
-      method: SELECT
-      from: public.user_payment_metrics
-      by:
-        customer_id: "${facts.user_id}"
-      field: paid_7d
-```
-
-**Before renaming a Feature**, check whether HGET or SELECT relies on the
-default. To keep the existing storage mapping, set `field` to the old ID
-before changing `id` and updating references. For an externally managed
-feature store, spelling out `field` makes the storage contract visible.
-For GET, preserve the key template.
+Test `results.assess.status == "COMPLETED"` before using both outputs.
+Check `graph.links.complete` before reading `graph.links.count`.
+See [parallel reads](../../spec/0.1/pipeline.md#25-parallel-reads)
+for independent failures. A rule can reuse the prediction
+`model.risk.probability` without a second call.
 
 ### When to use State
 
-Use State when a decision needs to maintain a business value across
-requests, such as a running count of consecutive failures.
+Keep a stable ID and a fact key for each counter. Omit `value_type` when the store allows one type. See [State declarations](../../spec/0.1/state.md#declaration).
+
+Use State for a value the policy owns across requests when the change
+should take effect as soon as the decision commits. Ask whether the
+value should still change if the caller never acts on the decision.
 
 | Choice | What it holds | Lifetime and updates |
 |---|---|---|
@@ -317,9 +416,20 @@ requests, such as a running count of consecutive failures.
 
 Suppose a user fails twice, signs in successfully, then fails again, all
 within ten minutes. Once the history includes all four attempts, the
-[ten-minute Feature](../../examples/fraud/account-takeover/connected/registry.yaml)
+[ten-minute Feature](../../examples/policies/fraud/features/failures-10m.yaml)
 counts **three** failures. A State counter that increments on failure and
-resets to zero on success holds **one**.
+resets to zero on success holds **one**. If an authoritative event history
+already provides the streak, read it with a Feature. For a policy-owned
+streak, specify the key, which evaluations count and which reset it.
+An incomplete check can leave the streak unchanged.
+
+The [quota policy](../../examples/policies/agent-governance/pipelines/quota.yaml)
+charges one slot per authorization, even if the tool fails later. Two
+requests can observe the last slot. Only one can commit against that
+revision. A conflict requires a fresh evaluation. Reconcile an unknown
+[commit outcome](../../spec/0.1/state.md#commit-and-retries) before retrying.
+The host must deduplicate retries and manage key retention. For a quota
+based on completed calls, query the tool's usage ledger instead.
 
 Evicting a cached result means the next lookup may need to query the
 source again. Resetting the State counter changes what the next decision
@@ -339,19 +449,18 @@ using `TIME_SINCE` measures from the earliest match.
 
 ### Inspecting text with a Service and a Model
 
-The [knowledge ingestion policy](../../examples/agent-governance/knowledge-ingestion/registry.yaml)
-uses a [Service](../../examples/agent-governance/knowledge-ingestion/services/document.yaml)
+The [knowledge ingestion policy](../../examples/policies/agent-governance/pipelines/ingest.yaml)
+uses `service: document_scan.inspect`
 to scan text, a Graph to check related accounts and a Model to classify
 the submission. It updates State only after both coverage checks succeed.
 
-When migrating a policy that used `content` and `import.contents`, declare
-the scanner as a Service and import its file with `import.services`. Place
-access checks before the [scan step](../../examples/agent-governance/knowledge-ingestion/pipelines/ingest.yaml).
-Check `complete` before acting on `matched`. The [typed response example](../../spec/0.1/service.md#text-inspection)
+Place
+access checks before the [scan step](../../examples/policies/agent-governance/pipelines/ingest.yaml).
+Check the call status, then `complete` before acting on `matched`. The [typed response example](../../spec/0.1/service.md#text-inspection)
 shows how to send incomplete scans to review. See [provider configuration](../architecture.md#provider-configuration)
 for the corresponding host changes.
 
-When changing a [Model revision](../../spec/0.1/model.md#input-dependencies),
+When changing a [Model binding](../../spec/0.1/model.md#input-dependencies),
 check every parameter and declared output against the new binding,
 including fields that no Rule reads.
 
@@ -365,6 +474,20 @@ Write enums in uppercase. Compare them as strings in expressions, e.g.
 `when: results.risk.signal == "REVIEW"`. The `all:` condition key stays
 lowercase even when the Ruleset uses `mode: ALL`.
 `"100"` is text, while `100` is a number.
+
+If [YAML punctuation](../../spec/0.1/overall.md#writing-strings) splits a
+string, quote the whole value. For example, a Table row can use
+`- [">= 700", "*", APPROVE]`. A comparison such as `when: facts.score >= 700`
+can stay plain. The [pricing Table](../../examples/policies/risk/tables/pricing.yaml)
+shows a description containing a colon and a row with a wildcard.
+
+`codel compile` and `codel lint` report `prefer_double_quotes` when a
+single-quoted string protects special punctuation. The suggestion includes
+the outer quotes and escapes. If YAML parsing fails first, look for the
+line and column in the validation error. Run `codel fmt --check` to preview
+affected files and `codel fmt` to repair recoverable one-line values.
+Recompile afterward. A trailing comment such as `name: Batch #1` remains a
+comment. Write `name: "Batch #1"` explicitly to include the number in the name.
 
 Write a condition directly, for example `when: facts.amount > 100`.
 Use `${...}` to compute a value. Suppose the request carries integer
@@ -399,7 +522,7 @@ expression's result type. The [same value rules](../../spec/0.1/expression.md#va
 apply to Service parameters, State writes and returned fields. A field
 that requires a path, such as a State key, still takes `facts.id` directly.
 
-The [payment example](../../examples/fraud/payment/online/prepare.yaml)
+The [payment example](../../examples/policies/fraud/pipelines/prepare-payment.yaml)
 guards a Service step with `when`. A skipped step leaves the previous
 output untouched. Store the whole response at `vars.review_note` and use
 `vars.review_note.text != null` to check that the field is present
@@ -412,13 +535,45 @@ helps explain the call. Keep the reserved target `end` lowercase.
 
 The compiler starts at the only step with no incoming edges. Follow
 `next` to trace the flow, even if steps appear in a different file order.
-For a [branch](../../examples/fraud/payment/pipelines/payment.yaml),
+For a [branch](../../examples/policies/fraud/pipelines/payment.yaml),
 put `next` on each route and finish with `- {default: true, next: risk_check}`.
 Use distinct step IDs when calling the same resource twice. Each call has
 its own `results.<step_id>` entry if reached.
 
-For a [decision without steps](../../examples/fraud/payment/pipelines/unhandled.yaml)
+For a [decision without steps](../../examples/policies/fraud/pipelines/unhandled.yaml)
 omit `step`. Use a final default even for a single outcome.
+
+## Choosing a built-in function
+
+Use the [function reference](../../spec/0.1/expression.md#built-in-functions)
+to check the argument and result types. For example, a five-cent amount
+split in two gives `2.5`. Choose `floor` for a two-cent upper bound or
+`round` for a three-cent nearest share. Decide where any remaining cent
+goes before writing a budget or emitting an Action.
+
+The [delegation example](../../examples/policies/agent-governance/rules/untrusted-chain.yaml)
+rejects empty requests and checks every requested permission against
+the verified parent grant. For `["read", "delete"]` and `["read"]`,
+`intersects` succeeds but `subset` fails. Use `intersects` to detect
+a shared risk signal. Use `subset` to check a whole grant.
+
+For [text screening](../../examples/policies/agent-governance/pipelines/prompt-injection.yaml),
+test `length(trim(facts.text)) > 0` before calling the scanner. Pass the
+original text to the scanner. For an optional field, put `exists(facts.text)`
+first in the same `all` group.
+
+### Migrating existing expressions
+
+- Replace helper Rules that only cap a value with `min` or `max` at the
+  point of use. Keep a separate Rule if its hit, reason or score matters.
+- Review numeric Feature outputs. `ceil`, `floor` and `round` now produce
+  exact integers and fail on overflow. Mixed `min` and `max` calls return
+  a number regardless of the selected operand. Verify downstream types
+  and update replay baselines when those representations change.
+- The delegation example now takes `parent_permissions` and
+  `requested_permissions` instead of a precomputed `scope_subset` flag.
+  Derive the parent array from verified grants for the same resource.
+  Supply exact permission IDs. Wildcards have no special meaning.
 
 ## Working with optional data
 
@@ -448,17 +603,17 @@ matches. A numeric element fails request validation. For a string array,
 as `facts.email contains "@example.org"` uses substring matching.
 
 Use `facts.country in ["US", "CA"]` for a fixed set and
-`facts.subject not in list.denied` for a named List. Feature filters keep
+`facts.subject not in list.blocked_accounts` for a named List. Feature filters keep
 the provider column first, as in `status in facts.statuses`.
 
 When a Rule may skip a write, test the variable directly. For example,
-`vars.limit != null && vars.limit > 0` skips the numeric check if the
+`all: [vars.limit != null, vars.limit > 0]` skips the numeric check if the
 limit is absent or null. A zero limit reaches the numeric check.
 Use `exists(vars.limit)` if an explicit null counts as present.
 See [null comparisons](../../spec/0.1/expression.md#null-comparisons).
 
 For an external value, decide what a successful null result means. The
-[payment example](../../examples/fraud/payment/online/prepare.yaml) tests
+[payment example](../../examples/policies/fraud/pipelines/prepare-payment.yaml) tests
 `feature.average_payment_1h == null` and omits the average when no value
 is available. It returns the count even when the count is zero. The host
 can then distinguish an absent average from a measured zero.
@@ -477,18 +632,21 @@ first. Check the boundary at 750 and incomes immediately below and above 20000.
 ```yaml
 table:
   id: limits
-  columns: [facts.score, facts.income]
-  row:
-    - conditions: [">= 750", ">= 20000"]
-      signal: APPROVE
-      set: {vars.limit: 500000}
-    - conditions: [">= 650", ">= 10000"]
-      signal: APPROVE
-      set: {vars.limit: 100000}
-    - default: true
-      signal: REVIEW
-      set: {vars.limit: 0}
+  inputs: [facts.score, facts.income]
+  outputs: [signal, vars.limit]
+  rows:
+    - [">= 750", ">= 20000", APPROVE, 500000]
+    - [">= 650", ">= 10000", APPROVE, 100000]
+  default:
+    signal: REVIEW
+    vars.limit: 0
 ```
+
+Read each row from left to right in header order. If a review should
+leave a previous limit unchanged, omit `vars.limit` from `default`. In a
+conditional row, use `[">= 600", "*", REVIEW, {skip: true}]` to keep that
+column in place. Writing `0` would replace the limit. See
+[partial assignments](../../spec/0.1/table.md#output-cells-and-partial-assignments).
 
 Call it with `- {id: price, table: limits, next: end}`. Check
 `results.price.signal == "APPROVE"` in the Pipeline decision and return
@@ -510,13 +668,13 @@ the last hour. Start with a standalone Feature if only one count is needed.
 
 Use singular declaration keys and plural import groups. For example,
 `import.features` loads files containing `feature` and `feature_group`.
-Each group has its own `feature` list. The other external declarations
-`list`, `model`, `service`, `graph` and `state` also take a list, even for
-one item.
+Each group has its own `feature` list. Cross-file State and typed return
+contracts use `import.states` and `import.actions`. List, Model, Graph
+and Service references need no import.
 
 When migrating older policies, move a Feature's `feature_key` into `id`.
 Preserve its separate display name and description. Keep any former opaque
-system ID in upstream metadata. For Features without a `feature_key`, Services
+system ID in upstream metadata. For Features without a `feature_key`
 and Feature groups, move the former reference `name` into `id`. Existing
 expressions and selectors keep using the same identifier. Confirm that
 group IDs are unique across imports.
@@ -524,33 +682,31 @@ group IDs are unique across imports.
 ```yaml
 feature:
   - id: declines_10m
+    from: card_attempts
     name: "Declines in ten minutes"
-    provider: card_pg
     aggregate:
       method: COUNT
-      from: card_attempts
-      by:
-        subject: ${facts.subject}
-      where: status == "declined"
+      where:
+        all:
+          - subject == facts.subject
+          - status == "declined"
       window:
         size: 10m
         on: occurred_at
 ```
 
 To add the second count, replace that declaration with a group. Move the
-provider to the group and the shared row selection into `source`. Keep
+shared row selection into `source`. Keep
 the decline filter on its member so successful attempts still count toward
 the hourly total.
 
 ```yaml
 feature_group:
   - id: card_velocity
-    provider: card_pg
+    from: card_attempts
 
     source:
-      from: card_attempts
-      by:
-        subject: "${facts.subject}"
+      where: subject == facts.subject
       timestamp: occurred_at
 
     feature:
@@ -569,25 +725,96 @@ feature_group:
 Keep `feature.declines_10m` in the existing Rule. Read the new counter as
 `feature.attempts_1h`. If both declarations live in `history.yaml`, add
 `import: {features: [history.yaml]}` to the caller. Define `facts.subject`
-in the input contract and bind `card_pg` in the host. With one decline
+in the input contract and bind `card_postgres` in the host. With one decline
 five minutes ago and one success twenty minutes ago, expect counts of
 one and two. Check a different subject too.
 
 Run `codel format --policy ./policy` on the complete policy. It formats the
-Registry, imported resources, input schema and optional `bindings.yaml` at the
-policy root. It separates sections, resource declarations, steps, decision rows
-and provider definitions with a blank line. It keeps fields together within
-a Model, Graph or Service operation and separates adjacent declarations with one
-blank line. It expands `ruleset.rules` in evaluation order, one ID per line.
-Use
-`codel fmt --policy ./policy --check` in CI to check the same layout without
-writing files.
+Registry, imported resources and input schema. It leaves bindings alone.
+It separates sections, resource declarations, steps and decision rows
+with a blank line. It keeps each call and its parameters together.
+
+In a Ruleset, put `mode` immediately after `name`, or after `id` when the
+Ruleset has no name. This lets readers see how the Ruleset evaluates its Rules
+before reading the list. See [payment risk](../../examples/policies/fraud/rulesets/payment-risk.yaml)
+and [price offer](../../examples/policies/risk/rulesets/price-offer.yaml).
+The formatter applies this order and expands `ruleset.rules` in evaluation
+order, one ID per line. Use `codel fmt --policy ./policy --check` in CI to
+check the same layout without writing files.
 
 See [Feature groups](../../spec/0.1/feature.md#feature-groups) and the
-[online payment example](../../examples/fraud/payment/online/features.yaml)
+[online payment example](../../examples/policies/fraud/features/payment.yaml)
 for a shared filter and an expression that reads two group members.
 
 ## Advisory checks
+
+Use `all` when every condition must hold and `any` when one match is enough.
+Order the checks so a missing or invalid value stops evaluation before a
+dependent read. The [eligibility Rule](../../examples/policies/agent-governance/rules/eligible.yaml)
+checks scope and a positive amount before querying the vendor List.
+The [purchase budget Pipeline](../../examples/policies/agent-governance/pipelines/purchase-budget.yaml)
+checks the balance only after eligibility passes.
+
+```yaml
+when:
+  all:
+    - facts.scope_valid
+    - facts.amount_cents > 0
+    - facts.vendor in list.approved_vendors
+```
+
+Use a [`not` group](../../spec/0.1/expression.md#conditions) for logical
+negation. In the [loyalty Rule](../../examples/policies/fraud/rules/loyalty-credit.yaml),
+the first group checks that the provider flag is absent. The second excludes
+customers with both velocity and device hits.
+
+```yaml
+when:
+  all:
+    - facts.evidence.loyal_customer
+    - not:
+        - exists(vars.provider_high)
+    - not:
+        - all:
+            - exists(vars.velocity_hit)
+            - exists(vars.device_hit)
+```
+
+Legacy guards with `&&`, `||` or unary `!` still compile. Both `codel compile`
+and `codel lint` report `prefer_all`, `prefer_any` or `prefer_not`. Each
+expression gets one warning with a suggested condition tree when possible.
+Run `codel fmt` to migrate guards in evaluation order. Parentheses and
+operator precedence determine the nesting. Run `codel fmt --check` to
+verify formatting and recompile to review remaining warnings.
+For example, in `!facts.active == facts.pending` the
+negation applies to one operand. Wrapping the comparison in a new group
+would change which expression is negated.
+
+Write a positive condition directly. For example, the [payment velocity Rule](../../examples/policies/fraud/rules/payment-velocity.yaml)
+checks `facts.type == "payment"`. If a policy wraps `facts.type != "payment"`
+in a YAML `not` group, both `codel compile` and `codel lint` include a warning
+like this one in `warnings`.
+
+```json
+{
+  "code": "double_negation",
+  "source": "rules/payment-velocity.yaml",
+  "field": "/rule/payment_velocity/when/all/3",
+  "message": "Remove the redundant negations from this condition.",
+  "suggestion": "facts.type == \"payment\""
+}
+```
+
+Locate the resource by kind and ID in `source`. List indices start at zero,
+so `all/3` selects the fourth condition. Replace the entire selected condition,
+including its outer `not`, with the suggested expression or group. Keep scalar
+expressions as YAML strings. Recompile and test the affected decisions.
+
+The compiler also recognizes nested `not` groups, `!!` and negated membership
+tests. When two negations cancel, `double_negation` takes precedence over
+the style warnings. Compilation leaves
+the source and execution order unchanged. A successful `compile` omits
+`warnings` when there are no findings.
 
 Treat lint and coverage findings separately from compilation errors.
 `codel lint` reports a provably shadowed row as `unreachable_row`.
@@ -616,15 +843,42 @@ relying on the result.
 **Can a valid document still be wrong?** Yes. A schema can accept a reference
 to a missing Rule or a decision with a misplaced default. Follow the
 [validation stages](../../spec/0.1/overall.md#from-sources-to-a-decision)
-and [check each scenario](../../examples/README.md#checking-a-scenario)
+and [check each scenario](../examples.md#checking-a-scenario)
 with a conforming implementation. The [package index](../../packages/README.md)
-records current availability. Until the engine is available, you can use
-the expected results above to trace each example by hand.
+records current availability. Use the expected results above to trace each example by hand.
 
 ## Revision History
 
 | Date | Changes |
 |---|---|
+| 2026-12-18 | Show direct Model and Graph calls and explain when State and Action declarations are needed. |
+| 2026-12-18 | Choose State by ownership and commit timing. Read purchase funds from the ledger. |
+| 2026-12-18 | Use Catalog operations and guard nullable responses. |
+| 2026-12-18 | Distinguish Resource Bindings from the Resource Catalog used for authoring. |
+| 2026-12-18 | Use Resource Catalog for the deployment contract available to policy authors. |
+| 2026-12-18 | Separate decision values from Action arguments and delivery choices. |
+| 2026-12-18 | Resolve logical IDs by catalog group and inspect inline signatures. |
+| 2026-12-18 | Select Feature results from fields or a scalar value. |
+| 2026-12-18 | Link the composite Redis lookup example. |
+| 2026-12-18 | Document YAML punctuation diagnostics and formatting. |
+| 2026-12-18 | Show matrix headers, partial assignments and the separate Table default. |
+| 2026-12-18 | Use where for Feature selection and explain default columns. |
+| 2026-12-18 | Show ordered `all` and `any` groups and explain migration warnings. |
+| 2026-12-18 | Use structured negation and explain the `prefer_not` warning. |
+| 2026-12-18 | Explain how to apply a double-negation suggestion to a condition. |
+| 2026-12-18 | Document where to place `mode` in named and unnamed Rulesets. |
+| 2026-12-18 | Match model signatures independently of deployment paths. |
+| 2026-12-18 | Use business resource IDs in Feature and Service examples. |
+| 2026-12-18 | Generate policies against required contracts. |
+| 2026-12-17 | Check catalog field descriptions before selecting lookup columns. |
+| 2026-12-17 | Identify lookup sources by catalog type and capability. |
+| 2026-12-17 | Use an operator-supplied catalog to check external dependencies. |
+| 2026-12-17 | Compare a login threshold change with a change to the history window. |
+| 2026-12-17 | Select logical inputs with `from` and delivery destinations with `to`. |
+| 2026-12-17 | Add built-in function selection and migration examples. |
+| 2026-12-17 | Explain which input contract applies to each domain and standalone example. |
+| 2026-12-17 | Align the examples with shared offline provider fixtures. |
+| 2026-12-17 | Use typed Action declarations. |
 | 2026-12-16 | Document singular declarations, plural references and provider list migration. |
 | 2026-12-16 | Show how one Feature ID maps to Redis keys, Hash members and SQL columns. |
 | 2026-12-16 | Add file splitting, resource selection examples, scanner migration and CLI checks. |

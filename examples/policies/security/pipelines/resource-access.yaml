@@ -1,0 +1,54 @@
+pipeline:
+  id: resource_access
+  name: "Check project isolation before querying a document grant"
+
+  step:
+    - id: grant
+      service: document_access.grant
+      when:
+        all:
+          - facts.subject_project != ""
+          - facts.subject_project == facts.resource_project
+      params:
+        project: ${facts.subject_project}
+        document: ${facts.document}
+        subject: ${facts.subject}
+      output: vars.grant
+      next: end
+
+  decision:
+    - when:
+        any:
+          - facts.subject_project == ""
+          - facts.subject_project != facts.resource_project
+      results:
+        outcome: DECLINE
+        reasons: [{code: PROJECT_BOUNDARY, visibility: INTERNAL}]
+        actions:
+          - action: BLOCK_READ
+
+    - when: vars.grant.allowed == null
+      results:
+        outcome: HOLD
+        reasons: [{code: GRANT_UNKNOWN, visibility: INTERNAL}]
+
+    - when:
+        all:
+          - vars.grant.allowed == true
+          - any:
+              - facts.classification == "internal"
+              - all:
+                  - facts.classification == "confidential"
+                  - facts.subject in list.system_administrators
+      results:
+        outcome: APPROVE
+        reasons: [{code: READ_ALLOWED, visibility: INTERNAL}]
+        actions:
+          - action: READ_DOCUMENT
+
+    - default: true
+      results:
+        outcome: DECLINE
+        reasons: [{code: ACCESS_DENIED, visibility: INTERNAL}]
+        actions:
+          - action: BLOCK_READ

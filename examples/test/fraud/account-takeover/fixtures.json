@@ -1,0 +1,96 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.blocked_devices": ["d3"],
+    "list.blocked_device_families": {"match_type": "PREFIX", "entries": ["emulator-"]},
+    "feature.failures_10m": [
+      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:50:00Z"},
+      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:51:10Z"},
+      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:53:10Z"},
+      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:57:40Z"},
+      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:59:59Z"},
+      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:49:59Z"},
+      {"user_id": "u7", "status": "success", "at": "2025-12-31T23:58:00Z"},
+      {"user_id": "u9", "status": "failed", "at": "2025-12-31T23:59:00Z"}
+    ]
+  },
+  "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
+  "cases": [
+    {
+      "name": "blocked device skips history",
+      "facts": {"device_id": "d3"},
+      "calls": ["list.blocked_devices"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {"code": "DEVICE_BLOCKED", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "BLOCK_LOGIN"}
+        ]
+      }
+    },
+    {
+      "name": "revoked family stops before history",
+      "facts": {"device_id": "emulator-42"},
+      "calls": ["list.blocked_devices", "list.blocked_device_families"],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "DEVICE_BLOCKED", "visibility": "INTERNAL"}],
+        "actions": [{"action": "BLOCK_LOGIN"}]
+      }
+    },
+    {
+      "name": "one second later the oldest failure has expired",
+      "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {"code": "UNFAMILIAR_DEVICE", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "VERIFY_DEVICE"}
+        ]
+      },
+      "as_of": 1767225601
+    },
+    {
+      "name": "unavailable list cannot establish a miss",
+      "responses": {
+        "list.blocked_devices": {"error": "E_LIST_UNAVAILABLE"}
+      },
+      "calls": ["list.blocked_devices"],
+      "error": "E_LIST_UNAVAILABLE"
+    },
+    {
+      "name": "known device after the window advances",
+      "facts": {"new_device": false},
+      "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {"code": "LOGIN_ALLOWED", "visibility": "INTERNAL"}
+        ]
+      },
+      "as_of": 1767225601
+    },
+    {
+      "name": "five failures on a known device",
+      "facts": {"new_device": false},
+      "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [
+          {"code": "LOGIN_VELOCITY", "visibility": "INTERNAL"}
+        ],
+        "actions": [
+          {"action": "CHALLENGE_LOGIN"}
+        ],
+        "set": {"failures": 5}
+      }
+    }
+  ],
+  "check_args": {
+    "feature.failures_10m": {"dimension": "u7", "window_seconds": 600}
+  }
+}

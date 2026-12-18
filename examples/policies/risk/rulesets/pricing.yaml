@@ -1,0 +1,20 @@
+import:
+  rules: [rules/pricing.yaml]
+
+ruleset:
+  id: adjust_price
+  mode: ALL
+
+  rules:
+    - term_premium
+    - autopay_discount
+
+  conclusion:
+    - when:
+        all:
+          - exists(vars.rate)
+          - vars.rate > 0
+      signal: APPROVE
+
+    - default: true
+      signal: REVIEW

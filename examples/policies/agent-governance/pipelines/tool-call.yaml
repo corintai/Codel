@@ -1,0 +1,62 @@
+import:
+  rulesets:
+    - rulesets/tool-authority.yaml
+
+pipeline:
+  id: tool_call
+  name: "Authorize a report assistant tool call"
+
+  step:
+    - id: check
+      name: "Evaluate tool authority"
+      ruleset: tool_authority
+      next: end
+
+  decision:
+    - when: results.check.signal != "PASS"
+      results:
+        outcome: DECLINE
+        reasons:
+          # The principal, agent or delegated scope does not permit this call.
+          - code: SCOPE_DENIED
+            visibility: INTERNAL
+
+    - when: facts.tool == "report.read"
+      results:
+        outcome: APPROVE
+        reasons:
+          # Scoped read of an internal report.
+          - code: REPORT_READ_ALLOWED
+            visibility: INTERNAL
+
+    - when:
+        all:
+          - facts.tool == "report.publish"
+          - facts.confirmed == false
+      results:
+        outcome: HOLD
+        reasons:
+          # Confirm the exact report and target workspace.
+          - code: PUBLICATION_CONFIRMATION_REQUIRED
+            visibility: INTERNAL
+        actions:
+          - action: REQUEST_USER_CONFIRMATION
+
+    - when:
+        all:
+          - facts.tool == "report.publish"
+          - facts.confirmed
+      results:
+        outcome: APPROVE
+        reasons:
+          # Internal publication was confirmed.
+          - code: PUBLICATION_CONFIRMED
+            visibility: INTERNAL
+
+    - default: true
+      results:
+        outcome: DECLINE
+        reasons:
+          # Unknown or disallowed tool.
+          - code: TOOL_DENIED
+            visibility: INTERNAL

@@ -32,51 +32,50 @@ pub fn link(g: &Graph) -> Result<()> {
                 }
             }
             "pipeline" => {
-                for s in items(&p.get(kind, id)?["step"]) {
-                    let k = step_kind(s)?;
-                    if matches!(k, "parallel" | "service") {
-                        let calls = if k == "parallel" {
-                            items(&s[k])
-                        } else {
-                            std::slice::from_ref(s)
-                        };
-                        for member in calls {
-                            let (service, operation) = service_target(member)?;
-                            let decl = get("service", service)?;
-                            let op = decl["operations"].get(operation).ok_or_else(|| {
-                                err(
-                                    "E_UNRESOLVED_REFERENCE",
-                                    format!("unknown Service operation {service}.{operation}"),
-                                )
-                                .at(f, "/pipeline/step")
-                            })?;
-                            if k == "parallel" && op["method"] != "GET" {
-                                return Err(bad("parallel requires GET operations")
-                                    .at(f, "/pipeline/step/parallel"));
-                            }
+                for (i, row) in items(&p.get(kind, id)?["decision"]).iter().enumerate() {
+                    let mut seen = BTreeSet::new();
+                    for (j, intent) in items(&row["results"]["actions"]).iter().enumerate() {
+                        let path = format!("/pipeline/decision/{i}/results/actions/{j}");
+                        let action = text(&intent["action"]);
+                        if !seen.insert(action) {
+                            return Err(err(
+                                "E_DUPLICATE_ID",
+                                format!("duplicate Action {action}"),
+                            )
+                            .at(f, &path));
                         }
-                    } else if k != "router" {
-                        get(k, text(&s[k]))?;
+                        if intent.get("to").is_some() || pairs(&intent["params"]).next().is_none() {
+                            if p.get("action", action).is_ok() {
+                                return Err(bad("conflict with typed return Action").at(f, &path));
+                            }
+                            continue;
+                        }
+                        let decl = g
+                            .reference(f, "action", action)
+                            .map_err(|e| e.at(f, &path))?;
+                        if pairs(&decl["params"]).count() != pairs(&intent["params"]).count()
+                            || pairs(&decl["params"])
+                                .any(|(k, _)| intent["params"].get(k).is_none())
+                        {
+                            return Err(bad(&format!(
+                                "expected exactly the parameters of Action {action}"
+                            ))
+                            .at(f, &path));
+                        }
                     }
                 }
-            }
-            "model" => {
-                for (_, path) in pairs(&p.get(kind, id)?["params"]) {
-                    let parts: Vec<_> = text(path).split('.').collect();
-                    match parts.as_slice() {
-                        ["feature", name] => {
-                            get("feature", name)?;
+                for s in items(&p.get(kind, id)?["step"]) {
+                    let k = step_kind(s)?;
+                    if !matches!(k, "parallel" | "service" | "model" | "graph" | "router") {
+                        let target = get(k, text(&s[k]))?;
+                        if k == "pipeline"
+                            && items(&target["decision"])
+                                .iter()
+                                .any(|r| !items(&r["results"]["actions"]).is_empty())
+                        {
+                            return Err(bad("a called Pipeline cannot emit Actions")
+                                .at(f, "/pipeline/step"));
                         }
-                        ["model", name, field] => {
-                            if get("model", name)?["fields"].get(*field).is_none() {
-                                return Err(invalid(text(path)).at(
-                                    f,
-                                    &format!("{}/params", g.expansion.path(kind, id, "/model")),
-                                ));
-                            }
-                        }
-                        ["facts", ..] => (),
-                        _ => return Err(invalid(text(path))),
                     }
                 }
             }
@@ -170,7 +169,7 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
                 *nodes += 1 + items(&p.get("ruleset", text(&s["ruleset"]))?["rules"]).len()
             }
             "rule" => *nodes += 1,
-            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["row"]).len(),
+            "table" => *nodes += items(&p.get("table", text(&s["table"]))?["rows"]).len() + 1,
             "parallel" => *nodes += items(&s["parallel"]).len(),
             _ => (),
         }
@@ -188,6 +187,7 @@ struct Code {
     expr: BTreeMap<String, E>,
     tpl: BTreeMap<String, Vec<Part>>,
     patterns: BTreeMap<String, regex::Regex>,
+    lists: BTreeSet<String>,
     deps: BTreeMap<String, Vec<String>>,
 }
 impl Code {
@@ -227,13 +227,10 @@ impl Code {
                     let name = a.last().unwrap();
                     g.reference(f, "feature", name)?;
                     ds.push(name.clone());
-                } else if matches!(k, "feature" | "model" | "state" | "graph" | "list") {
-                    let name = if k == "list" {
-                        a[1..].join(".")
-                    } else {
-                        a.get(1).cloned().unwrap_or_default()
-                    };
-                    g.reference(f, k, &name)?;
+                } else if k == "list" && a.len() > 1 {
+                    self.lists.insert(a[1..].join("."));
+                } else if matches!(k, "feature" | "state") {
+                    g.reference(f, k, a.get(1).map(String::as_str).unwrap_or(""))?;
                 }
             }
             E::Binary(l, op, r) => {
@@ -252,17 +249,11 @@ impl Code {
                 }
             }
             E::Call(name, args) => {
-                if formula.is_some() {
-                    let arity = match name.as_str() {
-                        "max" | "min" => 2,
-                        "sqrt" | "abs" | "ceil" | "round" | "floor" => 1,
-                        _ => return Err(invalid("unknown formula function")),
-                    };
-                    if args.len() != arity {
-                        return Err(ty("invalid function arity"));
-                    }
-                } else if name != "exists" || args.len() != 1 {
-                    return Err(invalid("expected exists(path)"));
+                let function = Builtin::resolve(name, args.len())?;
+                if formula.is_some() && !function.numeric() {
+                    return Err(invalid(
+                        "only numeric functions are allowed in Feature formulas",
+                    ));
                 }
                 for x in args {
                     self.collect(g, f, x, formula.as_deref_mut())?
@@ -337,6 +328,11 @@ impl Code {
                         return Err(bad("duplicate reason code"));
                     }
                 }
+                for intent in items(&row["results"]["actions"]) {
+                    for (_, v) in pairs(&intent["params"]) {
+                        self.value(g, f, v)?
+                    }
+                }
                 for (_, v) in pairs(&row["results"]["set"]) {
                     self.value(g, f, v)?
                 }
@@ -347,74 +343,82 @@ impl Code {
         }
         Ok(())
     }
+    fn table_output(
+        &mut self,
+        g: &Graph,
+        f: &str,
+        row: &mut V,
+        key: &str,
+        value: &V,
+    ) -> Result<()> {
+        if key == "signal" {
+            row["signal"] = value.clone();
+        } else if !value.is_object() {
+            // The only legal object cell is {skip: true}. Omit it from the
+            // write set so execution and presence proofs see the same writes.
+            self.value(g, f, value)?;
+            row["set"][key] = value.clone();
+        }
+        Ok(())
+    }
     // Lower positional cells once. Retain the original resource for SDK inspection.
     fn table(&mut self, g: &Graph, f: &str, id: &str, v: &V) -> Result<()> {
-        let columns = items(&v["columns"]);
-        let rows = items(&v["row"]);
-        let mut used = BTreeSet::new();
-        let mut compiled = Vec::new();
-        let mut bytes = 0usize;
+        let inputs = items(&v["inputs"]);
+        let outputs = items(&v["outputs"]);
+        let rows = items(&v["rows"]);
+        let mut compiled = Vec::with_capacity(rows.len() + 1);
         for (i, row) in rows.iter().enumerate() {
-            let mut out = row.clone();
-            if (row["default"] == true) != (i + 1 == rows.len()) {
-                return Err(bad("table requires one final default"));
-            }
-            if let Some(cells) = row.get("conditions") {
-                if items(cells).len() != columns.len() {
-                    return Err(bad("expected one condition per table column"));
+            let (tests, values) = items(row).split_at(inputs.len());
+            let mut all = Vec::new();
+            for (j, (col, cell)) in inputs.iter().zip(tests).enumerate() {
+                if cell == "*" {
+                    continue;
                 }
-                let mut all = Vec::new();
-                for (col, cell) in columns.iter().zip(items(cells)) {
-                    if cell == "*" {
-                        continue;
+                let path = format!("/table/rows/{i}/{j}");
+                let locate = |e: Error| e.at(f, &path);
+                let test = format!("{} {}", text(col), text(cell));
+                let ast = ExpressionParser::parse(&test).map_err(locate)?;
+                let valid = match &ast {
+                    E::Binary(l, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, r) => {
+                        let literal = match r.as_ref() {
+                            E::Literal(value) => !value.is_array() && !value.is_object(),
+                            E::Unary(UnaryOperator::Negate, n) => {
+                                matches!(**n, E::Literal(ref v) if v.is_number())
+                            }
+                            _ => false,
+                        };
+                        literal
+                            && matches!(l.as_ref(), E::FieldAccess(path) if path.join(".") == text(col))
                     }
-                    bytes += text(col).len() + text(cell).len() + 1;
-                    if bytes > 1 << 20 {
-                        return Err(err(
-                            "E_IMPORT_LIMIT",
-                            "expanded table conditions exceed 1 MiB",
-                        ));
-                    }
-                    let test = format!("{} {}", text(col), text(cell));
-                    let ast = ExpressionParser::parse(&test)?;
-                    let valid = match &ast {
-                        E::Binary(l, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, r) => {
-                            let literal = match r.as_ref() {
-                                E::Literal(value) => !value.is_array() && !value.is_object(),
-                                E::Unary(UnaryOperator::Negate, n) => {
-                                    matches!(**n, E::Literal(ref v) if v.is_number())
-                                }
-                                _ => false,
-                            };
-                            literal
-                                && matches!(l.as_ref(), E::FieldAccess(path) if path.join(".") == text(col))
-                        }
-                        _ => false,
-                    };
-                    if !valid {
-                        return Err(bad("expected a table comparison with a scalar literal"));
-                    }
-                    self.collect(g, f, &ast, None)?;
-                    self.expr.insert(test.clone(), ast);
-                    used.insert(text(col));
-                    all.push(test);
-                }
-                if all.is_empty() {
-                    return Err(bad("use default for an unconditional row"));
-                }
-                out.as_object_mut().unwrap().remove("conditions");
-                out["when"] = if all.len() == 1 {
-                    json!(all[0])
-                } else {
-                    json!({"all":all})
+                    _ => false,
                 };
+                if !valid {
+                    return Err(
+                        bad("expected a table comparison with a scalar literal").at(f, &path)
+                    );
+                }
+                self.collect(g, f, &ast, None).map_err(locate)?;
+                self.expr.insert(test.clone(), ast);
+                all.push(test);
             }
-            self.object(g, f, row)?;
+            let mut out = json!({});
+            out["when"] = if all.len() == 1 {
+                json!(all[0])
+            } else {
+                json!({"all":all})
+            };
+            for (j, (name, value)) in outputs.iter().zip(values).enumerate() {
+                self.table_output(g, f, &mut out, text(name), value)
+                    .map_err(|e| e.at(f, &format!("/table/rows/{i}/{}", inputs.len() + j)))?;
+            }
             compiled.push(out);
         }
-        if used.len() != columns.len() {
-            return Err(bad("unused table column"));
+        let mut fallback = json!({"default":true});
+        for (key, value) in pairs(&v["default"]) {
+            self.table_output(g, f, &mut fallback, key, value)
+                .map_err(|e| e.at(f, &format!("/table/default/{key}")))?;
         }
+        compiled.push(fallback);
         self.tables.insert(id.into(), compiled);
         Ok(())
     }
@@ -426,49 +430,6 @@ impl Code {
                 if k == "pipeline" {
                     self.steps.insert(id.to_owned(), steps(v)?);
                     expansion(&g.program, id, 1, &mut 0)?
-                }
-            }
-            "service" => {
-                for (operation, op) in pairs(&v["operations"]) {
-                    let base = g.expansion.operation_path(id, operation);
-                    for (key, value) in pairs(&op["params"]) {
-                        self.value(g, f, value)
-                            .map_err(|e| e.at(f, &format!("{base}/params/{key}")))?;
-                    }
-                    let r = &op["response"];
-                    for (key, path) in pairs(&r["mapping"]) {
-                        mapping_value(&V::Null, text(path))
-                            .map_err(|e| e.at(f, &format!("{base}/response/mapping/{key}")))?;
-                    }
-                    let fb = &r["fallback"];
-                    let fb = if fb.get("on").is_some() {
-                        &fb["value"]
-                    } else {
-                        fb
-                    };
-                    if pairs(&r["mapping"]).next().is_some()
-                        && !fb.is_null()
-                        && (pairs(&r["mapping"]).count() != pairs(fb).count()
-                            || pairs(&r["mapping"]).any(|(k, _)| fb.get(k).is_none()))
-                    {
-                        return Err(bad("fallback keys differ from mapping")
-                            .at(f, &format!("{base}/response/fallback")));
-                    }
-                    if let Some(fields) = r.get("fields") {
-                        if pairs(fields).count() != pairs(&r["mapping"]).count()
-                            || pairs(fields).any(|(k, _)| r["mapping"].get(k).is_none())
-                        {
-                            return Err(bad("Service response fields differ from mapping")
-                                .at(f, &format!("{base}/response/fields")));
-                        }
-                        if !fb.is_null()
-                            && pairs(fields).any(|(k, t)| !matches_type(&fb[k], text(t)))
-                        {
-                            return Err(bad("Service fallback field type mismatch")
-                                .at(f, &format!("{base}/response/fallback")));
-                        }
-                    }
-                    check_path(text(&op["path"])).map_err(|e| e.at(f, &format!("{base}/path")))?;
                 }
             }
             "feature" => {
@@ -486,15 +447,11 @@ impl Code {
                 self.deps.insert(id.into(), deps);
                 let window = v["window"].as_str().map(window_seconds).transpose()?;
                 let mut predicates = Vec::new();
-                let q = &v["lookup"]["query_key"];
-                if v["lookup"]["method"] == "SELECT"
-                    && v["lookup"]["field"].is_null()
-                    && id.len() > 63
-                {
+                let q = &v["lookup"]["equals"];
+                if q.is_object() && v["lookup"]["field"].is_null() && id.len() > 63 {
                     return Err(bad("SQL field exceeds 63 bytes"));
                 }
                 self.value(g, f, &v["dimension_value"])?;
-                self.value(g, f, q)?;
                 for (_, x) in pairs(q) {
                     self.value(g, f, x)?
                 }
@@ -546,7 +503,7 @@ impl Code {
                     self.queries.insert(
                         id.into(),
                         FeatureQuery {
-                            entity: text(&v["entity"]).into(),
+                            entity: text(&v["from"]).into(),
                             dimension: text(&v["dimension"]).into(),
                             timestamp: v["timestamp_field"]
                                 .as_str()
@@ -566,25 +523,6 @@ impl Code {
         Ok(())
     }
 }
-fn check_path(path: &str) -> Result<()> {
-    let placeholder = regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}").unwrap();
-    if placeholder.replace_all(path, "").contains(['{', '}']) {
-        return Err(bad("invalid Service placeholder"));
-    }
-    if path.contains(['?', '#', '\\'])
-        || path.contains("://")
-        || path.starts_with("//")
-        || path.chars().any(char::is_control)
-        || path
-            .to_ascii_lowercase()
-            .replace("%2e", ".")
-            .split('/')
-            .any(|v| matches!(v, "." | ".."))
-    {
-        return Err(bad("invalid Service path"));
-    }
-    Ok(())
-}
 pub fn compile(g: &mut Graph) -> Result<()> {
     let mut c = Code::default();
     let registry = &g.program.origins[&("registry".into(), String::new())];
@@ -599,6 +537,68 @@ pub fn compile(g: &mut Graph) -> Result<()> {
         }
     }
     let p = &mut g.program;
+    // Index direct references by asset, independently of local step IDs.
+    let mut direct = BTreeMap::<String, BTreeMap<String, V>>::new();
+    for id in c.lists {
+        direct
+            .entry("list".into())
+            .or_default()
+            .insert(id.clone(), json!({"from":id}));
+    }
+    for (step, _) in p.external_calls() {
+        let kind = step_kind(step)?;
+        if kind != "service" {
+            let id = text(&step[kind]);
+            direct
+                .entry(kind.into())
+                .or_default()
+                .insert(id.into(), json!({"from":id}));
+        }
+    }
+    // The host routes returned intents by ID. Never permit ambiguous destinations.
+    for (_, pipe) in p.all("pipeline") {
+        for row in items(&pipe["decision"]) {
+            for intent in items(&row["results"]["actions"]) {
+                let id = text(&intent["action"]);
+                if p.get("action", id).is_ok() {
+                    continue;
+                }
+                let mut d = json!({"id":id});
+                if let Some(to) = intent.get("to") {
+                    d["to"] = to.clone();
+                }
+                let prev = direct
+                    .entry("action".into())
+                    .or_default()
+                    .entry(id.into())
+                    .or_insert(d.clone());
+                if prev != &d {
+                    return Err(bad(&format!("inconsistent destination for Action {id}")));
+                }
+            }
+        }
+    }
+    for (kind, defs) in direct {
+        p.resources.entry(kind).or_default().extend(defs);
+    }
+
+    let mut services = BTreeMap::<String, V>::new();
+    for (call, parallel) in p.service_calls() {
+        let (id, op) = service_target(call)?;
+        let entry = services
+            .entry(id.into())
+            .or_insert_with(|| json!({"from":id,"operations":{}}));
+        let operation = &mut entry["operations"][op];
+        if operation.is_null() {
+            *operation = json!({});
+        }
+        if parallel {
+            operation["parallel"] = json!(true);
+        }
+    }
+    if !services.is_empty() {
+        p.resources.insert("service".into(), services);
+    }
     p.table_rows = c.tables;
     p.steps = c.steps;
     p.expressions = c.expr;
@@ -606,39 +606,5 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     p.templates = c.tpl;
     p.patterns = c.patterns;
     p.dependencies = c.deps;
-    for id in p.all("model").map(|(k, _)| k.clone()).collect::<Vec<_>>() {
-        let mut plan = Vec::new();
-        model_order(p, &id, &mut BTreeSet::new(), &mut plan).map_err(|e| {
-            e.at(
-                &p.origins[&("model".into(), id.clone())],
-                &format!("{}/params", g.expansion.path("model", &id, "/model")),
-            )
-        })?;
-        p.model_plans.insert(id, plan);
-    }
     super::flow::verify(p, &g.expansion)
-}
-fn model_order(
-    p: &Program,
-    id: &str,
-    active: &mut BTreeSet<String>,
-    plan: &mut Vec<String>,
-) -> Result<()> {
-    if plan.iter().any(|x| x == id) {
-        return Ok(());
-    }
-    if !active.insert(id.into()) {
-        return Err(graph("cyclic Model dependencies"));
-    }
-    if active.len() + plan.len() > 128 {
-        return Err(graph("Model plan exceeds 128 nodes"));
-    }
-    for (_, v) in pairs(&p.get("model", id)?["params"]) {
-        if let Some(tail) = text(v).strip_prefix("model.") {
-            model_order(p, tail.split('.').next().unwrap(), active, plan)?;
-        }
-    }
-    active.remove(id);
-    plan.push(id.into());
-    Ok(())
 }

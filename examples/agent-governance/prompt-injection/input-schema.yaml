@@ -1,8 +1,0 @@
-name: "prompt-injection"
-
-fields:
-  operation: {type: STRING, required: true}
-  source_permitted: {type: BOOLEAN, required: true}
-  scan_complete: {type: BOOLEAN, required: true}
-  instruction_override: {type: BOOLEAN, required: true}
-  injection_probability: {type: NUMBER, required: true}

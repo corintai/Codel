@@ -1,8 +1,0 @@
-codel: "0.1"
-
-import:
-  pipelines: [online/prepare.yaml]
-
-registry:
-  - pipeline: prepare_payment
-    when: "true"

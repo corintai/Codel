@@ -1,0 +1,24 @@
+feature:
+  - id: failures
+    from: login_attempts
+    aggregate:
+      method: COUNT
+      where:
+        all:
+          - subject == facts.subject
+          - status == "failed"
+      window:
+        size: 1h
+        on: occurred_at
+
+  - id: account_days
+    from: account_openings
+    temporal:
+      method: TIME_SINCE
+      where: subject == facts.subject
+      on: occurred_at
+      unit: DAYS
+
+  - id: pressure
+    dependencies: [failures, account_days]
+    expression: feature.failures / max(feature.account_days, 1)

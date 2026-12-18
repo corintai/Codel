@@ -23,7 +23,7 @@ search for an ordinary condition on a known input.
   not establish equivalence.
 - Distinguish the entity being aggregated from the key used to retrieve an
   observation. Map that key to a declared fact path of the right type.
-  Preserve confirmed provider names, field mappings and revisions.
+  Preserve confirmed asset names, field mappings and revisions.
 - For a precomputed value, check the lookup contract. Keep calculation
   filters and windows in the computation that produces it. Distinguish
   missing rows, stored null, zero, incomplete coverage and provider failure.
@@ -39,19 +39,13 @@ Keep the logical Feature `id` stable when changing providers. Confirm the
 [lookup mapping](../../../spec/0.1/feature.md#lookup-keys-and-fields) against
 the storage contract. Never infer a Redis key or SQL predicate from `id`.
 
-- GET requires `key` and returns the whole value. Omit `field`.
-- HGET requires `key` for the Hash. Select the member with `field`.
-- SELECT requires `from` and a nonempty `by` mapping. Use source column names
-  on the left and literal values or whole fact bindings on the right.
-  Select the returned column with `field`.
-- For HGET and SELECT, an omitted `field` means the Feature `id`. Prefer an
-  explicit `field` for externally named data. On an ID rename, preserve the
-  previous effective `field` unless the stored member or column also changed.
-- Keep `key` and `by` mutually exclusive. Include a configured Redis
-  `key_prefix` only in the provider. Verify the result type before comparing
-  numbers. Redis returns strings by default. Use `json: true` for JSON-encoded
-  numbers in the Codel runtime. Check one concrete request against the
-  expected key and member or row and column. See [worked examples](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
+- Put `from` beside `id`. Find the source in `feature_sources`. Match every `lookup.keys` entry once in
+  `lookup.where` using `column == facts.path` or a scalar literal.
+- Read `fields` on the catalog entry for SQL, hash and JSON results. Default
+  to the Feature ID or set `field` to a declared name. JSON members must be
+  top-level. A scalar entry declares `value` and takes no `field`.
+- Keep connection settings and prefixes in bindings. Check one concrete
+  request against the [expected result](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
 
 ## Choose a policy form
 
@@ -62,13 +56,13 @@ and [expression grammar](../../../spec/0.1/expression.md).
   reference it through `facts`. Keep ownership and deployment records outside
   the source. Use optional Registry `description` for routing rationale.
 - Prefer field-first membership in conditions. For an optional string array,
-  use `exists(facts.roles) && facts.roles contains "admin"` or
-  `exists(facts.roles) && facts.roles not contains "guest"`. Arrays compare
+  use `all: [exists(facts.roles), facts.roles contains "admin"]` or
+  `all: [exists(facts.roles), facts.roles not contains "guest"]`. Arrays compare
   whole scalar elements. Strings use substring matching. Preserve element
   types and handle empty arrays. Use `in` or `not in` for literal sets and
   external Lists. Keep provider columns first in Feature filters such as
   `status in facts.statuses`.
-- Use `feature.score != null && feature.score >= 70` for a nullable value.
+- Use `all: [feature.score != null, feature.score >= 70]` for a nullable value.
   Prove the call ran before reading a Service output. A null test cannot
   handle an absent input, a bypass or an unhandled provider failure.
 - Use `ALL` for ordered assignments and local scoring, `VETO` for first-hit
@@ -85,18 +79,22 @@ and [expression grammar](../../../spec/0.1/expression.md).
 ## Codel 0.1 authoring checklist
 
 - Declare `codel: "0.1"` only beside `registry`. Use the [YAML subset](../../../spec/0.1/overall.md#yaml-source).
-  Quote `when: "true"`, leading-zero identifiers and conditions starting
-  with `!`. Block and flow sequences preserve the same Rule order.
+  Quote `when: "true"` and leading-zero identifiers. Use `all` for conjunction
+  and `any` for disjunction. Put presence checks first. Use a `not` group with
+  one child for logical negation. Keep `!=`, `not in` and `not contains` as
+  binary operators. Block and flow sequences preserve the same Rule order.
 - Write text, display names and descriptions with double quotes, as in
   `name: "Check stock"` and `vars.label: "hello"`. Leave identifiers,
   references, numbers and Booleans bare. Use `|-` for multiline
   text or `|` to retain a final newline. Avoid triple quotes. Apply
   interpolation after YAML decoding, including any retained line breaks.
   Preserve equivalent existing quoting during unrelated edits.
+- Quote the entire value when YAML would interpret punctuation as syntax.
+  Use `description: "Risk: high"`, `when: "facts.label == \"Order #1\""`
+  and `- [">= 700", "*", APPROVE]`. Keep `when: facts.amount >= 100` plain.
 - Use bare uppercase enums in YAML, e.g. `mode: ALL`,
   `signal: APPROVE`, `outcome: APPROVE` and `visibility: INTERNAL`.
-  Quote expression literals, e.g. `results.risk.status == "COMPLETED" &&
-  results.risk.signal == "APPROVE"`. Preserve keys such as `all:`, identifiers,
+  Quote expression literals, e.g. `all: [results.risk.status == "COMPLETED", results.risk.signal == "APPROVE"]`. Preserve keys such as `all:`, identifiers,
   Service operation IDs and the case of business strings.
 - Declare request fields once, e.g. `amount: {type: INTEGER, required: true}`.
   Arrays use `items: STRING` or another scalar type. Objects use nested
@@ -112,76 +110,51 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Use `"customer-${facts.id}"` for text and `"$${facts.id}"` to display
   the placeholder itself. Multiple substitutions also produce text.
   Guard nullable values first. Never reinterpret returned data as source.
-- Declare `feature`, `feature_group`, `list`, `model`, `service`, `graph` and
+- Declare `feature`, `feature_group`, `list`, `model`, `graph` and
   `state` as nonempty sequences, even for a single item. Require `id` on every
   resource. Use `name` and `description` only for optional display text. Separate items with
   one blank line. A `feature_group` contains a `feature` sequence.
 - When migrating a Feature, use its old `feature_key` as `id`, or the old
   reference `name` if it had no `feature_key`. Preserve separate display text.
-  Keep opaque upstream identifiers in external metadata. For a Service or
-  Feature group, move the former identifying `name` to `id`. Check [ID
+  Keep opaque upstream identifiers in external metadata. For a Feature group, move the former identifying `name` to `id`. Check [ID
   scopes](../../../spec/0.1/overall.md#document-and-resource-constraints)
-  across imports. Preserve provider aliases and operation IDs.
+  across imports. Preserve logical asset names and operation IDs.
 - Keep [import groups](../../../spec/0.1/import.md#2-import-groups) plural.
-  Use `features` for both Features and groups, then `lists`, `models`,
-  `services`, `graphs` or `states` for the other external resources.
+  Use `features` for both Features and groups, `states` for State and
+  `actions` for typed return intents. Resolve Lists, Models, Graphs and
+  Services directly against the Catalog.
   Pipeline selectors such as `service: catalog.stock` and `state: attempts`
   stay scalar.
-- For [bindings](../../../packages/codel-runtime/README.md#binding-contract),
-  move every provider map key to a unique, nonblank string `id` in a
-  top-level `provider` list. Keep `type`, permissions and environment
-  references on the same item. Keep `freshness` keyed by Feature ID.
-  A policy's scalar `provider` refers to a declared ID. Verify references
-  and test with the intended host before activation.
-- Write [Service operations](../../../spec/0.1/service.md#operation-fields)
-  as a nonempty `operation` list, even for a single operation. Move the old
-  map key to `id`, such as `- id: stock`. Require unique IDs per Service.
-  Use `name` and `description` only for optional display text. Leave
-  `service: catalog.stock` unchanged. Keep `response.mapping` and
-  `response.fields` as maps and `access.operations` as a list of IDs.
-- Use `response.fields` for required scalar results. List output names with
-  `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. Omit `mapping` for same-name
-  fields. Otherwise map exactly those output names. Match fallback keys and
-  types. Test missing, null and mistyped values as `INVALID_RESPONSE`.
-- For [text inspection](../../../spec/0.1/service.md#text-inspection), use
-  `import.services` and an explicit HTTP Service step. Remove legacy `content`
-  declarations, local detectors and `content.inspect` grants. Authorize
-  before sending text. Handle incomplete scans explicitly in the policy.
-  For a conditional step use `output: vars.inspection` and check
-  `exists(vars.inspection)` before reading fields.
-- Declare the Service `provider` and put its operations under `operation`. Use `service: catalog.stock`
-  on a step or parallel member. Put `params` beside `service` to override
-  operation defaults by name. Use scalar `operation: SET` or `operation: INCREMENT`
-  only on State write steps. Read the response via `service.<step_id>` or the member ID.
-  With a nonempty response mapping, match every output key
-  exactly in the fallback value. Use `fallback.on` only for intended error
-  categories and `fallback.value` for the literal result. Test a covered
-  failure, an uncovered failure and a missing mapped field separately.
-  Use zero-based literal indices in mappings such as `items[0].score`.
-  For scalar facts, guard reads with `exists(facts.scores[0])`.
-- Keep bare paths in Model parameters, Graph start and
-  State key. Use `${facts.id}` to preserve a fact's type in `by`.
-  Redis `lookup.key` must resolve to a nonempty string and may use a text
-  template such as `"user:${facts.id}"`. SQL lookup values reject mixed text.
-- [Service parameters](../../../spec/0.1/service.md#operation-defaults)
+- Verify `from` on external Features and State and `to` on delivered Action intents against the host’s Catalog. Keep providers, transport
+  details and physical delivery endpoints in operator-managed [bindings](../../../packages/codel-runtime/README.md#binding-contract).
+- Call a [Service](../../../spec/0.1/service.md) directly with
+  `service: catalog.stock` and step-level `params`. Its Catalog operation
+  owns the signature. Omit Service declarations, imports and recovery settings.
+  Check `results.<step_id>.status == "COMPLETED"` or guard the specific
+  field with `!= null`. Test failed calls, skips and contract violations separately.
+  For text inspection, authorize before sending text and check the returned
+  coverage flag before acting on a match.
+- Use value expressions in Model parameters and bare fact paths for Graph start and State key. Use bare fact paths in Feature `where` predicates.
+  Redis requires one nonempty string per key. For composite keys, keep the
+  components separate in `where.all` and avoid `:` in each value.
+- [Service parameters](../../../spec/0.1/service.md#parameters)
   evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
   nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
-  in `params` and use `{"payload":{"id":${id}}}` in the JSON body template.
+  in `params` and let the host construct the body.
 - Preserve expression-string escapes. In a regex string double
   backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
 - Choose exactly one [Feature operator](../../../spec/0.1/feature.md#field-selection)
-  per new item. Put `provider` beside `aggregate`, `temporal` or `lookup`.
-  Omit it for `expression`. Use `from` and `by` for history queries and SQL
+  per new item. Use `from` and `where` for history queries and SQL
   lookups. Give a timed aggregate a `window` with `size` and `on` fields.
-  Write `by` and other Feature mappings as indented blocks. Separate Features,
+  Use `where.all` for multiple predicates. Separate Features,
   groups and the group's `source` and `feature` sections with a blank line.
 - Share an event source through [Feature groups](../../../spec/0.1/feature.md#feature-groups).
-  Put `provider` on the group, `from`, `by` and `timestamp` in `source`, and
+  Put `from` beside the group ID, `where` and `timestamp` in `source`, and
   durations like `window: 10m` on member aggregates. Reference members as
   `feature.<id>` via `import.features`. Keep expressions outside the group.
-- Declare Lists with `id` and `provider`. Directly import every
-  cross-file reference, including defaults declared by a Service.
-  Host configuration supplies connections, storage and credentials.
+- Use `facts.email in list.blocked_emails` for membership. The Catalog
+  specifies the key type and matching mode. Host configuration supplies
+  connections, storage and credentials.
 - Write a whole variable or local Service output, never a subfield.
   A replacement invalidates old child paths. Check the exact dynamic
   scalar field with `vars.stock.available != null`. Use
@@ -189,20 +162,27 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Split dependent assignments into ordered Rules. Map keys evaluate
   in ASCII order against one snapshot.
 - Write each step directly under `step`, e.g. `- {id: check, ruleset: risk, next: end}`.
-  Use exactly one of `rule`, `ruleset`, `table`, `pipeline`, `service`, `parallel`, `state` or `route`.
+  Use exactly one of `rule`, `ruleset`, `table`, `pipeline`, `service`, `model`, `graph`, `parallel`, `state` or `route`.
   Omit nested `- step:` wrappers and `type`. The step's `name` is optional.
   Omit `entry`. When steps are present, exactly one must have no incoming edges.
   Follow explicit `next` targets independent of declaration order. Keep `end` lowercase.
   Omit `step` for a decision-only Pipeline.
 - Use a standalone [table](../../../spec/0.1/table.md) and `import.tables` for
-  ordered matrices. Use `table.row` for the row list. Keep `columns` and
-  `conditions` plural. Supply one comparison string or `"*"` per column, one
-  final default and a signal or assignment per row. Check overlapping rows,
+  ordered matrices. Each entry in `rows` has one comparison or `"*"` per
+  `inputs` path followed by one cell per `outputs` target (`signal` or `vars.*`).
+  Use `{skip: true}` to preserve a variable in a row. In the required `default`
+  mapping omit unwritten variables. Check overlapping rows,
   boundary values and the fallback. Only the first match writes variables.
 - Use [parallel](../../../spec/0.1/pipeline.md#25-parallel-reads) for 2–8
-  independent read-only GETs. Give each member a unique ID and a
-  `service: <service_id>.<operation_id>` selector. Put `when` and `next` on the group. Read `service.<member_id>`
-  after the group. Test skipped branches, timeouts and reversed reply order.
+  independent service reads, graph traversals or predictions. Give each
+  member a unique ID. Put `when` and `next` on the group. Test skipped
+  branches, timeouts and reversed reply order.
+- Declare typed return intents under `action` and import those across
+  files through `import.actions`. Put `to` on delivery intents. Use
+  `results.actions` on entry decisions only, once per ID. Omit `params`
+  for no arguments.
+  Keep routes and credentials in trusted runtime bindings. Use `SIMULATE`
+  for offline route checks.
 - End each `route`, `decision` and `conclusion` list with one `default: true` row.
   Each route needs `next`, including the default. A Router has no step-level
   `next` or `default`. Check for shadowed rows.
@@ -212,6 +192,13 @@ and [expression grammar](../../../spec/0.1/expression.md).
   reachability before status, then completion before signal or match.
 
 ## Organize and connect the change
+
+Maintain one decision policy per example. Declare external providers through
+the appropriate typed resources and import them directly from the files
+that use them. Keep request data in `facts`. Put synthetic provider replies,
+ordered calls and named boundary cases in an adjacent `fixtures.json`.
+Use the same policy and input schema with live bindings. Keep examples
+that only require request data free of unnecessary provider declarations.
 
 Follow the existing layout. For a new multi-file policy, a useful convention
 is `registry.yaml` at the policy root and files under `pipelines/`,
@@ -236,8 +223,8 @@ the selected version permits them. Create only needed files and directories.
   decision unchanged. Check every caller of shared resources and every
   incoming path to optional reads, including skips and Router bypasses.
 - Separate sections in every policy file with one blank line. Keep each
-  Registry route, resource declaration, Pipeline step, decision row, table row
-  and Service operation in its own block. Keep a condition with its result.
+  Registry route, resource declaration, Pipeline step and decision row in its own block. Keep a condition with its result.
+  Group Table matrix rows together, one array per line.
   Separate Rules with one blank line. Keep all fields of each Rule together,
   including `when`, `score` and `set`.
 - Review the final diff for unintended changes to defaults, assignments,
@@ -262,7 +249,7 @@ Resolve schema references relative to the containing file. Normalize imports
 and grouped declarations before applying the individual resource schema.
 
 For repository scenarios, keep `input-schema.yaml`, the sample request
-and `expected.json` aligned. Follow the [fixture conventions](../../../examples/README.md#checking-a-scenario)
+and `expected.json` aligned. Follow the [fixture conventions](../../../docs/examples.md#checking-a-scenario)
 for payment, fraud ring and knowledge ingestion. Compare ordered reasons
 and visibility before public filtering, intents and all returned fields.
 Check `state_after` against committed test storage separately.

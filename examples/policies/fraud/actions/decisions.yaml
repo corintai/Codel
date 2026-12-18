@@ -1,0 +1,7 @@
+action:
+  - id: REVIEW_RECIPIENT
+    description: "由调用方按指定队列和优先级分配收款人复核任务。"
+
+    params:
+      queue: STRING
+      priority: STRING

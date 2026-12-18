@@ -1,7 +1,0 @@
-name: "credit-limit"
-
-fields:
-  operation: {type: STRING, required: true}
-  overdue: {type: BOOLEAN, required: true}
-  credit_score: {type: INTEGER, required: true}
-  requested_cents: {type: INTEGER, required: true}

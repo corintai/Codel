@@ -9,7 +9,7 @@ and AI agent governance. People and AI agents write policies in plain YAML.
 A Rust engine runs the same policies from the command line or inside your
 application.
 
-[Install the CLI](#install-the-cli) · [Use the SDKs](#use-the-sdks) · [Explore 23 scenarios](examples/README.md) · [Read the specification](spec/README.md) · [See benchmarks](#performance)
+[Install the CLI](#install-the-cli) · [Use the SDKs](#use-the-sdks) · [Explore four business domains](docs/examples.md) · [Read the specification](spec/README.md) · [See benchmarks](#performance)
 
 ## Why Codel?
 
@@ -30,7 +30,7 @@ application.
 
 ### What a policy change looks like
 
-This [credit scoring rule](examples/risk/credit-scoring/rules/high-utilization.yaml)
+This [credit scoring rule](examples/policies/risk/rules/high-utilization.yaml)
 adds 35 points when a customer uses at least 80% of their revolving credit.
 
 ```yaml
@@ -41,8 +41,8 @@ rule:
   score: 35
 ```
 
-In the [sample request](examples/risk/credit-scoring/request.json), two late
-payments add another 45 points. The [ruleset](examples/risk/credit-scoring/rulesets/repayment-risk.yaml)
+In the [sample request](examples/test/risk/credit-scoring/request.json), two late
+payments add another 45 points. The [ruleset](examples/policies/risk/rulesets/repayment-risk.yaml)
 totals 80 points and the policy declines. At 79.99% utilization, the same
 customer scores 45 and goes to review.
 
@@ -54,15 +54,17 @@ Give an agent the [authoring guide](skills/codel-toolkit/references/policy-autho
 
 ## Business scenarios
 
-The [example catalog](examples/README.md) includes 23 policies with input
-contracts, sample requests and expected decisions. The thresholds are illustrative.
+The [four domain policies](docs/examples.md#domain-policies) route 42 operations.
+Each domain has its own [language examples](docs/examples.md#find-a-language-example),
+including [all four Action combinations](docs/examples.md#action-combinations-by-domain). Run 104 local cases with
+`python3 -B examples/test/run.py test`. Eight additional cases use external databases.
 
 | Area | Decisions you can model |
 |---|---|
-| Risk management | Determine [credit eligibility](examples/risk/credit-admission/), set limits, [price a loan](docs/getting-started.md) and manage overdue accounts. |
-| Fraud prevention | Detect account takeovers, [screen payments](examples/fraud/payment/guide.md), verify transfers and identify linked fraud rings. |
-| Security | Check resource access, require independent approval for privileged operations and [limit data exports](examples/security/data-export/). |
-| AI agent governance | Authorize [tool calls](examples/agent-governance/tool-call/), enforce spending and delegation limits, and screen content for prompt injection. |
+| Risk management | Determine [credit eligibility](examples/policies/risk/pipelines/credit-admission.yaml), set limits, [price a loan](docs/getting-started.md) and manage overdue accounts. |
+| Fraud prevention | Detect account takeovers, [screen payments](docs/guides/payment.md), verify transfers and identify linked fraud rings. |
+| Security | Check resource access, require independent approval for privileged operations and [limit data exports](examples/policies/security/pipelines/data-export.yaml). |
+| AI agent governance | Authorize [tool calls](examples/policies/agent-governance/pipelines/tool-call.yaml), enforce spending and delegation limits, and screen content for prompt injection. |
 
 ## Install the CLI
 
@@ -245,23 +247,26 @@ A policy reads request data through `facts`, stores intermediate values in
 or stop at the first veto. A [decision table](spec/0.1/table.md) selects
 the first matching row. Use [parallel reads](spec/0.1/pipeline.md#25-parallel-reads)
 to gather independent Service results before evaluating a table.
-The pipeline selects the final outcome, reasons,
-output values and requested actions. The host application carries out those actions.
+The pipeline selects the final outcome, reasons, output values and
+[typed Actions](spec/0.1/action.md). By default the caller receives the
+intents. To send them through HTTP, Kafka or RabbitMQ, configure
+[Action delivery and recovery](docs/domains/actions/design.md).
 
 ### External capabilities and data sources
 
 Codel defines when to request data and how to evaluate each response.
-The [standard runtime](packages/codel-runtime/README.md) reads trusted bindings
+The [standard runtime](packages/codel-runtime/README.md) reads trusted [Resource Bindings](docs/architecture.md#resource-bindings)
 and supplies connectors for all six
 [resource kinds](docs/guides/policy-authoring.md#choosing-a-resource).
-Each external declaration must select a named
-[provider](packages/codel-runtime/README.md#named-providers)
-in `bindings.yaml`.
-For a trusted checkout,
-`codel execute --policy ./policy` discovers an optional `bindings.yaml` at the
-selected policy directory. Embedded Rust hosts can authorize the complete binding
-document through `Repository::load_with`. Applications can also register
-[custom providers](packages/codel-sdk-rust/README.md#providing-data).
+Each [provider](packages/codel-runtime/README.md#named-providers) publishes logical assets.
+Use `from` on external declarations and `to` on Actions intended for delivery.
+An expression Feature runs locally. An Action without `to` returns an intent only.
+Keep connection settings in a [runtime home](packages/codel-cli/README.md#runtime-home-and-resource-catalog)
+or load Resource Bindings from an application database. Live CLI evaluation
+uses `~/.corint/codel/bindings.yaml` by default. Migrate [policy declarations and Resource Bindings](packages/codel-runtime/README.md#binding-contract) together. Share the generated
+[Resource Catalog](docs/architecture.md#resource-catalog) with policy authors.
+Rust hosts can authorize a database row with `Repository::from_bindings_with`
+or register [custom providers](packages/codel-sdk-rust/README.md#providing-data).
 
 | Resource | Example use |
 |---|---|
@@ -275,9 +280,9 @@ document through `Repository::load_with`. Applications can also register
 Use the [RisingWave walkthrough](packages/codel-runtime/README.md#query-a-risingwave-materialized-view)
 to query a versioned materialized view from the CLI or SDK, verify the source
 watermark, and replay a decision offline. SQL bindings also support PostgreSQL,
-SQLite, MySQL and ClickHouse. Redis supports current GET and HGET lookups.
+SQLite, MySQL and ClickHouse. Redis supports current lookups of scalars, hash members and top-level JSON fields.
 
-See the [knowledge ingestion policy](examples/agent-governance/knowledge-ingestion/)
+See the [knowledge ingestion policy](examples/policies/agent-governance/pipelines/ingest.yaml)
 for a decision that combines a scanning Service, Graph, Model and State. You can embed
 the SDK, build your own decision service or use
 [Corint Decision](https://corint.ai/platform/corint-decision).

@@ -1,8 +1,0 @@
-rule:
-  id: approval_conflict
-  name: "Require two distinct verified identities"
-  when:
-    any:
-      - facts.requester_id == ""
-      - facts.approver_id == ""
-      - facts.requester_id == facts.approver_id

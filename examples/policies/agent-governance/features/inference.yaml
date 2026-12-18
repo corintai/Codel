@@ -1,0 +1,83 @@
+feature_group:
+  - id: inference_history
+    from: inference_usage
+
+    source:
+      timestamp: occurred_at
+      available_at: posted_at
+      where: subject == facts.subject
+
+    feature:
+      - id: request_count
+        aggregate:
+          method: COUNT
+          window: 7d
+
+      - id: model_count
+        aggregate:
+          method: DISTINCT
+          field: model_id
+          window: 7d
+
+      - id: used_tokens
+        aggregate:
+          method: SUM
+          field: tokens
+          window: 7d
+
+      - id: typical_tokens
+        aggregate:
+          method: MEDIAN
+          field: tokens
+          window: 7d
+
+      - id: peak_tokens
+        aggregate:
+          method: MAX
+          field: tokens
+          window: 7d
+
+      - id: min_tokens
+        aggregate:
+          method: MIN
+          field: tokens
+          window: 7d
+
+      - id: average_tokens
+        aggregate:
+          method: AVG
+          field: tokens
+          window: 7d
+
+      - id: p95_tokens
+        aggregate:
+          method: PERCENTILE
+          percentile: 95
+          field: tokens
+          window: 7d
+
+      - id: token_spread
+        aggregate:
+          method: STDDEV
+          field: tokens
+          window: 7d
+
+feature:
+  - id: usage_days
+    from: inference_usage_history
+    fallback: 0
+    temporal:
+      method: TIME_SINCE
+      on: occurred_at
+      available_at: posted_at
+      where: subject == facts.subject
+      unit: DAYS
+
+  - id: weekly_tokens
+    from: inference_usage_limits
+    lookup:
+      where: subject == facts.subject
+
+  - id: projected_tokens
+    expression: feature.used_tokens + facts.requested_tokens
+    dependencies: [used_tokens]

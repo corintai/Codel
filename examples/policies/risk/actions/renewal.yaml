@@ -1,0 +1,6 @@
+action:
+  - id: REQUEST_PAYSLIPS
+    description: "请申请人补交指定月数的工资单。"
+
+    params:
+      months: INTEGER

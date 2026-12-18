@@ -81,7 +81,8 @@ pub fn matches_type(x: &V, t: &str) -> bool {
 /// The step schema requires exactly one selector. Routes have no resource ID.
 pub fn step_kind(step: &V) -> Result<&'static str> {
     let mut selectors = [
-        "rule", "ruleset", "table", "parallel", "pipeline", "service", "state", "route",
+        "rule", "ruleset", "table", "parallel", "pipeline", "service", "model", "graph", "state",
+        "route",
     ]
     .into_iter()
     .filter(|key| step.get(*key).is_some());
@@ -94,7 +95,7 @@ pub fn step_kind(step: &V) -> Result<&'static str> {
 /// Split the schema-validated Service selector into a binding and operation key.
 pub fn service_target(step: &V) -> Result<(&str, &str)> {
     text(&step["service"])
-        .split_once('.')
+        .rsplit_once('.')
         .filter(|(id, op)| !id.is_empty() && !op.is_empty() && !op.contains('.'))
         .ok_or_else(|| err("E_INVALID_STRUCTURE", "expected service: name.operation"))
 }
@@ -139,8 +140,23 @@ pub struct RowPredicate {
     pub operand: Expression,
 }
 
+impl RowPredicate {
+    pub fn equality_column(&self) -> Option<&str> {
+        if self.op == Operator::Eq
+            && self.path.len() == 1
+            && !matches!(&self.operand, Expression::Literal(v) if v.is_null() || v.is_array())
+        {
+            Some(&self.path[0])
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    /// Non-blocking authoring diagnostics, separate from executable predicates.
+    pub warnings: Vec<V>,
     pub queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     pub resources: Resources,
     pub origins: BTreeMap<(String, String), String>,
@@ -153,7 +169,6 @@ pub struct Program {
     pub table_rows: BTreeMap<String, Vec<V>>,
     pub steps: BTreeMap<String, StepPlan>,
     /// Stable postorder, including the target itself.
-    pub model_plans: BTreeMap<String, Vec<String>>,
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {
@@ -162,6 +177,18 @@ impl Program {
             .get(k)
             .and_then(|v| v.get(id))
             .ok_or_else(|| err("E_UNRESOLVED_REFERENCE", format!("unknown {k} {id}")))
+    }
+    pub fn external_calls(&self) -> impl Iterator<Item = (&V, bool)> {
+        self.all("pipeline")
+            .flat_map(|(_, p)| items(&p["step"]))
+            .flat_map(|s| {
+                std::iter::once((s, false)).chain(items(&s["parallel"]).iter().map(|m| (m, true)))
+            })
+            .filter(|(s, _)| matches!(step_kind(s), Ok("service" | "model" | "graph")))
+    }
+    pub fn service_calls(&self) -> impl Iterator<Item = (&V, bool)> {
+        self.external_calls()
+            .filter(|(s, _)| s.get("service").is_some())
     }
     pub fn all(&self, k: &str) -> impl Iterator<Item = (&String, &V)> {
         self.resources.get(k).into_iter().flatten()

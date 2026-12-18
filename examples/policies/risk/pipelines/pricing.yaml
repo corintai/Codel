@@ -1,0 +1,54 @@
+import:
+  features: [features/credit.yaml]
+  tables: [tables/pricing.yaml]
+  rulesets: [rulesets/pricing.yaml]
+
+pipeline:
+  id: pricing
+  name: "贷款风险定价"
+
+  when:
+    all:
+      - exists(facts.term_months)
+      - exists(facts.autopay)
+
+  step:
+    - id: base
+      table: base_price
+      when: feature.credit_points != null
+      next: adjust
+
+    - id: adjust
+      ruleset: adjust_price
+      when:
+        all:
+          - results.base.status == "COMPLETED"
+          - results.base.signal == "PASS"
+      next: end
+
+  decision:
+    - when: results.base.status == "SKIPPED"
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_PROFILE
+
+    - when:
+        all:
+          - results.adjust.status == "COMPLETED"
+          - results.adjust.signal == "APPROVE"
+          - exists(vars.rate)
+          - exists(vars.grade)
+      results:
+        outcome: APPROVE
+        set:
+          rate_bps: "${vars.rate}"
+          plan: "${vars.grade}-${facts.term_months}M"
+        actions:
+          - action: PRESENT_QUOTE
+
+    - default: true
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REVIEW_PRICE

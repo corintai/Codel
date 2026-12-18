@@ -1,0 +1,21 @@
+{
+  "operation": "payment.prepare",
+  "type": "payment",
+  "request_id": "payment-001",
+  "config": {
+    "max_score": 100
+  },
+  "review_note": "Synthetic review context",
+  "settled_statuses": [
+    "settled"
+  ],
+  "amount_cents": 150000,
+  "currency": "USD",
+  "customer": {
+    "id": "customer/001",
+    "email": "buyer@example.test"
+  },
+  "device": {
+    "id": "browser-001"
+  }
+}

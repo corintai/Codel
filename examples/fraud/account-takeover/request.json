@@ -1,6 +1,0 @@
-{
-  "operation": "login",
-  "new_device": true,
-  "failures_10m": 5,
-  "linked_to_fraud": false
-}

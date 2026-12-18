@@ -1,0 +1,106 @@
+import:
+  pipelines: [pipelines/renewal-screen.yaml]
+  features: [features/payroll.yaml]
+  rules: [rules/renewal-income.yaml]
+  states: [states/renewal-flags.yaml]
+  actions: [actions/renewal.yaml]
+
+pipeline:
+  id: renewal
+  name: "连续两次自动转复核时，提示调用方升级处理"
+
+  step:
+    - id: screen
+      pipeline: renewal_screen
+      next: verify
+
+    - id: verify
+      service: borrower_records.income
+      when: results.screen.signal == "PASS"
+      params:
+        id: "${facts.subject}"
+        months: 6
+      output: vars.payroll
+      next: limit
+
+    - id: limit
+      rule: renewal_income
+      next: assess
+
+    - id: assess
+      route:
+        - when: results.screen.signal == "REVIEW"
+          next: flag
+
+        - when:
+            not:
+              - exists(vars.max_installment_cents)
+          next: end
+
+        - when:
+            any:
+              - feature.payroll_days < 90
+              - feature.payer_count > 1
+              - feature.payroll_spread > feature.mean_pay * 0.25
+              - facts.installment * 100 > vars.max_installment_cents
+          next: flag
+
+        - default: true
+          next: clear
+
+    - id: flag
+      state: renewal_flags
+      operation: INCREMENT
+      value: 1
+      next: end
+
+    - id: clear
+      state: renewal_flags
+      operation: SET
+      value: 0
+      next: end
+
+  decision:
+    - when: results.screen.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        reasons: [{code: RENEWAL_INELIGIBLE, visibility: PUBLIC}]
+
+    - when: results.screen.signal == "HOLD"
+      results:
+        outcome: HOLD
+        reasons: [{code: RENEWAL_DATA_MISSING, visibility: INTERNAL}]
+
+    - when:
+        all:
+          - any:
+              - results.screen.signal == "REVIEW"
+              - results.limit.matched
+          - state.renewal_flags.found
+          - state.renewal_flags.value > 0
+      results:
+        outcome: REVIEW
+        actions:
+          - action: COUNT_RENEWAL_REVIEW
+            to: renewal_review_counter
+        set:
+          consecutive_reviews: "${state.renewal_flags.value}"
+          escalate_review: "${state.renewal_flags.value >= 2}"
+
+    - when: exists(vars.max_installment_cents)
+      results:
+        outcome: APPROVE
+        actions:
+          - action: PREPARE_RENEWAL
+        set:
+          max_installment_cents: "${vars.max_installment_cents}"
+          payroll_p25_cents: "${feature.payroll_p25}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        reasons: [{code: RENEWAL_DATA_MISSING, visibility: INTERNAL}]
+        actions:
+          - action: REQUEST_PAYSLIPS
+            params:
+              months: 6

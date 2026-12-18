@@ -1,0 +1,11 @@
+{
+  "outcome": "APPROVE",
+  "set": {
+    "remaining_cny": 400
+  },
+  "actions": [
+    {
+      "action": "REFUND_TO_ORIGINAL"
+    }
+  ]
+}

@@ -68,6 +68,15 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        if self.path.startswith("/base/"):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.headers.get("X-Model-Revision") is None
+            assert set(body) == {"enabled", "label", "x"}
+            events.append((self.path, body["x"]))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"risk": body["x"] + 1, "aux": 0}).encode())
+            return
         assert not any(key.lower().startswith("x-corint-") for key in self.headers)
         assert "Authorization" not in self.headers
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -121,18 +130,20 @@ fields:
 """)
     (root / "registry.yaml").write_text("""codel: "0.1"
 registry: [{when: "true", pipeline: score}]
-model:
-  - id: fraud
-    provider: predictor
-    revision: r1
-    params: {enabled: facts.enabled, label: facts.label, x: facts.x}
-    fields: {risk: NUMBER, aux: NUMBER}
 pipeline:
   id: score
   name: Score risk
+  step:
+    - id: fraud
+      model: fraud
+      params: {enabled: "${facts.enabled}", label: "${facts.label}", x: "${facts.x}"}
+      when: facts.x >= 0
+      next: end
   decision:
     - when: facts.x < 0
       results: {outcome: DECLINE}
+    - when: results.fraud.status != "COMPLETED"
+      results: {outcome: REVIEW}
     - default: true
       results:
         outcome: PASS
@@ -140,16 +151,22 @@ pipeline:
 """)
     path = root / "bindings.json"
 
+    signature = {
+        "path": "/", "description": "Fraud prediction",
+        "inputs": {f["name"]: {"type": f["kind"].upper(), "description": f["name"]} for f in io["inputs"]},
+        "outputs": {f["name"]: {"type": "NUMBER", "description": f["meaning"]} for f in io["outputs"]},
+    }
+
     def load(**patch):
-        binding = dict(type="http", protocol="codel-model", url=url, model=model, timeout_ms=2000)
+        binding = dict(type="http", url=url, model=model, timeout_ms=2000)
         binding.update(patch)
-        path.write_text(json.dumps({"provider": [{"id": "predictor", **binding}]}))
+        path.write_text(json.dumps({"provider": [{"id": "predictor", "models": {"fraud": signature}, **binding}]}))
         return Policy(root, bindings=path)
 
     mode = "normal"
     for patch in (dict(url="http://example.invalid"), dict(headers={"X-Override": "bad"}),
                   dict(model=dict(model, profile=dict(profile, timeout_ms=300))),
-                  dict(model=dict(model, identity=dict(identity, revision="r2")))):
+                  dict(model=dict(model, identity=dict(identity, execution_sha256=digest(b"wrong"))))):
         with fails("E_BINDING"):
             load(**patch)
     assert not events
@@ -159,14 +176,14 @@ pipeline:
     mode = "normal"
     row = dict(x=0.5, enabled=False, label="设备😀")
     os.environ["CODEL_TEST_MODEL_ENDPOINT"] = url
-    typed = dict(type="http", protocol="codel-model", url="${CODEL_TEST_MODEL_ENDPOINT}",
+    typed = dict(type="http", url="${CODEL_TEST_MODEL_ENDPOINT}",
                  model=model, timeout_ms=2000, capabilities=["model.predict"])
     events.clear()
-    path.write_text(json.dumps({"provider": [dict(typed, id="predictor", access=dict(resources=["other"]))]}))
+    path.write_text(json.dumps({"provider": [dict(typed, id="predictor", models={"fraud": signature}, access=dict(resources=["other"]))]}))
     with fails("E_BINDING"):
         Policy(root, bindings=path)
     assert not events
-    path.write_text(json.dumps({"provider": [{"id": "predictor", **typed}]}))
+    path.write_text(json.dumps({"provider": [{"id": "predictor", "models": {"fraud": signature}, **typed}]}))
     with Policy(root, bindings=path) as sdk:
         events.clear()
         assert sdk.execute_batch([row, row], 1)[1]["set"]["p"] == 0.5
@@ -210,31 +227,32 @@ pipeline:
             with fails("E_PROVIDER_BUSY" if mode == "busy" else "E_PROVIDER"):
                 sdk.execute(row, 1)
             assert len(events) == 1
-        for mode in ("reorder", "short", "partial"):
-            with fails("E_TIMEOUT" if mode == "partial" else "E_PROVIDER",
-                       "batch[1]" if mode == "partial" else "batch[0]"):
+        for mode in ("reorder", "short"):
+            with fails("E_PROVIDER", "batch[0]"):
                 sdk.execute_batch([row, row], 1)
+        mode = "partial"
+        results = sdk.execute_batch([row, row], 1)
+        assert [result["outcome"] for result in results] == ["PASS", "REVIEW"]
     mode = "normal"
     registry = root / "registry.yaml"
     original = registry.read_text()
-    registry.write_text(original.replace("registry:", "import:\n  models: [first.yaml]\nregistry:")
-                        .replace("x: facts.x", "x: model.first.risk"))
+    registry.write_text(original.replace("registry:", "import:\n  features: [first.yaml]\nregistry:")
+                        .replace("    - id: fraud", """    - id: first
+      model: first
+      params: {enabled: "${facts.enabled}", label: "${facts.label}", x: "${feature.frequency}"}
+      when: facts.x >= 0
+      next: fraud
+    - id: fraud""")
+                        .replace('x: "${facts.x}"', 'x: "${model.first.risk}"')
+                        .replace("      when: facts.x >= 0\n      next: end", '      when: results.first.status == "COMPLETED"\n      next: end'))
     (root / "first.yaml").write_text("""feature:
   - id: frequency
-    provider: data
+    from: events
     aggregate:
       method: COUNT
-      from: events
-      by:
-        label: ${facts.label}
+      where: label == facts.label
       available_at: received
       window: 5m
-model:
-  - id: first
-    provider: predictor
-    revision: r1
-    params: {enabled: facts.enabled, label: facts.label, x: feature.frequency}
-    fields: {risk: NUMBER, aux: NUMBER}
 """)
     db_file = root / "source.sqlite"
     os.environ["CODEL_MODEL_CHAIN_TEST"] = "sqlite://" + str(db_file)
@@ -243,13 +261,23 @@ model:
         rows = [dict(label=row["label"], event_timestamp="1970-01-01T00:00:10Z",
                      received=at) for at in (115, 121)]
         db.execute("INSERT INTO events VALUES (?,?,118,115,'v1')", (row["label"], json.dumps(rows)))
-    mapping = dict(field="records",
+    mapping = dict(field="records", fields=dict(label="STRING", event_timestamp="STRING", received="INTEGER"),
                    visible_at="at", watermark="wm", source_revision="rev")
+    mapping["aggregate"] = dict(dimensions=["label"], timestamp="event_timestamp", methods=["COUNT"])
     source = dict(type="sql", driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
-                  entities=dict(events=mapping))
+                  feature_sources=dict(events=mapping))
+    rest = dict(id="scores_http", type="http", url=url + "/base/", models={
+        "first": dict(signature, path="/first/v1"),
+        "fraud": dict(signature, path="/second/v2"),
+    })
+    events.clear()
+    with Policy(root, bindings={"provider": [dict(source, id="data"), rest],
+                                "freshness": {"events": {"max_lag_seconds": 5, "source_revision": "v1"}}}) as sdk:
+        assert sdk.execute(row, 120)["set"]["p"] == 3
+        assert events == [("/base/first/v1", 1), ("/base/second/v2", 2)]
     path.write_text(json.dumps(dict(
-        provider=[dict(source, id="data"), dict(typed, id="predictor")],
-        freshness=dict(frequency=dict(max_lag_seconds=5, source_revision="v1")))))
+        provider=[dict(source, id="data"), dict(typed, id="predictor", models={"first": signature, "fraud": signature})],
+        freshness=dict(events=dict(max_lag_seconds=5, source_revision="v1")))))
     with Policy(root, bindings=path) as sdk:
         events.clear()
         assert sdk.execute(row, 120)["set"]["p"] == 1
@@ -262,8 +290,8 @@ model:
         assert json.loads(verified.stdout)["verified"] == 2
     registry.write_text(original)
     mode = "slow"
-    with load(timeout_ms=100) as sdk, fails("E_TIMEOUT"):
-        sdk.execute(row, 1)
+    with load(timeout_ms=100) as sdk:
+        assert sdk.execute(row, 1)["outcome"] == "REVIEW"
 
 
 with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:

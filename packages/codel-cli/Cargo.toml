@@ -5,11 +5,24 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["remote-files"]
+remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
+file-s3 = ["codel/file-s3"]
+file-gcs = ["codel/file-gcs"]
+file-oss = ["codel/file-oss"]
+file-sftp = ["codel/file-sftp"]
+file-hdfs = ["codel/file-hdfs"]
+
 [dependencies]
 codel-lang.workspace = true
 regex.workspace = true
 codel = { workspace = true, features = ["runtime"] }
 tempfile = "3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustix = { version = "1", features = ["fs"] }
+signal-hook-registry = "1"
+libc = "0.2"
 serde_json.workspace = true
 serde.workspace = true
 yaml-rust2 = "0.8"

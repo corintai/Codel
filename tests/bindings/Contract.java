@@ -6,6 +6,16 @@ import java.util.*;
 
 public class Contract {
     public static void main(String[] args) throws Exception {
+        var policyRoot = Path.of("packages/codel-sdk-python/examples/runtime-home/policy");
+        var doc = JsonParser.parseString(Files.readString(Path.of("tests/bindings/devices.json"))).getAsJsonObject();
+        try (Policy fixed = Policy.withDocument(policyRoot, doc);
+             Engine live = Engine.withDocument(policyRoot, doc)) {
+            var request = new JsonObject();
+            request.addProperty("device", "device-7");
+            if (!fixed.catalog().equals(live.catalog()) ||
+                    !"REVIEW".equals(live.execute(request, 0).get("outcome").getAsString()))
+                throw new AssertionError("in-memory bindings");
+        }
         try (var manifest = Contract.class.getResourceAsStream("/spec/versions.json")) {
             if (manifest == null || !Arrays.equals(manifest.readAllBytes(),
                     Files.readAllBytes(Path.of("spec/versions.json")))) {
@@ -55,11 +65,25 @@ public class Contract {
             }
         }
         if (System.getenv("CODEL_TEST_BINDINGS") != null) {
+            var path = Path.of(System.getenv("CODEL_TEST_BINDINGS"));
+            var schema = Policy.checkSqlSchema(path);
+            var provider = schema.getAsJsonArray("checked").get(0).getAsString();
+            if (!schema.equals(Policy.checkSqlSchema(path, provider)))
+                throw new AssertionError("SQL schema selection");
             try (Engine bound = Engine.withBindings(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_BINDINGS")))) {
                 if (!bound.reload().equals(bound.revision())) throw new AssertionError("bound reload");
                 JsonObject input = new JsonObject();
                 input.addProperty("user_id", "alice");
                 var value = bound.execute(input, 120);
+                if (System.getenv("CODEL_TAPES") != null) {
+                    String journal = Path.of(System.getenv("CODEL_TAPES"), "actions.sqlite").toString();
+                    var report = bound.dispatch(input, 120, "rq_shared", journal);
+                    if (!"rq_shared".equals(report.get("request_id").getAsString()) ||
+                        !value.equals(report.get("decision")) ||
+                        !report.equals(bound.recoverActions("rq_shared", journal)) ||
+                        !report.equals(bound.actionStatus(journal, "rq_shared")))
+                        throw new AssertionError("request ID replay");
+                }
                 if (value.getAsJsonObject("set").get("count").getAsInt() != 12 ||
                     !value.equals(bound.executeAsync(input, 120, java.util.concurrent.ForkJoinPool.commonPool()).join()))
                     throw new AssertionError("native lookup");
@@ -110,7 +134,7 @@ public class Contract {
             JsonObject result = p.execute(facts, 0);
             JsonObject tape = p.record(facts, 0);
             if (!result.equals(p.replay(tape)) || tape.getAsJsonArray("trace").size() == 0
-                || !result.equals(JsonParser.parseString("{\"outcome\":\"APPROVE\",\"actions\":[\"QUEUE_REVIEW\"]}"))
+                || !result.equals(JsonParser.parseString("{\"outcome\":\"APPROVE\",\"actions\":[{\"action\":\"QUEUE_REVIEW\"}]}"))
                 || !calls.equals(List.of("state", "state", "commit", "state", "state", "commit"))) {
                 throw new AssertionError();
             }

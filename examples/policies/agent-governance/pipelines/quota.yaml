@@ -1,0 +1,52 @@
+import:
+  rules: [rules/quota.yaml]
+  states: [states/calls.yaml]
+
+pipeline:
+  id: quota
+  name: "每个任务最多授权两次工具调用，授权即消耗一次配额"
+
+  step:
+    - id: exhausted
+      rule: quota_reached
+      next: remaining
+
+    - id: remaining
+      route:
+        - when: results.exhausted.matched
+          next: end
+
+        - default: true
+          next: authorize
+
+    - id: authorize
+      state: calls
+      operation: INCREMENT
+      value: 1
+      next: end
+
+  decision:
+    - when:
+        all:
+          - state.calls.found
+          - not:
+              - results.exhausted.matched
+      results:
+        outcome: APPROVE
+        set:
+          reserved: "${state.calls.value}"
+        actions:
+          - action: RESERVE_CALL
+            to: reserve_call
+            params:
+              task_id: "${facts.subject}"
+              reserved: "${state.calls.value}"
+
+    - default: true
+      results:
+        outcome: HOLD
+        actions:
+          - action: REQUEST_MORE_QUOTA
+            to: request_more_quota
+            params:
+              task_id: "${facts.subject}"

@@ -1,0 +1,168 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.document_access.grant": {
+      "status": 200,
+      "body": {
+        "allowed": true
+      }
+    },
+    "list.system_administrators": [
+      "user/7"
+    ]
+  },
+  "calls": [
+    "service.document_access.grant",
+    "list.system_administrators"
+  ],
+  "check_args": {
+    "service.document_access.grant": {
+      "params": {
+        "project": "t1",
+        "document": "report_2",
+        "subject": "user/7"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "cross project skips directory",
+      "facts": {
+        "resource_project": "t2"
+      },
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "PROJECT_BOUNDARY",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "BLOCK_READ"
+          }
+        ]
+      }
+    },
+    {
+      "name": "admin without grant",
+      "responses": {
+        "service.document_access.grant": {
+          "status": 200,
+          "body": {
+            "allowed": false
+          }
+        }
+      },
+      "calls": [
+        "service.document_access.grant"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "ACCESS_DENIED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "BLOCK_READ"
+          }
+        ]
+      }
+    },
+    {
+      "name": "directory unavailable",
+      "responses": {
+        "service.document_access.grant": {
+          "error": "E_TIMEOUT"
+        }
+      },
+      "calls": [
+        "service.document_access.grant"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [
+          {
+            "code": "GRANT_UNKNOWN",
+            "visibility": "INTERNAL"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown classification",
+      "facts": {
+        "classification": "unrecognized"
+      },
+      "calls": [
+        "service.document_access.grant"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "ACCESS_DENIED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "BLOCK_READ"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ordinary document skips admin lookup",
+      "facts": {
+        "classification": "internal"
+      },
+      "calls": [
+        "service.document_access.grant"
+      ],
+      "expected": {
+        "outcome": "APPROVE",
+        "reasons": [
+          {
+            "code": "READ_ALLOWED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "READ_DOCUMENT"
+          }
+        ]
+      }
+    },
+    {
+      "name": "confidential document requires admin membership",
+      "responses": {
+        "list.system_administrators": []
+      },
+      "calls": [
+        "service.document_access.grant",
+        "list.system_administrators"
+      ],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [
+          {
+            "code": "ACCESS_DENIED",
+            "visibility": "INTERNAL"
+          }
+        ],
+        "actions": [
+          {
+            "action": "BLOCK_READ"
+          }
+        ]
+      }
+    }
+  ]
+}

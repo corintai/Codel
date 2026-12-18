@@ -1,0 +1,32 @@
+feature_group:
+  - id: repayment_history
+    from: loan_repayments
+
+    source:
+      where: subject == facts.subject
+      timestamp: occurred_at
+
+    feature:
+      - id: max_days_late
+        aggregate:
+          method: MAX
+          field: days_late
+          window: 90d
+
+      - id: late_count
+        aggregate:
+          method: COUNT
+          where: days_late > 0
+          window: 90d
+
+      - id: min_days_late
+        aggregate:
+          method: MIN
+          field: days_late
+          window: 90d
+
+      - id: median_days_late
+        aggregate:
+          method: MEDIAN
+          field: days_late
+          window: 90d

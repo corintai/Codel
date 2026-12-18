@@ -40,6 +40,10 @@ expected = json.loads(Path("tests/bindings/expected.json").read_text())
 calls = []
 
 if os.getenv("CODEL_TEST_BINDINGS"):
+    path = Path(os.environ["CODEL_TEST_BINDINGS"])
+    provider, = codel.check_sql_schema(path)["checked"]
+    assert provider in ("velocity_sqlite", "velocity_risingwave")
+    assert codel.check_sql_schema(path, provider)["checked"] == [provider]
     with codel.Engine("tests/bindings/runtime", bindings=os.environ["CODEL_TEST_BINDINGS"]) as native:
         assert native.reload() == native.revision
         valid = {"user_id": "alice"}
@@ -47,6 +51,12 @@ if os.getenv("CODEL_TEST_BINDINGS"):
         assert native.execute(valid, 120) == declined
         assert native.execute({"user_id": "new"}, 120) == {"outcome": "PASS"}
         assert asyncio.run(native.execute_async(valid, 120)) == declined
+        if os.getenv("CODEL_TAPES"):
+            journal = Path(os.environ["CODEL_TAPES"]) / "actions.sqlite"
+            report = native.dispatch(valid, 120, request_id="rq_shared", journal=journal)
+            assert report["request_id"] == "rq_shared" and report["decision"] == declined
+            assert native.recover_actions("rq_shared", journal) == report
+            assert native.action_status(journal, "rq_shared") == report
         tape = native.record(valid, 120)
         assert native.replay(tape) == declined
         assert tape["feature_freshness"]["transaction_count_5m"]["watermark"] == 115
@@ -76,7 +86,7 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
     record = policy.record(facts, 0)
     assert result == policy.replay(record)
     assert calls == ["state", "state", "commit"] * 2
-    assert result == {"outcome": "APPROVE", "actions": ["QUEUE_REVIEW"]}
+    assert result == {"outcome": "APPROVE", "actions": [{"action":"QUEUE_REVIEW"}]}
     assert record["trace_enabled"] and record["trace"]
     import asyncio
     assert policy.execute_batch([facts, facts], 0) == [result, result]

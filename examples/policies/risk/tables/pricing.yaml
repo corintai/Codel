@@ -1,0 +1,17 @@
+import:
+  features: [features/credit.yaml]
+
+table:
+  id: base_price
+  name: "按评分及期限确定基础年利率（基点）"
+  description: "匹配顺序: 先检查评分和期限，再检查仅限制评分的档位。"
+
+  inputs: [feature.credit_points, facts.term_months]
+  outputs: [vars.rate, vars.grade]
+
+  rows:
+    - [">= 760", "<= 12", 480, "A"]
+    - [">= 680", "*", 620, "B"]
+
+  default:
+    signal: REVIEW

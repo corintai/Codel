@@ -1,0 +1,38 @@
+import:
+  pipelines: [pipelines/access.yaml]
+
+pipeline:
+  id: export_data
+  name: "数据导出授权"
+
+  step:
+    - id: access
+      pipeline: check_access
+      next: end
+
+  decision:
+    - when: results.access.signal == "PASS"
+      results:
+        outcome: APPROVE
+        actions:
+          - action: MASK_IDENTIFIERS
+          - action: AUDIT_EXPORT
+
+    - when: results.access.signal == "DECLINE"
+      results:
+        outcome: DECLINE
+        actions:
+          - action: DENY_EXPORT
+
+    - when: results.access.signal == "REVIEW"
+      results:
+        outcome: REVIEW
+        actions:
+          - action: VERIFY_DEVICE
+
+    - default: true
+      results:
+        outcome: HOLD
+        reasons: [{code: CHECK_UNAVAILABLE, visibility: PUBLIC}]
+        actions:
+          - action: RETRY_CHECKS

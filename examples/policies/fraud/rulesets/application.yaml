@@ -1,0 +1,10 @@
+import:
+  rules: [rules/application.yaml]
+
+ruleset:
+  id: applicant_veto
+  mode: VETO
+
+  rules:
+    - restricted_applicant
+    - impersonation

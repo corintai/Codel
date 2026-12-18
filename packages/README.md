@@ -30,6 +30,6 @@ cargo test --workspace --locked
 
 Each other SDK owns its build and packaging files. Keep implementation
 tests with each package. Use the [acceptance cases](../spec/0.1/overall.md#acceptance-cases)
-and [scenario catalog](../examples/README.md) to compare behavior across
+and [scenario catalog](../docs/examples.md) to compare behavior across
 language bindings. See the [architecture](../docs/architecture.md) for
 the integration boundaries.

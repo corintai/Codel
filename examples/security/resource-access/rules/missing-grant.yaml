@@ -1,4 +1,0 @@
-rule:
-  id: missing_grant
-  name: "A resource-specific read grant is required"
-  when: facts.can_read == false

@@ -1,0 +1,12 @@
+feature:
+  - id: failures_10m
+    from: user_login_events
+    aggregate:
+      method: COUNT
+      where:
+        all:
+          - user_id == facts.user_id
+          - status == "failed"
+      window:
+        size: 10m
+        on: at

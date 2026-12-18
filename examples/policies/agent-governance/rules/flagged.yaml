@@ -1,0 +1,7 @@
+rule:
+  id: flagged_submission
+  name: "Detect a flagged document or author network"
+  when:
+    any:
+      - service.scan.matched
+      - graph.author_network.count >= 2

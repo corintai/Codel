@@ -1,6 +1,0 @@
-list:
-  - id: blocked_emails
-    provider: blocked_emails
-
-  - id: trusted_customers
-    provider: trusted_customers
