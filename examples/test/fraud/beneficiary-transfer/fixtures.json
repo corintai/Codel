@@ -8,9 +8,7 @@
         "verified": true
       }
     },
-    "list.blocked_payees": [
-      "^frozen-[0-9]+$"
-    ],
+    "list.blocked_payees": {"match_type": "REGEX", "entries": ["^frozen-[0-9]+$"]},
     "feature.typical_transfer": [
       {
         "subject": "regular",
@@ -25,7 +23,25 @@
     },
     "commit": {
       "committed": true
-    }
+    },
+    "feature.smallest_transfer": [
+      {
+        "subject": "regular",
+        "status": "settled",
+        "amount": 500,
+        "occurred_at": "2025-12-31T10:00:00Z",
+        "recorded_at": "2025-12-31T10:00:30Z"
+      }
+    ],
+    "feature.largest_transfer": [
+      {
+        "subject": "regular",
+        "status": "settled",
+        "amount": 500,
+        "occurred_at": "2025-12-31T10:00:00Z",
+        "recorded_at": "2025-12-31T10:00:30Z"
+      }
+    ]
   },
   "calls": [
     "service.applicant_verification.identity",
@@ -103,6 +119,47 @@
         },
         "set": {
           "transfer_limit": 1000
+        }
+      }
+    },
+    {
+      "name": "second classified anomaly escalates for the sender",
+      "responses": {
+        "state.payee_challenges": {
+          "found": true,
+          "revision": "r1",
+          "value": 1
+        }
+      },
+      "calls": [
+        "service.applicant_verification.identity",
+        "service.applicant_verification.identity",
+        "list.blocked_payees",
+        "feature.typical_transfer",
+        "state.payee_challenges",
+        "feature.largest_transfer",
+        "feature.smallest_transfer",
+        "commit"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "actions": [
+          {
+            "action": "REVIEW_RECIPIENT",
+            "params": {
+              "queue": "beneficiary_risk",
+              "priority": "HIGH"
+            }
+          }
+        ],
+        "set": {
+          "consecutive_challenges": 2,
+          "smallest_30d": 500,
+          "median_30d": 500,
+          "largest_30d": 500
+        },
+        "state_after": {
+          "payee_challenges": 2
         }
       }
     }

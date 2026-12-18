@@ -161,165 +161,16 @@
       },
       "required": ["equals"]
     },
-    "list": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "from"],
-      "properties": {
-        "from": {"$ref": "common.json#/definitions/asset"},
-        "id": {
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*(?![\\s\\S])"
-        },
-        "name": {"$ref": "common.json#/definitions/text"},
-        "description": {"type": "string"},
-        "match_type": {
-          "enum": ["EXACT", "PREFIX", "REGEX"],
-          "default": "EXACT"
-        }
-      }
-    },
-    "operation": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {"$ref": "common.json#/definitions/identifier"},
-        "name": {"$ref": "common.json#/definitions/text"},
-        "description": {"type": "string"},
-        "params": {"$ref": "common.json#/definitions/params"},
-        "response": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "fields": {
-              "type": "object",
-              "minProperties": 1,
-              "propertyNames": {"$ref": "common.json#/definitions/identifier"},
-              "additionalProperties": {"$ref": "common.json#/definitions/scalarType"}
-            },
-            "fallback": {
-              "description": "A plain fallback covers SERVICE_ERROR and INVALID_RESPONSE.",
-              "if": {
-                "type": "object",
-                "required": ["on"]
-              },
-              "then": {
-                "type": "object",
-                "required": ["on", "value"],
-                "additionalProperties": false,
-                "properties": {
-                  "on": {
-                    "type": "array",
-                    "minItems": 1,
-                    "uniqueItems": true,
-                    "items": {
-                      "enum": ["TIMEOUT", "UNAVAILABLE", "SERVICE_ERROR", "INVALID_RESPONSE"]
-                    }
-                  },
-                  "value": {
-                    "not": {"type": "null"}
-                  }
-                }
-              }
-            }
-          },
-          "if": {
-            "required": ["fields"]
-          },
-          "then": {
-            "properties": {
-              "fallback": {
-                "type": ["object", "null"],
-                "minProperties": 1,
-                "if": {
-                  "type": "object",
-                  "required": ["on"]
-                },
-                "then": {
-                  "properties": {
-                    "value": {"type": "object", "minProperties": 1}
-                  }
-                }
-              }
-            }
-          }
-        },
-        "read_only": {"type": "boolean", "default": false}
-      },
-      "required": ["id"]
-    },
-    "service": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "from": {"$ref": "common.json#/definitions/asset"},
-        "id": {"$ref": "common.json#/definitions/id"},
-        "name": {"$ref": "common.json#/definitions/text"},
-        "description": {"type": "string"},
-        "operation": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"$ref": "#/definitions/operation"}
-        }
-      },
-      "required": ["id", "from", "operation"]
-    },
-    "model": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "from", "params", "fields"],
-      "properties": {
-        "from": {"$ref": "common.json#/definitions/asset"},
-        "id": {"$ref": "common.json#/definitions/id"},
-        "name": {"$ref": "common.json#/definitions/text"},
-        "params": {
-          "type": "object",
-          "minProperties": 1,
-          "propertyNames": {"$ref": "common.json#/definitions/identifier"},
-          "additionalProperties": {
-            "oneOf": [
-              {"$ref": "common.json#/definitions/factPath"},
-              {
-                "type": "string",
-                "pattern": "^(feature\\.[A-Za-z_][A-Za-z0-9_]*|model\\.[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*)(?![\\s\\S])"
-              }
-            ]
-          }
-        },
-        "fields": {
-          "type": "object",
-          "minProperties": 1,
-          "propertyNames": {"$ref": "common.json#/definitions/identifier"},
-          "additionalProperties": {"$ref": "common.json#/definitions/scalarType"}
-        },
-        "description": {"type": "string"}
-      }
-    },
     "state": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "from", "key", "value_type"],
+      "required": ["id", "from", "key"],
       "properties": {
         "from": {"$ref": "common.json#/definitions/asset"},
         "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "key": {"$ref": "common.json#/definitions/factPath"},
         "value_type": {"$ref": "common.json#/definitions/scalarType"},
-        "description": {"type": "string"}
-      }
-    },
-    "graph": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "from", "start", "relation", "target", "hops"],
-      "properties": {
-        "from": {"$ref": "common.json#/definitions/asset"},
-        "id": {"$ref": "common.json#/definitions/id"},
-        "name": {"$ref": "common.json#/definitions/text"},
-        "start": {"$ref": "common.json#/definitions/factPath"},
-        "relation": {"$ref": "common.json#/definitions/text"},
-        "target": {"$ref": "common.json#/definitions/text"},
-        "hops": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "description": {"type": "string"}
       }
     }

@@ -245,7 +245,7 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
                             "cache_ttl_seconds": 60,
                             "description": "Watchlist",
                             "key": {"type":"STRING","description":"ID"},
-                            "match_types": ["EXACT"]
+                            "match_type": "EXACT"
                         }
                     }
                 }

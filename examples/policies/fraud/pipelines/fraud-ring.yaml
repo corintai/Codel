@@ -1,21 +1,34 @@
 import:
   rulesets:
     - rulesets/network.yaml
-  graphs:
-    - graphs/fraud-account-links.yaml
-  actions:
-    - actions/fraud-ring.yaml
 
 pipeline:
   id: fraud_ring
   name: "Combine network evidence and observed devices"
 
   step:
+    - id: fraud_account_links
+      graph: fraud_account_links
+      start: facts.account_id
+      hops: 2
+      next: assess
+
     - id: assess
       ruleset: network
+      when: results.fraud_account_links.status == "COMPLETED"
       next: end
 
   decision:
+    - when:
+        any:
+          - results.fraud_account_links.status != "COMPLETED"
+          - results.assess.status != "COMPLETED"
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVESTIGATION_REQUIRED, visibility: INTERNAL}]
+        actions:
+          - action: REVIEW_NETWORK
+
     - when: results.assess.signal == "DECLINE"
       results:
         outcome: DECLINE

@@ -2,7 +2,7 @@ use codel::{err, Call, Policy, Result, Unbound};
 use serde_json::json;
 
 const INPUT:&str="name: calls\nfields: {n: {type: INTEGER, required: true}, label: {type: STRING, required: false}}";
-const DECL: &str = "action: [{id: ticket, params: {n: INTEGER, label: STRING}}, {id: page}]";
+const DECL: &str = "action: [{id: ticket, params: {n: INTEGER, label: STRING}}]";
 const SOURCE: &str = r#"codel: "0.1"
 import:
   actions: [outputs.yaml]
@@ -67,7 +67,7 @@ fn declaration_reference_and_argument_errors() {
     for (old, new) in [
         ("- action: page", "- page"),
         ("- action: page", "- {action: page, provider: web}"),
-        ("- action: page", "- action: missing"),
+        ("- action: page", "- {action: missing, params: {x: 1}}"),
         ("- action: page", "- action: ticket"),
         ("- action: page", "- {action: page, params: {unknown: 1}}"),
         ("n: \"${facts.n}\", ", ""),

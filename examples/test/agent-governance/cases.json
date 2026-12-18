@@ -98,7 +98,7 @@
       "category": "Agent 治理",
       "title": "调用配额",
       "pipeline": "quota",
-      "hint": "每个任务有两次配额。点击「再预留一次」生成新请求，原样重发不会重复计数。",
+      "hint": "每个任务最多授权两次，授权即消耗配额。工具执行失败不退还。重复请求需使用同一幂等键。",
       "examples": [
         {
           "name": "新任务",
@@ -115,7 +115,7 @@
           }
         },
         {
-          "name": "再预留一次",
+          "name": "再授权一次",
           "request": {
             "operation": "agent.reserve",
             "subject": "task"
@@ -264,7 +264,7 @@
           "requiresIdempotency": true
         }
       ],
-      "hint": "空库首次命中会进入审核。同一作者累计三次命中后拒绝入库。",
+      "hint": "同一作者连续三次完整检测命中后拒绝入库，正常投稿清零，检测覆盖不足不计数。",
       "category": "Agent 治理"
     },
     {
@@ -304,30 +304,32 @@
       "pipeline": "purchase_budget",
       "examples": [
         {
-          "name": "采购预算 · DECLINE",
+          "name": "采购授权 · APPROVE",
           "request": {
             "operation": "purchase.submit",
             "scope_valid": true,
             "budget_id": "project_8",
             "vendor": "stationery",
-            "budget_cents": 500000,
-            "spent_cents": 320000,
             "amount_cents": 150000,
             "confirmed": true
           },
           "expected": {
-            "outcome": "DECLINE",
+            "outcome": "APPROVE",
             "reasons": [
               {
-                "code": "PURCHASE_CHECK_FAILED",
+                "code": "PURCHASE_AUTHORIZED",
                 "visibility": "INTERNAL"
               }
+            ],
+            "actions": [
+              {
+                "action": "SUBMIT_PURCHASE"
+              }
             ]
-          },
-          "requiresIdempotency": true
+          }
         }
       ],
-      "hint": "空库没有预留金额记录，默认拒绝。离线测试使用已有预留金额的账户。",
+      "hint": "采购账本可用余额为 150000 分。通过仅表示允许提交，采购系统还需复核余额并办理资金预占。",
       "category": "Agent 治理"
     },
     {

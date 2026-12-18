@@ -35,8 +35,6 @@ feature:
     lookup:
       field: score
       where: uid == facts.uid
-list:
-  - {id: blocked, from: blocked}
 "#;
 
 fn compile(doc: &str) -> Result<Program> {
@@ -108,7 +106,7 @@ fn explicit_providers_execute_and_replay() {
       blocked:
         description: "Blocked accounts"
         key: {{type: STRING, description: "Account ID"}}
-        match_types: [EXACT]
+        match_type: EXACT
 "#,
         path.display()
     );
@@ -153,7 +151,7 @@ fn explicit_providers_execute_and_replay() {
     );
     for bad in [
         DOC.replace("id: score", "id: score\n    provider: source"),
-        DOC.replace("id: blocked", "id: blocked, provider: local"),
+        format!("{DOC}list: [{{id: blocked, from: blocked}}]"),
         DOC.replace("lookup:", "lookup:\n      method: SELECT"),
     ] {
         assert!(compile(&bad).is_err(), "{bad}");
@@ -161,18 +159,9 @@ fn explicit_providers_execute_and_replay() {
 }
 
 #[test]
-fn service_aliases_cover_single_parallel_and_preflight() {
+fn direct_service_calls_cover_single_parallel_and_preflight() {
     let doc = r#"codel: "0.1"
 registry: [{when: "true", pipeline: p}]
-service:
-  - id: checks
-    from: checks
-    operation:
-      - id: first
-        read_only: true
-      - id: second
-        read_only: true
-      - id: unused
 pipeline:
   id: p
   name: Checks
@@ -187,13 +176,22 @@ pipeline:
     - default: true
       results: {outcome: PASS}
 "#;
-    assert!(compile(&doc.replace("id: checks", "id: checks\n    provider: source")).is_err());
+    assert!(compile(&doc.replace("checks.first", "checks.first, provider: source")).is_err());
     let p = compile(doc).unwrap();
     let required = BTreeMap::from([(("service".into(), "checks".into()), false)]);
     let def = json!({"type":"http","url":"http://127.0.0.1:1",
         "access":{"mode":"read_only","methods":["GET"],"paths":["/one","/two"],"operations":["first","second"]}});
     let restricted = runtime(def.clone()).unwrap();
     restricted.check(&p, &required).unwrap();
+    let mut post = source_binding(json!({"type":"http","url":"http://127.0.0.1:1"}));
+    post["provider"][0]["services"]["checks"]["operations"]["first"]["method"] = json!("POST");
+    let rt = Runtime::from_json(post.to_string().as_bytes(), Path::new(".")).unwrap();
+    let e = rt.check(&p, &required).unwrap_err();
+    assert_eq!(e.code, "E_BINDING");
+    assert!(e.message.contains("read-only"));
+    let standalone =
+        compile(&doc.replace("service: checks.first}", "service: checks.second}")).unwrap();
+    rt.check(&standalone, &required).unwrap();
     assert!(restricted
         .config
         .registry
@@ -441,7 +439,7 @@ fn typed_http_auth_and_service_binding_reach_the_selected_endpoint() {
             .any(|s| s.eq_ignore_ascii_case("Authorization: Bearer test-token")));
         write!(
             stream,
-            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{{}}"
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 11\r\n\r\n{{\"ok\":true}}"
         )
         .unwrap();
     });
@@ -540,12 +538,29 @@ fn operation_templates_keep_transport_and_projection_out_of_replay() {
     assert_eq!(wire["body"], json!({"amount":9,"label":"x & y"}));
     assert_eq!(wire["timeout_ms"], 1200);
     assert!(op.args("assess", &json!({"id":".."})).is_err());
-    assert!(op.check(&json!({"read_only":true})).is_err());
-    assert!(op
-        .check(&json!({"response":{"fields":{"risk":"NUMBER"}}}))
-        .is_err());
+    assert!(op.check(true).is_err());
+    let fields = &cfg.contracts["scoring"]["operations"]["assess"]["response"];
+    for data in [
+        json!({}),
+        json!({"items":[{"scores":[1,null]}]}),
+        json!({"items":[{"scores":[1,"7"]}]}),
+    ] {
+        assert_eq!(
+            op.project(json!({"status":200,"body":data}), fields)
+                .unwrap_err()
+                .code,
+            "E_PROVIDER"
+        );
+    }
+    assert_eq!(
+        op.project(json!({"status":503}), fields).unwrap()["status"],
+        503
+    );
     let reply = op
-        .project(json!({"status":200,"body":{"items":[{"scores":[1,7]}]}}))
+        .project(
+            json!({"status":200,"body":{"items":[{"scores":[1,7]}]}}),
+            fields,
+        )
         .unwrap();
     assert_eq!(reply["body"], json!({"score":7}));
     let export = json!(cfg.catalog()).to_string();

@@ -1,6 +1,5 @@
 import:
   features: [features/login.yaml]
-  graphs: [graphs/restricted-account-links.yaml]
 
 rule:
   - id: rapid_failures

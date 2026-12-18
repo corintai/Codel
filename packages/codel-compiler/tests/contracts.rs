@@ -136,15 +136,11 @@ fn resources_require_ids_and_allow_optional_display_metadata() {
         ("pipeline", "decision: [{default: true, results: {outcome: PASS}}]"),
         ("rule", "when: 'true'"),
         ("ruleset", "mode: VETO, rules: [check]"),
-        ("table", "columns: [facts.amount], row: [{conditions: ['> 1'], signal: REVIEW}, {default: true, signal: PASS}]"),
+        ("table", "inputs: [facts.amount], outputs: [signal], rows: [['> 1', REVIEW]], default: {signal: PASS}"),
         ("feature", "expression: '1'"),
         ("feature", "type: EXPRESSION, expression: '1'"),
         ("feature_group", "from: events, source: {where: amount == facts.amount}, feature: [{id: hits, aggregate: {method: COUNT}}]"),
-        ("list", "from: data, match_type: EXACT"),
-        ("service", "from: data, operation: [{id: query}]"),
-        ("model", "from: data, params: {x: facts.amount}, fields: {risk: NUMBER}"),
         ("state", "from: data, key: facts.amount, value_type: INTEGER"),
-        ("graph", "from: data, start: facts.amount, relation: links, target: banned, hops: 2"),
     ] {
         let source = |header: &str| {
             let item = format!("{{{header}, {body}}}");
@@ -210,32 +206,39 @@ fn group_ids_are_unique_across_files() {
 }
 
 #[test]
-fn model_declarations_leave_deployment_to_the_host() {
-    let model =
-        "model: [{id: risk, from: fraud, params: {amount: facts.amount}, fields: {score: NUMBER}}]";
-    validate(model).unwrap();
-    for field in [
-        "revision: v1",
-        "path: /v1/predict",
-        "url: https://example.invalid",
-    ] {
-        let invalid = model.replace("from: fraud", &format!("from: fraud, {field}"));
-        assert!(validate(&invalid).is_err(), "{field}");
-    }
-}
-
-#[test]
-fn external_sequences_resolve_by_singular_kind_and_reject_legacy_resources() {
+fn direct_resources_reject_legacy_declarations_and_imports() {
     for (kind, options) in [
         ("model", "params: {x: facts.amount}, fields: {risk: NUMBER}"),
         (
             "graph",
             "start: facts.amount, relation: links, target: blocked, hops: 2",
         ),
-        ("state", "key: facts.amount, value_type: INTEGER"),
         ("list", "match_type: EXACT"),
-        ("service", "operation: [{id: lookup}]"),
     ] {
+        assert!(validate(&format!("{kind}: [{{id: first, from: data, {options}}}]")).is_err());
+        assert!(validate(&format!("import: {{{kind}s: [other.yaml]}}\n{PIPE}")).is_err());
+    }
+    let model = PIPE.replace(
+        "  decision:",
+        r#"  step: [{id: score, model: risk, params: {x: "${facts.amount}"}, next: end}]
+  decision:"#,
+    );
+    validate(&model).unwrap();
+    for field in [
+        "revision: v1",
+        "path: /v1/predict",
+        "url: https://example.invalid",
+        "fields: {score: NUMBER}",
+        "from: m",
+        "graph: m",
+    ] {
+        assert!(validate(&model.replace("model: risk", &format!("model: risk, {field}"))).is_err());
+    }
+}
+#[test]
+fn state_sequences_resolve_and_reject_legacy_resources() {
+    let (kind, options) = ("state", "key: facts.amount, value_type: INTEGER");
+    {
         let item = format!("{{id: first, from: data, {options}}}");
         let second = item.replace("first", "second");
         let src = format!("{PIPE}{kind}: [{item}, {second}]\n");
@@ -264,8 +267,6 @@ fn declarations_require_singular_keys() {
     for (key, doc) in [
         ("step", "pipeline: {id: p, step: [{id: check, rule: r, next: end}], decision: [{default: true, results: {outcome: PASS}}]}"),
         ("route", "pipeline: {id: p, step: [{id: check, route: [{default: true, next: end}]}], decision: [{default: true, results: {outcome: PASS}}]}"),
-        ("row", "table: {id: t, columns: [facts.amount], row: [{conditions: ['> 0'], signal: REVIEW}, {default: true, signal: PASS}]}"),
-        ("operation", "service: [{id: api, from: api, operation: [{id: check}]}]"),
     ] {
         validate(doc).unwrap();
         let old = doc.replace(&format!("{key}:"), &format!("{key}s:"));
@@ -274,48 +275,8 @@ fn declarations_require_singular_keys() {
 }
 
 #[test]
-fn service_operations_require_unique_local_ids() {
-    let declarations = r#"service:
-  - id: catalog
-    from: catalog
-    operation:
-      - id: check
-        name: Check inventory
-        description: Check available items
-        read_only: true
-  - id: orders
-    from: orders
-    operation:
-      - id: check
-"#;
-    validate(declarations).unwrap();
-    let duplicate = format!("{declarations}      - {{id: check}}\n");
-    let error = validate(&duplicate).unwrap_err();
-    assert_eq!(error.code, "E_DUPLICATE_ID");
-    assert_eq!(error.field, "/service/1/operation/1/id");
-    for invalid in [
-        "[]",
-        "{check: {method: GET, path: /stock}}",
-        "[{name: check}]",
-        "[{id: invalid.id}]",
-        "[{id: check, name: ' '}]",
-        "[{id: check, description: false}]",
-    ] {
-        assert!(
-            validate(&format!(
-                "service: [{{id: catalog, from: catalog, operation: {invalid}}}]"
-            ))
-            .is_err(),
-            "{invalid}"
-        );
-    }
-}
-
-#[test]
-fn singular_declarations_keep_plural_import_groups() {
+fn direct_service_calls_reject_declarations_and_policy_transport_fields() {
     let root = r#"codel: "0.1"
-import:
-  services: [inventory.yaml]
 registry: [{when: "true", pipeline: main}]
 pipeline:
   id: main
@@ -325,31 +286,26 @@ pipeline:
     - {id: reserve, service: orders.create, next: end}
   decision: [{default: true, results: {outcome: PASS}}]
 "#;
-    let services = r#"service:
-  - id: catalog
-    from: catalog
-    operation:
-      - id: stock
-        read_only: true
-
-  - id: orders
-    from: orders
-    operation:
-      - id: create
-"#;
-    let build = |root: &str| {
-        compile(&["registry.yaml"], INPUT, |path| {
-            Ok(if path == "registry.yaml" {
-                root
-            } else {
-                services
-            }
-            .to_owned())
-        })
-    };
-    let program = build(root).unwrap();
+    let program = compile(&["registry.yaml"], INPUT, |_| Ok(root.into())).unwrap();
     assert_eq!(program.all("service").count(), 2);
-    assert!(build(&root.replace("services:", "service:")).is_err());
+    for old in [
+        "import: {services: [inventory.yaml]}",
+        "service: [{id: catalog, from: catalog, operation: [{id: stock}]}]",
+    ] {
+        assert!(validate(&format!("{old}\n{root}")).is_err());
+    }
+    for option in [
+        "read_only: true",
+        "response: {}",
+        "fallback: 0",
+        "on_error: NULL",
+        "method: GET",
+        "from: catalog",
+    ] {
+        assert!(
+            validate(&root.replace("catalog.stock", &format!("catalog.stock, {option}"))).is_err()
+        );
+    }
     assert!(validate("features: [{id: old, expression: '1'}]").is_err());
     assert!(validate("feature_groups: [{id: old, source: {from: events, where: id == facts.id}, feature: [{id: total, from: total, aggregate: {method: COUNT}}]}]").is_err());
 }
@@ -556,14 +512,10 @@ fn quoted_percent_continuations_are_not_yaml_directives() {
 #[test]
 fn transport_and_provider_settings_are_rejected_in_source() {
     for valid in [
-        "list: [{id: x, from: x}]",
-        "service: [{id: x, from: x, operation: [{id: read}]}]",
         "feature: [{id: x, from: x, lookup: {where: id == 'k'}}]",
         "feature: [{id: x, from: profiles, lookup: {where: id == 1}}]",
         "state: [{id: x, from: x, key: facts.id, value_type: INTEGER}]",
-        "graph: [{id: x, from: x, start: facts.id, relation: transfer, target: banned, hops: 1}]",
-        "model: [{id: x, from: x, params: {a: facts.id}, fields: {risk: NUMBER}}]",
-        "action: [{id: x}]",
+        "action: [{id: x, params: {count: INTEGER}}]",
         "feature_group: [{id: x, from: events, source: {where: k == 'a'}, feature: [{id: n, aggregate: {method: COUNT}}]}]",
     ] {
         validate(valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
@@ -585,7 +537,7 @@ fn transport_and_provider_settings_are_rejected_in_source() {
         "response: {mapping: {ok: status}}",
     ] {
         assert!(validate(&format!(
-            "service: [{{id: api, from: api, operation: [{{id: read, {member}}}]}}]"
+            "pipeline: {{id: p, step: [{{id: call, service: api.read, {member}, next: end}}], decision: [{{default: true, results: {{outcome: PASS}}}}]}}"
         ))
         .is_err());
     }
@@ -607,8 +559,8 @@ fn transport_and_provider_settings_are_rejected_in_source() {
 
 #[test]
 fn asset_names_are_static_and_local_expressions_and_members_have_no_source() {
-    validate("action: [{id: review, to: ops.review}]").unwrap();
-    validate("list: [{id: blocked, from: fraud.accounts}]").unwrap();
+    validate("pipeline: {id: p, decision: [{default: true, results: {outcome: REVIEW, actions: [{action: review, to: ops.review}]}}]}").unwrap();
+    assert!(validate("action: [{id: review, to: ops.review, params: {a: INTEGER}}]").is_err());
     for doc in [
         "feature: [{id: v, from: customers, expression: '1'}]",
         "feature: [{id: v, aggregate: {from: events, where: k == 'a', method: COUNT}}]",
@@ -632,12 +584,12 @@ fn yaml_punctuation_repairs_are_reversible_and_local() {
     );
     for (src, expected) in [
         (
-            "conditions: [>= 700, *]",
-            json!({"conditions":[">= 700","*"]}),
+            "rows: [[>= 700, *, REVIEW]]",
+            json!({"rows":[[">= 700","*", "REVIEW"]]}),
         ),
         (
-            "conditions:\n  - != null\n  - > 20\n  - *",
-            json!({"conditions":["!= null","> 20","*"]}),
+            "rows:\n  -\n    - != null\n    - > 20\n    - *",
+            json!({"rows":[["!= null","> 20","*"]]}),
         ),
         ("name: @team # row", json!({"name":"@team"})),
         (
@@ -649,8 +601,8 @@ fn yaml_punctuation_repairs_are_reversible_and_local() {
             json!({"description":"name: @literal","name":"@demo"}),
         ),
         (
-            "name: @demo\nconditions: ['>= 750', *]",
-            json!({"name":"@demo","conditions":[">= 750","*"]}),
+            "name: @demo\nrows: [['>= 750', *]]",
+            json!({"name":"@demo","rows":[[">= 750","*"]]}),
         ),
         (
             r#"when:
@@ -704,5 +656,52 @@ fn yaml_punctuation_repairs_are_reversible_and_local() {
         "k: 1\nk: 2",
     ] {
         assert_eq!(quote_yaml_conflicts(src), None, "{src}");
+    }
+}
+
+#[test]
+fn matrix_headers_determine_row_positions_and_default_variables() {
+    let table = r#"table:
+  id: limits
+  inputs: [facts.amount]
+  outputs: [vars.limit, signal]
+  rows:
+    - ["> 1", 20, APPROVE]
+    - ["== 1", {skip: true}, REVIEW]
+  default: {vars.limit: 0}
+"#;
+    validate(table).unwrap();
+    for (from, to) in [
+        ("inputs: [facts.amount]", "inputs: []"),
+        ("outputs: [vars.limit, signal]", "outputs: []"),
+        ("vars.limit, signal", "vars.limit, vars.limit"),
+        ("vars.limit, signal", "vars.a.b, signal"),
+        ("vars.limit, signal", "signal, signal"),
+        ("vars.limit, signal", "vars.limit, outcome"),
+        ("20, APPROVE", "20"),
+        ("20, APPROVE", "20, APPROVE, 0"),
+        ("20, APPROVE", "20, REJECT"),
+        ("20, APPROVE", "20, {skip: true}"),
+        ("20, APPROVE", "null, APPROVE"),
+        ("skip: true", "skip: false"),
+        ("skip: true", "skip: true, extra: 1"),
+        ("\"== 1\"", "1"),
+        ("\"== 1\"", "{skip: true}"),
+        ("{vars.limit: 0}", "{}"),
+        ("{vars.limit: 0}", "{vars.other: 0}"),
+        ("{vars.limit: 0}", "{vars.limit: {skip: true}}"),
+        ("{vars.limit: 0}", "{signal: REJECT}"),
+        ("default: {vars.limit: 0}", ""),
+        ("rows:", "row:"),
+    ] {
+        let malformed = table.replace(from, to);
+        assert!(validate(&malformed).is_err(), "{malformed}");
+    }
+    for invalid in [
+        "table: {id: t, inputs: [facts.amount], outputs: [vars.x], rows: [['> 0', {skip: true}]], default: {signal: PASS}}",
+        "table: {id: t, inputs: [facts.amount], outputs: [signal], rows: [], default: {signal: PASS}}",
+        "table: {id: t, columns: [facts.amount], row: [{conditions: ['> 0'], signal: REVIEW}, {default: true, signal: PASS}]}",
+    ] {
+        assert!(validate(invalid).is_err(), "{invalid}");
     }
 }

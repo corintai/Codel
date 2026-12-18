@@ -186,20 +186,14 @@ impl RuntimeConfig {
     }
 
     fn check_actions(&self, p: &Program, live: bool) -> Result<()> {
-        let mut used = BTreeSet::new();
         let mut destinations = BTreeSet::new();
         for (_, pipeline) in p.all("pipeline") {
             for row in items(&pipeline["decision"]) {
                 for intent in items(&row["results"]["actions"]) {
-                    let action = text(&intent["action"]);
-                    if !used.insert(action) {
-                        continue;
-                    }
-                    let decl = p.get("action", action)?;
-                    let Some(to) = decl["to"].as_str() else {
+                    let Some(to) = intent["to"].as_str() else {
                         continue;
                     };
-                    self.check_destination(to, decl)?;
+                    self.check_destination(to, intent)?;
                     if self.targets(to).is_empty() {
                         return Err(binding(&format!("unknown Action destination {to}")));
                     }
@@ -210,7 +204,7 @@ impl RuntimeConfig {
                             .fields
                             .iter()
                             .flatten()
-                            .any(|k| decl["params"].get(k).is_none())
+                            .any(|k| intent["params"].get(k).is_none())
                         {
                             return Err(binding("unknown Action parameter in provider projection"));
                         }
@@ -235,6 +229,7 @@ impl RuntimeConfig {
             let Some(to) = p.get("action", action)?["to"].as_str() else {
                 continue;
             };
+            self.validate_intent(to, intent)?;
             for provider in self.targets(to) {
                 let target = self.delivery_provider(to, provider)?;
                 receipts.push(Receipt {
@@ -434,6 +429,7 @@ impl RuntimeConfig {
             let Some(to) = p.get("action", action)?["to"].as_str() else {
                 continue;
             };
+            cfg.validate_intent(to, intent)?;
             for name in cfg.targets(to) {
                 let provider = cfg.delivery_provider(to, name)?;
                 let params = project(intent, provider)?;

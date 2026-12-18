@@ -67,7 +67,7 @@ fn validation_distinguishes_source_errors_from_wire_errors() {
     let source = include_str!("../../../tests/policies/parallel-table/registry.yaml");
     assert_eq!(
         call(json!({"op":"validate","source":source})),
-        json!({"ok":3})
+        json!({"ok":2})
     );
     let bad = source.replace("codel: \"0.1\"", "codel: 0.1");
     let error = call(json!({"op":"validate","source":bad}));
@@ -216,7 +216,11 @@ fn deferred_errors_preserve_provider_diagnostics() {
                     {"error":code},{"ok":{"status":200,"body":{"monthly":20000}}}
                 ]}),
             );
-            assert_eq!(result["error"]["code"], code);
+            if code == "E_TRANSPORT" {
+                assert_eq!(result["ok"]["result"]["outcome"], "REVIEW");
+            } else {
+                assert_eq!(result["error"]["code"], code);
+            }
         }
     });
 }

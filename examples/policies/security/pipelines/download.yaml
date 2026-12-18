@@ -1,11 +1,9 @@
 import:
   rules: [rules/network-isolated.yaml]
-  graphs: [graphs/session-links.yaml]
   features: [features/download.yaml]
   tables: [tables/download.yaml]
   rulesets: [rulesets/download.yaml]
   states: [states/download-flags.yaml]
-  actions: [actions/download.yaml]
 
 pipeline:
   id: download
@@ -14,6 +12,13 @@ pipeline:
   step:
     - id: isolate
       rule: network_isolated
+      next: session_links
+
+    - id: session_links
+      graph: session_links
+      start: facts.subject
+      hops: 2
+      when: results.isolate.matched == false
       next: window
 
     - id: window
@@ -22,15 +27,24 @@ pipeline:
         all:
           - not:
               - results.isolate.matched
+          - results.session_links.status == "COMPLETED"
           - graph.session_links.complete
+          - graph.session_links.count == 0
           - feature.daily_mb != null
           - feature.downloads > 0
           - feature.projected_mb <= feature.daily_mb
+      next: download_risk
+
+    - id: download_risk
+      model: download_risk
+      params:
+        size_mb: "${facts.download_mb}"
+      when: results.window.status == "COMPLETED"
       next: assess
 
     - id: assess
       ruleset: download_score
-      when: results.window.status == "COMPLETED"
+      when: results.download_risk.status == "COMPLETED"
       next: dispatch
 
     - id: dispatch
@@ -62,14 +76,21 @@ pipeline:
       next: end
 
   decision:
-    - when: results.isolate.matched
+    - when:
+        any:
+          - results.isolate.matched
+          - all:
+              - results.session_links.status == "COMPLETED"
+              - graph.session_links.complete
+              - graph.session_links.count > 0
       results:
         outcome: DECLINE
         reasons: [{code: ISOLATED_SESSION, visibility: INTERNAL}]
         actions:
           - action: COUNT_ISOLATED_DOWNLOAD
+            to: isolated_download_counter
 
-    - when: results.window.status == "SKIPPED"
+    - when: results.assess.status == "SKIPPED"
       results:
         outcome: HOLD
         reasons: [{code: DOWNLOAD_LIMIT_UNCONFIRMED, visibility: PUBLIC}]
@@ -82,9 +103,11 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: OPEN_DOWNLOAD_REVIEW
+            to: download_review
             params:
               subject: "${facts.subject}"
               size_mb: "${facts.download_mb}"
+              escalate: "${state.download_flags.value >= 2}"
         set:
           consecutive_flags: "${state.download_flags.value}"
           new_account_limit_hit: "${exists(vars.new_account_limit)}"

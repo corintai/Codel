@@ -167,16 +167,9 @@
         "type": {"const": "list"},
         "description": {"$ref": "#/definitions/description"},
         "key": {"$ref": "#/definitions/field"},
-        "match_types": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "enum": ["EXACT", "PREFIX", "REGEX"]
-          }
-        }
+        "match_type": {"enum": ["EXACT", "PREFIX", "REGEX"]}
       },
-      "required": ["type", "description", "key", "match_types"]
+      "required": ["type", "description", "key", "match_type"]
     },
     "service": {
       "type": "object",

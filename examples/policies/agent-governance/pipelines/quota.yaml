@@ -1,11 +1,10 @@
 import:
-  actions: [actions/decisions.yaml]
   rules: [rules/quota.yaml]
   states: [states/calls.yaml]
 
 pipeline:
   id: quota
-  name: "每个任务最多预留两次调用"
+  name: "每个任务最多授权两次工具调用，授权即消耗一次配额"
 
   step:
     - id: exhausted
@@ -17,40 +16,28 @@ pipeline:
         - when: results.exhausted.matched
           next: end
 
-        - when: state.calls.found
-          next: reserve
-
         - default: true
-          next: first
+          next: authorize
 
-    - id: first
-      state: calls
-      operation: SET
-      value: 1
-      next: end
-
-    - id: reserve
+    - id: authorize
       state: calls
       operation: INCREMENT
       value: 1
       next: end
 
   decision:
-    - when: results.exhausted.matched
-      results:
-        outcome: HOLD
-        actions:
-          - action: REQUEST_MORE_QUOTA
-            params:
-              task_id: "${facts.subject}"
-
-    - when: state.calls.found
+    - when:
+        all:
+          - state.calls.found
+          - not:
+              - results.exhausted.matched
       results:
         outcome: APPROVE
         set:
           reserved: "${state.calls.value}"
         actions:
           - action: RESERVE_CALL
+            to: reserve_call
             params:
               task_id: "${facts.subject}"
               reserved: "${state.calls.value}"
@@ -59,6 +46,7 @@ pipeline:
       results:
         outcome: HOLD
         actions:
-          - action: CHECK_QUOTA
+          - action: REQUEST_MORE_QUOTA
+            to: request_more_quota
             params:
               task_id: "${facts.subject}"

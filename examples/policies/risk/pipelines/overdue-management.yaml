@@ -2,13 +2,6 @@ import:
   rulesets:
     - rulesets/outreach-restrictions.yaml
 
-action:
-  - id: SUSPEND_OUTREACH
-
-  - id: OPEN_SERVICING_REVIEW
-
-  - id: QUEUE_REMINDER
-
 pipeline:
   id: overdue_management
   name: "Route an overdue account for servicing"

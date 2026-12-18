@@ -1,5 +1,4 @@
 import:
-  lists: [lists/payment.yaml]
   features: [features/payment.yaml]
 
 rule:

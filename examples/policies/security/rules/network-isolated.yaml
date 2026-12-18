@@ -1,13 +1,6 @@
-import:
-  lists: [lists/quarantine.yaml]
-  graphs: [graphs/session-links.yaml]
-
 rule:
   id: network_isolated
   when:
     any:
       - intersects(facts.session.labels, ["revoked", "compromised"])
       - lower(trim(facts.session.network)) in list.blocked_networks
-      - all:
-          - graph.session_links.complete
-          - graph.session_links.count > 0

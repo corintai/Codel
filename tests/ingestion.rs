@@ -145,17 +145,13 @@ fn malformed_observations_and_lost_acknowledgements_are_errors() {
     let p = policy("../examples/policies/agent-governance");
     let db = Db::new();
     for (kind, response, code) in [
-        (
-            "service",
-            json!({"status":200,"body":{"complete":true}}),
-            "E_PROVIDER",
-        ),
+        ("service", json!({"status":200,"body":[]}), "E_PROVIDER"),
         ("graph", json!({"complete":true,"count":-1}), "E_PROVIDER"),
-        ("model", json!({"flagged":"false"}), "E_PROVIDER"),
+        ("model", json!({"flagged":null}), "E_PROVIDER"),
         ("state", json!({"found":true,"value":2}), "E_PROVIDER"),
         (
             "state",
-            json!({"found":true,"value":"2","revision":"v2"}),
+            json!({"found":true,"value":null,"revision":"v2"}),
             "E_PROVIDER",
         ),
         ("commit", json!({"committed":false}), "E_STATE_COMMIT"),

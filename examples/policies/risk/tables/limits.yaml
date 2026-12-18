@@ -5,20 +5,13 @@ table:
   id: limits
   name: "额度分档（元）"
 
-  columns: [feature.credit_points, facts.income]
+  inputs: [feature.credit_points, facts.income]
+  outputs: [signal, vars.limit]
 
-  row:
-    - conditions: [">= 760", ">= 15000"]
-      signal: APPROVE
-      set:
-        vars.limit: 50000
+  rows:
+    - [">= 760", ">= 15000", APPROVE, 50000]
+    - [">= 680", ">= 6000", APPROVE, 12000]
 
-    - conditions: [">= 680", ">= 6000"]
-      signal: APPROVE
-      set:
-        vars.limit: 12000
-
-    - default: true
-      signal: REVIEW
-      set:
-        vars.limit: 0
+  default:
+    signal: REVIEW
+    vars.limit: 0

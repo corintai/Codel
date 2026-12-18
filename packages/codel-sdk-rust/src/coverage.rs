@@ -56,12 +56,13 @@ pub fn targets(p: &Policy) -> BTreeMap<&'static str, Vec<String>> {
     for (kind, field) in [
         ("pipeline", "decision"),
         ("ruleset", "conclusion"),
-        ("table", "row"),
+        ("table", "rows"),
     ] {
         for (id, obj) in p.resources(kind) {
-            for i in 0..rows(&obj[field]).len() {
+            // The engine emits the default immediately after the matrix rows.
+            for i in 0..rows(&obj[field]).len() + usize::from(kind == "table") {
                 targets
-                    .entry(if kind == "table" { "rows" } else { field })
+                    .entry(field)
                     .or_default()
                     .push(format!("row/{id}/{i}"));
             }

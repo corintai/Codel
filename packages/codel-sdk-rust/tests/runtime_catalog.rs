@@ -314,7 +314,7 @@ fn host_restrictions_and_grants_are_applied_before_publication() {
                     "flagged_devices": {
                         "description": "Watchlist",
                         "key": {"type":"STRING","description":"ID"},
-                        "match_types": ["EXACT"]
+                        "match_type": "EXACT"
                     }
                 },
                 "type": "memory",
@@ -357,7 +357,7 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
         let catalog = config.catalog();
         policy.check_catalog(&catalog).unwrap();
         let snapshot = json!(catalog);
-        assert_eq!(snapshot["schema_version"], 10);
+        assert_eq!(snapshot["schema_version"], 11);
         let loaded = ResourceCatalog::from_json(&serde_json::to_vec(&catalog).unwrap()).unwrap();
         policy.check_catalog(&loaded).unwrap();
         for (group, entries) in snapshot.as_object().unwrap() {
@@ -396,6 +396,10 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
                 .restrict_capabilities("device_links_memory", &[])
                 .unwrap(),
             "agent-governance" => {
+                let balances = &snapshot["feature_sources"]["purchase_balances"];
+                assert_eq!(balances["lookup"]["keys"], json!(["budget_id"]));
+                assert_eq!(balances["fields"]["available_cents"]["type"], "INTEGER");
+                assert!(snapshot["destinations"].get("check_quota").is_none());
                 config.action_grants = Some(Default::default());
                 assert!(policy.check_catalog(&config.catalog()).is_err());
                 config.action_grants = None;

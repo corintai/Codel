@@ -3,11 +3,7 @@ import:
     - rulesets/login-risk.yaml
   features:
     - features/failures-10m.yaml
-  lists:
-    - lists/blocked-devices.yaml
-  actions:
-    - actions/decisions.yaml
-    - actions/account-takeover.yaml
+  actions: [actions/decisions.yaml]
 
 pipeline:
   id: account_takeover

@@ -2,9 +2,6 @@ import:
   rulesets:
     - rulesets/change-authority.yaml
 
-action:
-  - id: REQUIRE_MFA
-
 pipeline:
   id: privileged_operation
   name: "Authorize a temporary privileged change"

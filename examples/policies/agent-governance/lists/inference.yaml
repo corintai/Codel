@@ -1,8 +1,0 @@
-list:
-  - id: suspended_tenants
-    from: suspended_tenants
-    match_type: PREFIX
-
-  - id: text_models
-    from: text_models
-    match_type: REGEX

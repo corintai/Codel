@@ -1,6 +1,6 @@
 //! Operator-owned routes and transport templates. Engine calls carry logical inputs only.
 use super::*;
-use codel_lang::{items, mapping_value, pairs};
+use codel_lang::{items, mapping_value};
 use std::collections::BTreeSet;
 fn failure(m: &str) -> Error {
     err("E_BINDING", m)
@@ -129,19 +129,9 @@ impl Operation {
         }
         Ok(())
     }
-    pub fn check(&self, op: &V) -> Result<()> {
-        if op["read_only"] == true && self.method != "GET" {
-            return Err(failure("read_only Service requires GET"));
-        }
-        if !self.mapping.is_empty()
-            && op["response"]["fields"].is_object()
-            && (pairs(&op["response"]["fields"]).count() != self.mapping.len()
-                || self
-                    .mapping
-                    .keys()
-                    .any(|k| op["response"]["fields"].get(k).is_none()))
-        {
-            return Err(failure("Service mapping differs from response fields"));
+    pub fn check(&self, parallel: bool) -> Result<()> {
+        if parallel && self.method != "GET" {
+            return Err(failure("parallel Service requires GET"));
         }
         Ok(())
     }
@@ -159,19 +149,28 @@ impl Operation {
         }
         Ok(args)
     }
-    pub fn project(&self, mut reply: V) -> Result<V> {
-        if !self.mapping.is_empty()
-            && reply["body"].is_object()
-            && reply["status"]
-                .as_u64()
-                .is_some_and(|n| (200..300).contains(&n))
+    pub fn project(&self, mut reply: V, fields: &V) -> Result<V> {
+        if !reply["status"]
+            .as_u64()
+            .is_some_and(|n| (200..300).contains(&n))
         {
-            let mut data = json!({});
-            for (k, v) in &self.mapping {
-                data[k] = mapping_value(&reply["body"], v)?.clone();
-            }
-            reply["body"] = data;
+            return Ok(reply);
         }
+        let mut data = json!({});
+        for (key, field) in codel_lang::pairs(fields) {
+            let value = match self.mapping.get(key) {
+                Some(path) => mapping_value(&reply["body"], path)?,
+                None => &reply["body"][key],
+            };
+            if !codel_lang::matches_type(value, codel_lang::text(&field["type"])) {
+                return Err(err(
+                    "E_PROVIDER",
+                    format!("invalid Service response field {key}"),
+                ));
+            }
+            data[key] = value.clone();
+        }
+        reply["body"] = data;
         Ok(reply)
     }
 }
@@ -232,6 +231,9 @@ impl RuntimeConfig {
         Ok(())
     }
     pub(super) fn list_settings(&self, id: &str, d: &mut V) {
+        if let Some(c) = self.contracts.get(id) {
+            d["match_type"] = c["match_type"].clone();
+        }
         if let Some(r) = self.resource("list", id) {
             if let Some(n) = r.cache_ttl {
                 d["cache_ttl"] = json!(n);
@@ -258,6 +260,14 @@ impl Runtime {
                 .unwrap_or(&change["id"])
                 .as_str()
                 .ok_or_else(invalid)?;
+            if let Some(c) = self.config.contracts.get(id) {
+                if !items(&c["value_types"])
+                    .iter()
+                    .any(|ty| codel_lang::matches_type(&change["value"], codel_lang::text(ty)))
+                {
+                    return Err(err("E_TYPE", "invalid State write type"));
+                }
+            }
             let provider = self.config.provider_for("state", id);
             if provider.is_empty() {
                 return Err(err("E_BINDING", format!("unknown State store {id}")));

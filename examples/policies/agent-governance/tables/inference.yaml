@@ -5,13 +5,11 @@ table:
   id: inference_tier
   name: "新租户优先分配小模型"
 
-  columns: [feature.usage_days, facts.model.id]
+  inputs: [feature.usage_days, facts.model.id]
+  outputs: [signal, vars.suggested_model]
 
-  row:
-    - conditions: ["< 14", '== "text-large"']
-      signal: REVIEW
-      set:
-        vars.suggested_model: text-small
+  rows:
+    - ["< 14", '== "text-large"', REVIEW, text-small]
 
-    - default: true
-      signal: PASS
+  default:
+    signal: PASS

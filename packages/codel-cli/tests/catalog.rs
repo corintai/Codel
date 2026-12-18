@@ -48,7 +48,7 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
       flagged_devices:
         description: "Watchlist"
         key: {type: STRING, description: "ID"}
-        match_types: [EXACT]
+        match_type: EXACT
     type: memory
     entries: []"#,
     )
@@ -119,8 +119,8 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         json!(["flagged_devices"])
     );
     assert_eq!(
-        cli(dir, &["catalog", "describe", "flagged_devices"], true)["match_types"],
-        json!(["EXACT"])
+        cli(dir, &["catalog", "describe", "flagged_devices"], true)["match_type"],
+        json!("EXACT")
     );
     cli(dir, &["catalog", "describe", "missing"], false);
     cli(
@@ -202,7 +202,7 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
     assert_eq!(borrower_profiles["lookup"]["keys"], json!(["subject"]));
     assert_eq!(cli(dir, &["catalog", "search", "dataset"], true), json!([]));
     let mut snapshot = cli(dir, &["catalog", "export"], true);
-    assert_eq!(snapshot["schema_version"], 10);
+    assert_eq!(snapshot["schema_version"], 11);
     assert!(snapshot.get("catalog").is_none());
     let entries = &snapshot["feature_sources"];
     assert_eq!(entries["borrower_profiles"], borrower_profiles);
@@ -412,7 +412,7 @@ provider:
       events: {temporal: {dimensions: [uid], timestamp: occurred}, fields: {uid: STRING, occurred: INTEGER}}
       summary: {lookup: {keys: [uid]}, fields: {uid: STRING, score: INTEGER}}
     lists:
-      blocked: {json: true, description: "Blocked", key: {type: STRING, description: "ID"}, match_types: [EXACT]}
+      blocked: {json: true, description: "Blocked", key: {type: STRING, description: "ID"}, match_type: EXACT}
 "#;
     fs::write(&source, yaml).unwrap();
     let args = ["catalog", "check", "--home", "."];

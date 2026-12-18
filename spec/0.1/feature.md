@@ -392,7 +392,7 @@ For Lookup and Temporal, a provider reporting a query failure
 (`E_PROVIDER`), connection or transfer failure (`E_TRANSPORT`), or
 deadline expiry (`E_TIMEOUT`) uses the configured non-null fallback.
 Without a fallback, propagate the original error. These rules do not
-change [Service recovery](service.md#selective-fallback).
+change [Service recovery](service.md#failure-handling).
 
 A missing historical snapshot (`E_AS_OF_UNAVAILABLE`), invalid binding
 (`E_BINDING`) or exhausted budget (`E_EXECUTION_LIMIT`) always stops

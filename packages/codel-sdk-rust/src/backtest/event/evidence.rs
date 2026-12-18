@@ -80,7 +80,7 @@ fn valid_for(policy: &Policy, item: &EventObservation) -> bool {
             call.declaration["from"] == call.binding
                 && d == &call.declaration
                 && operation.is_object()
-                && (ordered || operation["read_only"] == true)
+                && (ordered || operation["parallel"] == true)
                 && call.args["params"].is_object()
                 && call.args.as_object().is_some_and(|o| o.len() == 2)
                 && supplement::valid_reply(observation)
@@ -89,12 +89,10 @@ fn valid_for(policy: &Policy, item: &EventObservation) -> bool {
             supplement::eligible(policy, call)
                 && supplement::valid_reply(observation)
                 && match call.kind.as_str() {
-                    "model" => call.args.as_object().is_some_and(|params| {
-                        params.values().all(scalar)
-                            && params
-                                .keys()
-                                .eq(codel_lang::pairs(&call.declaration["params"]).map(|(k, _)| k))
-                    }),
+                    "model" => call
+                        .args
+                        .as_object()
+                        .is_some_and(|params| params.values().all(scalar)),
                     "feature" => valid_query(policy, call),
                     "lookup" => valid_lookup(call),
                     "list" => match text(&call.declaration["match_type"]) {

@@ -1,8 +1,0 @@
-list:
-  - id: paused_channels
-    from: paused_channels
-    match_type: PREFIX
-
-  - id: renewable_contracts
-    from: renewable_contracts
-    match_type: REGEX

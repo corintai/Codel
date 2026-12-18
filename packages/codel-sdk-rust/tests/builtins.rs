@@ -96,10 +96,7 @@ fn static_failures_include_skipped_calls() {
             "{expr}"
         );
     }
-    let list = format!(
-        "{}list: [{{id: users, from: users}}]\n",
-        BASE.replace("EXPR", "size(list.users)")
-    );
+    let list = BASE.replace("EXPR", "size(list.users)");
     assert_eq!(policy(&list).unwrap_err().code, "E_INVALID_REF");
 }
 
@@ -147,10 +144,6 @@ fn numeric_limits_and_nulls_are_context_specific() {
 fn calls_guard_conditional_service_outputs_and_validate_dynamic_arrays() {
     let source = r#"codel: "0.1"
 registry: [{pipeline: check, when: "true"}]
-service:
-  - id: access
-    from: access
-    operation: [{id: roles}]
 pipeline:
   id: check
   step:
@@ -166,6 +159,7 @@ pipeline:
         all:
           - exists(facts.label)
           - length(trim(facts.label)) > 0
+          - results.load.status == "COMPLETED"
       results:
         outcome: APPROVE
         set:

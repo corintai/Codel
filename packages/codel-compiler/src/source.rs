@@ -144,8 +144,7 @@ pub(super) fn decode_raw(
                             ) {
                                 out.push(edit);
                             }
-                        } else if (guard
-                            || matches!(key, Some("where" | "expression" | "conditions")))
+                        } else if (guard || matches!(key, Some("where" | "expression" | "rows")))
                             && crate::quoting::split_expression(src, &s, byte)
                         {
                             return Err(bad(format!(
@@ -290,6 +289,78 @@ fn check(k: &str, v: &V) -> Result<()> {
     }
     Ok(())
 }
+// Draft 7 cannot bind cell positions to the two header lengths.
+fn table_shape(table: &V) -> Result<()> {
+    let inputs = items(&table["inputs"]).len();
+    let outputs = items(&table["outputs"]);
+    let width = inputs + outputs.len();
+    let names: std::collections::BTreeSet<_> = outputs.iter().map(text).collect();
+    for (name, _) in pairs(&table["default"]) {
+        if name != "signal" && !names.contains(name.as_str()) {
+            return Err(bad("default variable must appear in outputs")
+                .at("", &format!("/table/default/{name}")));
+        }
+    }
+    static SIGNALS: OnceLock<V> = OnceLock::new();
+    let signals = SIGNALS.get_or_init(|| schema!("common")["definitions"]["signal"]["enum"].take());
+    let signal = outputs
+        .iter()
+        .position(|name| name == "signal")
+        .map(|j| inputs + j);
+    let mut tested = vec![false; inputs];
+    let mut bytes = 0;
+    for (i, row) in items(&table["rows"]).iter().enumerate() {
+        let cells = items(row);
+        let path = format!("/table/rows/{i}");
+        if cells.len() != width {
+            return Err(bad(format!("expected {width} cells, got {}", cells.len())).at("", &path));
+        }
+        let mut conditional = false;
+        for (j, cell) in cells[..inputs].iter().enumerate() {
+            let value = text(cell);
+            if value == "*" {
+                continue;
+            }
+            if !["==", "!=", ">=", "<=", ">", "<"].iter().any(|op| {
+                value
+                    .strip_prefix(op)
+                    .is_some_and(|rhs| !rhs.trim().is_empty())
+            }) {
+                return Err(bad("expected a comparison or *").at("", &format!("{path}/{j}")));
+            }
+            tested[j] = true;
+            conditional = true;
+            bytes += text(&table["inputs"][j]).len() + 1 + value.len();
+        }
+        if !conditional {
+            return Err(bad("use default for an unconditional row").at("", &path));
+        }
+        if let Some(j) = signal {
+            if !items(signals).contains(&cells[j]) {
+                return Err(bad("invalid table signal").at("", &format!("{path}/{j}")));
+            }
+        }
+        let values = &cells[inputs..];
+        if values.iter().all(V::is_object) {
+            return Err(bad("a row must return a signal or assign a variable").at("", &path));
+        }
+        // Bound copies of long output names as well as expanded comparisons.
+        for (name, cell) in outputs.iter().zip(values) {
+            if name != "signal" && !cell.is_object() {
+                bytes += text(name).len();
+            }
+        }
+        if bytes > 1 << 20 {
+            return Err(err("E_IMPORT_LIMIT", "expanded table exceeds 1 MiB")
+                .stage("validate")
+                .at("", &path));
+        }
+    }
+    if let Some(j) = tested.iter().position(|used| !used) {
+        return Err(bad("unused table input").at("", &format!("/table/inputs/{j}")));
+    }
+    Ok(())
+}
 // Draft 7 accepts integral JSON numbers written as 1.0. Canonicalize only
 // schema-defined integer fields. User payloads and expressions retain their types.
 fn normalize_resources(doc: &mut V) -> Result<()> {
@@ -312,31 +383,27 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
             V::Array(xs) => xs.as_mut_slice(),
             x => std::slice::from_mut(x),
         };
-        for (index, item) in group.iter_mut().enumerate() {
+        for item in group {
             match kind.as_str() {
                 "rule" => integer_at(item, "score")?,
-                "graph" => integer_at(item, "hops")?,
+                "pipeline" => {
+                    if let Some(steps) = item.get_mut("step").and_then(V::as_array_mut) {
+                        for step in steps {
+                            integer_at(step, "hops")?;
+                            if let Some(members) =
+                                step.get_mut("parallel").and_then(V::as_array_mut)
+                            {
+                                for m in members {
+                                    integer_at(m, "hops")?;
+                                }
+                            }
+                        }
+                    }
+                }
                 "feature" => {
                     integer_at(item, "percentile")?;
                     if item["type"] == "TEMPORAL" {
                         integer_at(item, "fallback")?;
-                    }
-                }
-                "service" => {
-                    let service_id = text(&item["id"]).to_owned();
-                    if let Some(ops) = item.get_mut("operation").and_then(V::as_array_mut) {
-                        let mut ids = std::collections::BTreeSet::new();
-                        for (op_index, op) in ops.iter_mut().enumerate() {
-                            let id = text(&op["id"]);
-                            if !ids.insert(id.to_owned()) {
-                                return Err(err(
-                                    "E_DUPLICATE_ID",
-                                    format!("duplicate operation {service_id}.{id}"),
-                                )
-                                .stage("validate")
-                                .at("", &format!("/service/{index}/operation/{op_index}/id")));
-                            }
-                        }
                     }
                 }
                 _ => (),
@@ -379,6 +446,9 @@ pub(super) fn validate_documents(
             return Err(bad("empty import header file"));
         }
         check(if header { "import-header" } else { "authoring" }, d)?;
+        if let Some(table) = d.get("table") {
+            table_shape(table)?;
+        }
         super::feature::expand(d, expansion)?;
         normalize_resources(d)?;
     }

@@ -32,55 +32,66 @@ impl ResourceCatalog {
                 self.find(source, Write)?;
             }
         }
-        for (_, pipeline) in p.all("pipeline") {
-            for step in items(&pipeline["step"])
-                .iter()
-                .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
-            {
-                if step.get("service").is_some() {
-                    let (id, op) = service_target(step)?;
-                    let service = p.get("service", id)?;
-                    let source = text(&service["from"]);
-                    if skip(source) || !required.contains_key(&("service".into(), id.to_owned())) {
-                        continue;
-                    }
-                    let info = self.find(source, Service)?;
-                    let signature = info["operations"].get(op).ok_or_else(|| {
-                        err("E_BINDING", format!("catalog lacks operation {id}.{op}"))
-                    })?;
-                    let decl = &service["operations"][op];
-                    let mut params: Map<_> = pairs(&decl["params"])
-                        .map(|(k, v)| (k.clone(), v))
-                        .collect();
-                    params.extend(pairs(&step["params"]).map(|(k, v)| (k.clone(), v)));
-                    let label = format!("{source}.{op}");
-                    let args = &signature["params"];
-                    check_names(&label, args, params.keys())?;
-                    let key = (id.to_owned(), op.to_owned());
-                    types.params.insert(key.clone(), field_types(args));
-                    let response = &signature["response"];
-                    if decl["response"]["fields"].is_object() {
-                        check_fields(&label, &decl["response"]["fields"], response)?;
-                    }
-                    types.responses.insert(key, field_types(response));
-                    if decl["read_only"] == true && signature["read_only"] != true {
-                        return Err(err(
-                            "E_BINDING",
-                            format!("catalog operation mismatch {id}.{op}"),
-                        ));
-                    }
-                }
-            }
-            if live.is_some() {
+        for (step, parallel) in p.service_calls() {
+            let (id, op) = service_target(step)?;
+            if skip(id) || !required.contains_key(&("service".into(), id.to_owned())) {
                 continue;
             }
+            let info = self.find(id, Service)?;
+            let label = format!("{id}.{op}");
+            let signature = info["operations"]
+                .get(op)
+                .ok_or_else(|| err("E_BINDING", format!("catalog lacks operation {label}")))?;
+            if parallel && signature["read_only"] != true {
+                return Err(mismatch(&label, "parallel requires a read-only operation"));
+            }
+            let args = &signature["params"];
+            check_names(&label, args, pairs(&step["params"]).map(|(k, _)| k))?;
+            let key = (id.to_owned(), op.to_owned());
+            types.params.insert(key.clone(), field_types(args));
+            types
+                .responses
+                .insert(key, field_types(&signature["response"]));
+        }
+        for (step, _) in p.external_calls() {
+            let kind = codel_lang::step_kind(step)?;
+            if kind == "service" {
+                continue;
+            }
+            let id = text(&step[kind]);
+            if skip(id) || !required.contains_key(&(kind.into(), id.into())) {
+                continue;
+            }
+            if kind == "graph" {
+                let c = self.find(id, Capability::Graph)?;
+                assign(id, fact(p, text(&step["start"])), text(&c["start"]["type"]))?;
+                if step["hops"].as_u64() > c["max_hops"].as_u64() {
+                    return Err(mismatch(id, "unsupported traversal depth"));
+                }
+            } else {
+                let c = self.find(id, Model)?;
+                check_names(id, &c["inputs"], pairs(&step["params"]).map(|(k, _)| k))?;
+                let key = (id.to_owned(), String::new());
+                types.params.insert(key.clone(), field_types(&c["inputs"]));
+                types.responses.insert(key, field_types(&c["outputs"]));
+            }
+        }
+        for (_, pipeline) in p.all("pipeline") {
             for row in items(&pipeline["decision"]) {
                 for intent in items(&row["results"]["actions"]) {
-                    let id = text(&intent["action"]);
-                    if let Some(to) = p.get("action", id)?["to"].as_str() {
+                    if let Some(to) = intent["to"].as_str() {
+                        if live.is_some_and(|cfg| !cfg.contracts.contains_key(to)) {
+                            continue;
+                        }
                         let asset = self.find(to, Deliver)?;
-                        let params = &p.get("action", id)?["params"];
-                        check_action(to, params, asset)?;
+                        check_names(
+                            to,
+                            &asset["params"],
+                            pairs(&intent["params"]).map(|(k, _)| k),
+                        )?;
+                        types
+                            .actions
+                            .insert(to.into(), field_types(&asset["params"]));
                     }
                 }
             }
@@ -95,14 +106,6 @@ fn field_types(fields: &V) -> Map<String> {
     pairs(fields)
         .map(|(k, f)| (k.clone(), text(&f["type"]).to_owned()))
         .collect()
-}
-fn check_fields(id: &str, decl: &V, fields: &V) -> Result<()> {
-    if pairs(decl).count() != pairs(fields).count()
-        || pairs(fields).any(|(k, f)| decl[k] != f["type"])
-    {
-        return Err(mismatch(id, "output fields differ from contract"));
-    }
-    Ok(())
 }
 fn check_names<'a>(id: &str, fields: &V, keys: impl Iterator<Item = &'a String>) -> Result<()> {
     let names: BTreeSet<_> = keys.collect();
@@ -125,20 +128,26 @@ fn assign(id: &str, actual: &str, want: &str) -> Result<()> {
         Err(mismatch(id, &format!("expected {want}, found {actual}")))
     }
 }
-fn check_action(to: &str, params: &V, c: &V) -> Result<()> {
-    check_names(to, &c["params"], pairs(params).map(|(k, _)| k))?;
-    for (k, t) in pairs(params) {
-        assign(&format!("{to}.{k}"), text(t), text(&c["params"][k]["type"]))?;
-    }
-    Ok(())
-}
 impl RuntimeConfig {
+    pub(crate) fn validate_intent(&self, to: &str, intent: &V) -> Result<()> {
+        self.check_destination(to, intent)?;
+        let fields = &self.contracts[to]["params"];
+        for (name, v) in pairs(&intent["params"]) {
+            if !codel_lang::matches_type(v, text(&fields[name]["type"])) {
+                return Err(err(
+                    "E_TYPE",
+                    format!("invalid Action parameter {to}.{name}"),
+                ));
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn check_destination(&self, to: &str, decl: &V) -> Result<()> {
         let c = self
             .contracts
             .get(to)
             .ok_or_else(|| mismatch(to, "unknown Action destination"))?;
-        check_action(to, &decl["params"], c)
+        check_names(to, &c["params"], pairs(&decl["params"]).map(|(k, _)| k))
     }
 }
 fn fact<'a>(p: &'a Program, path: &str) -> &'a str {
@@ -154,16 +163,6 @@ fn fact<'a>(p: &'a Program, path: &str) -> &'a str {
     } else {
         text(&field["type"])
     }
-}
-fn model_input<'a>(p: &'a Program, types: &'a ContractTypes, path: &str) -> Result<&'a str> {
-    if let Some(f) = path.strip_prefix("feature.") {
-        return Ok(types.features.get(f).map(String::as_str).unwrap_or("?"));
-    }
-    if let Some(path) = path.strip_prefix("model.") {
-        let (model, field) = path.split_once('.').ok_or_else(invalid)?;
-        return Ok(text(&p.get("model", model)?["fields"][field]));
-    }
-    Ok(fact(p, path))
 }
 fn template<'a>(p: &'a Program, value: &V) -> &'a str {
     if let Some([Part::Expr(s)]) = value
@@ -303,36 +302,23 @@ fn check_resource(
                 .insert(id.into(), aggregate_type(c, d).into());
         }
         "list" => {
-            if !contains(&c["match_types"], local::mode(d)) {
-                return Err(bad("unsupported match_type"));
-            }
             types
                 .lists
                 .insert(id.into(), text(&c["key"]["type"]).into());
         }
-        "graph" => {
-            assign(label, fact(p, text(&d["start"])), text(&c["start"]["type"]))?;
-            if c["relation"] != d["relation"]
-                || c["target"] != d["target"]
-                || d["hops"].as_u64() > c["max_hops"].as_u64()
-            {
-                return Err(bad("unsupported traversal"));
-            }
-        }
         "state" => {
+            let values = items(&c["value_types"]);
+            let t = match d["value_type"].as_str() {
+                Some(t) => t,
+                None if values.len() == 1 => text(&values[0]),
+                None => return Err(bad("value_type required for a multi-type State store")),
+            };
             if !contains(&c["key_types"], fact(p, text(&d["key"])))
-                || !contains(&c["value_types"], text(&d["value_type"]))
+                || !contains(&c["value_types"], t)
             {
                 return Err(bad("unsupported State key or value type"));
             }
-        }
-        "model" => {
-            check_fields(label, &d["fields"], &c["outputs"])?;
-            check_names(label, &c["inputs"], pairs(&d["params"]).map(|(k, _)| k))?;
-            for (k, x) in pairs(&d["params"]) {
-                let ty = model_input(p, types, text(x))?;
-                assign(&format!("{label}.{k}"), ty, text(&c["inputs"][k]["type"]))?;
-            }
+            types.states.insert(id.into(), t.into());
         }
         _ => {}
     }
@@ -342,6 +328,12 @@ fn check_resource(
 // Expressions whose value is unavailable during analysis still cross a
 // typed boundary before a request leaves the process.
 impl RuntimeConfig {
+    pub(crate) fn model_signature(&self, id: &str) -> Result<V> {
+        let c = self.contracts.get(id).ok_or_else(invalid)?;
+        Ok(
+            json!({"from":id,"params":field_types(&c["inputs"]),"fields":field_types(&c["outputs"])}),
+        )
+    }
     pub(crate) fn check_arguments(&self, call: &Call) -> Result<()> {
         let id = logical(call);
         let Some(contract) = self.contracts.get(id) else {

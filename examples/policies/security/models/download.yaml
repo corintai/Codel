@@ -1,7 +1,0 @@
-model:
-  - id: download_risk
-    from: download_risk
-    params:
-      size_mb: facts.download_mb
-    fields:
-      probability: NUMBER

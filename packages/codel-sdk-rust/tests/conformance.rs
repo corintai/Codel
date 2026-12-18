@@ -278,45 +278,21 @@ fn validate_reports_language_errors_under_one_of() {
 }
 
 #[test]
-fn defaults_are_checked_even_when_overridden() {
+fn step_parameters_are_checked_in_the_caller() {
     let src = BASE.replace(
         "  step:\n",
-        "  step:\n    - {id: fetch, service: db.get, params: {id: 3}, next: check}\n",
+        "  step:\n    - {id: fetch, service: db.get, params: {id: \"${EXPR}\"}, next: check}\n",
     );
-    for entry in [BASE, src.as_str()] {
-        let doc=format!("{entry}service:\n  - id: db\n    from: db\n    operation:\n      - id: get\n        params: {{id: \"${{EXPR}}\"}}\n");
-        for expr in [
-            "unknown_ns.foo",
-            "results.check.matched",
-            "1 + true",
-            "vars.undeclared",
-        ] {
-            assert!(compile(&doc.replace("EXPR", expr)).is_err(), "{expr}");
-        }
-        let error = compile(&doc.replace("EXPR", "facts.missing")).unwrap_err();
-        assert_eq!(error.field, "/service/0/operation/0/params/id");
-        compile(&doc.replace("EXPR", "service.previous.id")).unwrap();
-        compile(&doc.replace("EXPR", "vars.limit")).unwrap();
-    }
-}
-
-#[test]
-fn explicit_mapped_fallback_shape_is_checked_before_compilation() {
-    let doc="service:\n  - id: db\n    from: db\n    operation:\n      - id: get\n        response:\n          fields: {risk: NUMBER}\n          fallback: ";
-    for value in [
-        "0",
-        "{}",
-        "[]",
-        "{on: [TIMEOUT], value: 0}",
-        "{on: [TIMEOUT], value: {}}",
+    compile(&src.replace("EXPR", "facts.n")).unwrap();
+    for expr in [
+        "unknown_ns.foo",
+        "results.check.matched",
+        "1 + true",
+        "vars.undeclared",
+        "facts.missing",
+        "service.previous.id",
     ] {
-        assert_eq!(
-            validate(&format!("{doc}{value}")).unwrap_err().operation,
-            "validate"
-        );
-    }
-    for value in ["null", "{risk: 0}", "{on: [TIMEOUT], value: {risk: 0}}"] {
-        validate(&format!("{doc}{value}")).unwrap();
+        assert!(compile(&src.replace("EXPR", expr)).is_err(), "{expr}");
     }
 }
 
@@ -425,7 +401,6 @@ pipeline:
     - {{id: {read}, rule: test, next: end}}
     - {{id: {write}, service: stock.get, output: vars.stock, next: end}}
   decision: [{{default: true, results: {{outcome: PASS}}}}]
-service: [{{id: stock, from: stock, operation: [{{id: get}}]}}]
 rule: {{id: test, name: Read, when: exists(vars.stock)}}
 "#
         );

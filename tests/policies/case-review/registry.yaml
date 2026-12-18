@@ -17,13 +17,6 @@ state:
     value_type: STRING
 
 ---
-action:
-  - id: NOTIFY_SUPERVISOR
-    to: NOTIFY_SUPERVISOR
-
-  - id: QUEUE_REVIEW
-    to: QUEUE_REVIEW
-
 pipeline:
   id: review_case
   name: "Route case reviews and record accepted submissions"
@@ -82,9 +75,11 @@ pipeline:
         reasons: [{code: ESCALATE_CASE, visibility: INTERNAL}]
         actions:
           - action: NOTIFY_SUPERVISOR
+            to: NOTIFY_SUPERVISOR
 
     - default: true
       results:
         outcome: APPROVE
         actions:
           - action: QUEUE_REVIEW
+            to: QUEUE_REVIEW

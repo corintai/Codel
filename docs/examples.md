@@ -78,7 +78,7 @@ redis-cli -u "$CODEL_REDIS_URL" SET account:shop42:A1001 '{"active":true}'
 codel --home "$home" execute -p "$p" --bindings "$b"
 ```
 
-Catalog generation and compilation work offline. The live decision is `PASS`.
+Resource Catalog generation and compilation work offline. The live decision is `PASS`.
 A balance above 800 gives `DECLINE`. An inactive account or any missing value gives `REVIEW`.
 
 ## Domain policies
@@ -87,30 +87,46 @@ Keep the same domain name across the three directories.
 
 - [policies](../examples/policies/) contains only policy sources. Point Decision's
   `repo3/corint` symlink here. Decision loads `repo3/corint/<domain>`.
-- [config](../examples/config/) contains `<domain>/bindings.yaml`. The example
+- [config](../examples/config/) contains each domain’s Resource Bindings
+  in `<domain>/bindings.yaml`. The example
   launcher selects each file explicitly. A host can also supply bindings from a database.
 - [test](../examples/test/) contains the local runner, mock providers, Studio
   presets in `<domain>/cases.json` and offline requests, expectations and fixtures.
 
-Decision Studio shows `catalog.yaml` alongside `registry.yaml`. It renders
-the Runtime contract as a read-only virtual file and keeps the policy
-directory unchanged. The tree also includes a masked `bindings.yaml` for
-review. Use system settings to manage the local file under `config/`.
+Decision Studio shows the **Resource Catalog（资源目录）** as `catalog.yaml`
+alongside `registry.yaml`. This read-only virtual file leaves the policy
+directory unchanged. The tree shows **Resource Bindings（资源绑定）**
+as a masked, read-only `bindings.yaml`. Search by English name, Chinese name
+or filename. Use system settings to manage the local file under `config/`.
+
+Only the Resource Catalog editor bar shows `schema_version` and the first eight characters of
+`revision`. Click the short revision to copy the full value. The YAML pane
+shows only resource groups, with a blank line between groups and resources.
+For a complete Resource Catalog YAML file including both metadata fields, run
+`codel fmt --catalog ./catalog.yaml --check` to check its formatting.
+Check the Risk Resource Bindings with `codel fmt --bindings examples/config/risk/bindings.yaml --check`.
+Omit `--check` to apply the spacing and double-quote descriptions in the file.
 
 The examples use `snake_case` IDs. A provider ID names the connection
 and ends in its driver or, when there is no driver, its type. A catalog ID
 names a business resource. Policies select that ID with `from` or `to`.
 
-| Provider in bindings | Catalog ID | Policy use |
+| Provider in bindings | Resource Catalog ID | Policy use |
 |---|---|---|
 | `scenario_http` | `borrower_records` | `service: borrower_records.credit` and `service: borrower_records.income` |
 | `scenario_sqlite` | `fund_reservations` | `from: fund_reservations` on the `pending` Feature |
 | `review_http` | `affordability_review` | `to: affordability_review` on `REVIEW_AFFORDABILITY` |
-| `agent_state_sqlite` | `agent_counters` | `from: agent_counters` on the `calls`, `reserved` and `strikes` States |
+| `scenario_sqlite` | `purchase_balances` | `available_cents` lookup by `budget_id` |
+| `agent_state_sqlite` | `agent_counters` | `from: agent_counters` on the `calls` and `strikes` States |
 | `agent_review_kafka` and `agent_review_http` | `request_human_confirmation` | `to: request_human_confirmation` on the review Action |
 
 For example, `borrower_records` is the Service ID and `credit` is one
-operation. Changing the service URL only requires editing the provider.
+operation. The [credit limit Pipeline](../examples/policies/risk/pipelines/credit-limit.yaml)
+calls it directly. Changing the service URL only requires editing the provider.
+Try the fixture “timeout is not zero income”. The income call fails, so
+the Pipeline skips the pricing table and requests verification. Compare
+the [access checks](../examples/policies/security/pipelines/access.yaml),
+which require the entire parallel group to complete.
 The same separation lets `fund_reservations` read the table `reservations`
 through the `table` setting.
 
@@ -169,7 +185,7 @@ In the simulator's read-only view, click the name directly. Click the highlighte
 ID to find it under `feature_sources` in [the Risk bindings](../examples/config/risk/bindings.yaml).
 
 To inspect an Action with two subscribers, follow `to: open_manual_review` in
-[the fraud actions](../examples/policies/fraud/actions/verification.yaml)
+[the transfer Pipeline](../examples/policies/fraud/pipelines/transfer-verification.yaml)
 and switch between the two binding locations. The host determines which
 configured capabilities are available at execution time.
 
@@ -178,7 +194,7 @@ described below. Payment uses two operations. Keep the units for each operation
 when changing a request. For example, `credit.rate` takes a grade and a term
 in months. `credit.quote` takes a subject and income in yuan.
 
-| Registry | Operations | Bindings | Local / total cases |
+| Registry | Operations | Resource Bindings | Local / total cases |
 |---|---:|---|---:|
 | [Risk](../examples/policies/risk/registry.yaml) | 12 | [Risk bindings](../examples/config/risk/bindings.yaml) | [34 / 37](../examples/test/risk/cases.json) |
 | [Fraud](../examples/policies/fraud/registry.yaml) | 14 | [Fraud bindings](../examples/config/fraud/bindings.yaml) | [35 / 40](../examples/test/fraud/cases.json) |
@@ -222,23 +238,29 @@ The example runner never triggers this check automatically. A policy
 resolves a SQL query provider's URL only when it reads from that provider.
 The bindings use the default timeouts.
 
-The 104 local cases include successive reservations against the same quota.
+The 104 local cases include successive authorizations for the same task.
 Actions appear in the result without delivery. To run all 112
 cases with disposable PostgreSQL, MySQL and RisingWave instances, install
 Docker and `psql` and run `python3 -B tests/runtime/example_databases.py`.
 The runner ignores external database URLs unless you pass `--external`.
 
-Offline fixtures can seed a different initial State. The purchase fixture
-provides an existing budget and the ingestion fixture starts with two strikes.
-With an empty local store the corresponding presets decline the purchase and
-send the first flagged submission for review. Studio shows 107 presets and
+Offline fixtures can seed a different initial State. The ingestion fixture
+starts with two strikes. With an empty local store the first flagged
+submission goes to review. The purchase preset reads the same available
+balance as its offline fixture. Studio shows 107 presets and
 omits the five marked `testOnly`. The eight database presets require the
 corresponding external services.
+
+A fixture can return a Boolean membership result. To exercise the matching
+algorithm offline, supply a snapshot such as
+`{"match_type":"PREFIX","entries":["paused/"]}`. A plain array uses the
+Catalog mode when supplied and exact matching otherwise. A snapshot with
+a conflicting mode fails the test.
 
 ## Find a language example
 
 Choose a domain and follow its links below. Each [Registry](../spec/0.1/registry.md)
-includes all [resource kinds](../spec/0.1/overall.md#resource-roles), all eight
+includes all [resource kinds](../spec/0.1/overall.md#resource-roles), all ten
 Pipeline step types, both Ruleset modes and all three List matching modes.
 Each domain also covers the four Feature forms, all nine aggregate methods,
 both State writes, all five outcomes, public and internal reasons, and typed
@@ -257,7 +279,7 @@ emits the Action. The four columns cover different decisions in that domain.
 | [Security](#security) | [`REQUEST_MANAGER_APPROVAL`](../examples/policies/security/pipelines/data-export.yaml) | [`REQUEST_SECURITY_APPROVAL`](../examples/policies/security/pipelines/data-export.yaml) | [`COUNT_ISOLATED_DOWNLOAD`](../examples/policies/security/pipelines/download.yaml) | [`OPEN_DOWNLOAD_REVIEW`](../examples/policies/security/pipelines/download.yaml) |
 | [Agent governance](#agent-governance) | [`WAIT_FOR_TOKEN_BUDGET`](../examples/policies/agent-governance/pipelines/inference.yaml) | [`REDUCE_TOKEN_REQUEST`](../examples/policies/agent-governance/pipelines/inference.yaml) | [`PROBE_INFERENCE_POOL`](../examples/policies/agent-governance/pipelines/inference.yaml) | [`REQUEST_HUMAN_CONFIRMATION`](../examples/policies/agent-governance/pipelines/agent.yaml) |
 
-In [renewal](../examples/policies/risk/actions/renewal.yaml), the caller
+In [renewal](../examples/policies/risk/pipelines/renewal.yaml), the caller
 already has the contract and requested installment. On approval it gets
 `PREPARE_RENEWAL` and the calculated ceiling in `set.max_installment_cents`.
 If income cannot be verified, `REQUEST_PAYSLIPS` gives the caller a collection
@@ -265,8 +287,7 @@ period of six months. Incomplete guarantor data also puts the request on hold
 but never asks the applicant for payslips.
 
 A [destination](../examples/config/risk/bindings.yaml) can count a renewal
-review using the Action ID alone. Omit `params` on the declaration and
-intent. Declare `params: {}` on the destination in the bindings. The default
+review using the Action ID alone. Omit `params` on the intent. Declare `params: {}` on the destination in the bindings. The default
 mode returns the intent. `SIMULATE` shows the planned delivery with empty
 arguments. Only explicit dispatch sends it. See the
 [Action guide](domains/actions/design.md) for the delivery envelope.
@@ -301,13 +322,13 @@ codel execute -p examples/policies/risk -f "$data/request.json" \
 
 The [Pipeline](../examples/policies/risk/pipelines/credit-admission.yaml)
 returns `REVIEW_AFFORDABILITY` with `applicant_id` and a numeric `debt_ratio`
-of 0.400001. Its declaration selects `affordability_review` through `to`.
+of 0.400001. Its intent selects `affordability_review` through `to`.
 The [bindings](../examples/config/risk/bindings.yaml) route that destination
 to `review_http`. Simulation shows one planned delivery and sends nothing.
 The Security fixture case `security review takes precedence` returns
 `REQUEST_SECURITY_APPROVAL` with the approver role `DATA_SECURITY_OFFICER`
 and a 30-minute expiry.
-Its declaration omits `to`, so its delivery plan is empty.
+Its intent omits `to`, so its delivery plan is empty.
 
 ## Bind a file from object storage
 
@@ -325,7 +346,7 @@ provider:
       watched_accounts:
         description: "Watched accounts"
         key: {type: STRING, description: "Account ID"}
-        match_types: [EXACT]
+        match_type: EXACT
 ```
 
 Set `AWS_REGION` and grant the host read access to that object. For a local
@@ -338,7 +359,7 @@ a local object storage fixture.
 
 In Decision, choose `corint / agent-governance` and **模型预警**. The
 [agent pipeline](../examples/policies/agent-governance/pipelines/agent.yaml) returns `REVIEW`
-at a risk score of 0.91. Open [the Action declarations](../examples/policies/agent-governance/actions/decisions.yaml)
+at a risk score of 0.91. Open [the review decision](../examples/policies/agent-governance/pipelines/agent.yaml)
 to see the two intents and [the delivery configuration](../examples/config/agent-governance/bindings.yaml)
 to see their three destinations. The Web simulator only returns the intents.
 In `bindings.yaml`, look for `request_human_confirmation` in `destinations` on
@@ -380,7 +401,7 @@ broker and local HTTP receivers. It prints the three envelopes and verifies
 that a lost SMS acknowledgment causes only the SMS request to be retried.
 The gateway accepts one notification and sends no real SMS. See the
 [delivery and recovery walkthrough](domains/actions/design.md#agent-review-delivery)
-for the gateway contract and retry keys. A second scenario reserves quota
+for the gateway contract and retry keys. A second scenario authorizes a tool call
 and verifies that submitting the same decision twice increments State once
 and appends one Kafka record.
 
@@ -439,7 +460,7 @@ same declarations to trusted providers.
 | [Resource access](../examples/policies/security/pipelines/resource-access.yaml) · [`document.read`](../examples/test/security/resource-access/request.json) | Service, List | A project mismatch skips the directory. A confidential document requires both a read grant and administrator membership. |
 | [Data export](../examples/policies/security/pipelines/data-export.yaml) · [`customer.export`](../examples/test/security/data-export/request.json) | List, Service | Inspect the entire export before considering approvals. A truncated scan requires a rescan. |
 | [Prompt injection](../examples/policies/agent-governance/pipelines/prompt-injection.yaml) · [`context.ingest`](../examples/test/agent-governance/prompt-injection/request.json) | List, Service, Model | Check the source and scan coverage before running inference. Even a low-risk result permits data extraction only. |
-| [Purchase budget](../examples/policies/agent-governance/pipelines/purchase-budget.yaml) · [`purchase.submit`](../examples/test/agent-governance/purchase-budget/request.json) | List, State | Reserve the exact remaining budget. Compare pending confirmation, a one-cent excess and a revision conflict. |
+| [Purchase budget](../examples/policies/agent-governance/pipelines/purchase-budget.yaml) · [`purchase.submit`](../examples/test/agent-governance/purchase-budget/request.json) | List, Feature | Check the available balance. Compare pending confirmation, a one-cent excess and a missing budget. |
 | [Knowledge ingestion](../examples/policies/agent-governance/pipelines/ingest.yaml) · [`knowledge.ingest`](../examples/test/agent-governance/knowledge-ingestion/request.json) | Graph, Model, Service, State | Compare the third flag with a clean submission that clears the counter. |
 
 ### Run the examples locally
@@ -476,9 +497,9 @@ cannot contact a live service, persist State or dispatch Actions.
    `as_of` takes precedence over `--as-of` and the suite's Unix timestamp.
 4. Use `calls: []` for a path that skips every provider. Parallel calls
    appear in declaration order. Optional `check_args` checks selected fields
-   or an exact scalar argument. The [budget fixtures](../examples/test/agent-governance/purchase-budget/fixtures.json)
-   exercise a commit conflict and check `state_after` only for successful
-   reservations. Each case starts with its own original State.
+   or an exact scalar argument. The [quota fixtures](../examples/test/agent-governance/fixtures.json)
+   cover an exhausted task, a revision conflict and a failed commit.
+   Each case starts with its own original State.
 
 For example, in the [transfer cases](../examples/test/fraud/transfer-verification/fixtures.json)
 change the model probability from `0.80` to `0.79`. Both can approve, but
@@ -489,12 +510,12 @@ even when the final outcome stays the same.
 
 How much financial exposure is acceptable?
 
-[Registry](../examples/policies/risk/registry.yaml) · [Input schema](../examples/policies/risk/input-schema.yaml) · [Bindings](../examples/config/risk/bindings.yaml) · [Runnable cases](../examples/test/risk/cases.json)
+[Registry](../examples/policies/risk/registry.yaml) · [Input schema](../examples/policies/risk/input-schema.yaml) · [Resource Bindings](../examples/config/risk/bindings.yaml) · [Runnable cases](../examples/test/risk/cases.json)
 
 - Follow [renewal screening](../examples/policies/risk/pipelines/renewal-screen.yaml) through consent, prefix and regex checks and the guarantor Graph. The [parent](../examples/policies/risk/pipelines/renewal.yaml) reads verified income only after `PASS`, then routes to increment or reset the review count.
 - Compare [repayment scoring](../examples/policies/risk/rulesets/repayment-risk.yaml) with [outreach vetoes](../examples/policies/risk/rulesets/outreach-restrictions.yaml). [Credit limits](../examples/policies/risk/pipelines/credit-limit.yaml) use parallel reads and a Table. [Exposure](../examples/policies/risk/pipelines/exposure-control.yaml) calls Rules directly.
 - Trace the [balance lookup and sum](../examples/policies/risk/features/balances.yaml), [repayment history](../examples/policies/risk/features/repayment.yaml), [payroll statistics and age](../examples/policies/risk/features/payroll.yaml) and [dependent debt expressions](../examples/policies/risk/features/debt.yaml).
-- [Admission](../examples/policies/risk/pipelines/credit-admission.yaml) uses an exact List and a Model. Its [review Action](../examples/policies/risk/actions/credit-admission.yaml) routes to `affordability_review`. [Renewal](../examples/policies/risk/actions/renewal.yaml) returns a monthly ceiling in cents and a parameterless instruction to prepare the offer.
+- [Admission](../examples/policies/risk/pipelines/credit-admission.yaml) uses an exact List and a Model. Its [review Action](../examples/policies/risk/pipelines/credit-admission.yaml) routes to `affordability_review`. [Renewal](../examples/policies/risk/pipelines/renewal.yaml) returns a monthly ceiling in cents and a parameterless instruction to prepare the offer.
 
 | Entry point | What to compare |
 |---|---|
@@ -514,11 +535,11 @@ limit. Do not pass one score directly to the other policy.
 
 Can the identity, activity or transaction be trusted?
 
-[Registry](../examples/policies/fraud/registry.yaml) · [Input schema](../examples/policies/fraud/input-schema.yaml) · [Bindings](../examples/config/fraud/bindings.yaml) · [Runnable cases](../examples/test/fraud/cases.json)
+[Registry](../examples/policies/fraud/registry.yaml) · [Input schema](../examples/policies/fraud/input-schema.yaml) · [Resource Bindings](../examples/config/fraud/bindings.yaml) · [Runnable cases](../examples/test/fraud/cases.json)
 
 - [Payment](../examples/policies/fraud/pipelines/payment.yaml) routes to a child Pipeline and uses an `ALL` score. Compare [identity vetoes](../examples/policies/fraud/rulesets/identity-conflicts.yaml) and [exact and prefix device checks](../examples/policies/fraud/pipelines/account-takeover.yaml).
 - [Beneficiary verification](../examples/policies/fraud/pipelines/beneficiary-transfer.yaml) checks both parties in parallel, calls a Rule with a regex List, then uses a Table and State. Compare [settled transfer history](../examples/policies/fraud/features/transfer.yaml) with [payment lookups, time and expressions](../examples/policies/fraud/features/payment.yaml).
-- Inspect the [fraud ring Graph](../examples/policies/fraud/pipelines/fraud-ring.yaml) and [transfer Model](../examples/policies/fraud/pipelines/transfer-verification.yaml). [Recipient review](../examples/policies/fraud/actions/decisions.yaml) gives the caller a queue and priority. The challenge count stays in `set`. An identity outage triggers a service probe without sending account IDs. The [transfer review queue](../examples/policies/fraud/actions/verification.yaml) needs the transfer ID to open a case.
+- Inspect the [fraud ring Graph](../examples/policies/fraud/pipelines/fraud-ring.yaml) and [transfer Model](../examples/policies/fraud/pipelines/transfer-verification.yaml). [Recipient review](../examples/policies/fraud/actions/decisions.yaml) gives the caller a queue and priority. The challenge count stays in `set`. An identity outage triggers a service probe without sending account IDs. The [transfer review queue](../examples/policies/fraud/pipelines/transfer-verification.yaml) needs the transfer ID to open a case.
 
 | Entry point | What to compare |
 |---|---|
@@ -528,17 +549,17 @@ Can the identity, activity or transaction be trusted?
 | [Transfer verification](../examples/policies/fraud/pipelines/transfer-verification.yaml) · [`transfer.submit`](../examples/test/fraud/transfer-verification/request.json) | At 0.80, call the identity Service. A pending check puts the transfer on hold. At 0.95, decline without calling the Service. |
 | [Promotion abuse](../examples/policies/fraud/pipelines/promotion-abuse.yaml) · [`claim_coupon`](../examples/test/fraud/promotion-abuse/request.json) | Three accounts sharing a device trigger review. A repeat claim for the same campaign declines. |
 | [Identity fraud](../examples/policies/fraud/pipelines/identity-fraud.yaml) · [`identity.verify`](../examples/test/fraud/identity-fraud/request.json) | Missing verification service results require review. A confirmed mismatch or revocation declines. |
-| [Fraud ring](../examples/policies/fraud/pipelines/fraud-ring.yaml) · [`payout.screen`](../examples/test/fraud/fraud-ring/request.json) | If Graph coverage is incomplete, [verified links](../examples/policies/fraud/lists/fraud-linked-accounts.yaml) can still establish two confirmed neighbors. With a shared instrument that gives 90 points and declines. Otherwise incomplete coverage requires review. See the [cases](../examples/test/fraud/fraud-ring/fixtures.json). |
+| [Fraud ring](../examples/policies/fraud/pipelines/fraud-ring.yaml) · [`payout.screen`](../examples/test/fraud/fraud-ring/request.json) | If Graph coverage is incomplete, [verified links](../examples/config/fraud/bindings.yaml) can still establish two confirmed neighbors. With a shared instrument that gives 90 points and declines. Otherwise incomplete coverage requires review. See the [cases](../examples/test/fraud/fraud-ring/fixtures.json). |
 
 ## Security
 
 May this principal perform the requested operation on this resource?
 
-[Registry](../examples/policies/security/registry.yaml) · [Input schema](../examples/policies/security/input-schema.yaml) · [Bindings](../examples/config/security/bindings.yaml) · [Runnable cases](../examples/test/security/cases.json)
+[Registry](../examples/policies/security/registry.yaml) · [Input schema](../examples/policies/security/input-schema.yaml) · [Resource Bindings](../examples/config/security/bindings.yaml) · [Runnable cases](../examples/test/security/cases.json)
 
-- Follow [export](../examples/policies/security/pipelines/export.yaml) into [parallel access checks](../examples/policies/security/pipelines/access.yaml). Compare the [administrator List](../examples/policies/security/lists/system-administrators.yaml), [export regex](../examples/policies/security/lists/allowed-export-targets.yaml) and [network prefixes](../examples/policies/security/lists/quarantine.yaml).
+- Follow [export](../examples/policies/security/pipelines/export.yaml) into [parallel access checks](../examples/policies/security/pipelines/access.yaml). Compare the administrator List, export regex and network prefixes in the [security bindings](../examples/config/security/bindings.yaml).
 - [Download screening](../examples/policies/security/pipelines/download.yaml) checks a session Graph, reads [usage and limits](../examples/policies/security/features/download.yaml), applies a Table and scores Model and history signals with [`ALL`](../examples/policies/security/rulesets/download.yaml). The route increments or resets the alert count. Compare [change authority](../examples/policies/security/rulesets/change-authority.yaml) for `VETO`.
-- [Export approval](../examples/policies/security/actions/data-export.yaml) selects the approver role and expiry. An isolated download increments a counter without sending the account or device. [Download review](../examples/policies/security/actions/download.yaml) declares a queue destination.
+- [Export approval](../examples/policies/security/actions/data-export.yaml) selects the approver role and expiry. An isolated download returns a counter intent without sending the account or device. It leaves the alert streak unchanged. [Download review](../examples/policies/security/pipelines/download.yaml) sends the escalation flag to the review queue when dispatched.
 
 | Entry point | What to compare |
 |---|---|
@@ -548,21 +569,39 @@ May this principal perform the requested operation on this resource?
 | [Privileged operation](../examples/policies/security/pipelines/privileged-operation.yaml) · [`admin.role_change`](../examples/test/security/privileged-operation/request.json) | An independent approver and a current grant are mandatory. Authentication aged 300 seconds requires a fresh challenge. |
 | [Data protection](../examples/policies/security/pipelines/data-protection.yaml) · [`support.respond`](../examples/test/security/data-protection/request.json) | Mask personal data and inspect the final response again. A secret or incomplete scan blocks delivery. |
 
+## State across the four policy sets
+
+Each row describes a value the policy maintains at [decision commit](../spec/0.1/state.md#commit-and-retries).
+A skipped classification leaves the previous streak intact. The escalation
+thresholds are examples of policy choices.
+
+| State | Key | When it changes |
+|---|---|---|
+| [`renewal_flags`](../examples/policies/risk/pipelines/renewal.yaml) | Borrower | A referral increments the streak. At two or more, `set.escalate_review` is true. Approval resets it. |
+| [`payee_challenges`](../examples/policies/fraud/pipelines/beneficiary-transfer.yaml) | Sender | A flagged transfer increments the streak. The second sends the case to review. A normal transfer resets it. |
+| [`download_flags`](../examples/policies/security/pipelines/download.yaml) | Account | A scored alert increments the streak. From the second alert, `OPEN_DOWNLOAD_REVIEW` carries `escalate: true`. A normal download resets it. |
+| [`strikes`](../examples/policies/agent-governance/pipelines/ingest.yaml) | Author | A flagged inspection increments the streak, including on the third strike that declines the submission. A clean inspection resets it. |
+| [`calls`](../examples/policies/agent-governance/pipelines/quota.yaml) | Task | Each authorization consumes one of two calls. Exhaustion returns `HOLD` without a write. A later tool failure does not refund the call. |
+
+For `agent.reserve`, `reserved` is the number of authorizations consumed.
+Use a distinct task ID for a new allowance. The host handles duplicate
+requests and reconciles uncertain commits before retrying.
+
 ## Agent governance
 
 Does this exact action fit the delegated task, budget and data boundaries?
 
-[Registry](../examples/policies/agent-governance/registry.yaml) · [Input schema](../examples/policies/agent-governance/input-schema.yaml) · [Bindings](../examples/config/agent-governance/bindings.yaml) · [Runnable cases](../examples/test/agent-governance/cases.json)
+[Registry](../examples/policies/agent-governance/registry.yaml) · [Input schema](../examples/policies/agent-governance/input-schema.yaml) · [Resource Bindings](../examples/config/agent-governance/bindings.yaml) · [Runnable cases](../examples/test/agent-governance/cases.json)
 
 - [Inference allocation](../examples/policies/agent-governance/pipelines/inference.yaml) checks tenant prefixes and model patterns, then calls [parallel pool probes](../examples/policies/agent-governance/pipelines/pool-health.yaml). [Usage Features](../examples/policies/agent-governance/features/inference.yaml) feed the Table and [`ALL` score](../examples/policies/agent-governance/rulesets/inference.yaml). Compare [delegation vetoes](../examples/policies/agent-governance/rulesets/delegation-bounds.yaml).
-- [Purchase checks](../examples/policies/agent-governance/pipelines/purchase-budget.yaml) use exact vendor membership. [Quota](../examples/policies/agent-governance/pipelines/quota.yaml) routes to State writes. [Ingestion](../examples/policies/agent-governance/pipelines/ingest.yaml) combines a Service, Graph, Model and Rule.
-- Compare [caller guidance](../examples/policies/agent-governance/actions/inference.yaml) with the [review and notification destinations](../examples/policies/agent-governance/actions/decisions.yaml).
+- [Purchase checks](../examples/policies/agent-governance/pipelines/purchase-budget.yaml) check vendor membership and read the ledger balance. [Quota](../examples/policies/agent-governance/pipelines/quota.yaml) increments State only on authorization. [Ingestion](../examples/policies/agent-governance/pipelines/ingest.yaml) combines a Service, Graph, Model and Rule.
+- Compare [caller guidance](../examples/policies/agent-governance/actions/inference.yaml) with the [review and notification destinations](../examples/policies/agent-governance/pipelines/agent.yaml).
 
 | Entry point | What to compare |
 |---|---|
 | [Inference allocation](../examples/policies/agent-governance/pipelines/inference.yaml) · [`inference.allocate`](../examples/test/agent-governance/inference/request.json) | A request for 4000 tokens fits the weekly budget but triggers review. One more token on the small model returns `max_tokens: 4000`. An exhausted budget requires waiting. The large model runs out of capacity first and requests a pool probe. See the [offline cases](../examples/test/agent-governance/inference/fixtures.json). |
 | [Tool call](../examples/policies/agent-governance/pipelines/tool-call.yaml) · [`tool.authorize`](../examples/test/agent-governance/tool-call/request.json) | A user confirmation cannot expand the delegated scope. |
-| [Purchase budget](../examples/policies/agent-governance/pipelines/purchase-budget.yaml) · [`purchase.submit`](../examples/test/agent-governance/purchase-budget/request.json) | A purchase at the remaining limit can proceed after confirmation. One cent more is denied. |
+| [Purchase budget](../examples/policies/agent-governance/pipelines/purchase-budget.yaml) · [`purchase.submit`](../examples/test/agent-governance/purchase-budget/request.json) | The host receives `SUBMIT_PURCHASE` at the confirmed limit and must recheck funds when reserving. One cent more is denied. |
 | [Data transfer](../examples/policies/agent-governance/pipelines/data-transfer.yaml) · [`email.send_external`](../examples/test/agent-governance/data-transfer/request.json) | A clean scan of a summary cannot release a confidential source. |
 | [Delegation](../examples/policies/agent-governance/pipelines/delegation.yaml) · [`agent.delegate`](../examples/test/agent-governance/delegation/request.json) | The requested permissions must be a nonempty `subset` of the parent grant. `intersects` rejects credentials export and role grants even when the parent holds them. Also check lifetime and delegation depth. |
 | [Prompt injection](../examples/policies/agent-governance/pipelines/prompt-injection.yaml) · [`context.ingest`](../examples/test/agent-governance/prompt-injection/request.json) | Suspicious material is isolated for review. Even accepted text can only be used as untrusted data. |
@@ -572,11 +611,12 @@ Does this exact action fit the delegated task, budget and data boundaries?
 ### Knowledge ingestion across requests
 
 The [Pipeline](../examples/policies/agent-governance/pipelines/ingest.yaml)
-calls the [inspection Service](../examples/policies/agent-governance/services/document-scan.yaml)
-and [Graph](../examples/policies/agent-governance/graphs/author-network.yaml) coverage.
-With complete coverage, the [Rule](../examples/policies/agent-governance/rules/flagged.yaml)
-consults the [Model](../examples/policies/agent-governance/models/submission-moderation.yaml)
-only after the detector misses and fewer than two blocked accounts are linked.
+checks `document_scan.inspect` and `author_network` for complete coverage.
+If the [Rule](../examples/policies/agent-governance/rules/flagged.yaml)
+finds a detector hit or at least two linked accounts, the Pipeline records
+one strike at decision commit. Otherwise it calls `submission_moderation`.
+A prediction timeout sends the submission to review and leaves the streak
+unchanged. A provider error that aborts evaluation also leaves it unchanged.
 Use the [input schema](../examples/policies/agent-governance/input-schema.yaml)
 and an initially absent [State](../examples/policies/agent-governance/states/strikes.yaml)
 for one author. Each row below follows the previous request.
@@ -634,6 +674,12 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-18 | Use direct List membership, Model and Graph steps, and inline destination intents. |
+| 2026-12-18 | Document the policy-owned counters and the purchase balance lookup. |
+| 2026-12-18 | Show direct Service calls and a timeout case. |
+| 2026-12-18 | Identify Resource Bindings in all four domains and in Decision Studio. |
+| 2026-12-18 | Identify the Resource Catalog in Decision Studio and the CLI. |
+| 2026-12-18 | Show how to check Catalog YAML and Bindings formatting. |
 | 2026-12-18 | Map each Action combination to a runnable Pipeline in every domain. |
 | 2026-12-18 | Show a Feature source in the grouped Risk catalog. |
 | 2026-12-18 | Index core language examples and boundary cases within each domain. |

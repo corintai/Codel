@@ -195,7 +195,7 @@ cache keys, runtime reuse, limits and automatic shutdown.
 
 ## Check SQL schemas on demand
 
-Run `catalog check` against trusted bindings when configuring a deployment.
+Run `catalog check` against trusted Resource Bindings when configuring a deployment.
 The CLI and SDK start without this probe. Refresh, compilation and fixture
 tests remain offline.
 
@@ -204,7 +204,7 @@ codel catalog check
 codel catalog check --bindings examples/config/fraud/bindings.yaml --provider scenario_sqlite
 ```
 
-The first command reads `bindings.yaml` from the [runtime home](#runtime-home-and-catalog).
+The first command reads `bindings.yaml` from the [runtime home](#runtime-home-and-resource-catalog).
 The second needs only the SQLite database at `CORINT_SCENARIO_DB`.
 Use the provider ID from `bindings.yaml`. No existing catalog or policy is
 required. The command leaves `catalog.json` unchanged.
@@ -218,9 +218,10 @@ nonzero exit status and a JSON diagnostic on stderr. See the
 [SQL schema check](../codel-runtime/README.md#check-sql-schemas) for type
 compatibility and the limits of metadata checks.
 
-## Runtime home and catalog
+## Runtime home and Resource Catalog
 
-For live `execute` and `explain`, an explicit `--bindings FILE` wins. Otherwise
+Resource Bindings map resource IDs to providers. The default filename is
+`bindings.yaml`. For live `execute` and `explain`, an explicit `--bindings FILE` wins. Otherwise
 policies with external reads or State use `bindings.yaml` from the first
 applicable root in this order.
 
@@ -242,9 +243,12 @@ The operator runs `codel catalog init` once to create an empty bindings file
 without overwriting an existing one. This is independent of `codel init`,
 which creates a policy. Put each resource or Action destination's
 [logical contract](../codel-runtime/README.md#logical-contracts) in its binding.
-Catalog v10 uses the same group names as bindings. Migrate old provider
-groups to `feature_sources` and `state_stores` before refreshing. Keep
-`destinations` for Actions. Re-export frozen snapshots after migration.
+Resource Catalog v11 publishes one `match_type` per List. Update bindings
+and re-export frozen snapshots. Reference Lists directly in conditions.
+Call Models and Graphs in Pipeline steps. Use `to` on a delivery intent
+and keep declarations only for parameterized return intents. The
+`test --catalog` command checks the signatures and uses their logical
+types and List matching modes without opening connectors.
 
 `catalog list`, `search`, `describe` and `export` derive the current catalog
 from trusted bindings without opening connections. They create or atomically
@@ -340,37 +344,50 @@ Run these commands from a Codel checkout with a compiled CLI on PATH.
 policy=examples/policies/risk
 data="$PWD/examples/test/risk/risk-pricing"
 codel fmt --policy "$policy" --check
+codel fmt --bindings examples/config/risk/bindings.yaml --check
 codel lint --policy "$policy"
 codel test --policy "$policy" -f "$data/request.json" --expected "$data/expected.json" --coverage
 codel diff --policy "$policy" --against ./candidate --facts requests.json
 codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 ```
 
+- `codel fmt --catalog ./catalog.yaml` and `codel fmt --bindings ./bindings.yaml`
+  each format a single YAML file. Add `--check` to report required changes
+  without writing. Relative paths start at `--policy` or the current directory.
+  Neither command needs a Registry, environment variables or a provider connection.
+  Resource Catalog YAML starts with `schema_version` followed immediately by `revision`.
+  One blank line separates the header from the first group, adjacent resource
+  groups and sibling resources within each group. Fields within a resource stay
+  together. Resource Catalog and Resource Bindings both use double quotes
+  for `description` strings.
 - `codel format --policy "$policy"` (also `codel fmt`) updates the linked
-  sources and input contract. Operators can add `--include-bindings` to format
+  sources, input contract and any local `catalog.yaml` or `catalog.yml` beside
+  the Registry. Operators can add `--include-bindings` to format
   a legacy `bindings.yaml` at the policy root explicitly. The formatter never
-  follows the runtime home.
+  follows the runtime home or rewrites its `catalog.json`.
   Write the `provider` list in `bindings.yaml` with `- id:` entries. Migrate
   old keys before formatting. See the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections)
-  for `operation`, `step`, `route` and `row`.
+  for `step`, `route` and Table `rows`.
   The formatter leaves one blank line between providers without resolving environment
   variables or opening connections. Add `--check` to list files that would
   change and exit nonzero without writing. The formatter uses two-space indentation
   and separates sections throughout the policy with one blank line. Registry
-  routes, Rules, Pipeline steps, decision and table rows, Service operations,
-  Features, Feature groups, Lists, Services, Models, Graphs and States each get
+  routes, Rules, Pipeline steps, decision rows,
+  Features, Feature groups, Lists, Models, Graphs and States each get
   their own block. Adjacent `id`, `name` and `description` fields stay together.
   In a Ruleset, the formatter places `mode` immediately after `name`, or
   after `id` if `name` is absent. It preserves all other field order and metadata.
-  Each Rule, Model, Graph and Service operation keeps its fields together.
+  In a Table, keep `inputs` and `outputs` together. The formatter separates
+  the `rows` matrix and the `default` mapping into their own sections.
+  Each Rule, Model and Graph keeps its fields together.
   The formatter puts one blank line between declarations of the same kind.
   It expands `ruleset.rules` to one ID per line in evaluation order without
   inserting blank lines between IDs. Import lists retain their original style.
-  Inline declarations and mappings such as `where`, `window`, `response.fields`, `results`
+  Inline declarations and mappings such as `where`, `window`, `results`
   and `set` expand while other short scalar lists stay inline. Layout changes
   preserve parsed YAML values.
   Before resolving imports, `fmt` can repair single-line YAML conflicts
-  such as `conditions: [>= 700, *]` by writing `conditions: [">= 700", "*"]`.
+  such as `- [>= 700, *, REVIEW]` by writing `- [">= 700", "*", REVIEW]`.
   It double-quotes the whole string and escapes embedded quotes and
   backslashes. It keeps trailing comments and block text intact. Review
   ambiguous comments yourself. For example, write `name: "Batch #1"`

@@ -1,7 +1,0 @@
-model:
-  - id: disclosure_risk
-    from: disclosure_risk
-    params:
-      text: facts.text
-    fields:
-      risk: NUMBER

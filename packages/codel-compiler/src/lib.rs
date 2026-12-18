@@ -125,10 +125,7 @@ impl Graph {
                     .unwrap_or_else(|| std::slice::from_ref(raw));
                 for (index, obj) in coll.iter().enumerate() {
                     let id = text(&obj["id"]);
-                    if matches!(
-                        kind,
-                        "model" | "graph" | "state" | "service" | "list" | "action"
-                    ) {
+                    if matches!(kind, "state" | "action") {
                         self.expansion.record_item(kind, id, index);
                     }
                     let conflict = matches!(kind, "pipeline" | "rule" | "ruleset" | "table")
@@ -144,30 +141,10 @@ impl Graph {
                             .stage("resolve")
                             .at(label_, self.expansion.path(kind, id, key)));
                     }
-                    let mut resource = obj.clone();
-                    if kind == "service" {
-                        // Keep the execution contract indexed by operation ID. Validation
-                        // already checked the sequence and uniqueness within this Service.
-                        let Some(V::Array(declarations)) =
-                            resource.as_object_mut().unwrap().remove("operation")
-                        else {
-                            unreachable!("validated operation list")
-                        };
-                        let mut operations = serde_json::Map::new();
-                        for (op_index, mut op) in declarations.into_iter().enumerate() {
-                            let Some(V::String(op_id)) = op.as_object_mut().unwrap().remove("id")
-                            else {
-                                unreachable!("validated operation ID")
-                            };
-                            self.expansion.record_operation(id, &op_id, index, op_index);
-                            operations.insert(op_id, op);
-                        }
-                        resource["operations"] = V::Object(operations);
-                    }
                     p.resources
                         .entry(kind.into())
                         .or_default()
-                        .insert(id.into(), resource);
+                        .insert(id.into(), obj.clone());
                 }
                 if matches!(kind, "rule" | "ruleset") {
                     for obj in coll {

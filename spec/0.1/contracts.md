@@ -2,7 +2,7 @@
 
 Use the input schema to type request facts. Resolve each external reference
 by its [logical asset name](overall.md#external-capabilities) in the supplied
-catalog. Check every required operation, including dependencies, conditional
+Resource Catalog. Check every required operation, including dependencies, conditional
 steps, parallel members and actions on unselected decision rows. Local IDs
 may differ from asset names. Never substitute an asset with a similar name.
 
@@ -10,12 +10,12 @@ Resolve the exact name in the group selected by the declaration. Use the
 [external reference rules](overall.md#external-capabilities) even if an
 entry with the same name would work in another group.
 
-| Use | Catalog group | Evidence of permission |
+| Use | Resource Catalog group | Evidence of permission |
 |---|---|---|
 | [Lookup](feature.md#lookup) | `feature_sources` | The entry declares `lookup`. |
 | [Aggregation](feature.md#aggregation) | `feature_sources` | `aggregate` includes the requested method. |
 | [Elapsed time](feature.md#temporal) | `feature_sources` | The entry declares `temporal`. |
-| [List](list.md) membership | `lists` | `match_types` includes the selected mode. |
+| [List](list.md) membership | `lists` | The key type matches and `match_type` fixes the mode. |
 | [Service](service.md) step | `services` | `operations` includes the selected operation. |
 | [Model](model.md) prediction | `models` | The model and its input and output signatures are present. |
 | [Graph](graph.md) traversal | `graphs` | The traversal matches the published relation, target and hop limit. |
@@ -35,13 +35,13 @@ execution when it becomes available. Accept an `INTEGER` input where
 Descriptions explain business meaning and units. They never supply names,
 types, defaults or permissions.
 
-## Reading a catalog entry
+## Reading a Resource Catalog entry
 
-Catalog v10 groups entries by role at the top level, alongside
+Resource Catalog v11 groups entries by role at the top level, alongside
 `schema_version` and `revision`. A missing group, entry or operation
 grants no access. Each group maps globally unique logical names to inline
 signatures. Use the map key, including any dots, as the complete `from`
-or `to` value. Never include the group name as a prefix. Only State
+or `to` value, List suffix, Model or Graph selector, or as the asset portion of a Service selector. Never include the group name as a prefix. Only State
 stores carry an explicit `capabilities` list. A field's `type` describes
 its value. Resource entries have no `id`, `type` or `contract` wrapper.
 
@@ -68,7 +68,7 @@ that source or a write to a State bound to `attempts`.
 | Contract | Fields to match |
 |---|---|
 | Feature | Read `fields` or `value` on the entry. For lookup use `lookup.keys`. For `aggregate` use `methods`, `dimensions` and an optional `timestamp`. For `temporal` use `dimensions` and `timestamp`. |
-| List | `key.type`, `match_types` |
+| List | `key.type`, `match_type` |
 | Graph | `start.type`, `relation`, `target`, `max_hops` |
 | State | `key_types`, `value_types` |
 | Service | `operations.<id>.params` and `operations.<id>.response`. Check `read_only` on the entry's corresponding operation. |
@@ -132,34 +132,30 @@ for an aggregate. Omitting `field` would select the undeclared column `points`.
 ## List, Graph and State
 
 - Check the left operand of `in` and `not in` against the List key type.
-  Check the effective match mode, including the default `EXACT`.
-  `PREFIX` and `REGEX` require string keys.
-- Match the Graph start fact type, relation and target. Reject a hop
-  count above the published maximum.
-- Match the State key fact and declared value type against the store's
-  allowed types. The policy chooses its own State ID. A write requires
+  Use the published `match_type`. `PREFIX` and `REGEX` require string keys.
+- Match the Graph start fact type and enforce `max_hops`. The asset
+  already selects the edge relation and target predicate.
+- Match the State key fact and [explicit or inferred type](state.md#declaration)
+  against the store. The policy chooses its own State ID. A write requires
   read access even on a path with no earlier read.
 
 ## Service and Model
 
-Resolve each Service operation within its selected asset. Apply
-[step overrides](service.md#operation-defaults) before checking required
-names and argument types. Reject unknown arguments and calls marked
-`read_only` unless the operation supports read-only use. Check the
-published response names and types for field reads. When the policy
-declares `response.fields`, match the entire published signature.
-The [fallback rules](service.md#selective-fallback) still apply.
+Resolve `service: borrower_records.credit` directly against
+`services.borrower_records.operations.credit`. Check required parameter
+names and types at each call site. Reject unknown parameters. Require
+Catalog `read_only: true` for every parallel member. Match field reads
+against the published response. Apply [Service output and failure rules](service.md#output-scope)
+even when deployment checks are deferred to the host.
 
-For a Model match every input name and the complete
-output signature. Check input paths against facts, Feature results or
-upstream Model fields. Deployment paths and model versions are outside the public signature.
+For each `model` step match every argument name and type to `inputs`.
+Type each field read using `outputs`. The host validates the entire result.
+Deployment paths and model versions are outside the public signature.
 
 ## Action
 
-Match the declaration's `params` against the single logical destination
-selected by `to`. Include all required parameters. An optional destination
-parameter can be omitted from the declaration. Once declared, it is
-required on every [intent](action.md#decision-outputs). Reject unknown
-parameters or incompatible types. Multiple subscribers share that
-destination contract. The number of subscribers cannot change the number
-of intents.
+Resolve an [intent](action.md#decision-outputs) with `to` against a single
+destination. Check every supplied value against `params`. Allow omission
+only for `required: false`. Reject unknown parameters. Several subscribers
+share the destination contract and receive projections of the same intent.
+Typed returns without `to` use the local declaration.

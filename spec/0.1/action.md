@@ -1,42 +1,35 @@
 # Codel Action
 
-An Action declares a typed output. A selected decision row produces an
-ordered list of intents. The policy cannot invoke an Action as a step or
-observe its delivery. Delivery has no effect on the outcome.
+A selected decision row produces ordered intents. Delivery happens
+outside evaluation. An Action cannot be a step or affect its own decision.
 
 ## Declaration
 
-Use a nonempty `action` sequence. Each [declaration](schema/language.json#/definitions/action)
-requires an [ID](overall.md#document-and-resource-constraints) unique among
-Actions. Optional `name` is nonblank display text and `description` is a
-string. The optional `params` map uses identifier keys and scalar types
-`BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. Every declared parameter is
-required and non-null. Omit `params` for no arguments.
+Choose one form for each Action ID throughout a policy.
 
-An optional [`to`](overall.md#external-capabilities) names one logical
-destination in the `destinations` group. Match its [parameter contract](contracts.md#action). The host can deliver to multiple subscribers in order.
-Omitting `to` makes this a return-only intent. Reject `to` on intents
-and `provider` on both declarations and intents. Selection and argument evaluation
-are independent of delivery configuration.
+| Form | Where to define the contract |
+|---|---|
+| Return only, no parameters | Write `action: alert_supervisor` directly in the intent. |
+| Return only, with parameters | Define a [typed Action](schema/language.json#/definitions/action) and import it when used across files. |
+| Delivery requested | Put `to` on every intent and resolve its [Catalog parameters](contracts.md#action). |
 
-```yaml
-action:
-  - id: open_review
-    to: review_queue
-    params:
-      customer: STRING
-      priority: INTEGER
-  - id: alert_supervisor
-  - id: show_review_banner
-```
+Only typed return intents need an `action` declaration. Give each one
+a unique `id` and a nonempty `params` map of required, non-null scalars.
+Optional `name` and `description` are display metadata. Reject `to` on a
+declaration, inconsistent destinations for one ID, bare strings and
+provider settings. A local ID can never implicitly activate delivery.
 
 ## Decision outputs
 
-Use the declarations above in the same file, or directly import their
-file through [`import.actions`](import.md#2-import-groups). Assume a required
-string `facts.customer_id` and a required integer `facts.score`.
+Here `show_priority` is a typed response, `open_review` requests delivery
+and `alert_supervisor` is a parameterless return intent. The destination
+requires a string `customer` and an integer `priority`.
 
 ```yaml
+action:
+  - id: show_priority
+    params: {priority: INTEGER}
+
 pipeline:
   id: screen
   decision:
@@ -45,26 +38,28 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: open_review
+            to: review_queue
             params:
               customer: "${facts.customer_id}"
               priority: 1
           - action: alert_supervisor
+          - action: show_priority
+            params: {priority: 1}
     - default: true
       results: {outcome: PASS}
 ```
 
-Each [intent](schema/language.json#/definitions/actionIntent) names one
-Action by ID. Match the declared parameter keys exactly. An omitted map
-and an empty map both supply no arguments. Each ID may appear only once
-per row, even with different arguments. Reject bare string intents.
-A Pipeline used as a child cannot declare nonempty `actions`. Put the
-intents on the entry decision and use the child signal in its conditions.
+Each [intent](schema/language.json#/definitions/actionIntent) has an
+`action` ID unique in the row. An empty or absent map supplies no arguments.
+Match the exact declared parameter keys for typed returns. Use
+[direct imports](import.md#2-import-groups) across files. A child Pipeline
+cannot emit actions. Select intents in the entry decision instead.
 
 ## Evaluation
 
 Check all rows, including unreachable rows, using the same scope and
 presence proofs as [response expressions](context.md#expression-scope).
-Reject unknown IDs, missing direct imports and statically incompatible
+Reject undeclared parameterized returns, missing direct imports and statically incompatible
 types. Check dynamic values at evaluation. `NUMBER` also accepts integers.
 
 Evaluate only the [selected row](pipeline.md#33-decision-rows-and-action-intents).
@@ -75,11 +70,11 @@ An expression or type error aborts before State commit. Release no partial
 results or intents. A [failed or uncertain commit](state.md#commit-and-retries)
 also withholds all intents.
 
-Return each object with its ID and the supplied `params` replaced by
+Omit `to` from the result. Return each object with its ID and the supplied `params` replaced by
 their evaluated values. For customer `"c7"` and score `80`, the list is
 
 ```json
-[{"action":"open_review","params":{"customer":"c7","priority":1}},{"action":"alert_supervisor"}]
+[{"action":"open_review","params":{"customer":"c7","priority":1}},{"action":"alert_supervisor"},{"action":"show_priority","params":{"priority":1}}]
 ```
 
 The result contains the selected intents in order, once each. Delivery to multiple destinations never duplicates an intent.

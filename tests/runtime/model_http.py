@@ -130,17 +130,20 @@ fields:
 """)
     (root / "registry.yaml").write_text("""codel: "0.1"
 registry: [{when: "true", pipeline: score}]
-model:
-  - id: fraud
-    from: fraud
-    params: {enabled: facts.enabled, label: facts.label, x: facts.x}
-    fields: {risk: NUMBER, aux: NUMBER}
 pipeline:
   id: score
   name: Score risk
+  step:
+    - id: fraud
+      model: fraud
+      params: {enabled: "${facts.enabled}", label: "${facts.label}", x: "${facts.x}"}
+      when: facts.x >= 0
+      next: end
   decision:
     - when: facts.x < 0
       results: {outcome: DECLINE}
+    - when: results.fraud.status != "COMPLETED"
+      results: {outcome: REVIEW}
     - default: true
       results:
         outcome: PASS
@@ -224,15 +227,24 @@ pipeline:
             with fails("E_PROVIDER_BUSY" if mode == "busy" else "E_PROVIDER"):
                 sdk.execute(row, 1)
             assert len(events) == 1
-        for mode in ("reorder", "short", "partial"):
-            with fails("E_TIMEOUT" if mode == "partial" else "E_PROVIDER",
-                       "batch[1]" if mode == "partial" else "batch[0]"):
+        for mode in ("reorder", "short"):
+            with fails("E_PROVIDER", "batch[0]"):
                 sdk.execute_batch([row, row], 1)
+        mode = "partial"
+        results = sdk.execute_batch([row, row], 1)
+        assert [result["outcome"] for result in results] == ["PASS", "REVIEW"]
     mode = "normal"
     registry = root / "registry.yaml"
     original = registry.read_text()
-    registry.write_text(original.replace("registry:", "import:\n  models: [first.yaml]\nregistry:")
-                        .replace("x: facts.x", "x: model.first.risk"))
+    registry.write_text(original.replace("registry:", "import:\n  features: [first.yaml]\nregistry:")
+                        .replace("    - id: fraud", """    - id: first
+      model: first
+      params: {enabled: "${facts.enabled}", label: "${facts.label}", x: "${feature.frequency}"}
+      when: facts.x >= 0
+      next: fraud
+    - id: fraud""")
+                        .replace('x: "${facts.x}"', 'x: "${model.first.risk}"')
+                        .replace("      when: facts.x >= 0\n      next: end", '      when: results.first.status == "COMPLETED"\n      next: end'))
     (root / "first.yaml").write_text("""feature:
   - id: frequency
     from: events
@@ -241,11 +253,6 @@ pipeline:
       where: label == facts.label
       available_at: received
       window: 5m
-model:
-  - id: first
-    from: first
-    params: {enabled: facts.enabled, label: facts.label, x: feature.frequency}
-    fields: {risk: NUMBER, aux: NUMBER}
 """)
     db_file = root / "source.sqlite"
     os.environ["CODEL_MODEL_CHAIN_TEST"] = "sqlite://" + str(db_file)
@@ -283,8 +290,8 @@ model:
         assert json.loads(verified.stdout)["verified"] == 2
     registry.write_text(original)
     mode = "slow"
-    with load(timeout_ms=100) as sdk, fails("E_TIMEOUT"):
-        sdk.execute(row, 1)
+    with load(timeout_ms=100) as sdk:
+        assert sdk.execute(row, 1)["outcome"] == "REVIEW"
 
 
 with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:

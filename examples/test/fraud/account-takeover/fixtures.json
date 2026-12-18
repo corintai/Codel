@@ -2,7 +2,7 @@
   "as_of": 1767225600,
   "responses": {
     "list.blocked_devices": ["d3"],
-    "list.blocked_device_families": ["emulator-"],
+    "list.blocked_device_families": {"match_type": "PREFIX", "entries": ["emulator-"]},
     "feature.failures_10m": [
       {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:50:00Z"},
       {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:51:10Z"},

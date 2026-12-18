@@ -62,10 +62,6 @@ impl Policy {
         }
         json!(index)
     }
-    pub fn model_plan(&self, id: &str) -> Result<&[String]> {
-        self.0.get("model", id)?;
-        Ok(&self.0.model_plans[id])
-    }
     /// Conservative comparison of the two deployments' declared requirements.
     pub fn compatibility(&self, candidate: &Policy) -> Value {
         let old = self.requirements();

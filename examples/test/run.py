@@ -53,7 +53,7 @@ def run(args, policy, tmp, env):
         raise SystemExit(f"{policy}: cases.json has no examples")
     facts = Path(tmp) / "request.json"
     cmd += ["--facts", str(facts)]
-    # Keep one store for the suite so ordered reservations share their state.
+    # Keep one store for the suite so successive authorizations share the same counters.
     for group, case in cases:
         name = f'{group} / {case["name"]}'
         facts.write_text(json.dumps(case["request"]))

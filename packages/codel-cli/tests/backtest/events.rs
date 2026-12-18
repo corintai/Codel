@@ -470,12 +470,6 @@ fn services(keys: &[&str], parallel: bool) -> String {
             .join("\n")
     };
     SIMPLE.replace("  decision:", &format!("  step:\n{steps}\n  decision:"))
-        + r#"service:
-  - id: s
-    from: s
-    operation:
-      - {id: get, read_only: true, response: {fields: {score: INTEGER}}}
-"#
 }
 fn service_reply(i: usize) -> EventReply {
     freeze(i, Ok(json!({"status":200,"body":{"score":i+1}})))
@@ -515,22 +509,27 @@ fn e5_ambiguity_is_atomic_and_reports_physical_indices() {
 fn e7_union_of_both_revisions_and_only_actual_consumption() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let model = r#"model:
-  - id: m
-    from: m
-    params: {amount: facts.amount}
-    fields: {score: INTEGER}
-"#;
-    let base = condition("{any: [facts.amount in list.denied, model.m.score > 5]}")
-        + model
-        + "list: [{id: denied, from: denied, match_type: EXACT}]\n";
-    let old = write_policy(root, "old", &base, SCHEMA);
-    let new = write_policy(
+    let make = |guard: &str, asset: &str| {
+        condition(r#"{all: ['results.m.status == "COMPLETED"', model.m.score > 5]}"#).replace(
+            "  decision:",
+            &format!(
+                r#"  step:
+    - id: m
+      model: {asset}
+      params: {{amount: "${{facts.amount}}"}}
+      when: {guard}
+      next: end
+  decision:"#
+            ),
+        )
+    };
+    let old = write_policy(
         root,
-        "new",
-        &(condition("model.m.score > 5") + &model.replace("from: m", "from: alternate")),
+        "old",
+        &make("facts.amount not in list.denied", "m"),
         SCHEMA,
     );
+    let new = write_policy(root, "new", &make("'true'", "alternate"), SCHEMA);
     let facts = json!({"amount":1});
     let mut plan = EventPlan::new(&new);
     plan.baseline = Some(&old);
@@ -564,7 +563,8 @@ fn e7_union_of_both_revisions_and_only_actual_consumption() {
     );
     assert_eq!(first["diff"]["changed"], false);
     assert_eq!(first["diff"]["observations_changed"], true);
-    assert_eq!(first["diff"]["source_substituted"], true);
+    // Distinct Catalog assets are different logical calls, even with the same local step ID.
+    assert_eq!(first["diff"]["source_substituted"], false);
     assert_eq!(r.pairs[1]["baseline"]["status"], "ok");
     assert_eq!(r.pairs[1]["candidate"]["status"], "missing");
     let mut unused = latest.clone();
@@ -723,8 +723,8 @@ fn e10_project_declared_fields_before_validating_each_side() {
 fn e11_matching_order_exhaustion_and_conflicts() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let old = write_policy(root, "old", &services(&["A", "B"], false), SCHEMA);
-    let new = write_policy(root, "new", &services(&["B", "A"], false), SCHEMA);
+    let old = write_policy(root, "old", &services(&["A", "B"], true), SCHEMA);
+    let new = write_policy(root, "new", &services(&["B", "A"], true), SCHEMA);
     let mut plan = EventPlan::new(&new);
     plan.baseline = Some(&old);
     let facts = json!({"amount":10});
@@ -748,13 +748,13 @@ fn e11_matching_order_exhaustion_and_conflicts() {
     ordered.observations.push(snapshots.observations[0].clone());
     save(root, &[ordered]);
     assert_eq!(invoke(root, "mixed", BOTH, 1)["code"], "E_DATASET");
-    write_policy(root, "new", &services(&["A", "A"], false), SCHEMA);
+    write_policy(root, "new", &services(&["A", "A"], true), SCHEMA);
     let r = run_events_both(root, "twice", &[snapshots], &[]);
-    assert_eq!(r.pairs[0]["candidate"]["observations_used"], json!([0]));
+    // Parallel reads consume evidence atomically.
+    assert_eq!(r.pairs[0]["candidate"]["observations_used"], json!([]));
     assert_eq!(r.errors[0]["reason"], "unrecorded_call");
 
-    let doc = condition("facts.amount in list.denied")
-        + "list: [{id: denied, from: denied, match_type: EXACT}]\n";
+    let doc = condition("facts.amount in list.denied");
     let p = write_policy(root, "new", &doc, SCHEMA);
     let mut entries = prepare_event_observations(&EventPlan::new(&p), &facts, 1000, |_, _| {
         let mut e = freeze(0, Ok(json!(false)));

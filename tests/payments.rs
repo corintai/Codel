@@ -147,7 +147,7 @@ fn loyalty_thresholds_and_blocklist_short_circuit() {
 }
 
 #[test]
-fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
+fn http_outage_never_fabricates_an_assessment() {
     let db = Db::new();
     for empty in [false, true] {
         let mut facts = request();
@@ -157,16 +157,9 @@ fn http_failure_fallback_is_distinct_from_incomplete_mapping() {
         let rec = prepare(&db, facts.clone(), json!({"status":503}));
         let result = rec.result.as_ref().unwrap();
         assert_eq!(result["outcome"], "HOLD");
-        assert_eq!(result["reasons"][0]["code"], "PROVIDER_UNAVAILABLE");
-        assert_eq!(result["set"]["provider_available"], false);
-        assert_eq!(result["set"]["provider_score"], 0);
-        assert_eq!(result["set"].get("average_amount_cents").is_none(), empty);
+        assert_eq!(result["reasons"][0]["code"], "INCOMPLETE_ASSESSMENT");
+        assert!(prepared(&facts, &rec).is_none());
         assert_eq!(calls(&rec).iter().filter(|k| **k == "service").count(), 1);
-        screen(
-            &facts,
-            &rec,
-            decision("HOLD", "PROVIDER_UNAVAILABLE", &["REQUEST_IDENTITY_CHECK"]),
-        );
     }
     for body in [
         json!({"available":true,"score":null}),

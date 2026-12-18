@@ -122,7 +122,7 @@ impl Runtime {
             self.remote
                 .get(name)
                 .ok_or_else(invalid)?
-                .check(&c.declaration)?;
+                .check(&self.config.model_signature(logical(c))?)?;
             let expected = row.response.as_ref().map_err(Clone::clone)?;
             codel_inference::verify_prediction(expected, expected, atol, rtol)?;
         }

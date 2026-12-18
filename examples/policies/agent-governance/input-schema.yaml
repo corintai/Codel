@@ -75,14 +75,9 @@ fields:
   budget_id:
     type: STRING
     required: false
+    description: "采购系统核验过的预算编号，用于查询账本可用余额。"
   vendor:
     type: STRING
-    required: false
-  budget_cents:
-    type: INTEGER
-    required: false
-  spent_cents:
-    type: INTEGER
     required: false
   amount_cents:
     type: INTEGER

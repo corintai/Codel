@@ -7,22 +7,22 @@ use std::io::Write;
 pub enum Command {
     /// Create an empty runtime home without replacing any operator files.
     Init,
-    /// Check declared SQL tables and columns against live databases without publishing a catalog.
+    /// Check declared SQL tables and columns against live databases without publishing a Resource Catalog.
     Check {
-        /// Override the runtime home's bindings.yaml.
+        /// Select a Resource Bindings file instead of the runtime home's bindings.yaml.
         #[arg(long)]
         bindings: Option<PathBuf>,
         /// Require this SQL provider and ignore other connections.
         #[arg(long)]
         provider: Option<String>,
     },
-    /// Derive a catalog from trusted configuration, without opening any connectors.
+    /// Derive a Resource Catalog from trusted configuration, without opening any connectors.
     Refresh {
-        /// Override the runtime home's bindings.yaml.
+        /// Select a Resource Bindings file instead of the runtime home's bindings.yaml.
         #[arg(long)]
         bindings: Option<PathBuf>,
     },
-    /// List logical asset IDs from the current bindings.
+    /// List logical asset IDs from the current Resource Bindings.
     List,
     /// Find logical assets by ID, description or advertised capability.
     Search { query: String },

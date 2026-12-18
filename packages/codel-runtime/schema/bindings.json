@@ -198,7 +198,7 @@
       "properties": {
         "description": {"$ref": "contract.json#/definitions/list/properties/description"},
         "key": {"$ref": "contract.json#/definitions/list/properties/key"},
-        "match_types": {"$ref": "contract.json#/definitions/list/properties/match_types"},
+        "match_type": {"$ref": "contract.json#/definitions/list/properties/match_type"},
         "table": {"type": "string"},
         "field": {"type": "string"},
         "visible_at": {"type": "string"},
@@ -214,7 +214,7 @@
         "cache_ttl": {"type": "integer", "minimum": 0},
         "reload_interval": {"type": "integer", "minimum": 0}
       },
-      "required": ["description", "key", "match_types"]
+      "required": ["description", "key", "match_type"]
     },
     "service": {
       "type": "object",

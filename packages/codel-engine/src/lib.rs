@@ -124,7 +124,7 @@ struct Run<'a> {
     collect: bool,
     remaining: ExecutionLimits,
     vars: V,
-    service: V,
+    outputs: V,
     results: V,
     total: i32,
     stack: Vec<String>,
@@ -303,7 +303,7 @@ fn new_run<'a>(
         trace,
         vars: json!({}),
         results: json!({}),
-        service: json!({}),
+        outputs: json!({}),
         total: 0,
         stack: vec![],
         cache: BTreeMap::new(),
@@ -662,7 +662,7 @@ impl Run<'_> {
     }
     async fn pipeline(&mut self, id: &str) -> Result<Option<V>> {
         let p = self.p.get("pipeline", id)?;
-        let old_service = std::mem::replace(&mut self.service, json!({}));
+        let old_outputs = std::mem::replace(&mut self.outputs, json!({}));
         let old_results = std::mem::replace(&mut self.results, json!({}));
         self.stack.push(id.into());
         let result = self.run_steps(id, p).await.map_err(|e| {
@@ -672,7 +672,7 @@ impl Run<'_> {
             )
         });
         self.stack.pop();
-        self.service = old_service;
+        self.outputs = old_outputs;
         self.results = old_results;
         result
     }
@@ -734,13 +734,30 @@ impl Run<'_> {
                     }
                 }
                 "parallel" => {
-                    if run {
-                        self.parallel(items(&step["parallel"])).await?
-                    }
+                    let members = items(&step["parallel"]);
+                    let status = if run {
+                        self.parallel(members).await?;
+                        if members
+                            .iter()
+                            .any(|m| self.results[text(&m["id"])]["status"] == "FAILED")
+                        {
+                            "FAILED"
+                        } else {
+                            "COMPLETED"
+                        }
+                    } else {
+                        for member in members {
+                            self.results[text(&member["id"])] = json!({"status":"SKIPPED"});
+                        }
+                        "SKIPPED"
+                    };
+                    self.results[text(&step["id"])] = json!({"status":status});
                 }
-                "service" => {
+                "service" | "model" | "graph" => {
                     if run {
-                        self.service_step(step).await?
+                        self.external_step(step).await?
+                    } else {
+                        self.results[text(&step["id"])] = json!({"status":"SKIPPED"});
                     }
                 }
                 _ => {
@@ -786,11 +803,16 @@ impl Run<'_> {
         }
         if let Some(intents) = response.get_mut("actions").and_then(V::as_array_mut) {
             for intent in intents {
+                intent.as_object_mut().unwrap().remove("to");
                 let decl = self.p.get("action", text(&intent["action"]))?;
                 if let Some(params) = intent.get_mut("params") {
                     *params = self.values(params).await?;
                     for (key, value) in pairs(params) {
-                        if !matches_type(value, text(&decl["params"][key])) {
+                        eval::scalar(value)?;
+                        if decl["params"][key]
+                            .as_str()
+                            .is_some_and(|t| !matches_type(value, t))
+                        {
                             return Err(failure("invalid Action parameter type"));
                         }
                     }

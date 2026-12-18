@@ -573,7 +573,7 @@
       "category": "信贷风控",
       "title": "续贷评估",
       "pipeline": "renewal",
-      "hint": "先核对授权和担保关系，再按工资下四分位数与核实月收入中的较低值计算。月供单位为元，超过 40% 进入复核。",
+      "hint": "月供超过核实上限或担保关系触发风险时转复核。同一借款人连续两次转复核提示升级，通过清零；未完成评估不计数。",
       "examples": [
         {
           "name": "月供恰好四成",
@@ -621,7 +621,8 @@
           "expected": {
             "outcome": "REVIEW",
             "set": {
-              "consecutive_reviews": 1
+              "consecutive_reviews": 1,
+              "escalate_review": false
             },
             "actions": [
               {
@@ -648,7 +649,8 @@
           "expected": {
             "outcome": "REVIEW",
             "set": {
-              "consecutive_reviews": 1
+              "consecutive_reviews": 1,
+              "escalate_review": false
             },
             "actions": [
               {

@@ -166,13 +166,20 @@ fn intersect(a: &mut Proof, b: &Proof) {
 #[derive(Default)]
 pub struct ContractTypes {
     pub features: BTreeMap<String, String>,
+    pub states: BTreeMap<String, String>,
+    pub actions: BTreeMap<String, BTreeMap<String, String>>,
     pub lists: BTreeMap<String, String>,
     pub params: BTreeMap<(String, String), BTreeMap<String, String>>,
     pub responses: BTreeMap<(String, String), BTreeMap<String, String>>,
 }
 impl ContractTypes {
     pub fn check(&self, p: &Program) -> Result<()> {
-        if self.features.is_empty() && self.lists.is_empty() && self.params.is_empty() {
+        if self.states.is_empty()
+            && self.actions.is_empty()
+            && self.features.is_empty()
+            && self.lists.is_empty()
+            && self.params.is_empty()
+        {
             return Ok(());
         }
         verify_with(p, &feature::Expansion::default(), Some(self)).map_err(|mut e| {
@@ -194,6 +201,13 @@ struct Check<'a> {
     anonymous: bool,
 }
 impl Check<'_> {
+    fn state_type<'a>(&'a self, id: &str, v: &'a V) -> &'a str {
+        self.contracts
+            .and_then(|c| c.states.get(id))
+            .map(String::as_str)
+            .or_else(|| v["value_type"].as_str())
+            .unwrap_or("?")
+    }
     // The result read has already passed reachability and completion checks.
     // Recover root presence only. A later overwrite can invalidate field proofs.
     fn prove_writes(&self, b: &mut Proof, step: &str, signal: Option<&str>) {
@@ -220,6 +234,48 @@ impl Check<'_> {
                 }
             }
             _ => {}
+        }
+    }
+    fn prove_status(&self, b: &mut Proof, step: &str, status: &V, equal: bool) {
+        let Some((kind, target)) = self.calls.get(step) else {
+            return;
+        };
+        if !matches!(kind.as_str(), "service" | "model" | "graph" | "parallel") {
+            if (status == "COMPLETED" && equal) || (status == "SKIPPED" && !equal) {
+                b.insert(format!("completed.{step}"));
+            }
+            return;
+        }
+        // Skipped calls leave older values intact. A failure writes null.
+        let ran = (status == "SKIPPED" && !equal)
+            || (equal && (status == "FAILED" || status == "COMPLETED"))
+            || b.contains(&format!("ran.{step}"));
+        if !ran {
+            return;
+        }
+        b.insert(format!("ran.{step}"));
+        let completed = (status == "COMPLETED" && equal) || (status == "FAILED" && !equal);
+        let latest = b.contains(&format!("{target}.#writer.{step}"));
+        let mut prove_output = |key: &str| {
+            b.insert(key.to_owned());
+            if completed {
+                b.insert(format!("{key}.#nonnull"));
+            }
+        };
+        if kind != "parallel" {
+            if latest {
+                prove_output(target);
+            }
+        } else {
+            // Parallel outputs are reserved and cannot be overwritten.
+            let pipe = &self.p.unwrap().resources["pipeline"][target];
+            let group = items(&pipe["step"])
+                .iter()
+                .find(|s| s["id"] == step)
+                .unwrap();
+            for member in items(&group["parallel"]) {
+                prove_output(&self.calls[text(&member["id"])].1);
+            }
         }
     }
     fn refine(&self, b: &mut Proof, w: &V, yes: bool) {
@@ -253,6 +309,9 @@ impl Check<'_> {
                 }
             }
             E::FieldAccess(a) if yes => {
+                if a[0] == "graph" && a.last().is_some_and(|field| field == "complete") {
+                    b.insert(format!("{}.#covered", a.join(".")));
+                }
                 b.insert(a.join("."));
                 if let [kind, step, field] = a.as_slice() {
                     if kind == "results" && field == "matched" {
@@ -264,6 +323,7 @@ impl Check<'_> {
                 if let Some(path) = e.variable_null_path() {
                     if yes == (*op == Op::Ne) {
                         b.present(path);
+                        b.insert(format!("{}.#nonnull", path.join(".")));
                     }
                     return;
                 }
@@ -271,12 +331,8 @@ impl Check<'_> {
                     if let E::FieldAccess(a) = &**x {
                         let eq = yes == (*op == Op::Eq);
                         if let E::Literal(v) = &**y {
-                            if a.len() == 3
-                                && a[0] == "results"
-                                && a[2] == "status"
-                                && ((v == "COMPLETED" && eq) || (v == "SKIPPED" && !eq))
-                            {
-                                b.insert(format!("completed.{}", a[1]));
+                            if a.len() == 3 && a[0] == "results" && a[2] == "status" {
+                                self.prove_status(b, &a[1], v, eq);
                             }
                             if eq && a.len() == 3 && a[0] == "results" && a[2] == "signal" {
                                 if let Some(signal) = v.as_str() {
@@ -333,30 +389,61 @@ impl Check<'_> {
         if path == "total_score" && self.scope == "conclusion" && self.scored {
             return Ok("INTEGER".into());
         }
-        if a.len() < 2 || self.scope == "conclusion" && kind != "vars" || test && kind != "vars" {
+        if a.len() < 2
+            || self.scope == "conclusion" && kind != "vars"
+            || test && !matches!(kind, "vars" | "service" | "model" | "graph")
+        {
             return Err(issue());
         }
         let id = &a[1];
         let root = a[..2].join(".");
-        if self.scope == "params" && !matches!(kind, "vars" | "feature" | "service") {
+        if self.scope == "params"
+            && !matches!(kind, "vars" | "feature" | "service" | "model" | "graph")
+        {
             return Err(issue());
         }
-        if kind == "service" || kind == "vars" {
-            if kind == "service" && self.scope == "entry" {
+        if matches!(kind, "service" | "model" | "graph" | "vars") {
+            if kind != "vars" && self.scope == "entry" {
                 return Err(issue());
             }
             // Pipeline-local outputs have no type until a caller is selected.
-            if self.anonymous && kind == "service" {
+            if self.anonymous && kind != "vars" {
                 return Ok("?".into());
             }
             let t = self.vars.get(&root).ok_or_else(issue)?;
-            if !test && !self.anonymous && !b.contains(&root) && !b.contains(&path) {
+            if (!test || kind != "vars")
+                && !self.anonymous
+                && !b.contains(&root)
+                && !b.contains(&path)
+            {
                 return Err(issue());
+            }
+            if !test
+                && !self.anonymous
+                && t == "OBJECT"
+                && !b.contains(&format!("{root}.#nonnull"))
+                && !b.contains(&format!("{path}.#nonnull"))
+            {
+                return Err(invalid(&format!(
+                    "nullable {path}: guard with != null or a COMPLETED status"
+                )));
             }
             if a.len() == 2 {
                 return Ok(t.clone());
             }
             if t != "OBJECT" && t != "?" {
+                return Err(issue());
+            }
+            if kind == "graph" {
+                return match a[2].as_str() {
+                    "complete" if a.len() == 3 => Ok("BOOLEAN".into()),
+                    "count" if a.len() == 3 && b.contains(&format!("{root}.complete.#covered")) => {
+                        Ok("INTEGER".into())
+                    }
+                    _ => Err(issue()),
+                };
+            }
+            if kind == "model" && a.len() != 3 {
                 return Err(issue());
             }
             if let Some(map) = b.mappings.get(&root) {
@@ -403,36 +490,15 @@ impl Check<'_> {
             }
             .into());
         }
-        if a.len() != 3 || !matches!(kind, "model" | "graph" | "state") {
+        if a.len() != 3 || kind != "state" {
             return Err(issue());
         }
         let v = p.get(kind, id)?;
-        for key in ["source", "start", "key"] {
-            if let Some(s) = v[key].as_str() {
-                self.fact(s, b, false)?;
-            }
-        }
-        if kind == "model" {
-            let mut seen = Proof::new();
-            for upstream in &p.model_plans[id] {
-                for (_, val) in pairs(&p.get("model", upstream)?["params"]) {
-                    let path = text(val);
-                    if let Some(name) = path.strip_prefix("feature.") {
-                        self.feature_facts(name, b, &mut seen)?;
-                    } else if path.starts_with("facts.") {
-                        scalar(&self.fact(path, b, false)?)?;
-                    }
-                }
-            }
-        }
-        match (kind, a[2].as_str()) {
-            ("model", s) => Ok(v["fields"][s].as_str().ok_or_else(issue)?.into()),
-            ("state", "found") | ("graph", "complete") => Ok("BOOLEAN".into()),
-            ("state", "value") if self.anonymous || b.contains(&format!("{root}.found")) => {
-                Ok(text(&v["value_type"]).into())
-            }
-            ("graph", "count") if self.anonymous || b.contains(&format!("{root}.complete")) => {
-                Ok("INTEGER".into())
+        self.fact(text(&v["key"]), b, false)?;
+        match a[2].as_str() {
+            "found" => Ok("BOOLEAN".into()),
+            "value" if self.anonymous || b.contains(&format!("{root}.found")) => {
+                Ok(self.state_type(id, v).into())
             }
             _ => Err(issue()),
         }
@@ -514,6 +580,9 @@ impl Check<'_> {
                     let E::FieldAccess(a) = &args[0] else {
                         return Err(invalid("expected path"));
                     };
+                    if matches!(a[0].as_str(), "service" | "model" | "graph") {
+                        return Err(invalid("use a call output null guard"));
+                    }
                     self.path(a, b, true)?;
                     return Ok("BOOLEAN".into());
                 }
@@ -574,7 +643,10 @@ impl Check<'_> {
             }
             E::Binary(l, op, r) => {
                 if let Some(path) = e.variable_null_path() {
-                    scalar(&self.path(path, b, true)?)?;
+                    let ty = self.path(path, b, true)?;
+                    if ty != "OBJECT" || path.len() != 2 {
+                        scalar(&ty)?;
+                    }
                     return Ok("BOOLEAN".into());
                 }
                 let left = self.expression(l, b)?;
@@ -602,9 +674,6 @@ impl Check<'_> {
                                         ),
                                     )
                                 })?;
-                            }
-                            if matches!(text(&list["match_type"]), "PREFIX" | "REGEX") {
-                                require(&left, "STRING")?
                             }
                             return Ok("BOOLEAN".into());
                         }
@@ -682,21 +751,31 @@ impl Check<'_> {
                                 .unwrap_or(std::slice::from_ref(lit))
                             {
                                 let (k, target) = &self.calls[&a[1]];
-                                let res = p.get(k, target)?;
+
                                 let ok = match a[2].as_str() {
-                                    "status" => s == "COMPLETED" || s == "SKIPPED",
-                                    "signal" if k == "pipeline" => items(&res["decision"])
-                                        .iter()
-                                        .any(|x| x["results"]["outcome"] == *s),
-                                    "signal" if k == "table" => items(&res["row"])
+                                    "status" => {
+                                        s == "COMPLETED"
+                                            || s == "SKIPPED"
+                                            || (s == "FAILED"
+                                                && matches!(
+                                                    k.as_str(),
+                                                    "service" | "model" | "graph" | "parallel"
+                                                ))
+                                    }
+                                    "signal" if k == "pipeline" => {
+                                        items(&p.get(k, target)?["decision"])
+                                            .iter()
+                                            .any(|x| x["results"]["outcome"] == *s)
+                                    }
+                                    "signal" if k == "table" => p.table_rows[target]
                                         .iter()
                                         .any(|x| x.get("signal").map_or(s == "PASS", |v| v == s)),
-                                    "signal" if res["mode"] == "VETO" => {
+                                    "signal" if p.get(k, target)?["mode"] == "VETO" => {
                                         s == "PASS" || s == "DECLINE"
                                     }
-                                    "signal" => {
-                                        items(&res["conclusion"]).iter().any(|x| x["signal"] == *s)
-                                    }
+                                    "signal" => items(&p.get(k, target)?["conclusion"])
+                                        .iter()
+                                        .any(|x| x["signal"] == *s),
                                     _ => true,
                                 };
                                 if !ok {
@@ -749,7 +828,7 @@ impl Check<'_> {
     // Collect request-wide writer types before following any route. Presence
     // remains caller-specific. Revisit a dependent expression only when one
     // of its inputs acquires a type or widens from INTEGER to NUMBER.
-    fn declarations(&mut self, expansion: &feature::Expansion) -> Result<()> {
+    fn declarations(&mut self) -> Result<()> {
         let p = self.p.unwrap();
         self.anonymous = true;
         self.scope = "rule";
@@ -788,14 +867,7 @@ impl Check<'_> {
             for step in items(&pipe["step"]) {
                 let key = text(&step["output"]);
                 if key.starts_with("vars.") {
-                    let (id, op) = service_target(step)?;
-                    let mapping = &p.get("service", id)?["operations"][op]["response"]["fields"];
-                    let t = if pairs(mapping).next().is_some() {
-                        "OBJECT"
-                    } else {
-                        "?"
-                    };
-                    self.writer(key, t.into())?;
+                    self.writer(key, "OBJECT".into())?;
                 }
             }
         }
@@ -805,7 +877,20 @@ impl Check<'_> {
             let (id, row, key, val) = writes[i];
             let locate = |e: Error| {
                 let (kind, path) = match row {
-                    Some(i) => ("table", format!("/table/row/{i}/set/{key}")),
+                    Some(i) => {
+                        let table = &p.resources["table"][id];
+                        let path = if i == items(&table["rows"]).len() {
+                            format!("/table/default/{key}")
+                        } else {
+                            let j = items(&table["inputs"]).len()
+                                + items(&table["outputs"])
+                                    .iter()
+                                    .position(|name| name == key)
+                                    .expect("declared table output");
+                            format!("/table/rows/{i}/{j}")
+                        };
+                        ("table", path)
+                    }
                     None => ("rule", format!("/rule/set/{key}")),
                 };
                 e.at(&p.origins[&(kind.into(), id.clone())], &path)
@@ -817,21 +902,6 @@ impl Check<'_> {
             if self.vars[key] != old {
                 if let Some(deps) = readers.get(key) {
                     pending.extend(deps);
-                }
-            }
-        }
-        // Defaults must be valid even when unused or overridden. Caller
-        // availability is checked separately for winning parameters only.
-        self.scope = "params";
-        for (id, service) in p.all("service") {
-            for (op, decl) in pairs(&service["operations"]) {
-                for (key, value) in pairs(&decl["params"]) {
-                    self.value(value, &empty).map_err(|e| {
-                        e.at(
-                            &p.origins[&("service".into(), id.clone())],
-                            &format!("{}/params/{key}", expansion.operation_path(id, op)),
-                        )
-                    })?;
                 }
             }
         }
@@ -993,7 +1063,7 @@ impl Check<'_> {
                     merge(&mut incoming, text(&fallback["next"]), env);
                     continue;
                 }
-                "parallel" | "service" => {
+                "parallel" | "service" | "model" | "graph" => {
                     self.scope = "params";
                     let before = env.clone();
                     let calls = if k == "parallel" {
@@ -1002,14 +1072,27 @@ impl Check<'_> {
                         std::slice::from_ref(s)
                     };
                     for s in calls {
-                        let (service, operation) = service_target(s)?;
-                        let op = &p.get("service", service)?["operations"][operation];
-                        let mut params: BTreeMap<_, _> = pairs(&op["params"]).collect();
-                        params.extend(pairs(&s["params"]));
+                        let kind = step_kind(s)?;
+                        if kind == "graph"
+                            && !matches!(
+                                self.fact(text(&s["start"]), &before, false)?.as_str(),
+                                "STRING" | "INTEGER"
+                            )
+                        {
+                            return Err(ty("Graph start requires a string or integer"));
+                        }
+                        let (service, operation) = if kind == "service" {
+                            service_target(s)?
+                        } else {
+                            (text(&s[kind]), "")
+                        };
                         let signature = (service.to_owned(), operation.to_owned());
                         let expected = self.contracts.and_then(|c| c.params.get(&signature));
-                        for (param, val) in params {
+                        for (param, val) in pairs(&s["params"]) {
                             let actual = self.value(val, &before)?;
+                            if kind == "model" {
+                                scalar(&actual)?;
+                            }
                             if let Some(t) = expected.and_then(|m| m.get(param)) {
                                 let ty = if actual.starts_with("ARRAY:") {
                                     "ARRAY"
@@ -1020,7 +1103,8 @@ impl Check<'_> {
                                     err(
                                         "E_BINDING",
                                         format!(
-                                            "{service}.{operation}.{param} expects {t}, found {ty}"
+                                            "{}.{param} expects {t}, found {ty}",
+                                            text(&s[kind])
                                         ),
                                     )
                                 })?;
@@ -1029,37 +1113,48 @@ impl Check<'_> {
                         let key = s["output"]
                             .as_str()
                             .map(str::to_owned)
-                            .unwrap_or_else(|| format!("service.{}", text(&s["id"])));
-                        let m = &op["response"]["fields"];
+                            .unwrap_or_else(|| format!("{kind}.{}", text(&s["id"])));
                         let response = self.contracts.and_then(|c| c.responses.get(&signature));
-                        let mapped = pairs(m).next().is_some() || response.is_some();
-                        self.writer(&key, if mapped { "OBJECT" } else { "?" }.into())?;
+                        self.writer(&key, "OBJECT".into())?;
                         env.retain(|x| !x.starts_with(&format!("{key}.")));
-                        if mapped {
-                            let fields: BTreeMap<_, _> = pairs(m)
-                                .map(|(k, _)| {
-                                    let ty = op["response"]["fields"][k].as_str().unwrap_or("?");
-                                    (k.clone(), ty.to_owned())
-                                })
-                                .collect();
-                            let fields = response.cloned().unwrap_or(fields);
-                            // Keep per-field proofs for reads under the same immutable guard.
+                        if let Some(fields) = response {
                             env.extend(fields.keys().map(|field| format!("{key}.{field}")));
-                            env.mappings.insert(key.clone(), fields);
+                            env.mappings.insert(key.clone(), fields.clone());
                         } else {
                             env.mappings.remove(&key);
                         }
+                        let member = text(&s["id"]);
+                        self.calls.insert(member.into(), (kind.into(), key.clone()));
+                        current.insert(format!("results.{member}"));
+                        env.insert(format!("results.{member}"));
+                        env.insert(format!("ran.{member}"));
                         env.insert(key);
+                    }
+                    if k == "parallel" {
+                        self.calls
+                            .insert(step_id.into(), ("parallel".into(), id.into()));
+                        env.insert(format!("ran.{step_id}"));
+                        current.insert(format!("results.{step_id}"));
+                        env.insert(format!("results.{step_id}"));
                     }
                 }
                 "state" => {
                     let v = p.get(k, target)?;
                     self.fact(text(&v["key"]), &env, false)?;
-                    let t = text(&v["value_type"]);
-                    if s["operation"] == "INCREMENT" && t != "INTEGER" {
+                    let t = self.state_type(target, v);
+                    if s["operation"] == "INCREMENT" && !matches!(t, "INTEGER" | "?") {
                         return Err(ty("INCREMENT requires INTEGER State"));
                     }
-                    require(&self.value(&s["value"], &env)?, t)?;
+                    let actual = self.value(&s["value"], &env)?;
+                    scalar(&actual)?;
+                    require(
+                        &actual,
+                        if s["operation"] == "INCREMENT" {
+                            "INTEGER"
+                        } else {
+                            t
+                        },
+                    )?;
                     env.insert(format!("state.{target}.found"));
                 }
                 _ => {
@@ -1073,15 +1168,18 @@ impl Check<'_> {
                             let local = |s: &str| {
                                 s.starts_with("results.")
                                     || s.starts_with("completed.")
+                                    || s.starts_with("ran.")
                                     || s.starts_with("service.")
+                                    || s.starts_with("model.")
+                                    || s.starts_with("graph.")
                             };
                             let old_vars = self.vars.clone();
                             self.vars.retain(|x, _| !local(x));
                             let mut child = env.clone();
-                            child.retain(|s| !local(s));
+                            child.retain(|s| !local(s) && !s.contains(".#writer."));
                             self.pipeline(target, &mut child)?;
                             env.retain(|s| local(s));
-                            child.retain(|s| !local(s));
+                            child.retain(|s| !local(s) && !s.contains(".#writer."));
                             env.extend(child.known);
                             env.mappings.extend(child.mappings);
                             for (guard, fields) in child.guarded {
@@ -1110,6 +1208,18 @@ impl Check<'_> {
                     }
                 }
             }
+            // A skipped call preserves the prior output. Only a positive
+            // completion test may recover this conditional writer.
+            if matches!(k, "service" | "model" | "graph" | "parallel") {
+                for call in std::iter::once(s)
+                    .chain(items(&s["parallel"]))
+                    .filter(|call| call.get("parallel").is_none())
+                {
+                    let member = text(&call["id"]);
+                    let key = &self.calls[member].1;
+                    env.insert(format!("{key}.#writer.{member}"));
+                }
+            }
             merge(&mut incoming, text(&s["next"]), env);
         }
         *b = incoming.remove("end").ok_or_else(|| graph("missing end"))?;
@@ -1125,7 +1235,16 @@ impl Check<'_> {
             for intent in items(&row["results"]["actions"]) {
                 let decl = p.get("action", text(&intent["action"]))?;
                 for (key, x) in pairs(&intent["params"]) {
-                    require(&self.value(x, &selected)?, text(&decl["params"][key]))?;
+                    let actual = self.value(x, &selected)?;
+                    scalar(&actual)?;
+                    let expected = self
+                        .contracts
+                        .and_then(|c| c.actions.get(text(&intent["to"])))
+                        .and_then(|m| m.get(key))
+                        .map(String::as_str)
+                        .or_else(|| decl["params"][key].as_str())
+                        .unwrap_or("?");
+                    require(&actual, expected)?;
                 }
             }
             self.refine(&mut env, &row["when"], false)
@@ -1195,23 +1314,13 @@ fn verify_with(
             .map_err(locate)?
     }
     c.anonymous = false;
-    for (k, key) in [("model", "params"), ("graph", "start"), ("state", "key")] {
-        for (_, v) in p.all(k) {
-            if k == "model" {
-                for (_, x) in pairs(&v[key]) {
-                    if text(x).starts_with("facts.") {
-                        scalar(&c.fact(text(x), &Proof::new(), true)?)?
-                    }
-                }
-            } else {
-                let t = c.fact(text(&v[key]), &Proof::new(), true)?;
-                if t != "STRING" && t != "INTEGER" {
-                    return Err(ty("invalid external fact type"));
-                }
-            }
+    for (_, v) in p.all("state") {
+        let t = c.fact(text(&v["key"]), &Proof::new(), true)?;
+        if !matches!(t.as_str(), "STRING" | "INTEGER") {
+            return Err(ty("invalid external fact type"));
         }
     }
-    c.declarations(expansion)?;
+    c.declarations()?;
     let declared = c.vars.clone();
     let mut prior = Proof::new();
     for row in items(&p.registry) {

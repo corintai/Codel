@@ -30,6 +30,7 @@ provider:
             response:
               available: {type: BOOLEAN, description: "检查结果是否可用"}
               trusted: {type: BOOLEAN, description: "设备是否可信"}
+
       document_access:
         description: "项目文档访问权限"
         operations:
@@ -44,6 +45,7 @@ provider:
               project: {type: STRING, description: "项目编号"}
             response:
               allowed: {type: BOOLEAN, description: "是否允许访问"}
+
       export_scan:
         description: "数据导出检查"
         operations:
@@ -65,7 +67,7 @@ provider:
       allowed_export_targets:
         description: "获准导出的目标"
         key: {type: STRING, description: "目标编号"}
-        match_types: [REGEX]
+        match_type: REGEX
 
   - id: administrators_memory
     type: memory
@@ -74,7 +76,7 @@ provider:
       system_administrators:
         description: "系统管理员"
         key: {type: STRING, description: "用户编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: scenario_sqlite
     type: sql
@@ -94,6 +96,7 @@ provider:
           dimensions: [subject]
           timestamp: occurred_at
           methods: [COUNT, DISTINCT, SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE, STDDEV]
+
       download_log_history:
         description: "按主体分组的下载时间记录"
         fields:
@@ -103,6 +106,7 @@ provider:
         temporal:
           dimensions: [subject]
           timestamp: occurred_at
+
       download_log_limits:
         description: "滚动 24 小时下载上限（MB）"
         fields:
@@ -117,7 +121,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       security_counters:
-        description: "连续异常下载次数"
+        description: "按账号累计下载策略连续命中次数，正常放行后清零。"
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -143,7 +147,7 @@ provider:
       blocked_networks:
         description: "隔离网络前缀"
         key: {type: STRING, description: "隔离网络前缀的匹配键"}
-        match_types: [PREFIX]
+        match_type: PREFIX
 
   - id: download_model_http
     type: http
@@ -167,6 +171,7 @@ provider:
         params:
           subject: {type: STRING, description: "下载账号"}
           size_mb: {type: INTEGER, description: "请求下载量（MB）"}
+          escalate: {type: BOOLEAN, description: "同一账号连续两次或以上触发告警时升级处理"}
 
   - id: isolated_download_counter_http
     type: http

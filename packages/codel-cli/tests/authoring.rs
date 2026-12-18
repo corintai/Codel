@@ -309,7 +309,7 @@ fields:
         .as_array()
         .unwrap()
         .iter()
-        .any(|w| w["at"] == "table/limit_table/row"
+        .any(|w| w["at"] == "table/limit_table/rows"
             && w["index"] == 1
             && w["code"] == "unreachable_row"));
 }
@@ -592,6 +592,7 @@ fn format_optional_bindings_without_resolving_providers() {
         description: "One row per account"
         fields:
           status: {type: STRING, description: "State: \"pending\" #1"}
+
       two: {table: b}
 
   # Local fallback
@@ -606,6 +607,118 @@ fn format_optional_bindings_without_resolving_providers() {
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
     cli(root, &["fmt", "--include-bindings", "--check"], true);
     assert_eq!(cli(root, &["fmt"], true)["changed"], serde_json::json!([]));
+}
+
+#[test]
+fn fmt_catalog_header_spacing_and_descriptions_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    cli(root, &["init"], true);
+    cli(root, &["fmt"], true);
+    let path = root.join("catalog.yaml");
+    let original = r#"# Resource Catalog
+destinations:
+  review:
+    description: 风险
+      "复核" # keep
+    params: {}
+  # Signal only
+  counter:
+    description: 'Review
+      counter' # totals
+    params: {}
+feature_sources:
+  account_balances:
+    description: |-
+      Balance
+      in cents
+    fields:
+      account_id: {type: STRING, description: 账户编号}
+    lookup:
+      keys:
+        - account_id
+  borrower_profiles:
+    description: "Profile"
+    fields: {}
+revision: abc123 # snapshot
+
+schema_version: 11
+services:
+  records: {}
+"#;
+    fs::write(&path, original).unwrap();
+    assert!(cli(root, &["fmt", "--check"], false)
+        .to_string()
+        .contains("catalog.yaml"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(
+        cli(root, &["fmt"], true)["changed"],
+        serde_json::json!(["catalog.yaml"])
+    );
+    let formatted = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        formatted,
+        r#"# Resource Catalog
+schema_version: 11
+revision: abc123 # snapshot
+
+destinations:
+  review:
+    description: "风险 \"复核\"" # keep
+    params: {}
+
+  # Signal only
+  counter:
+    description: "Review counter" # totals
+    params: {}
+
+feature_sources:
+  account_balances:
+    description: "Balance\nin cents"
+    fields:
+      account_id: {type: STRING, description: "账户编号"}
+    lookup:
+      keys:
+        - account_id
+
+  borrower_profiles:
+    description: "Profile"
+    fields: {}
+
+services:
+  records: {}
+"#
+    );
+    assert_eq!(
+        codel::decode_source(&formatted).unwrap(),
+        codel::decode_source(original).unwrap()
+    );
+    cli(root, &["fmt", "--check"], true);
+}
+
+#[test]
+fn fmt_standalone_runtime_yaml_needs_no_registry_or_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (flag, name, src, expected) in [
+        ("--catalog", "flow.yaml",
+         "{lists: {}, revision: abc, schema_version: 11} # snapshot\n",
+         "# snapshot\nschema_version: 11\nrevision: abc\n\nlists: {}\n"),
+        ("--catalog", "snapshot.yml",
+         "revision: v1\nlists: {a: {description: A}, b: {description: B}}\nschema_version: 11\n",
+         "schema_version: 11\nrevision: v1\n\nlists:\n  a:\n    description: \"A\"\n\n  b:\n    description: \"B\"\n"),
+        ("--bindings", "bindings.yaml",
+         "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: 'It''s a review'\n        params: {}\n      metric: {}\n",
+         "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: \"It's a review\"\n        params: {}\n\n      metric: {}\n"),
+    ] {
+        let path = root.join(name);
+        fs::write(&path, src).unwrap();
+        cli(root, &["fmt", flag, name, "--check"], false);
+        assert_eq!(fs::read_to_string(&path).unwrap(), src);
+        cli(root, &["fmt", flag, name], true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        cli(root, &["fmt", flag, name, "--check"], true);
+    }
 }
 
 #[test]
@@ -944,14 +1057,13 @@ pipeline:
   decision: [{default: true, results: {outcome: PASS}}]
 table:
   id: limits
-  columns: [facts.points, facts.n]
-  row:
-    - conditions: [>= 750, != 0] # first row
-      signal: APPROVE
-    - conditions: ['>= 700', *]
-      signal: REVIEW
-    - default: true
-      signal: PASS
+  inputs: [facts.points, facts.n]
+  outputs: [signal]
+  rows:
+    - [>= 750, != 0, APPROVE] # first row
+    - ['>= 700', *, REVIEW]
+  default:
+    signal: PASS
 "#;
     fs::write(&path, src).unwrap();
     assert!(cli(root, &["compile"], false)
@@ -960,10 +1072,10 @@ table:
     cli(root, &["fmt"], true);
     let out = fs::read_to_string(&path).unwrap();
     assert!(
-        out.contains(r#"conditions: [">= 750", "!= 0"] # first row"#),
+        out.contains(r#"- [">= 750", "!= 0", APPROVE] # first row"#),
         "{out}"
     );
-    assert!(out.contains(r#"conditions: [">= 700", "*"]"#), "{out}");
+    assert!(out.contains(r#"- [">= 700", "*", REVIEW]"#), "{out}");
     assert!(out.contains("default: true"));
     assert!(cli(root, &["compile"], true).get("warnings").is_none());
     cli(root, &["fmt", "--check"], true);

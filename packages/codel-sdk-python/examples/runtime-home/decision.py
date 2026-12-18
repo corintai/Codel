@@ -17,7 +17,7 @@ def publish(db, tenant, revision, entries):
             "lists": {"flagged_devices": {
                 "description": "Devices flagged for manual review",
                 "key": {"type": "STRING", "description": "Device identifier"},
-                "match_types": ["EXACT"],
+                "match_type": "EXACT",
             }},
         }],
     }

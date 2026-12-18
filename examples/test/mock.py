@@ -34,6 +34,17 @@ def seed(directory):
                  CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 + 30 AS posted_at FROM calls;
         CREATE VIEW IF NOT EXISTS inference_usage_limits AS
           SELECT 'assistant' AS subject, 10000 AS weekly_tokens;
+        -- One ledger snapshot. Only open holds reduce the remaining budget.
+        CREATE VIEW IF NOT EXISTS purchase_balances AS
+          WITH budgets(id, limit_cents, spent_cents) AS (VALUES
+            ('project_8',500000,320000), ('project_new',150000,0)),
+          holds(budget_id, cents, status) AS (VALUES
+            ('project_8',30000,'pending'), ('project_8',90000,'released'),
+            ('project_8',80000,'settled'), ('other',10000,'pending'))
+          SELECT b.id AS budget_id, b.limit_cents - b.spent_cents -
+            COALESCE((SELECT SUM(h.cents) FROM holds h
+                      WHERE h.budget_id = b.id AND h.status = 'pending'), 0) AS available_cents
+          FROM budgets b;
         CREATE VIEW IF NOT EXISTS payroll_deposits_history AS
           SELECT subject, json_group_array(json_object('subject', subject,
             'occurred_at', datetime(occurred_at, 'unixepoch'),
@@ -95,11 +106,16 @@ def seed(directory):
         CREATE TABLE IF NOT EXISTS transfer_events (
           subject TEXT NOT NULL, age_seconds INTEGER NOT NULL, amount INTEGER NOT NULL,
           payee TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(subject, age_seconds)) STRICT;
-        CREATE VIEW IF NOT EXISTS transfers AS
+        -- Decision keeps this demo database across restarts. Refresh the view
+        -- atomically so existing fixtures also expose the publication time.
+        SAVEPOINT refresh_transfers;
+        DROP VIEW IF EXISTS transfers;
+        CREATE VIEW transfers AS
           SELECT subject, amount, payee, status,
                  CAST(strftime('%s','now') AS INTEGER) - age_seconds AS occurred_at,
                  CAST(strftime('%s','now') AS INTEGER) - age_seconds + 60 AS recorded_at
           FROM transfer_events;
+        RELEASE refresh_transfers;
         INSERT OR REPLACE INTO transfer_events VALUES
           ('regular',30,95000,'z','settled'), -- not yet visible
           ('regular',300,400,'a','settled'), ('regular',600,600,'a','settled'),

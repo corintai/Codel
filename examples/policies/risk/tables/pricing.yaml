@@ -6,18 +6,12 @@ table:
   name: "按评分及期限确定基础年利率（基点）"
   description: "匹配顺序: 先检查评分和期限，再检查仅限制评分的档位。"
 
-  columns: [feature.credit_points, facts.term_months]
+  inputs: [feature.credit_points, facts.term_months]
+  outputs: [vars.rate, vars.grade]
 
-  row:
-    - conditions: [">= 760", "<= 12"]
-      set:
-        vars.rate: 480
-        vars.grade: "A"
+  rows:
+    - [">= 760", "<= 12", 480, "A"]
+    - [">= 680", "*", 620, "B"]
 
-    - conditions: [">= 680", "*"]
-      set:
-        vars.rate: 620
-        vars.grade: "B"
-
-    - default: true
-      signal: REVIEW
+  default:
+    signal: REVIEW

@@ -2,11 +2,10 @@
   "as_of": 1767225600,
   "responses": {
     "list.approved_vendors": ["stationery"],
-    "state.reserved": {"found": true, "revision": "r4", "value": 30000},
-    "commit": {"committed": true}
+    "lookup.available_cents": {"found": true, "value": 150000}
   },
-  "calls": ["list.approved_vendors", "state.reserved", "commit"],
-  "check_args": {"state.reserved": "project_8"},
+  "calls": ["list.approved_vendors", "lookup.available_cents"],
+  "check_args": {"lookup.available_cents": {"key": {"budget_id": "project_8"}}},
   "cases": [
     {
       "name": "outside delegated scope",
@@ -14,70 +13,60 @@
       "calls": [],
       "expected": {
         "outcome": "DECLINE",
-        "reasons": [
-          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
-        ]
+        "reasons": [{"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}]
       }
     },
     {
       "name": "one cent over budget",
       "facts": {"amount_cents": 150001},
-      "calls": ["list.approved_vendors", "state.reserved"],
+      "calls": ["list.approved_vendors", "lookup.available_cents"],
       "expected": {
         "outcome": "DECLINE",
-        "reasons": [
-          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
-        ]
+        "reasons": [{"code": "BUDGET_EXCEEDED", "visibility": "INTERNAL"}]
       }
     },
     {
-      "name": "confirmation pending does not reserve",
+      "name": "confirmation pending does not submit",
       "facts": {"confirmed": false},
-      "calls": ["list.approved_vendors", "state.reserved"],
+      "calls": ["list.approved_vendors", "lookup.available_cents"],
       "expected": {
         "outcome": "HOLD",
-        "reasons": [
-          {"code": "PURCHASE_CONFIRMATION_REQUIRED", "visibility": "INTERNAL"}
-        ],
-        "actions": [
-          {"action": "REQUEST_USER_CONFIRMATION"}
-        ]
+        "reasons": [{"code": "PURCHASE_CONFIRMATION_REQUIRED", "visibility": "INTERNAL"}],
+        "actions": [{"action": "REQUEST_USER_CONFIRMATION"}]
       }
     },
     {
-      "name": "missing ledger",
-      "responses": {
-        "state.reserved": {"found": false}
-      },
-      "calls": ["list.approved_vendors", "state.reserved"],
+      "name": "missing budget is not a zero hold",
+      "responses": {"lookup.available_cents": {"found": false}},
+      "calls": ["list.approved_vendors", "lookup.available_cents"],
+      "expected": {
+        "outcome": "HOLD",
+        "reasons": [{"code": "BUDGET_UNAVAILABLE", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "exhausted account",
+      "responses": {"lookup.available_cents": {"found": true, "value": 0}},
+      "calls": ["list.approved_vendors", "lookup.available_cents"],
       "expected": {
         "outcome": "DECLINE",
-        "reasons": [
-          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
-        ]
+        "reasons": [{"code": "BUDGET_EXCEEDED", "visibility": "INTERNAL"}]
       }
     },
     {
-      "name": "competing reservation invalidates approval",
-      "responses": {
-        "commit": {"error": "E_STATE_CONFLICT"}
-      },
-      "calls": ["list.approved_vendors", "state.reserved", "commit"],
-      "error": "E_STATE_CONFLICT"
+      "name": "ledger failure cannot authorize a purchase",
+      "responses": {"lookup.available_cents": {"error": "E_PROVIDER"}},
+      "calls": ["list.approved_vendors", "lookup.available_cents"],
+      "error": "E_PROVIDER"
     },
     {
       "name": "no confirmation needed at threshold",
       "facts": {"amount_cents": 100000, "confirmed": false},
-      "calls": ["list.approved_vendors", "state.reserved", "commit"],
+      "calls": ["list.approved_vendors", "lookup.available_cents"],
       "expected": {
         "outcome": "APPROVE",
-        "reasons": [
-          {"code": "FUNDS_RESERVED", "visibility": "INTERNAL"}
-        ],
-        "actions": [
-          {"action": "SUBMIT_PURCHASE"}
-        ],
-        "state_after": {"reserved": 130000}
+        "reasons": [{"code": "PURCHASE_AUTHORIZED", "visibility": "INTERNAL"}],
+        "actions": [{"action": "SUBMIT_PURCHASE"}]
       }
     },
     {
@@ -86,9 +75,7 @@
       "calls": [],
       "expected": {
         "outcome": "DECLINE",
-        "reasons": [
-          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
-        ]
+        "reasons": [{"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}]
       }
     },
     {
@@ -97,9 +84,7 @@
       "calls": ["list.approved_vendors"],
       "expected": {
         "outcome": "DECLINE",
-        "reasons": [
-          {"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}
-        ]
+        "reasons": [{"code": "PURCHASE_CHECK_FAILED", "visibility": "INTERNAL"}]
       }
     }
   ]

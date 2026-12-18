@@ -13,11 +13,7 @@
     {"required": ["ruleset"]},
     {"required": ["rule"]},
     {"required": ["feature"]},
-    {"required": ["list"]},
-    {"required": ["service"]},
-    {"required": ["model"]},
-    {"required": ["state"]},
-    {"required": ["graph"]}
+    {"required": ["state"]}
   ],
   "properties": {
     "codel": {
@@ -43,30 +39,10 @@
       "minItems": 1,
       "items": {"$ref": "external.json#/definitions/feature"}
     },
-    "list": {
-      "type": "array",
-      "minItems": 1,
-      "items": {"$ref": "external.json#/definitions/list"}
-    },
-    "service": {
-      "type": "array",
-      "minItems": 1,
-      "items": {"$ref": "external.json#/definitions/service"}
-    },
-    "model": {
-      "type": "array",
-      "minItems": 1,
-      "items": {"$ref": "external.json#/definitions/model"}
-    },
     "state": {
       "type": "array",
       "minItems": 1,
       "items": {"$ref": "external.json#/definitions/state"}
-    },
-    "graph": {
-      "type": "array",
-      "minItems": 1,
-      "items": {"$ref": "external.json#/definitions/graph"}
     }
   },
   "definitions": {
@@ -121,32 +97,37 @@
     "table": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "columns", "row"],
+      "required": ["id", "inputs", "outputs", "rows", "default"],
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
-        "columns": {
+        "inputs": {
           "type": "array", "minItems": 1, "uniqueItems": true,
           "items": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+(?![\\s\\S])"}
         },
-        "row": {
-          "allOf": [{"$ref": "#/definitions/orderedRows"}],
-          "minItems": 2,
+        "outputs": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(signal|vars\\.[A-Za-z_][A-Za-z0-9_]*)(?![\\s\\S])"}
+        },
+        "rows": {
+          "type": "array", "minItems": 1,
+          "description": "Each row has one comparison or * per input, then one cell per output. The compiler checks positions, width and signals.",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "oneOf": [{"required": ["conditions"]}, {"required": ["default"]}],
-            "anyOf": [{"required": ["signal"]}, {"required": ["set"]}],
-            "properties": {
-              "conditions": {
-                "type": "array", "minItems": 1,
-                "items": {"type": "string", "pattern": "^(\\*(?![\\s\\S])|(==|!=|>=|<=|>|<)\\s*\\S)"}
-              },
-              "default": {"const": true},
-              "signal": {"$ref": "common.json#/definitions/signal"},
-              "set": {"$ref": "#/definitions/rule/properties/set"}
+            "type": "array", "minItems": 2,
+            "items": {
+              "anyOf": [
+                {"$ref": "common.json#/definitions/value"},
+                {"const": {"skip": true}}
+              ]
             }
+          }
+        },
+        "default": {
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "properties": {"signal": {"$ref": "common.json#/definitions/signal"}},
+          "patternProperties": {
+            "^vars\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])": {"$ref": "common.json#/definitions/value"}
           }
         }
       }
@@ -173,16 +154,16 @@
     },
     "action": {
       "type": "object",
-      "required": ["id"],
+      "required": ["id", "params"],
       "additionalProperties": false,
       "properties": {
-        "to": {"$ref": "common.json#/definitions/asset"},
         "id": {"$ref": "common.json#/definitions/id"},
         "name": {"$ref": "common.json#/definitions/text"},
         "description": {"type": "string"},
         "params": {
           "type": "object",
           "propertyNames": {"$ref": "common.json#/definitions/identifier"},
+          "minProperties": 1,
           "additionalProperties": {"$ref": "common.json#/definitions/scalarType"}
         }
       }
@@ -193,6 +174,7 @@
       "additionalProperties": false,
       "properties": {
         "action": {"$ref": "common.json#/definitions/id"},
+        "to": {"$ref": "common.json#/definitions/asset"},
         "params": {
           "type": "object",
           "propertyNames": {"$ref": "common.json#/definitions/identifier"},
@@ -237,10 +219,41 @@
       },
       "oneOf": [{"required": ["when"]}, {"required": ["default"]}]
     },
+    "serviceCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "service"],
+      "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
+        "service": {"$ref": "#/definitions/serviceTarget"},
+        "params": {"$ref": "common.json#/definitions/params"}
+      }
+    },
+    "modelCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "model", "params"],
+      "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
+        "model": {"$ref": "common.json#/definitions/asset"},
+        "params": {"$ref": "common.json#/definitions/params"}
+      }
+    },
+    "graphCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "graph", "start", "hops"],
+      "properties": {
+        "id": {"$ref": "common.json#/definitions/id"},
+        "graph": {"$ref": "common.json#/definitions/asset"},
+        "start": {"$ref": "common.json#/definitions/factPath"},
+        "hops": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+      }
+    },
     "serviceTarget": {
       "type": "string",
-      "description": "Service ID and operation ID, separated by one dot.",
-      "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])"
+      "description": "Service asset followed by a dot and an operation ID.",
+      "pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)+(?![\\s\\S])"
     },
     "step": {
       "oneOf": [
@@ -292,14 +305,11 @@
             "parallel": {
               "type": "array", "minItems": 2, "maxItems": 8,
               "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["id", "service"],
-                "properties": {
-                  "id": {"$ref": "common.json#/definitions/id"},
-                  "service": {"$ref": "#/definitions/serviceTarget"},
-                  "params": {"$ref": "common.json#/definitions/params"}
-                }
+                "oneOf": [
+                  {"$ref": "#/definitions/serviceCall"},
+                  {"$ref": "#/definitions/modelCall"},
+                  {"$ref": "#/definitions/graphCall"}
+                ]
               }
             }
           }
@@ -328,6 +338,33 @@
               "items": {"$ref": "#/definitions/route"}
             },
             "when": {"$ref": "common.json#/definitions/condition"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "model", "params", "next"],
+          "properties": {
+            "id": {"$ref": "common.json#/definitions/id"},
+            "model": {"$ref": "common.json#/definitions/asset"},
+            "params": {"$ref": "common.json#/definitions/params"},
+            "name": {"$ref": "common.json#/definitions/text"},
+            "when": {"$ref": "common.json#/definitions/condition"},
+            "next": {"$ref": "common.json#/definitions/identifier"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "graph", "start", "hops", "next"],
+          "properties": {
+            "id": {"$ref": "common.json#/definitions/id"},
+            "graph": {"$ref": "common.json#/definitions/asset"},
+            "start": {"$ref": "common.json#/definitions/factPath"},
+            "hops": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+            "name": {"$ref": "common.json#/definitions/text"},
+            "when": {"$ref": "common.json#/definitions/condition"},
+            "next": {"$ref": "common.json#/definitions/identifier"}
           }
         },
         {

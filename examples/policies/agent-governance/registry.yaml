@@ -76,8 +76,6 @@ registry:
         - exists(facts.scope_valid)
         - exists(facts.budget_id)
         - exists(facts.vendor)
-        - exists(facts.budget_cents)
-        - exists(facts.spent_cents)
         - exists(facts.amount_cents)
         - exists(facts.confirmed)
 

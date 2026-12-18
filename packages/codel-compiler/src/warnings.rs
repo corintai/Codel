@@ -14,7 +14,7 @@ pub(super) fn collect(p: &Program) -> Vec<V> {
                     visit(p, source, &format!("/registry/{i}"), row, &mut warnings);
                 }
             }
-            "rule" | "ruleset" | "pipeline" | "table" => {
+            "rule" | "ruleset" | "pipeline" => {
                 visit(
                     p,
                     source,
@@ -33,7 +33,7 @@ fn visit(p: &Program, source: &str, path: &str, node: &V, out: &mut Vec<V>) {
     if let Some(when) = node.get("when") {
         condition(p, source, &format!("{path}/when"), when, out);
     }
-    for key in ["step", "parallel", "route", "decision", "conclusion", "row"] {
+    for key in ["step", "parallel", "route", "decision", "conclusion"] {
         for (i, child) in items(&node[key]).iter().enumerate() {
             visit(p, source, &format!("{path}/{key}/{i}"), child, out);
         }

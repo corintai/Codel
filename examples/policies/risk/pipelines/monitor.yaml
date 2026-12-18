@@ -1,5 +1,4 @@
 import:
-  actions: [actions/decisions.yaml]
   features: [features/repayment.yaml]
 
 pipeline:

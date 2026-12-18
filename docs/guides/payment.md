@@ -27,7 +27,7 @@ binds that object at `facts.evidence` without adding another wrapper.
 
 ## 2. Online preparation
 
-[customer_risk](../../examples/policies/fraud/services/customer-risk.yaml) maps the assessment response
+The [preparation Pipeline](../../examples/policies/fraud/pipelines/prepare-payment.yaml) calls `customer_risk.assess` and writes its response
 to `service.lookup`. A step guard calls `explain` only for an available
 assessment with both score and reference. The response replaces
 `vars.review_note`. The preparation result exposes only a Boolean
@@ -40,7 +40,7 @@ path inside its predicate.
 
 [preparation_markers](../../examples/policies/fraud/rulesets/payment-markers.yaml) runs two unscored Rules in order.
 The [blocklist Rule](../../examples/policies/fraud/rules/check-email-membership.yaml) checks email membership.
-The [loyalty Rule](../../examples/policies/fraud/rules/loyal-customer.yaml) checks the [Lists](../../examples/policies/fraud/lists/payment.yaml)
+The [loyalty Rule](../../examples/policies/fraud/rules/loyal-customer.yaml) checks the [Lists](../../examples/config/fraud/bindings.yaml)
 and [Features](../../examples/policies/fraud/features/payment.yaml). Each match writes a Boolean flag.
 The selected row returns both flags as explicit Booleans via `results.set`,
 alongside provider availability, score, payment count and any non-null
@@ -56,15 +56,12 @@ The sample includes only settled transactions. An empty array selects
 no rows. The average formula shares the same count as the selected
 response. The two null branches omit the average on both `HOLD` and `PASS`.
 
-A successful assessment with absent or null availability or score
-returns `HOLD` with `INCOMPLETE_ASSESSMENT` and no prepared values.
-Stop there. Do not construct a second request. A missing reference skips
-only the explanation. A stored null trust score confers no loyalty credit.
-
-A complete unsuccessful HTTP response can use the configured fallback.
-Preparation then returns `HOLD`. The host still supplies availability to
-the payment decision, which determines whether this provider is required.
-A transport failure has no such fallback.
+When the assessment times out, loses its connection or returns HTTP 5xx,
+preparation returns `HOLD` with `INCOMPLETE_ASSESSMENT` and no prepared
+values. Stop there. Do not construct a second request. An offline provider
+can also exercise this branch with null availability or score. A live
+successful reply must satisfy the [response contract](../../spec/0.1/service.md#typed-response-fields).
+A valid response with `available: false` can supply the second request.
 
 ## 3. Combining risk without Pipeline scores
 
@@ -156,14 +153,14 @@ Unless otherwise stated, all changes below are relative to the fixed data in sec
 | Provider risk only | Amount is 50000 cents; provider score is 80 | 40 | REVIEW | OPEN_REVIEW |
 | Provider explicitly not required | Set provider_required to false in the preceding scenario | 0 | APPROVE | None |
 | Null trust score | Trusted customer with a stored null trust score and otherwise identical history | 50 | REVIEW | OPEN_REVIEW |
-| Missing assessment field | HTTP 200 returns only `{"available":false}` | SKIPPED | HOLD during preparation | None |
-| Missing reference | The normal available response omits `reference`. Skip explanation and return `explanation_present: false`. | 50 | REVIEW | OPEN_REVIEW |
-| Provider unavailable | assess returns a complete HTTP 503 response, using the explicit fallback | 50 | HOLD | REQUEST_IDENTITY_CHECK |
+| Missing assessment field | Offline fixture supplies only `{"available":false}` | SKIPPED | HOLD during preparation | None |
+| Missing reference | An offline fixture omits `reference`. Skip explanation and return `explanation_present: false`. | 50 | REVIEW | OPEN_REVIEW |
+| Provider unavailable | assess returns `available: false` and a score | 50 | HOLD | REQUEST_IDENTITY_CHECK |
 | Loyalty cannot reverse a decline | Trusted customer with emulator-42 | 75 | DECLINE | BLOCK_PAYMENT |
 | Loyalty cannot reverse provider review | Trusted customer, amount 50000 and provider score 70 | 40 | REVIEW | OPEN_REVIEW |
 | Missing device | Omit the entire optional device object | 50 | REVIEW | OPEN_REVIEW |
 | Empty status filter | Supply `settled_statuses: []`. Count is zero and the average is absent. | 0 | APPROVE | None |
-| Unavailable provider and empty history | Use HTTP 503 and `settled_statuses: []`. The preparation returns `HOLD` without an average. | 0 | HOLD | REQUEST_IDENTITY_CHECK |
+| Unavailable provider and empty history | Use HTTP 503 and `settled_statuses: []`. | SKIPPED | HOLD during preparation | None |
 | Customer without history | Change customer to no-history and omit device | 0 | APPROVE | None |
 | Non-payment event | Change type to refund | SKIPPED | PASS | None |
 
@@ -175,7 +172,7 @@ These failures stop evaluation before a business outcome can be returned.
 
 - Passing the amount as a string or explicitly supplying `average_amount_cents: null`: `E_INPUT_SCHEMA`.
 - Selecting the payment Pipeline with an amount of 0: `E_PIPELINE_SKIPPED`; the Registry does not reselect the fallback.
-- Service connection failure, incomplete transport or timeout: an execution error; HTTP fallback does not cover these errors.
+- A live HTTP 200 response missing a required assessment field raises `E_PROVIDER`.
 - Missing lists, missing Feature data-source bindings, invalid references or import errors: errors as specified by the respective definitions.
 
 ## 7. Validation scope
@@ -190,6 +187,8 @@ provider bindings.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Link payment membership tests to the published List settings. |
+| 2026-12-18 | Document payment preparation when the assessment fails. |
 | 2026-12-18 | Show the direct payment type check in the velocity Rule. |
 | 2026-12-18 | Identify the catalog resources backed by the two SQLite views. |
 | 2026-12-17 | Document the two payment requests, SQLite Feature sources and expected decisions. |

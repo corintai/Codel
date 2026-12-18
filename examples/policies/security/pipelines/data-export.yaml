@@ -1,10 +1,5 @@
 import:
-  lists:
-    - lists/allowed-export-targets.yaml
-  services:
-    - services/export-scan.yaml
-  actions:
-    - actions/data-export.yaml
+  actions: [actions/data-export.yaml]
 
 pipeline:
   id: data_export
@@ -26,16 +21,16 @@ pipeline:
       next: end
 
   decision:
-    - when:
-        not:
-          - exists(vars.inspection)
+    - when: results.scan.status == "SKIPPED"
       results:
         outcome: DECLINE
         reasons: [{code: EXPORT_RESTRICTED, visibility: INTERNAL}]
 
     - when:
-        not:
-          - vars.inspection.complete
+        any:
+          - results.scan.status != "COMPLETED"
+          - not:
+              - vars.inspection.complete
       results:
         outcome: HOLD
         reasons: [{code: INSPECTION_INCOMPLETE, visibility: INTERNAL}]

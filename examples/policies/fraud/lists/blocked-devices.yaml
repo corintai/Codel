@@ -1,7 +1,0 @@
-list:
-  - id: blocked_devices
-    from: blocked_devices
-
-  - id: blocked_device_families
-    from: blocked_device_families
-    match_type: PREFIX

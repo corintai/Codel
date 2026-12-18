@@ -90,8 +90,8 @@ fn reject_cross_version_unguarded_and_invalid_scope() {
         ("when: facts.blocked", "when: total_score < 600"),
         ("when: facts.blocked", "when: event.credit_score < 600"),
         (
-            "columns: [facts.credit_score]",
-            "columns: [event.credit_score]",
+            "inputs: [facts.credit_score]",
+            "inputs: [event.credit_score]",
         ),
         ("next: calculate", "next: screen"),
         ("results.calculate.signal", "results.calculate.score"),
@@ -302,26 +302,21 @@ fn budget_errors_replay_without_a_trace() {
 }
 
 #[test]
-fn service_defaults_and_integer_timeouts() {
-    let doc = DOC.to_owned()
-        + r#"service:
-  - id: catalog
-    from: catalog
-    timeout_ms: 1500.0
-    operation:
-      - id: lookup
-        read_only: true
-        params: {id: "${facts.type}"}
-"#;
-    assert!(codel::validate(&doc).is_err());
-    let doc = doc.replace("    timeout_ms: 1500.0\n", "");
-    compile(&doc, CONTRACT).unwrap();
-    assert!(compile(&doc.replace("facts.type", "facts.unknown"), CONTRACT).is_err());
-    assert!(compile(
-        &doc.replace("read_only: true", "path: /items/{id}"),
-        CONTRACT
-    )
-    .is_err());
+fn service_transport_and_recovery_are_not_policy_fields() {
+    let doc = DOC.replace("ruleset: pricing,", "service: catalog.lookup,");
+    codel::validate(&doc).unwrap();
+    for invalid in [
+        "timeout_ms: 1500",
+        "read_only: true",
+        "path: /items/{id}",
+        "fallback: null",
+        "on_error: FAIL",
+    ] {
+        assert!(codel::validate(
+            &doc.replace("catalog.lookup,", &format!("catalog.lookup, {invalid},"))
+        )
+        .is_err());
+    }
 }
 
 #[test]
@@ -490,19 +485,9 @@ fn result_patterns_are_strings_but_membership_checks_whole_signals() {
 }
 
 #[test]
-fn conditional_service_replacement_only_guarantees_shared_fields() {
+fn conditional_service_replacement_invalidates_old_completion_proofs() {
     let doc = r#"codel: "0.1"
 registry: [{pipeline: verify, when: "true"}]
-service:
-  - id: lookup
-    from: lookup
-    operation:
-      - id: initial
-        read_only: true
-        response: {fields: {original: INTEGER, common: INTEGER}}
-      - id: refresh
-        read_only: true
-        response: {fields: {updated: INTEGER, common: INTEGER}}
 pipeline:
   id: verify
   name: Verify
@@ -519,42 +504,104 @@ pipeline:
     - default: true
       results: {outcome: REVIEW}
 "#;
-    compile(doc, CONTRACT).unwrap();
-    for field in ["original", "updated", "missing"] {
-        let invalid = doc.replace("data.common", &format!("data.{field}"));
-        assert_eq!(
-            compile(&invalid, CONTRACT).unwrap_err().code,
-            "E_INVALID_REF"
-        );
-    }
-    let guarded = doc.replace(
-        "service.data.common > 0",
-        "{all: [facts.credit_score > 500, service.data.updated > 0]}",
-    );
-    compile(&guarded, CONTRACT).unwrap();
-    let branches = doc
-        .replace(
-            "output: service.data, next: second}",
-            "output: service.data, next: end}",
+    assert!(compile(doc, CONTRACT).is_err());
+    let guarded = |guard: &str| {
+        doc.replace(
+            "service.data.common > 0",
+            &format!("{{all: [{guard}, service.data.common > 0]}}"),
         )
-        .replace("      when: facts.credit_score > 500\n", "")
-        .replace(
-            "  step:",
-            r#"  step:
-    - id: choose
-      route:
-        - {when: facts.credit_score > 500, next: second}
-        - {default: true, next: first}"#,
-        );
-    compile(&branches, CONTRACT).unwrap();
-    for field in ["original", "updated"] {
+    };
+    compile(&guarded("service.data.common != null"), CONTRACT).unwrap();
+    compile(&guarded("results.second.status == \"COMPLETED\""), CONTRACT).unwrap();
+    assert!(compile(&guarded("results.first.status == \"COMPLETED\""), CONTRACT).is_err());
+}
+
+#[test]
+fn matrix_partial_writes_preserve_prior_values_and_use_one_snapshot() {
+    let doc = r#"codel: "0.1"
+registry: [{pipeline: quote, when: "true"}]
+pipeline:
+  id: quote
+  step:
+    - {id: init, table: seed, next: adjust}
+    - {id: adjust, table: update, next: end}
+  decision:
+    - when: results.adjust.signal == "PASS"
+      results:
+        outcome: APPROVE
+        set: {limit: "${vars.limit}", old: "${vars.old}", grade: "${vars.grade}"}
+    - default: true
+      results: {outcome: REVIEW}
+table:
+  id: seed
+  inputs: [facts.credit_score]
+  outputs: [vars.limit, vars.old, vars.grade]
+  rows: [[">= 0", 100, 0, A]]
+  default: {vars.limit: 50, vars.old: 1, vars.grade: B}
+---
+table:
+  id: update
+  inputs: [facts.credit_score, vars.limit]
+  outputs: [vars.limit, vars.old, vars.grade]
+  rows:
+    - [">= 700", "== 100", "${vars.limit * 2}", "${vars.limit}", {skip: true}]
+    - [">= 600", "*", {skip: true}, 5, "*"]
+  default: {vars.grade: C}
+"#;
+    let policy = compile(doc, CONTRACT).unwrap();
+    for (score, limit, old, grade) in [(700, 200, 100, "A"), (600, 100, 5, "*"), (-1, 50, 1, "C")] {
+        let facts = json!({"credit_score":score,"type":"credit_application"});
+        let expected = json!({"outcome":"APPROVE","set":{"limit":limit,"old":old,"grade":grade}});
         assert_eq!(
-            compile(
-                &branches.replace("data.common", &format!("data.{field}")),
-                CONTRACT
-            )
-            .unwrap_err()
-            .code,
+            policy.execute(facts.clone(), 0, &Unbound).unwrap(),
+            expected
+        );
+        let record = policy.record(facts, 0, &Unbound);
+        assert_eq!(record.result, Ok(expected));
+        assert_eq!(policy.replay(&record).unwrap(), record);
+    }
+    let inconsistent = doc.replace("5, \"*\"", "false, \"*\"");
+    let err = compile(&inconsistent, CONTRACT).unwrap_err();
+    assert_eq!(err.code, "E_TYPE");
+    assert_eq!(err.field, "/table/rows/1/3");
+}
+
+#[test]
+fn matrix_signal_position_and_skips_control_read_safety() {
+    let doc = r#"codel: "0.1"
+registry: [{pipeline: quote, when: "true"}]
+pipeline:
+  id: quote
+  step: [{id: price, table: limits, next: end}]
+  decision:
+    - when: results.price.signal == "APPROVE"
+      results: {outcome: APPROVE, set: {limit: "${vars.limit}"}}
+    - default: true
+      results: {outcome: REVIEW}
+table:
+  id: limits
+  inputs: [facts.credit_score]
+  outputs: [vars.limit, signal]
+  rows:
+    - [">= 700", 500, APPROVE]
+    - [">= 600", {skip: true}, REVIEW]
+  default: {signal: HOLD}
+"#;
+    let p = compile(doc, CONTRACT).unwrap();
+    let r = p.record(
+        json!({"credit_score":620,"type":"credit_application"}),
+        0,
+        &Unbound,
+    );
+    assert_eq!(r.result.unwrap()["outcome"], "REVIEW");
+    assert!(!r.trace.iter().any(|e| e["event"] == "assigned"));
+    for change in [
+        doc.replace("true}, REVIEW", "true}, APPROVE"),
+        doc.replace("signal: HOLD", "signal: APPROVE"),
+        doc.replace("== \"APPROVE\"", "== \"DECLINE\""),
+    ] {
+        assert_eq!(
+            compile(&change, CONTRACT).unwrap_err().code,
             "E_INVALID_REF"
         );
     }

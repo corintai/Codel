@@ -1,6 +1,0 @@
-action:
-  - id: CREATE_OFFER
-
-  - id: VERIFY_DOCUMENTS
-
-  - id: REVIEW_LIMIT

@@ -1,11 +1,6 @@
 import:
   features:
     - features/devices.yaml
-  graphs:
-    - graphs/fraud-account-links.yaml
-  lists:
-    - lists/flagged-payout-instruments.yaml
-    - lists/fraud-linked-accounts.yaml
 
 rule:
   - id: ring_linked_accounts

@@ -1,20 +1,27 @@
-import:
-  lists: [lists/renewal.yaml]
-  graphs: [graphs/guarantor-links.yaml]
-
 pipeline:
   id: renewal_screen
   name: "检查受理渠道、合同和担保关系"
 
+  step:
+    - id: guarantor_links
+      graph: guarantor_links
+      start: facts.subject
+      hops: 2
+      when:
+        all:
+          - subset(["income", "guarantor"], facts.contract.consents)
+          - lower(trim(facts.channel)) not in list.paused_channels
+          - upper(trim(facts.contract.id)) in list.renewable_contracts
+      next: end
+
   decision:
-    - when:
-        any:
-          - not:
-              - subset(["income", "guarantor"], facts.contract.consents)
-          - lower(trim(facts.channel)) in list.paused_channels
-          - upper(trim(facts.contract.id)) not in list.renewable_contracts
+    - when: results.guarantor_links.status == "SKIPPED"
       results:
         outcome: DECLINE
+
+    - when: results.guarantor_links.status != "COMPLETED"
+      results:
+        outcome: HOLD
 
     - when:
         not:

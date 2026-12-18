@@ -42,19 +42,19 @@ the ordered intents including typed parameters. Count occurrences by Action ID.
 ### Bind an Action to providers
 
 The [transfer policy](../../../examples/policies/fraud/pipelines/transfer-verification.yaml)
-chooses which intents to produce. Its [Action declarations](../../../examples/policies/fraud/actions/verification.yaml)
-specify the parameters for each intent. The [bindings file](../../../examples/config/fraud/bindings.yaml)
-defines each destination contract once. For example, a manual review needs a queue
-and a separate audit record. Verification needs only its own queue.
+selects a destination on each intent. The [bindings file](../../../examples/config/fraud/bindings.yaml)
+defines the parameter contract once for all subscribers. For example, manual
+review needs a queue and a separate audit record. Verification uses its own queue.
+The following decision fragment assumes a successful prediction.
 
 ```yaml
-action:
-  - id: OPEN_MANUAL_REVIEW
+actions:
+  - action: OPEN_MANUAL_REVIEW
     to: open_manual_review
-    params: {transfer_id: STRING, operation: STRING, probability: NUMBER}
-  - id: REQUEST_VERIFICATION
-    to: request_verification
-    params: {transfer_id: STRING, method: STRING}
+    params:
+      transfer_id: "${facts.transfer_id}"
+      operation: "${facts.operation}"
+      probability: "${model.transfer_fraud_risk.probability}"
 ```
 
 The output portion of `bindings.yaml` is
@@ -414,7 +414,7 @@ For deployments upgrading from separate routing tables, stop new submissions
 and finish outstanding work with the original binary, journal and bindings.
 Archive the journal for status checks with that binary. Use a fresh journal
 and fresh request IDs after cutover. Reusing past IDs in a new journal can
-duplicate effects. Declare `to` on each deliverable Action and list that logical name in
+duplicate effects. Set `to` on each delivery intent and list that logical name in
 `destinations` on its subscribers. Remove the old routing tables. The new receipt format and
 delivery keys are incompatible with the old ones.
 
@@ -438,6 +438,7 @@ of each delivered message.
 
 | Date | Changes |
 |---|---|
+| 2026-12-18 | Move destination selection to each intent and use the Catalog parameter signature. |
 | 2026-12-18 | Distinguish transfer IDs from operation names and document fixed signals. |
 | 2026-12-18 | Share one inline destination signature across subscribers. |
 | 2026-12-18 | Name the example delivery providers by transport. |

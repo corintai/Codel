@@ -1,6 +1,3 @@
-import:
-  services: [services/access-checks.yaml]
-
 pipeline:
   id: check_access
   name: "并行核验权限与设备"
@@ -22,6 +19,7 @@ pipeline:
   decision:
     - when:
         any:
+          - results.collect.status != "COMPLETED"
           - service.identity.available != true
           - service.terminal.available != true
       results:

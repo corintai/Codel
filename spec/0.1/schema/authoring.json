@@ -34,19 +34,7 @@
       "required": ["feature_group"]
     },
     {
-      "required": ["list"]
-    },
-    {
-      "required": ["service"]
-    },
-    {
-      "required": ["model"]
-    },
-    {
       "required": ["state"]
-    },
-    {
-      "required": ["graph"]
     }
   ],
   "properties": {
@@ -86,11 +74,7 @@
       "minItems": 1,
       "items": {"$ref": "#/definitions/featureGroup"}
     },
-    "list": {"$ref": "language.json#/properties/list"},
-    "service": {"$ref": "language.json#/properties/service"},
-    "model": {"$ref": "language.json#/properties/model"},
-    "state": {"$ref": "language.json#/properties/state"},
-    "graph": {"$ref": "language.json#/properties/graph"}
+    "state": {"$ref": "language.json#/properties/state"}
   },
   "definitions": {
     "sourceFeature": {

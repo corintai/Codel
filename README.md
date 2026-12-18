@@ -255,16 +255,16 @@ intents. To send them through HTTP, Kafka or RabbitMQ, configure
 ### External capabilities and data sources
 
 Codel defines when to request data and how to evaluate each response.
-The [standard runtime](packages/codel-runtime/README.md) reads trusted bindings
+The [standard runtime](packages/codel-runtime/README.md) reads trusted [Resource Bindings](docs/architecture.md#resource-bindings)
 and supplies connectors for all six
 [resource kinds](docs/guides/policy-authoring.md#choosing-a-resource).
 Each [provider](packages/codel-runtime/README.md#named-providers) publishes logical assets.
 Use `from` on external declarations and `to` on Actions intended for delivery.
 An expression Feature runs locally. An Action without `to` returns an intent only.
-Keep connection settings in a [runtime home](packages/codel-cli/README.md#runtime-home-and-catalog)
-or supply a bindings object from an application database. Live CLI evaluation
-uses `~/.corint/codel/bindings.yaml` by default. Migrate [policy declarations and bindings](packages/codel-runtime/README.md#binding-contract) together. Share the generated
-[resource catalog](docs/architecture.md#resource-catalog) with policy authors.
+Keep connection settings in a [runtime home](packages/codel-cli/README.md#runtime-home-and-resource-catalog)
+or load Resource Bindings from an application database. Live CLI evaluation
+uses `~/.corint/codel/bindings.yaml` by default. Migrate [policy declarations and Resource Bindings](packages/codel-runtime/README.md#binding-contract) together. Share the generated
+[Resource Catalog](docs/architecture.md#resource-catalog) with policy authors.
 Rust hosts can authorize a database row with `Repository::from_bindings_with`
 or register [custom providers](packages/codel-sdk-rust/README.md#providing-data).
 

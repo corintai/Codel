@@ -1,5 +1,0 @@
-state:
-  - id: reserved
-    from: agent_counters
-    key: facts.budget_id
-    value_type: INTEGER

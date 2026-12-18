@@ -3,7 +3,7 @@ import:
 
 rule:
   id: quota_reached
-  name: "预留前判断任务配额是否耗尽"
+  name: "检查任务是否已获得两次调用授权"
   when:
     all:
       - state.calls.found

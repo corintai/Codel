@@ -1,8 +1,3 @@
-import:
-  actions: [actions/decisions.yaml]
-  services: [services/tool-authorization.yaml, services/outbound-scan.yaml]
-  models: [models/disclosure-risk.yaml]
-
 pipeline:
   id: agent_tool
   name: "代理工具委托与外发内容审查"
@@ -25,18 +20,34 @@ pipeline:
       service: outbound_scan.inspect
       when:
         all:
+          - results.permission.status == "COMPLETED"
           - service.permission.available == true
           - service.permission.authorized == true
       params:
         text: "${facts.text}"
+      next: disclosure_risk
+
+    - id: disclosure_risk
+      model: disclosure_risk
+      params:
+        text: "${facts.text}"
+      when:
+        all:
+          - results.scan.status == "COMPLETED"
+          - vars.inspection.complete
+          - vars.inspection.matched == false
       next: end
 
   decision:
-    - when: service.permission.available != true
+    - when:
+        any:
+          - results.permission.status != "COMPLETED"
+          - service.permission.available != true
       results:
         outcome: HOLD
         actions:
           - action: RETRY_AUTHORIZATION
+            to: retry_authorization
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
@@ -46,20 +57,21 @@ pipeline:
         outcome: DECLINE
         actions:
           - action: DENY_TOOL_CALL
+            to: deny_tool_call
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
 
     - when:
         any:
-          - not:
-              - exists(vars.inspection)
+          - results.scan.status != "COMPLETED"
           - not:
               - vars.inspection.complete
       results:
         outcome: HOLD
         actions:
           - action: REQUEST_INSPECTION
+            to: request_inspection
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
@@ -69,9 +81,14 @@ pipeline:
         outcome: DECLINE
         actions:
           - action: REDACT_CONTENT
+            to: redact_content
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
+
+    - when: results.disclosure_risk.status != "COMPLETED"
+      results:
+        outcome: REVIEW
 
     - when: model.disclosure_risk.risk >= 0.7
       results:
@@ -80,12 +97,14 @@ pipeline:
           risk: "${model.disclosure_risk.risk}"
         actions:
           - action: REQUEST_HUMAN_CONFIRMATION
+            to: request_human_confirmation
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"
               risk: "${model.disclosure_risk.risk}"
               queue: outbound_review
           - action: NOTIFY_REVIEWER
+            to: notify_reviewer
             params:
               recipient_group: disclosure_on_call
               template_id: outbound_review_pending
@@ -97,6 +116,7 @@ pipeline:
           risk: "${model.disclosure_risk.risk}"
         actions:
           - action: LOG_TOOL_CALL
+            to: log_tool_call
             params:
               agent_id: "${facts.subject}"
               tool: "${facts.tool}"

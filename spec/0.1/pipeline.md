@@ -16,7 +16,7 @@ object per document. See the [Pipeline schema](schema/language.json#/definitions
 
 Omit `step` for a decision-only Pipeline.
 After a successful entry guard, evaluate its decision immediately with
-empty local results and Service outputs. Reject `step: []`.
+empty local results and call outputs. Reject `step: []`.
 
 ```yaml
 pipeline:
@@ -47,13 +47,15 @@ order. Reject missing targets, unreachable steps and cycles.
 | `rule: <rule_id>` | `next` | Returns status and, on completion, a Boolean match. |
 | `ruleset: <ruleset_id>` | `next` | Returns status and, on completion, a local signal. |
 | [`table: <table_id>`](table.md) | `next` | Applies the first matching row and returns status and a local signal. |
-| [`parallel`](#25-parallel-reads) | `next` | Groups independent reads. Each member writes `service.<member_id>`. |
+| [`parallel`](#25-parallel-reads) | `next` | Groups independent reads. Each member writes `<kind>.<member_id>`. |
 | `pipeline: <pipeline_id>` | `next` | Returns status and the completed child's outcome as a signal. |
-| [`service: <service_id>.<operation_id>`](service.md#service-invocation-in-a-pipeline) | `next` | Validates [typed response fields](service.md#typed-response-fields) when declared and stores data at `service.<step_id>` or the explicit output path. |
+| [`model: <asset>`](model.md) | `params`, `next` | Writes `model.<step_id>`. |
+| [`graph: <asset>`](graph.md) | `start`, `hops`, `next` | Writes `graph.<step_id>`. |
+| [`service: <service_id>.<operation_id>`](service.md#service-invocation-in-a-pipeline) | `next` | Checks [Catalog response fields](service.md#typed-response-fields) and stores data at `service.<step_id>` or the explicit output path. |
 | [`state: <state_id>`](state.md#writes) | `operation`, `value`, `next` | Stage a typed write. Subsequent steps read the updated value through `state.<id>`. |
 | `route` (ordered list ending in one default row) | None | Selects one successor without creating a call result. |
 
-Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service steps and parallel members accept `params`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
+Each [step](schema/language.json#/definitions/step) accepts only its declared fields. Service and Model calls accept `params`. Only standalone Service steps accept `output`. All steps accept `when`. An omitted guard allows execution. See the
 [Service](service.md#call-example) and [State](state.md#writes)
 examples for their exact step forms.
 
@@ -84,7 +86,8 @@ and staged State. Each call site contributes to the expansion limits.
 The call graph allows at most 16 Pipeline levels, including the entry Pipeline,
 and at most 4096 expanded nodes per root. Count one per Pipeline,
 step, Ruleset and Rule invocation, expanding each call site separately.
-Add one per parallel member and one per row of each invoked Table.
+Add one per parallel member and one per row of each invoked Table,
+including its separate `default`.
 Count each local step once even if multiple routes reach it. Count all
 branches and all Rules in a veto. External declarations add no nodes. Recursive
 calls are forbidden. All supplied Pipelines are checked, including unregistered
@@ -98,7 +101,7 @@ See [direct-call results](#32-direct-call-results) for call scoping.
 | Registry-selected entry Pipeline's `when` | Returns `E_PIPELINE_SKIPPED`. Runs neither steps nor decision, and does not try another Registry entry. |
 | Child Pipeline's own `when` | Returns `status: SKIPPED` to its caller without running child steps or decision. The parent follows the call step's `next`. |
 | Rule/Ruleset/Table/Pipeline call step's `when` | Skips invoking the resource, records `status: SKIPPED`, and follows the step's `next`. |
-| Service or parallel step's `when` | Follow `next` without resolving parameters, calling the provider or writing an output. |
+| Service, Model, Graph or parallel step's `when` | Follow `next` without resolving parameters, calling the provider or writing an output. |
 | State step's `when` | Follow `next` without evaluating `value` or staging a write. |
 | Router step's `when` | Skips evaluation of all routes and follows the default row's `next`. |
 
@@ -118,11 +121,12 @@ step:
   - {id: price, table: limits, next: end}
 ```
 
-Declare 2–8 independent, [Service](service.md) operations with `read_only: true`. Each
-member requires `id` and `service: <service_id>.<operation_id>`. Only `params` is optional. Member IDs are unique across steps and
-groups in this Pipeline. They cannot be edge targets. See [output scope](service.md#output-scope) for optional nested fields.
-Reserve each `service.<member_id>` for its member, including against
-explicit outputs.
+Select 2–8 independent reads. Mix read-only [Service](service.md)
+operations, [Models](model.md) and [Graphs](graph.md). Each member
+supplies a unique local `id`, one selector and its inputs. Omit `next`,
+`when`, `name` and `output` on members. Members cannot be edge targets.
+Reserve their output paths. Keep the [Graph coverage guard](graph.md#traversal-and-coverage)
+even if the group completed.
 
 1. Evaluate the group guard once. A skipped group produces no outputs.
 2. Prepare requests in declaration order using only data available before
@@ -130,10 +134,11 @@ explicit outputs.
    the provider budget check fails, dispatch none of the group's reads.
 3. The host may overlap the reads. Wait for the group before following
    `next`. Record replies in declaration order and apply each operation's
-   field validation and fallback in that order. The first unhandled error in that
+   [failure handling](service.md#failure-handling) in that order. The first unhandled error in that
    order aborts execution, independent of completion order.
-4. On success expose all member outputs together. Neither group nor members
-   create `results` entries. Put dependent work in a subsequent step.
+4. Expose the member outputs together, including null for each failed
+   member. Publish [member and group statuses](service.md#output-scope).
+   Put dependent work in a subsequent step.
 
 ## 3. Results, decisions and actions
 
@@ -158,6 +163,7 @@ that evaluates its status. A Router bypass creates no entry.
 | Completed Ruleset | `status: COMPLETED`, `signal` from the conclusion or veto |
 | Completed [Table](table.md) | `status: COMPLETED`, `signal` from the selected row |
 | Completed child Pipeline | `status: COMPLETED`, `signal` from its selected outcome |
+| Service, Model or Graph step, parallel member or group | `status: COMPLETED` or `status: FAILED` only when executed |
 | Reached and skipped | `status: SKIPPED` only |
 
 Prove completion before reading a signal or match. For example, use

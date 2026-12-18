@@ -52,7 +52,7 @@
     {
       "name": "invalid prediction type",
       "responses": {
-        "model.affordability_risk": {"probability": "low"}
+        "model.affordability_risk": {"probability": ["low"]}
       },
       "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
       "error": "E_PROVIDER"

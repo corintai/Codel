@@ -1,6 +1,3 @@
-import:
-  lists: [lists/blocked-payees.yaml]
-
 rule:
   id: payee_blocked
   when:

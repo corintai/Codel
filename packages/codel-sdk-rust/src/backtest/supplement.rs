@@ -41,11 +41,20 @@ fn resource_kind(call: &Call) -> &str {
     }
 }
 
-// Check the compiled resource, never a read_only bit provided by the file.
+// Check the compiled resource, never a parallel marker provided by the file.
 pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
     let Ok(d) = policy.0.get(resource_kind(call), &call.id) else {
         return false;
     };
+    if call.kind == "graph" {
+        return d["from"] == call.binding
+            && policy.0.external_calls().any(|(s, _)| {
+                let mut expected = d.clone();
+                expected["hops"] = s["hops"].clone();
+                s["graph"] == call.id && call.declaration == expected
+            })
+            && (call.args.is_string() || call.args.is_i64());
+    }
     if d["from"] != call.binding || *d != call.declaration {
         return false;
     }
@@ -58,10 +67,16 @@ pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
                 && args["filters"].is_array()
                 && args.get("window_seconds").is_some()
         }
-        "model" => args.is_object(),
-        "list" | "graph" => !args.is_object() && !args.is_array(),
+        "model" => args.as_object().is_some_and(|params| {
+            policy.0.external_calls().any(|(s, _)| {
+                s["model"] == call.id
+                    && params.len() == codel_lang::pairs(&s["params"]).count()
+                    && params.keys().all(|k| s["params"].get(k).is_some())
+            })
+        }),
+        "list" => !args.is_object() && !args.is_array(),
         "service" => args["operation"].as_str().is_some_and(|op| {
-            d["operations"][op]["read_only"] == true && args["params"].is_object()
+            d["operations"][op]["parallel"] == true && args["params"].is_object()
         }),
         _ => false,
     }
@@ -90,8 +105,15 @@ pub(super) fn valid_reply(observation: &Observation) -> bool {
         "service" => v["status"]
             .as_u64()
             .is_some_and(|n| (100..=599).contains(&n)),
-        "model" => codel_lang::pairs(&d["fields"])
-            .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t))),
+        "model" => {
+            v.as_object().is_some_and(|obj| {
+                !obj.is_empty()
+                    && obj
+                        .values()
+                        .all(|x| !x.is_null() && !x.is_object() && !x.is_array())
+            }) && codel_lang::pairs(&d["fields"])
+                .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t)))
+        }
         "list" => {
             v.is_boolean()
                 || v.as_array()

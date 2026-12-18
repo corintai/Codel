@@ -104,6 +104,47 @@ impl Policy {
         catalog.check(&self.0, &self.requirements())
     }
 
+    /// Resolve trusted types for an offline run without mutating the cached policy.
+    #[cfg(feature = "runtime")]
+    pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
+        self.check_catalog(catalog)?;
+        let mut p = (*self.0).clone();
+        for kind in ["list", "model", "state", "action"] {
+            for d in p
+                .resources
+                .get_mut(kind)
+                .into_iter()
+                .flat_map(|group| group.values_mut())
+            {
+                let Some(id) = d[if kind == "action" { "to" } else { "from" }].as_str() else {
+                    continue;
+                };
+                let Some(c) = catalog.describe(id) else {
+                    continue;
+                };
+                match kind {
+                    "list" => d["match_type"] = c["match_type"].clone(),
+                    "state" if d.get("value_type").is_none() => {
+                        d["value_type"] = c["value_types"][0].clone()
+                    }
+                    "model" | "action" => {
+                        let (target, source) = if kind == "model" {
+                            ("fields", "outputs")
+                        } else {
+                            ("params", "params")
+                        };
+                        d[target] = json!({});
+                        for (k, v) in codel_lang::pairs(&c[source]) {
+                            d[target][k] = v["type"].clone();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(Self(Arc::new(p)))
+    }
+
     /// Whether evaluation (excluding optional Action delivery) requires providers.
     pub fn needs_bindings(&self) -> bool {
         self.requirements().keys().any(|(kind, id)| {
@@ -191,7 +232,7 @@ impl Policy {
             match expr {
                 FieldAccess(path) if path.len() >= 2 => {
                     let kind = path[0].as_str();
-                    if matches!(kind, "feature" | "list" | "state" | "model" | "graph") {
+                    if matches!(kind, "feature" | "list" | "state") {
                         let id = if kind == "list" {
                             path[1..].join(".")
                         } else {
@@ -209,21 +250,6 @@ impl Policy {
                 _ => {}
             }
         }
-        let targets: Vec<_> = refs
-            .keys()
-            .filter(|(kind, _)| kind == "model")
-            .map(|(_, id)| id.clone())
-            .collect();
-        for target in targets {
-            for model in &self.0.model_plans[&target] {
-                refs.insert(("model".into(), model.clone()), false);
-                for (_, v) in codel_lang::pairs(&self.0.resources["model"][model]["params"]) {
-                    if let Some(name) = codel_lang::text(v).strip_prefix("feature.") {
-                        refs.insert(("feature".into(), name.into()), false);
-                    }
-                }
-            }
-        }
         for deps in self.0.dependencies.values() {
             for id in deps {
                 refs.insert(("feature".into(), id.clone()), false);
@@ -236,6 +262,10 @@ impl Policy {
             {
                 if let Some(id) = step["state"].as_str() {
                     refs.insert(("state".into(), id.into()), true);
+                } else if let Some(id) = step["model"].as_str() {
+                    refs.insert(("model".into(), id.into()), false);
+                } else if let Some(id) = step["graph"].as_str() {
+                    refs.insert(("graph".into(), id.into()), false);
                 } else if step.get("service").is_some() {
                     let (name, _) = service_target(step).expect("compiled Service selector");
                     refs.insert(("service".into(), name.into()), false);
@@ -451,14 +481,14 @@ impl Policy {
             for step in items(&pipeline["step"]) {
                 let writes = if step.get("service").is_some() {
                     let (name, operation) = service_target(step)?;
-                    self.0.get("service", name)?["operations"][operation]["read_only"] != true
+                    self.0.get("service", name)?["operations"][operation]["parallel"] != true
                 } else {
                     step.get("state").is_some()
                 };
                 if writes {
                     return Err(err(
                         "E_SDK",
-                        "read batch excludes State writes and operations without read_only",
+                        "read batch excludes State writes and Service calls without a parallel read requirement",
                     ));
                 }
             }

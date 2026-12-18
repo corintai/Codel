@@ -25,7 +25,12 @@ fn no_arguments_show_help_and_succeed() {
     );
     assert!(help.contains("Usage: codel [OPTIONS] <COMMAND>"));
     assert!(help.contains("--home <DIR>"));
+    assert!(help.contains("Resource Catalog"));
     assert!(stdout(&["catalog", "--help"]).contains("refresh"));
+    let fmt = stdout(&["fmt", "--help"]);
+    assert!(fmt.contains("Resource Catalog YAML"));
+    assert!(fmt.contains("Resource Bindings YAML"));
+    assert!(stdout(&["execute", "--help"]).contains("Resource Bindings"));
     for command in ["init", "test", "execute"] {
         assert!(help.contains(&format!("codel {command} --policy demo")));
     }

@@ -1,12 +1,6 @@
 import:
-  actions: [actions/decisions.yaml]
   rulesets:
     - rulesets/transfer-restrictions.yaml
-
-action:
-  - id: REQUIRE_REDACTION
-
-  - id: REQUEST_RELEASE_APPROVAL
 
 pipeline:
   id: data_transfer

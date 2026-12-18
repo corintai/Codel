@@ -1,7 +1,3 @@
-import:
-  graphs: [graphs/author-network.yaml]
-  models: [models/submission-moderation.yaml]
-
 rule:
   id: flagged_submission
   name: "Detect a flagged document or author network"
@@ -9,4 +5,3 @@ rule:
     any:
       - service.scan.matched
       - graph.author_network.count >= 2
-      - model.submission_moderation.flagged

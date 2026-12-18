@@ -77,7 +77,7 @@ An optional array needs the same presence proof as any optional fact.
 
 Use arrays in [array functions](expression.md#array-functions), [membership tests](expression.md#membership) such as
 `facts.roles contains "admin"` and `facts.roles not contains "guest"`, [row filters](feature.md#row-filters-and-templates)
-or [Service parameters](service.md#operation-defaults) that accept JSON arrays.
+or [Service parameters](service.md#parameters) that accept JSON arrays.
 Read individual items with zero-based [indices](expression.md#array-indices). Iteration and array equality are unsupported. Rule assignments,
 decision fields and State values remain scalar.
 
@@ -98,11 +98,11 @@ calculation only.
 Each request starts with empty `vars`. All Pipelines share it. A writer
 replaces exactly one top-level variable. A [Rule](rule.md#assigning-request-variables) or selected [Table row](table.md)
 writes a scalar. A [Service](service.md#output-scope) can write a whole
-response, including an object. Nested paths are read-only. A write
+response object or null on a recoverable failure. Nested paths are read-only. A write
 replaces the previous value and invalidates all previous proofs about
 its fields. Skips preserve the previous value and prove no fresh write.
 
-Collect writer types across the entire policy, including Service outputs
+Collect writer types across the entire policy, including call outputs
 to `vars`, before checking any caller. A dynamic writer cannot erase a known
 type constraint. Declaration alone gives no guarantee of presence.
 Reject unknown variables, incompatible known writer types and traversal
@@ -164,15 +164,15 @@ and invalidates previous field guarantees.
 | `facts` | Immutable for the request. The host declares and supplies application context as ordinary input fields. |
 | `vars` | Shared across the request, including child calls. |
 | `results` | Direct calls of this Pipeline invocation only. |
-| `service` | Outputs of this Pipeline invocation only, visible to its steps and the Rules and Tables they invoke. |
-| `feature`, `model`, `graph` | One observation per resource per request, shared across callers. |
+| `service`, `model`, `graph` | Outputs of this Pipeline invocation only, visible to its steps and the Rules and Tables they invoke. |
+| `feature` | One observation per resource per request, shared across callers. |
 | `state` | Shared request view of persistent records, including staged writes. |
 | `list` | Membership operand. Each evaluated lookup follows the List binding and its cache policy. |
 
 These are the complete expression namespaces. A Pipeline starts with empty
-`results` and `service`, including while evaluating its entry guard.
+`results`, `service`, `model` and `graph`, including while evaluating its entry guard.
 A Rule invoked directly or through a Ruleset reads the invoking Pipeline's
-Service outputs. A child Pipeline cannot inherit or overwrite those outputs.
+call outputs. A child Pipeline cannot inherit or overwrite those outputs.
 Use `output: vars.stock` to share a response explicitly.
 
 ## Namespace naming
@@ -187,12 +187,12 @@ are also singular. [Import groups](import.md#2-import-groups) are plural.
 | Context | Available references |
 |---|---|
 | Registry | Declared `facts` only. |
-| Pipeline entry guard | Facts, available variables and external references except Service outputs. |
-| Rule condition or assignment, Table column or assignment | Entry guard scope plus available Service outputs from the invoking Pipeline. |
+| Pipeline entry guard | Facts, available variables and external references except call outputs. |
+| Rule condition or assignment, Table input or variable output | Entry guard scope plus available call outputs from the invoking Pipeline. |
 | Ruleset conclusion | Facts, available variables and, only for a scored `ALL` invocation, `total_score`. |
 | Pipeline step guard, State value, route, decision or response expression | Rule scope plus [local direct-call results](pipeline.md#32-direct-call-results). |
 | Feature arithmetic | Numeric facts and [Feature dependencies](feature.md#expression). |
-| Service parameters | [Parameter bindings](service.md#operation-defaults) only. |
+| Service and Model parameters | [Parameter bindings](service.md#parameters) only. |
 
 Reading `service.<step_id>`, `service.<member_id>` or a configured output uses an existing value
 without invoking a Service. A null comparison cannot prove that a call
@@ -204,20 +204,10 @@ A decision row's `results` defines the response. Its `set` cannot update
 
 ## External reads
 
-Declare [Models](model.md), [States](state.md) and [Graphs](graph.md)
-in nonempty `model`, `state` and `graph` sequences. Each element defines one resource.
-Use an [ID](overall.md#document-and-resource-constraints) unique within
-that kind. An optional
-`description` has no effect. Use direct [imports](import.md#2-import-groups)
-for cross-file references.
-
-Read `<kind>.<id>.<field>` in Rules and Pipeline expressions, including
-State step values. These paths are unavailable in the Registry, Ruleset
-conclusions, Feature expressions and Service parameter bindings.
-A State key or Graph start must name a string or integer fact.
-[Model inputs](model.md#input-dependencies) can also reference Features
-and upstream Model fields. Prove optional facts present before use.
-None of these paths can refer to variables or Pipeline step results.
+[Model](model.md) and [Graph](graph.md) outputs use local step IDs.
+[State](state.md) reads use declared resource IDs. Prove optional facts
+present before resolving `key` or `start`. Each must be a string or integer
+fact path. A call may use an earlier successful output in its parameters.
 
 | Read | Type and availability |
 |---|---|
@@ -227,11 +217,10 @@ None of these paths can refer to variables or Pipeline step results.
 
 Check IDs and field types even in unreachable operands. Prove availability
 on every incoming path, including across guarded calls. For example,
-`all: [graph.authors.complete, graph.authors.count > 0]` is safe. `exists`
+`all: [results.authors.status == "COMPLETED", graph.authors.complete, graph.authors.count > 0]` is safe. `exists`
 remains limited to facts and variables.
 
-Evaluate on first use, once per request and resource ID within its kind.
-Reuse the observation across branches and child calls. State reads also
+Evaluate Features and State on first use and reuse them across child calls. State reads also
 see [staged writes](state.md#writes). Skipped operands cause no calls.
 Missing bindings, invalid responses and provider errors stop evaluation.
 Only a successful response can establish absence or incomplete coverage.

@@ -27,7 +27,7 @@ type Report = Result<Value, Box<dyn std::error::Error>>;
     after_help = "Getting started:\n  codel init --policy demo\n  codel test --policy demo\n  codel execute --policy demo\n\nRun 'codel <COMMAND> --help' for command options."
 )]
 struct Cli {
-    /// Runtime directory for catalog and live execution (defaults to CODEL_HOME or ~/.corint/codel).
+    /// Runtime directory for the Resource Catalog and live execution (defaults to CODEL_HOME or ~/.corint/codel).
     #[arg(long, global = true, value_name = "DIR")]
     home: Option<PathBuf>,
     /// Run in this process without starting or contacting a daemon.
@@ -53,7 +53,7 @@ enum Command {
     /// Manage the local policy cache (starts automatically on Unix).
     #[command(subcommand)]
     Daemon(daemon::Action),
-    /// Build, inspect or export a read-only resource catalog.
+    /// Build, inspect or export a read-only Resource Catalog.
     #[command(subcommand)]
     Catalog(catalog::Command),
     /// Read the bundled language index, locate the full spec or export a copy.
@@ -88,7 +88,7 @@ enum Command {
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
-        /// Load trusted runtime bindings from a YAML or JSON file.
+        /// Load trusted Resource Bindings from a YAML or JSON file.
         #[arg(long)]
         bindings: Option<PathBuf>,
         /// DISPATCH requires explicit bindings, request ID and journal. SIMULATE never opens providers.
@@ -149,7 +149,7 @@ enum Command {
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
-        /// Load trusted runtime bindings from a YAML or JSON file.
+        /// Load trusted Resource Bindings from a YAML or JSON file.
         #[arg(long, conflicts_with = "fixture")]
         bindings: Option<PathBuf>,
     },
@@ -174,7 +174,7 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         rtol: f64,
     },
-    /// Format policy files and the input schema.
+    /// Format policy files, the input schema and local Resource Catalog YAML.
     ///
     /// Separate policy sections and entries with blank lines, expand inline
     /// declarations and verify that parsed values stay the same. Separate
@@ -186,6 +186,12 @@ enum Command {
         /// Also format a legacy bindings.yaml beside the Registry.
         #[arg(long)]
         include_bindings: bool,
+        /// Format only this Resource Catalog YAML file, without loading a policy.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["bindings", "include_bindings"])]
+        catalog: Option<PathBuf>,
+        /// Format only this Resource Bindings YAML file, without loading providers.
+        #[arg(long, value_name = "FILE", conflicts_with = "include_bindings")]
+        bindings: Option<PathBuf>,
         /// Fail if formatting would change files, without writing them.
         #[arg(long)]
         check: bool,
@@ -207,7 +213,7 @@ enum Command {
         /// Fail on missing observations, errors or regressions against feedback.
         #[arg(long, requires = "records")]
         gate: bool,
-        /// Validate candidate bindings and run configured activation samples.
+        /// Validate candidate Resource Bindings and run configured activation samples.
         #[arg(long, requires = "records")]
         target_bindings: Option<PathBuf>,
         /// Write a new report file relative to the working directory.
@@ -561,10 +567,10 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             coverage,
             catalog,
         } => {
-            let (policy, facts, time) = evaluation.load()?;
+            let (mut policy, facts, time) = evaluation.load()?;
             let checked = if let Some(path) = catalog {
                 let catalog = catalog::for_policy(home, &path)?;
-                policy.check_catalog(&catalog)?;
+                policy = policy.with_catalog(&catalog)?;
                 Some(catalog.revision().to_owned())
             } else {
                 None
@@ -659,7 +665,17 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             policy,
             check,
             include_bindings,
-        } => tools::format_sources(&policy, check, include_bindings),
+            catalog,
+            bindings,
+        } => match (catalog, bindings) {
+            (Some(path), _) => {
+                tools::format_runtime_file(&policy.source.root.join(path), check, true)
+            }
+            (_, Some(path)) => {
+                tools::format_runtime_file(&policy.source.root.join(path), check, false)
+            }
+            _ => tools::format_sources(&policy, check, include_bindings),
+        },
         Command::Lint(policy) => Ok(tools::lint(&policy.load()?)),
         Command::Diff {
             evaluation,

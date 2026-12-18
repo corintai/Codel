@@ -1,21 +1,21 @@
-import:
-  models:
-    - models/transfer-fraud-risk.yaml
-  services:
-    - services/transfer-identity.yaml
-  actions:
-    - actions/verification.yaml
-
 pipeline:
   id: transfer_verification
   name: "Verify the sender only in the intermediate risk band"
 
   step:
+    - id: transfer_fraud_risk
+      model: transfer_fraud_risk
+      params:
+        sender: "${facts.sender_id}"
+        cents: "${facts.amount_cents}"
+      next: proof
+
     - id: proof
       service: transfer_identity.verify
       output: vars.proof
       when:
         all:
+          - results.transfer_fraud_risk.status == "COMPLETED"
           - model.transfer_fraud_risk.probability >= 0.8
           - model.transfer_fraud_risk.probability < 0.95
       params:
@@ -25,6 +25,10 @@ pipeline:
       next: end
 
   decision:
+    - when: results.transfer_fraud_risk.status != "COMPLETED"
+      results:
+        outcome: REVIEW
+
     - when:
         any:
           - model.transfer_fraud_risk.probability < 0
@@ -60,6 +64,7 @@ pipeline:
         reasons: [{code: SENDER_VERIFICATION_REQUIRED, visibility: INTERNAL}]
         actions:
           - action: REQUEST_VERIFICATION
+            to: request_verification
             params:
               transfer_id: "${facts.transfer_id}"
               method: SENDER_CONFIRMATION
@@ -70,6 +75,7 @@ pipeline:
         reasons: [{code: VERIFICATION_UNAVAILABLE, visibility: INTERNAL}]
         actions:
           - action: OPEN_MANUAL_REVIEW
+            to: open_manual_review
             params:
               transfer_id: "${facts.transfer_id}"
               operation: "${facts.operation}"

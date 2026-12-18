@@ -85,13 +85,18 @@ select an entry under `feature_sources` that declares `lookup`. Put its key in
 Use `where.all` for multiple predicates. A column or member defaults to
 the Feature ID. Omit `field` for scalar lookups.
 
-Use singular declaration keys. Write `feature`, `feature_group`, `list`,
-`model`, `service`, `graph` and `state` as nonempty lists, including singletons.
-Use `feature` for group members. Keep file import keys plural, including
-`import.features` for groups and `import.services` for Services.
-Use `pipeline.step`, `step.route` and `table.row` for lists of steps,
-branches and table rows. Keep `ruleset.rules`, `columns` and `conditions`
-plural. Look up logical assets with `codel catalog list` and
+Use singular declaration keys and plural import groups. Keep `feature`,
+`feature_group` and `state` as nonempty sequences. A State with one
+published value type can omit `value_type`. Only parameterized return
+intents need an `action` declaration. Put `to` on delivery intents.
+Resolve `list.<asset>` as a membership operand. Use `model: <asset>`
+and `graph: <asset>` on Pipeline steps. Model parameters use value
+expressions. Graphs need `start` and `hops`. Check completion before
+reading outputs and coverage before `graph.<step>.count`.
+Do not declare or import Lists, Models, Graphs or Services.
+Use `pipeline.step`, `step.route` and `ruleset.rules`. For a Table, declare
+`inputs` and `outputs`, supply a rectangular `rows` matrix and a separate
+`default` mapping. Use `{skip: true}` for a variable cell that should keep its value. Look up logical assets with `codel catalog list` and
 `codel catalog describe <asset>`. Put `from` beside `id` on each external
 declaration or Feature group. Omit it on group members and expression Features.
 Check `state_stores` for read and write permissions. Use `to` only for an entry in `destinations`. Omit `provider` and transport fields.
@@ -101,12 +106,12 @@ missing or incompatible contracts as errors and report the asset IDs.
 Leave bindings and catalog publication to the operator during ordinary policy authoring. Report
 missing resources and required capabilities. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
 
-Give each Service a nonempty `operation` list. Each item requires an `id`
-unique within the Service. `name` and `description` are optional. Call it
-with `service: <service_id>.<operation_id>`. In a Ruleset, put `mode` immediately
+Select `service: <asset>.<operation>` directly from the Catalog. Put
+`params` on the call. Guard reads with `results.<step_id>.status == "COMPLETED"`
+or a direct null test. Handle outages explicitly in the decision.
+In a Ruleset, put `mode` immediately
 after `name`, or after `id` if there is no `name`. Write `ruleset.rules` as a block
-list in evaluation order. Keep each Model, Graph and operation compact
-with one blank line between declarations.
+list in evaluation order. Keep each call and its inputs together.
 
 Read resources through singular paths such as `model.risk.score`. Use a
 `service` operation with [typed response fields](../../spec/0.1/service.md#typed-response-fields)

@@ -17,6 +17,7 @@ provider:
           dimensions: [subject]
           timestamp: occurred_at
           methods: [AVG, DISTINCT, STDDEV, PERCENTILE]
+
       payroll_deposits_history:
         description: "按主体分组的工资入账时间记录"
         fields:
@@ -26,6 +27,7 @@ provider:
         temporal:
           dimensions: [subject]
           timestamp: occurred_at
+
       borrower_profiles:
         table: profiles
         description: "借款人信用档案，每位借款人一条记录。"
@@ -34,6 +36,7 @@ provider:
           credit_points: {type: INTEGER, description: "信用分，分数越高表示信用越好"}
         lookup:
           keys: [subject]
+
       loan_repayments:
         table: repayments
         description: "借款人的还款历史，每条记录对应一次还款。"
@@ -45,6 +48,7 @@ provider:
           dimensions: [subject]
           timestamp: occurred_at
           methods: [MAX, COUNT, MIN, MEDIAN]
+
       account_balances:
         table: balances
         description: "每个账户当前已占用的额度。"
@@ -53,6 +57,7 @@ provider:
           outstanding: {type: INTEGER, description: "已用额度，单位为分，不含待处理的预占金额"}
         lookup:
           keys: [account_id]
+
       fund_reservations:
         table: reservations
         description: "账户资金预占记录，每条记录代表一次资金预占。"
@@ -86,7 +91,7 @@ provider:
       defaulted_borrowers:
         description: "有违约记录的借款人"
         key: {type: STRING, description: "借款人编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: scenario_http
     type: http
@@ -145,7 +150,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       risk_counters:
-        description: "借款人连续触发续贷复核的次数"
+        description: "每位借款人被续贷策略连续转复核的次数，与人工审核结果无关。"
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -171,7 +176,7 @@ provider:
       paused_channels:
         description: "暂停受理的渠道前缀"
         key: {type: STRING, description: "暂停受理的渠道前缀的匹配键"}
-        match_types: [PREFIX]
+        match_type: PREFIX
 
   - id: renewable_contracts_memory
     type: memory
@@ -180,7 +185,7 @@ provider:
       renewable_contracts:
         description: "可续贷的合同编号格式"
         key: {type: STRING, description: "可续贷的合同编号格式的匹配键"}
-        match_types: [REGEX]
+        match_type: REGEX
 
   - id: renewal_review_counter_http
     type: http

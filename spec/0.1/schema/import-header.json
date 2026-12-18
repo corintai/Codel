@@ -16,11 +16,7 @@
         "actions": {"$ref": "#/definitions/paths"},
         "pipelines": {"$ref": "#/definitions/paths"},
         "features": {"$ref": "#/definitions/paths"},
-        "lists": {"$ref": "#/definitions/paths"},
-        "services": {"$ref": "#/definitions/paths"},
-        "models": {"$ref": "#/definitions/paths"},
-        "states": {"$ref": "#/definitions/paths"},
-        "graphs": {"$ref": "#/definitions/paths"}
+        "states": {"$ref": "#/definitions/paths"}
       }
     }
   },

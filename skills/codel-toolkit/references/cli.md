@@ -42,16 +42,13 @@ cargo run --locked -p codel-cli -- fmt --policy "$POLICY_DIR"
 
 Use the same root, `--entry` and `--input` as compilation. The formatter
 follows imports and includes the input schema. Leave `bindings.yaml` alone
-for policy edits. Before running `fmt`, migrate `operations`, `steps`,
-`routes` and `rows` to `operation`, `step`, `route` and `row`.
+for policy edits. Use `step` and `route` for Pipeline declarations. Keep Table `rows` plural.
 Formatting converts legacy `&&`, `||` and unary `!` in single-line guards to
 `all`, `any` and `not` where it can preserve evaluation order.
 For `prefer_double_quotes` or a YAML punctuation diagnostic, inspect the
 reported line and column. Run `fmt` to quote recoverable one-line strings
 across imports, then recompile. Keep comments separate from data.
-Keep fields together in each Model, Graph and Service operation. Separate
-adjacent declarations with a blank line. Expand Service `response.fields`
-into blocks. In each Ruleset, `fmt` puts `mode` immediately after `name`,
+Keep Model and Graph inputs with their Pipeline steps. In each Ruleset, `fmt` puts `mode` immediately after `name`,
 or after `id` if the Ruleset has no name. Format `ruleset.rules` vertically with
 one ID per line in evaluation order and no blank lines between IDs.
 Preserve plural path lists under `import`.

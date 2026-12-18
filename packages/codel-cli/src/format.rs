@@ -1,7 +1,9 @@
 mod conditions;
 mod membership;
+mod runtime;
 pub(super) use conditions::format_conditions;
 pub(super) use membership::format_guards;
+pub(super) use runtime::runtime_yaml;
 use std::collections::BTreeSet;
 use yaml_rust2::{
     parser::{Event, Parser},
@@ -11,6 +13,11 @@ use yaml_rust2::{
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
     Root,
+    Catalog,
+    Bindings,
+    Provider,
+    Assets,
+    Contract,
     CompactResource,
     Guard,
     Resource,
@@ -18,9 +25,6 @@ enum Section {
     RuleRefs,
     Entries,
     Entry,
-    Operations,
-    Operation,
-    Response,
     Groups,
     Group,
     Features,
@@ -35,20 +39,25 @@ impl Section {
         use Section::*;
         match (self, key) {
             (Root, "registry") => Entries,
-            (Root, "rule" | "model" | "graph") => CompactResource,
+            (Root, "rule") => CompactResource,
             (Resource | CompactResource | Entry, "when") | (Guard, "all" | "any" | "not") => Guard,
-            (Root, "provider") => CompactResource,
+            (Bindings, "provider") => Provider,
+            (
+                Catalog | Provider,
+                "feature_sources" | "lists" | "models" | "graphs" | "services" | "state_stores"
+                | "destinations",
+            ) => Assets,
+            (Assets | Contract | Provider, _) => Contract,
             (Root, "ruleset") => Ruleset,
-            (Root, "pipeline" | "table" | "list" | "service" | "state" | "action") => Resource,
-            (Resource, "step" | "decision" | "conclusion" | "row")
-            | (Entry, "parallel" | "route") => Entries,
-            (Resource, "operation") => Operations,
+            (Root, "pipeline" | "table" | "state" | "action") => Resource,
+            (Resource, "step" | "decision" | "conclusion") | (Entry, "parallel" | "route") => {
+                Entries
+            }
             (Resource, "rules") => RuleRefs,
             (Entry, "results")
             | (Resource | Entry | CompactResource, "set" | "params")
             | (Fields, "set") => Fields,
-            (Operation, "response") => Response,
-            (Response, "fields") | (Resource | CompactResource, "fields") => Fields,
+            (Resource | CompactResource, "fields") => Fields,
             (Root, "feature_group") => Groups,
             (Root | Group, "feature") => Features,
             (Group, "source") | (Feature, "aggregate" | "temporal" | "lookup") => Query,
@@ -63,6 +72,8 @@ impl Section {
         use Section::*;
         match self {
             Root => !matches!(key, "name" | "description" | "version"),
+            Catalog => key != "revision",
+            Assets => true,
             Resource => matches!(
                 key,
                 "when"
@@ -70,9 +81,9 @@ impl Section {
                     | "step"
                     | "decision"
                     | "conclusion"
-                    | "columns"
-                    | "row"
-                    | "operation"
+                    | "inputs"
+                    | "rows"
+                    | "default"
                     | "params"
                     | "fields"
             ),
@@ -84,6 +95,7 @@ impl Section {
 
 #[derive(Default)]
 struct Layout {
+    runtime: runtime::Edits,
     gaps: BTreeSet<usize>,
     guards: Vec<(usize, usize, String)>,
     conditions: Vec<(usize, usize, std::ops::Range<usize>)>,
@@ -97,6 +109,10 @@ struct Layout {
 // named "where", and text inside comments or literal scalars.
 impl Layout {
     fn read(src: &str) -> Option<Self> {
+        Self::read_as(src, Section::Root)
+    }
+
+    fn read_as(src: &str, root: Section) -> Option<Self> {
         let mut parser = Parser::new_from_str(src);
         let mut layout = Self::default();
         loop {
@@ -107,7 +123,7 @@ impl Layout {
                     if pos.line() > 1 {
                         layout.gaps.insert(pos.line() - 1);
                     }
-                    layout.node(&mut parser, Section::Root)?;
+                    layout.node(&mut parser, root)?;
                 }
                 _ => {}
             }
@@ -129,16 +145,28 @@ impl Layout {
                 let (mut id, mut name, mut mode) = (None, None, None);
                 let mut after_condition = false;
                 let mut previous_identity = false;
+                let mut previous_assets = false;
                 loop {
                     let (event, pos) = parser.next_token().ok()?;
                     let Event::Scalar(key, ..) = event else {
                         break;
                     };
                     let child = section.child(&key);
+                    if section == Catalog {
+                        self.runtime.root_key(&key, pos.line() - 1);
+                    }
+                    if matches!(section, Provider | Contract) && key == "description" {
+                        self.runtime.description(pos, parser.peek().ok()?);
+                    }
                     let identity = (matches!(section, Resource | Feature | Group)
                         && matches!(key.as_str(), "id" | "name" | "description"))
                         || (ruleset && key == "mode");
-                    if (!first && matches!(section, CompactResource | Operation))
+                    if section == Provider && previous_assets && child == Assets {
+                        self.gaps.insert(pos.line() - 1);
+                    } else if (!first && matches!(section, CompactResource | Provider))
+                        || (section == Catalog && key == "revision")
+                        || (section == Assets && first)
+                        || (section == Contract && !first)
                         || (identity && previous_identity)
                     {
                         self.compact_fields.insert(pos.line() - 1);
@@ -146,6 +174,7 @@ impl Layout {
                         self.gaps.insert(pos.line() - 1);
                     }
                     previous_identity = identity;
+                    previous_assets = child == Assets;
                     after_condition = section == Resource && key == "when";
                     let before = self.guards.len();
                     self.node(parser, child)?;
@@ -178,17 +207,16 @@ impl Layout {
                     self.rule_lists.insert((start.line() - 1, start.col()));
                 }
                 let item = match section {
-                    Resource | Ruleset | CompactResource | Guard => section,
+                    Resource | Ruleset | CompactResource | Guard | Provider | Contract => section,
                     Entries => Entry,
                     Groups => Group,
                     Features => Feature,
-                    Operations => Operation,
                     _ => Other,
                 };
                 while !matches!(parser.peek().ok()?.0, Event::SequenceEnd) {
                     if section == RuleRefs && !first {
                         self.compact_fields.insert(parser.peek().ok()?.1.line() - 1);
-                    } else if !matches!(item, Other | Guard) && !first {
+                    } else if !matches!(item, Other | Guard | Contract) && !first {
                         self.gaps.insert(parser.peek().ok()?.1.line() - 1);
                     }
                     self.node(parser, item)?;
@@ -206,13 +234,16 @@ impl Layout {
             }
             _ => return Some(()),
         }
-        if !matches!(section, Root | Other | Guard) {
+        if !matches!(
+            section,
+            Root | Other | Guard | Catalog | Bindings | Contract
+        ) {
             self.expand.insert(start.line() - 1);
         }
         Some(())
     }
 
-    fn apply(self, src: &str) -> Option<String> {
+    fn apply(self, src: &str, root: Section) -> Option<String> {
         let mut expanded = String::new();
         for (i, line) in src.lines().enumerate() {
             if self.expand.contains(&i) && line.contains(['{', '[']) {
@@ -228,8 +259,12 @@ impl Layout {
         let layout = if expanded == src {
             self
         } else {
-            Self::read(&expanded)?
+            Self::read_as(&expanded, root)?
         };
+        if root != Section::Root {
+            let updated = layout.runtime.apply(&expanded)?;
+            return Some(Self::read_as(&updated, root)?.space_sections(&updated));
+        }
         if layout.ruleset_modes.is_empty() {
             return Some(layout.space_sections(&expanded));
         }
@@ -312,7 +347,8 @@ fn expand_line(line: &str, rule_list: impl Fn(usize) -> bool) -> Option<String> 
     let mut stack = Vec::new();
     let mut skip = 0;
     let mut dash = false;
-    for token in Scanner::new(line.chars()) {
+    let mut tokens = Scanner::new(line.chars()).peekable();
+    while let Some(token) = tokens.next() {
         if skip > 0 {
             match token.1 {
                 FlowSequenceStart => skip += 1,
@@ -325,6 +361,11 @@ fn expand_line(line: &str, rule_list: impl Fn(usize) -> bool) -> Option<String> 
             token.1,
             FlowMappingStart | FlowSequenceStart | FlowMappingEnd | FlowSequenceEnd | FlowEntry
         ) {
+            continue;
+        }
+        // An empty contract (e.g. params: {}) is a value, not a block.
+        if token.1 == FlowMappingStart && tokens.peek().is_some_and(|t| t.1 == FlowMappingEnd) {
+            tokens.next();
             continue;
         }
         let len = token.0.index().checked_sub(cursor)?;
@@ -393,6 +434,10 @@ fn expand_line(line: &str, rule_list: impl Fn(usize) -> bool) -> Option<String> 
 // Preserve comments, scalar styles and block contents. Only adopt a rewrite
 // when the compiler decodes the entire document stream identically.
 pub(super) fn normalized(src: &str) -> Result<String, codel::Error> {
+    normalize(src, Section::Root)
+}
+
+fn normalize(src: &str, root: Section) -> Result<String, codel::Error> {
     let docs = codel::decode_source(src)?;
     let mut result = String::new();
     let mut levels = vec![0];
@@ -431,10 +476,18 @@ pub(super) fn normalized(src: &str) -> Result<String, codel::Error> {
         .into_iter()
         .find(|candidate| codel::decode_source(candidate).as_ref() == Ok(&docs))
         .unwrap_or_else(|| src.to_owned());
-    if let Some(formatted) = Layout::read(&base).and_then(|layout| layout.apply(&base)) {
-        if formatted != base && codel::decode_source(&formatted).as_ref() == Ok(&docs) {
+    if let Some(formatted) =
+        Layout::read_as(&base, root).and_then(|layout| layout.apply(&base, root))
+    {
+        if formatted == base || codel::decode_source(&formatted).as_ref() == Ok(&docs) {
             return Ok(formatted);
         }
+    }
+    if root != Section::Root {
+        return Err(codel::err(
+            "E_INVALID_STRUCTURE",
+            "cannot safely format runtime YAML",
+        ));
     }
     Ok(base)
 }
@@ -507,7 +560,7 @@ pipeline:
     }
 
     #[test]
-    fn keep_rule_fields_together_and_separate_operations_and_table_rows() {
+    fn keep_rule_fields_and_matrix_rows_together() {
         let source = r#"rule:
   - id: check
 
@@ -526,33 +579,27 @@ ruleset:
       signal: REVIEW
     - default: true
       signal: PASS
-service:
-  - id: checks
-    from: checks
-    operation:
-      - id: verify
-        read_only: true
-      - id: record
 table:
   id: limits
-  columns: [facts.amount]
-  row:
-    - conditions: ["> 1"]
-      signal: REVIEW
-    - default: true
-      signal: PASS
+  inputs: [facts.amount]
+  outputs: [signal, vars.limit]
+  rows:
+    - ["> 1", REVIEW, {skip: true}]
+    - ["== 1", APPROVE, 5]
+  default:
+    signal: PASS
 "#;
         let out = normalized(source).unwrap();
         for fragment in [
             "id: check\n    when: facts.enabled\n    score: 10\n\n  - id: flag",
             "score: 5\n\nruleset:",
             "mode: ALL\n\n  rules:\n    - check\n    - flag\n\n  conclusion:",
-            "read_only: true\n\n      - id: record",
-            "columns: [facts.amount]\n\n  row:",
+            "inputs: [facts.amount]\n  outputs: [signal, vars.limit]\n\n  rows:",
+            "REVIEW, {skip: true}]\n    - [\"== 1\", APPROVE, 5]\n\n  default:",
         ] {
             assert!(out.contains(fragment), "{out}");
         }
-        assert_eq!(out.matches("signal: REVIEW\n\n    - default:").count(), 2);
+        assert_eq!(out.matches("signal: REVIEW\n\n    - default:").count(), 1);
         assert_eq!(normalized(&out).unwrap(), out);
     }
 
@@ -632,16 +679,8 @@ ruleset:
     }
 
     #[test]
-    fn expand_service_fields_and_keep_the_group_source_separate() {
-        let src = r#"service:
-  - id: outbound
-    from: outbound
-    operation:
-      - id: inspect
-
-        response:
-          fields: {complete: BOOLEAN, matched: BOOLEAN}
-feature_group:
+    fn keep_the_group_source_separate() {
+        let src = r#"feature_group:
   - id: history
     from: events
     source:
@@ -652,24 +691,13 @@ feature_group:
           method: COUNT
 "#;
         let out = normalized(src).unwrap();
-        assert!(out.contains(
-            "id: inspect\n        response:\n          fields:\n            complete: BOOLEAN\n            matched: BOOLEAN\n\nfeature_group:"
-        ));
         assert!(out.contains("id: history\n    from: events\n\n    source:"));
         assert_eq!(normalized(&out).unwrap(), out);
     }
 
     #[test]
     fn compact_identity_fields_without_inserting_display_metadata() {
-        for key in [
-            "feature",
-            "feature_group",
-            "list",
-            "model",
-            "service",
-            "graph",
-            "state",
-        ] {
+        for key in ["feature", "feature_group", "state"] {
             let source = format!(
                 "{key}:\n  - id: a\n\n    name: 中文名称\n\n    description: Details\n  - id: b\n"
             );
@@ -682,43 +710,28 @@ feature_group:
     }
 
     #[test]
-    fn separate_external_items_and_expand_model_fields() {
-        for key in ["model", "graph", "state", "list"] {
-            let src = format!("{key}:\n  - id: a\n    name: first\n  - id: b\n    name: second\n");
-            let out = normalized(&src).unwrap();
-            assert!(out.contains("name: first\n\n  - id: b"));
-            assert_eq!(normalized(&out).unwrap(), out);
-        }
-        let src = "model:\n  - id: m\n\n    params: {text: facts.text}\n\n    fields: {flag: BOOLEAN, risk: NUMBER}\n  - id: next\n";
+    fn format_direct_model_and_graph_calls() {
+        let src = r#"pipeline:
+  id: score
+  step:
+    - id: m
+      model: scoring.risk
+      params: {text: "${facts.text}"}
+      next: g
+    - id: g
+      graph: accounts
+      start: facts.subject
+      hops: 2
+      next: end
+"#;
         let out = normalized(src).unwrap();
-        assert_eq!(out, "model:\n  - id: m\n    params:\n      text: facts.text\n    fields:\n      flag: BOOLEAN\n      risk: NUMBER\n\n  - id: next\n");
+        assert!(out.contains("model: scoring.risk"));
+        assert!(out.contains("next: g\n\n    - id: g"));
         assert_eq!(normalized(&out).unwrap(), out);
     }
-
     #[test]
-    fn keep_graph_fields_together_and_separate_graphs() {
-        let src = "graph:\n  - id: devices\n    name: links\n\n    start: facts.subject\n    relation: shared\n    target: restricted\n    hops: 2\n  - id: users\n    name: people\n";
-        let out = normalized(src).unwrap();
-        assert!(out.contains("name: links\n    start: facts.subject"));
-        assert!(out.contains("hops: 2\n\n  - id: users"));
-        assert_eq!(normalized(&out).unwrap(), out);
-    }
-
-    #[test]
-    fn separate_services_and_preserve_plural_imports_and_step_selectors() {
-        let src = r#"import:
-  services: [shared.yaml]
-service:
-  - id: catalog
-    from: catalog
-    operation:
-      - id: stock
-        read_only: true
-  - id: orders
-    from: orders
-    operation:
-      - id: reserve
-pipeline:
+    fn preserve_direct_service_selectors() {
+        let src = r#"pipeline:
   id: buy
   step:
     - id: reserve
@@ -726,8 +739,6 @@ pipeline:
       next: end
 "#;
         let out = normalized(src).unwrap();
-        assert!(out.contains("  services: [shared.yaml]\n\nservice:\n  - id: catalog"));
-        assert!(out.contains("read_only: true\n\n  - id: orders"));
         assert!(out.contains("      service: orders.reserve\n      next: end"));
         assert_eq!(normalized(&out).unwrap(), out);
     }

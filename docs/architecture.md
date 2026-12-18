@@ -386,8 +386,12 @@ while using different databases. An operator can run an explicit
 [SQL schema check](../packages/codel-runtime/README.md#check-sql-schemas)
 for one provider or require all declared query sources to pass before deployment.
 
-Compile from declarations alone. A host binding cannot supply an
-undeclared List or change a declared matching mode. Keep endpoints,
+List membership uses the Catalog key and the matching mode published by the host.
+A Model or Graph call takes its parameters from the Pipeline and its signature
+from the Catalog. This keeps the selected model, relation and target consistent
+across callers. Each step still decides when to call and where to branch on a failure.
+Features retain the policy's calculation. State IDs distinguish records even when
+two counters share a store and key. Keep endpoints,
 credentials, backend configuration and physical data paths in the host.
 Normalize business units across requests and provider responses. Bindings
 must implement the specified aggregation and null behavior.
@@ -412,24 +416,34 @@ and audit storage. Corint Decision manages these functions for its users.
 In every deployment, the host decides how to act on returned intents.
 The engine never performs those actions on its own. Hosts can opt into the
 [Runtime dispatcher](domains/actions/design.md) for reliable delivery.
-An [Action](../spec/0.1/action.md) declares an intent and its parameter types.
-The Action’s `to` selects one logical destination. Providers subscribe via
+An [Action](../spec/0.1/action.md) intent can select one logical destination
+using `to`. Its signature belongs to the destination. Only parameterized
+return-only intents have a separate policy declaration. Providers subscribe via
 `destinations` and receive the intent in configuration order when dispatch
 is enabled. Omitting `to` keeps the intent in the result without delivery.
 Output providers cannot supply data to the decision. This keeps the six
 external resource kinds independent of how applications deliver results.
 
-### Resource catalog
+### Resource Bindings
+
+**Resource Bindings** map logical resource IDs to providers. Operators
+configure connections, resource contracts and delivery routes in
+`bindings.yaml` or supply the same configuration from a database. For
+example, a SQL provider can expose the `profiles` table as
+`borrower_profiles`. The policy refers to `borrower_profiles` in `from`.
+
+### Resource Catalog
 
 The administrator decides which providers a deployment may use. Authors
 and agents need to know which logical IDs and operations are available.
-Give them a read-only catalog for that deployment and keep the binding
-document under operator control. Ordinary policy edits and formatting
-leave that document alone.
+The **Resource Catalog** is a read-only description of the resources a
+deployment exposes to policies. It lists logical IDs, fields, operations
+and Action destinations. Operators keep control of the binding document.
+Ordinary policy edits and formatting leave that document alone.
 
 A provider publishes logical assets through the [binding contract](../packages/codel-runtime/README.md#binding-contract).
 Runtime derives the catalog and a private routing index from the same
-configuration. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
+Resource Bindings. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
 to select assets. Its declaration IDs remain local to the policy. For
 example, an agent can add a one-hour count alongside a five-minute count
 using `from: login_attempts`. Both counts use the `aggregate` signature on
@@ -441,7 +455,7 @@ The [examples](examples.md#domain-policies) name providers after connections
 such as `scenario_sqlite`. Resource IDs such as `login_attempts` keep the
 same meaning if an operator moves the data to another database.
 
-The [CLI](../packages/codel-cli/README.md#runtime-home-and-catalog) reads a
+The [CLI](../packages/codel-cli/README.md#runtime-home-and-resource-catalog) reads a
 file. An embedded host such as Decision can select a JSON object and its
 revision from its own database by tenant and environment. Both paths use
 the same typed bindings and generate the catalog in memory. The CLI refreshes its home catalog on
@@ -450,7 +464,7 @@ demand and keeps exported snapshots independent of the bindings. The
 and two tenants whose device lists disagree.
 
 1. Select one trusted configuration revision. Apply the host's grants before
-   sharing the [catalog](../packages/codel-runtime/README.md#resource-catalog).
+   sharing the [Resource Catalog](../packages/codel-runtime/README.md#resource-catalog).
    Keep each tenant's snapshot and permissions together.
 2. Compile independently. Optionally check the policy against a frozen
    catalog. This catches a missing provider or a denied operation offline.
@@ -476,7 +490,7 @@ and a windowed count on another. An Action with multiple subscribers
 also has a single contract. A policy author can check the parameters
 without learning how many subscribers will receive the intent.
 
-Catalog v10 uses the same seven [groups](../spec/0.1/overall.md#external-capabilities)
+Resource Catalog v11 uses the same seven [groups](../spec/0.1/overall.md#external-capabilities)
 as bindings. The provider list stays private. The runtime merges authorized
 entries by group and logical ID and omits empty groups. Each entry contains
 its signature directly. For State, the published `capabilities` reflect
@@ -563,7 +577,7 @@ This keeps location changes out of policy expressions and preserves
 separate authorization for reads, writes and deliveries.
 
 The [naming guide](guides/policy-authoring.md#naming-declarations-and-collections)
-covers the same distinction for `operation`, `step`, `route` and `row`.
+covers the same distinction for `operation`, `step`, `route` and Table `rows`.
 For the binding format and authorization callback, see the
 [runtime contract](../packages/codel-runtime/README.md#binding-contract).
 
@@ -574,6 +588,13 @@ in those bindings. When moving a List between backends, preserve its
 For a policy [migrating a text scanner](guides/policy-authoring.md#inspecting-text-with-a-service-and-a-model),
 bind the scanner to an HTTP base URL with `service.invoke`. Remove the
 former memory detector and `content.inspect` capability from that binding.
+
+State lets a policy update a value that the next decision must observe.
+A Feature can read the same value from a source, but it cannot conditionally
+commit a change against the observed revision. Keep externally managed
+lifecycles such as purchase settlement in the owning system. See
+[choosing State](guides/policy-authoring.md#when-to-use-state) and the
+[delegated purchase](domain-modeling.md#a-delegated-purchase).
 
 The host can bind [State](../spec/0.1/state.md) to an embedded store or
 remote provider. Configure the namespace and handle request IDs, duplicate
@@ -589,8 +610,11 @@ scalars and JSON objects with `GET` and hash members with `HGET`.
 The [feature source format](../packages/codel-runtime/README.md#redis-lookup-keys)
 determines how to read each record. The [lookup contract](../spec/0.1/contracts.md#feature)
 tells an agent which fields it can select. HTTP providers cannot
-publish feature sources. For an HTTP API, declare a [Service](../spec/0.1/service.md)
-and bind its operations to the endpoint.
+publish feature sources. For an HTTP API, publish operations under `services` in the bindings and call
+a [Service](../spec/0.1/service.md) directly from the Pipeline.
+The host owns transport settings, response projection and read-only
+permissions. Each step owns its arguments. A single operation can serve
+several steps with different business responses to an outage.
 
 Quote SQL table components separately, bind scalar
 parameters and apply the host's row scopes. When a database computes an
@@ -616,7 +640,7 @@ rules for missing data, errors and writes.
 
 The host manages connections and caches. The language defines what a
 policy can observe, including [List refresh limits](../spec/0.1/list.md#refresh-rules),
-[Service failures](../spec/0.1/service.md#selective-fallback) and
+[Service failures](../spec/0.1/service.md#failure-handling) and
 [State commits and retries](../spec/0.1/state.md#commit-and-retries).
 
 Before proposing a new resource kind, identify the evaluation rule or
@@ -667,6 +691,11 @@ with valid bindings. Service integration tests are independent of this check.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Describe direct Catalog calls, State identity and Action routing. |
+| 2026-12-18 | Explain why policy-owned counters use State and ledger balances use Features. |
+| 2026-12-18 | Separate Service contracts from Pipeline calls. |
+| 2026-12-18 | Define Resource Bindings and explain how they map logical resources to providers. |
+| 2026-12-18 | Define the Resource Catalog and its role in a deployment. |
 | 2026-12-18 | Describe grouped Catalog v10 publication and effective permissions. |
 | 2026-12-18 | Describe the Catalog v9 result shapes and Redis formats. |
 | 2026-12-18 | Explain why composite Redis key order is part of the catalog. |

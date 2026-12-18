@@ -10,7 +10,7 @@ Use when a task touches policy authoring, host responsibilities or example decis
 - spec/0.1/overall.md
 - docs/examples.md
 - [External contract checks](../spec/0.1/contracts.md)
-- [Generate from a catalog](guides/policy-authoring.md#generate-from-a-catalog)
+- [Generate from a Resource Catalog](guides/policy-authoring.md#generate-from-a-resource-catalog)
 
 ## Actions and recovery
 
@@ -38,6 +38,7 @@ Add when the task involves historical comparisons, offline backtesting or State 
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Update the Resource Catalog authoring link. |
 | 2026-12-18 | Link required external contracts and policy generation. |
 | 2026-12-17 | Document typed Actions and reliable dispatch. |
 | 2026-12-16 | Route offline evaluation work to the backtesting proposal. |

@@ -1,7 +1,0 @@
-graph:
-  - id: guarantor_links
-    from: guarantor_links
-    start: facts.subject
-    relation: guaranteed_by
-    target: defaulted
-    hops: 2

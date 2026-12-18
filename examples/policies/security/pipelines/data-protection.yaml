@@ -2,11 +2,6 @@ import:
   rulesets:
     - rulesets/response-controls.yaml
 
-action:
-  - id: BLOCK_RESPONSE
-
-  - id: MASK_AND_RESCAN
-
 pipeline:
   id: data_protection
   name: "Control sensitive fields in a support response"

@@ -4,10 +4,3 @@ action:
 
     params:
       max_tokens: INTEGER
-
-  - id: WAIT_FOR_TOKEN_BUDGET
-    description: "预算已用尽，等待额度恢复后再试。"
-
-  - id: PROBE_INFERENCE_POOL
-    to: inference_pool_probe
-    description: "触发推理池健康和空闲容量巡检，不发送租户或推理内容。"

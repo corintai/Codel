@@ -38,7 +38,7 @@ This stops execution even when the Feature defines a fallback.
 | validate | source | Number of documents validated locally |
 | compile | root, optional entry and input filenames, optional trusted bindings path or JSON object | handle and revision |
 | check_sql_schema | trusted bindings path or object, optional provider_id | [Live SQL schema report](../codel-runtime/README.md#check-sql-schemas) without a policy handle |
-| catalog | managed handle | resource catalog and catalog revision |
+| catalog | managed handle | Resource Catalog and its revision |
 | open | Same inputs as compile, optional reload configuration | Reloadable engine handle and revision |
 | snapshot | handle | Independent fixed policy handle and revision |
 | revision | handle | Current policy revision string |

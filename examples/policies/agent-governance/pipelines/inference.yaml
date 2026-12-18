@@ -1,5 +1,4 @@
 import:
-  lists: [lists/inference.yaml]
   pipelines: [pipelines/pool-health.yaml]
   features: [features/inference.yaml]
   tables: [tables/inference.yaml]
@@ -49,6 +48,7 @@ pipeline:
         outcome: HOLD
         actions:
           - action: PROBE_INFERENCE_POOL
+            to: inference_pool_probe
 
     - when: results.tier.status == "SKIPPED"
       results:

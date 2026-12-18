@@ -3,14 +3,31 @@ use serde_json::json;
 
 const POLICY: &str = r#"codel: "0.1"
 import:
-  models: [first.yaml]
+  features: [first.yaml]
 registry: [{when: "true", pipeline: p}]
 pipeline:
   id: p
   name: Score
   step:
-    - {id: check, rule: large, next: end}
+    - id: first
+      model: first
+      params: {count: "${feature.count}"}
+      next: final_score
+    - id: final_score
+      model: final_score
+      when: results.first.status == "COMPLETED"
+      params: {risk: "${model.first.risk}", amount: "${facts.amount}"}
+      next: check
+    - id: check
+      rule: large
+      when:
+        all:
+          - results.first.status == "COMPLETED"
+          - results.final_score.status == "COMPLETED"
+      next: end
   decision:
+    - when: results.check.status == "SKIPPED"
+      results: {outcome: REVIEW}
     - when: results.check.matched
       results: {outcome: REVIEW}
     - default: true
@@ -22,22 +39,12 @@ rule:
     all:
       - model.final_score.risk > 3
       - model.first.risk > 0
-model:
-  - id: final_score
-    from: final_score
-    params: {risk: model.first.risk, amount: facts.amount}
-    fields: {risk: NUMBER}
 "#;
 const FIRST: &str = r#"feature:
   - id: count
     from: count
     tags: [risk]
     lookup: {where: id == 'sample'}
-model:
-  - id: first
-    from: first
-    params: {count: feature.count}
-    fields: {risk: NUMBER}
 "#;
 fn policy(first: &str) -> Result<Policy> {
     Policy::compile(
@@ -88,15 +95,15 @@ fn chain() {
 }
 #[test]
 fn malformed_chain() {
-    assert_eq!(
-        policy(&FIRST.replace("feature.count", "model.first.risk"))
-            .err()
-            .unwrap()
-            .code,
-        "E_INVALID_GRAPH"
-    );
-    assert!(policy(&FIRST.replace("feature.count", "model.first.absent")).is_err());
-    assert!(policy(&FIRST.replace("feature.count", "feature.unknown")).is_err());
+    for path in ["model.first.risk", "model.unknown.risk", "feature.unknown"] {
+        let source = POLICY.replace("feature.count", path);
+        assert!(Policy::compile(
+            &["registry.yaml"],
+            "name: demo\nfields: {amount: {type: INTEGER, required: true}}",
+            |path| Ok(if path == "first.yaml" { FIRST } else { &source }.into())
+        )
+        .is_err());
+    }
 }
 #[test]
 fn catalog_and_skip_reason() {
@@ -109,11 +116,7 @@ fn catalog_and_skip_reason() {
     assert_eq!(p.feature_plan(&["count", "count"]).unwrap(), ["count"]);
     assert!(p.feature_catalog(Some("risk")).get("count").is_some());
     assert_eq!(p.feature_catalog(Some("other")), json!({}));
-    assert_eq!(
-        p.model_plan("final_score").unwrap(),
-        ["first", "final_score"]
-    );
-    let other = policy(&FIRST.replace("from: first", "from: second")).unwrap();
+    let other = policy(&FIRST.replace("from: count", "from: second")).unwrap();
     assert_eq!(p.compatibility(&other)["requires_review"], true);
     let (r, events) = p.profile(
         json!({"amount":3}),

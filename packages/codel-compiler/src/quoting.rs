@@ -137,7 +137,7 @@ fn needs_quotes(key: &str, value: &str, flow: bool) -> bool {
                 Ok(codel_lang::Expression::Binary(..))
             );
     }
-    if (key == "conditions" || key.is_empty())
+    if (key == "rows" || key.is_empty())
         && (value == "*"
             || value.starts_with("!=")
             || value.starts_with(">=")
@@ -158,7 +158,7 @@ fn needs_quotes(key: &str, value: &str, flow: bool) -> bool {
     !key.is_empty()
         && !matches!(
             key,
-            "when" | "expression" | "where" | "all" | "any" | "not" | "conditions"
+            "when" | "expression" | "where" | "all" | "any" | "not" | "rows"
         )
         && !value.starts_with(['&', '*', '!', '[', '{', '#'])
         && special(value)

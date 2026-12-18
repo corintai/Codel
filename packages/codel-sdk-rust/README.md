@@ -98,7 +98,7 @@ See [the scenario providers](tests/scenarios.rs) for complete examples.
 | `feature` | Array of source rows or a tagged aggregate, e.g. `{"aggregate":"COUNT","value":6}` |
 | `lookup` | Object with `found` and the selected `value` when found |
 | `list` | Collection of entries or an authoritative Boolean match |
-| `service` | For `{operation, params}`, return `status` and a decoded `body` with logical field names. The engine checks [typed fields](../../spec/0.1/service.md#typed-response-fields). |
+| `service` | For `{operation, params}`, return `status` and a decoded `body` with logical field names. Custom hosts must enforce the Catalog signature and parallel permissions. See [typed fields](../../spec/0.1/service.md#typed-response-fields). |
 | `model` | Object with the declared output fields |
 | `graph` | `complete` and, on complete coverage, `count` |
 | `state` | `found`, plus `value` and an opaque `revision` for an existing record |
@@ -108,8 +108,8 @@ The host owns data access, credentials and persistence. A decision returns
 action intents. The host chooses whether to act on them. SDK results include
 internal reasons and must be filtered before public display.
 
-For in-memory collections, construct a `StaticList` once. Pass the declaration’s
-matching mode and the query key to `matches`. Record the resulting Boolean.
+For in-memory collections, construct a `StaticList` once. Pass the Catalog
+List's `match_type` and the query key to `matches`. Record the resulting Boolean.
 Inspect the planned filters, dimension, projection and window with
 `policy.feature_query(id)`. Use `policy.runtime(path)` or call
 `policy.check_runtime(&runtime)` before executing a policy with SQL events.
@@ -166,7 +166,7 @@ indicates a State writer.
 Use `execute_with_async_provider(facts, as_of, |call| async move { ... })`
 for asynchronous I/O on any executor. With Tokio time enabled, `execute_until`
 also accepts an absolute deadline before the provider. A shorter Service
-timeout can trigger selective fallback. Request expiry stops further calls.
+timeout marks the call `FAILED` and writes null. Request expiry stops further calls.
 Expiry during commit reports an unknown outcome. CPU work is cooperative.
 
 For manual scheduling, `start(facts, as_of, limits, record)` returns
@@ -187,7 +187,7 @@ for serial dispatch. Apply host-wide limits across concurrent requests.
 `execute_read_batch` gathers a pending read or group per independent request in
 each round. A host may dispatch the vector concurrently and must return
 one reply per call in input order. Use bounded batches. Policies containing
-State writes or Service steps without `read_only: true` are rejected. Results stay in request
+State writes or Service operations without a parallel read requirement are rejected. Results stay in request
 order. Within a request, only explicit parallel groups allow overlapping calls.
 
 `compare_record` verifies the baseline and simulates the candidate offline.

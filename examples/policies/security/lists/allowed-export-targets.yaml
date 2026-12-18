@@ -1,4 +1,0 @@
-list:
-  - id: allowed_export_targets
-    from: allowed_export_targets
-    match_type: REGEX

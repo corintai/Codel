@@ -76,6 +76,21 @@
           "strikes": 0
         }
       }
+    },
+    {
+      "name": "prediction timeout leaves the prior strikes unchanged",
+      "responses": {"model.submission_moderation": {"error": "E_TIMEOUT"}},
+      "calls": ["service.document_scan.inspect", "graph.author_network", "model.submission_moderation"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "INCOMPLETE_COVERAGE", "visibility": "INTERNAL"}]
+      }
+    },
+    {
+      "name": "invalid model response aborts without writing strikes",
+      "responses": {"model.submission_moderation": {"error": "E_PROVIDER"}},
+      "calls": ["service.document_scan.inspect", "graph.author_network", "model.submission_moderation"],
+      "error": "E_PROVIDER"
     }
   ]
 }

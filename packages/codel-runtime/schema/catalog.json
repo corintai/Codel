@@ -3,7 +3,7 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "schema_version": {"const": 10},
+    "schema_version": {"const": 11},
     "revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "feature_sources": {
       "type": "object",
@@ -106,9 +106,9 @@
       "properties": {
         "description": {"$ref": "contract.json#/definitions/description"},
         "key": {"$ref": "contract.json#/definitions/list/properties/key"},
-        "match_types": {"$ref": "contract.json#/definitions/list/properties/match_types"}
+        "match_type": {"$ref": "contract.json#/definitions/list/properties/match_type"}
       },
-      "required": ["description", "key", "match_types"]
+      "required": ["description", "key", "match_type"]
     },
     "service": {
       "type": "object",

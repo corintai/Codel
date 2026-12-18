@@ -103,11 +103,11 @@ func main() {
 		var snapshot struct {
 			Version int `json:"schema_version"`
 			Lists   map[string]struct {
-				MatchTypes []string `json:"match_types"`
+				MatchType  string `json:"match_type"`
 			} `json:"lists"`
 		}
 		check(json.Unmarshal(catalog, &snapshot))
-		if snapshot.Version != 10 || !reflect.DeepEqual(snapshot.Lists["flagged_devices"].MatchTypes, []string{"EXACT"}) ||
+		if snapshot.Version != 11 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
 			!strings.Contains(string(decision), "REVIEW") {
 			panic("in-memory bindings")
 		}

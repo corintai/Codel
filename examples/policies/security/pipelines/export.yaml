@@ -1,5 +1,4 @@
 import:
-  actions: [actions/decisions.yaml]
   pipelines: [pipelines/access.yaml]
 
 pipeline:

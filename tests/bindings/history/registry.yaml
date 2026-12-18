@@ -19,9 +19,6 @@ feature:
   - id: total
     expression: "feature.score + feature.later"
 
-action:
-  - id: PUBLISH_SCORE
-
 pipeline:
   id: inspect
   name: "Read a historical score"

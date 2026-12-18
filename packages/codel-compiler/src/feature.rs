@@ -20,26 +20,6 @@ impl Expansion {
             .insert(id.to_owned(), format!("/{kind}/{index}"));
     }
 
-    pub(super) fn record_operation(
-        &mut self,
-        service: &str,
-        operation: &str,
-        index: usize,
-        op_index: usize,
-    ) {
-        self.member_paths
-            .entry("operation".into())
-            .or_default()
-            .insert(
-                format!("{service}.{operation}"),
-                format!("/service/{index}/operation/{op_index}"),
-            );
-    }
-
-    pub(super) fn operation_path(&self, service: &str, operation: &str) -> &str {
-        self.path("operation", &format!("{service}.{operation}"), "/service")
-    }
-
     pub(super) fn path<'a>(&'a self, kind: &str, id: &str, fallback: &'a str) -> &'a str {
         self.member_paths
             .get(kind)

@@ -215,7 +215,7 @@
       "category": "安全",
       "title": "下载审查",
       "pipeline": "download",
-      "hint": "24 小时内已下载 600 MB，上限 1200 MB。对比模型告警、额度不足和会话隔离。",
+      "hint": "24 小时内已下载 600 MB，上限 1200 MB。连续两次触发告警时升级处理，正常放行后清零，未评分不计数。",
       "examples": [
         {
           "name": "模型与历史行为均异常",
@@ -237,7 +237,8 @@
                 "action": "OPEN_DOWNLOAD_REVIEW",
                 "params": {
                   "subject": "staff",
-                  "size_mb": 400
+                  "size_mb": 400,
+                  "escalate": false
                 }
               }
             ],

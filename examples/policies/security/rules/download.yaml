@@ -1,5 +1,4 @@
 import:
-  models: [models/download.yaml]
   features: [features/download.yaml]
 
 rule:

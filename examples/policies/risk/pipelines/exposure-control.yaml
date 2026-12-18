@@ -4,8 +4,6 @@ import:
     - rules/include-holds.yaml
   features:
     - features/balances.yaml
-  actions:
-    - actions/exposure-control.yaml
 
 pipeline:
   id: exposure_control

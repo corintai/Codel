@@ -8,26 +8,6 @@ registry:
     pipeline: pricing
 
 ---
-service:
-  - id: signals
-    from: signals
-
-    operation:
-      - id: credit
-        read_only: true
-        response:
-          fields:
-            score: NUMBER
-          fallback: {on: [TIMEOUT], value: {score: 0}}
-
-      - id: income
-        read_only: true
-        params: {months: 12}
-        response:
-          fields:
-            monthly: NUMBER
-
----
 pipeline:
   id: pricing
   name: "Evaluate a credit limit"
@@ -56,12 +36,14 @@ pipeline:
 
     - id: price
       table: limits
+      when: results.collect.status == "COMPLETED"
       next: end
 
   decision:
     - when:
         all:
           - facts.amount > 0
+          - results.price.status == "COMPLETED"
           - results.price.signal == "APPROVE"
       results:
         outcome: APPROVE

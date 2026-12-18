@@ -53,10 +53,9 @@ source and normalized policies. The operation identifies the stage.
 
 Apply the resource's explicit fallback rules before reporting an unhandled
 provider failure. For [Lookup and Temporal](feature.md#query-failures),
-a historical visibility failure always stops execution. A successful [Service call](service.md#output-scope)
-that yields null is a value. Using it as a Boolean raises `E_TYPE`.
-An unhandled timeout still fails even inside `service.lookup.score == null` because
-the call must have completed before the expression can run.
+a historical visibility failure always stops execution. For [Service calls](service.md#failure-handling),
+operation timeouts, transport failures and HTTP 5xx produce a null
+output and `FAILED` status. A request deadline still aborts evaluation.
 
 On failure discard uncommitted [State writes](state.md#commit-and-retries).
 An uncertain commit requires host reconciliation. Earlier external effects

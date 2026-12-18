@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from corint_codel import CodelError, Policy
+from corint_codel import Policy
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -50,11 +50,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     config = path.with_suffix(".tmp")
     config.write_text(json.dumps(settings))
     with Policy("tests/policies/parallel-table", bindings=config) as policy:
-        try:
-            policy.execute({"amount": 10}, 120)
-            raise AssertionError("binding timeout ignored")
-        except CodelError as e:
-            assert e.diagnostic["code"] == "E_TIMEOUT", e
+        assert policy.execute({"amount": 10}, 120)["outcome"] == "REVIEW"
     del endpoint["timeout_ms"]
     config.write_text(json.dumps(settings))
     with Policy("tests/policies/parallel-table", bindings=config) as policy:

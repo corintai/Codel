@@ -152,8 +152,15 @@ fn verify(root: &Path, dir: &str, n: usize) -> Value {
     assert_eq!(manifest["evidence_tier"], "strict_record");
     assert_eq!(manifest["baseline"]["language_version"], "0.1");
     assert_eq!(
-        manifest["baseline"]["sources"]["services/transfer-identity.yaml"],
-        digest(&example().join("services/transfer-identity.yaml"))
+        manifest["baseline"]["sources"]["pipelines/transfer-verification.yaml"],
+        digest(&if root
+            .join("base/pipelines/transfer-verification.yaml")
+            .is_file()
+        {
+            root.join("base/pipelines/transfer-verification.yaml")
+        } else {
+            example().join("pipelines/transfer-verification.yaml")
+        })
     );
     assert_eq!(
         manifest["baseline"]["input_sha256"],
@@ -219,7 +226,11 @@ fn c1_c2_c3_c6_r2_r7_all_rows_match_historical_diff_and_repeat() {
                 n
             );
             assert_eq!(row[name]["observations_used"], json!([0, 1]));
-            assert_eq!(row[name]["path"][1], "step/transfer_verification/proof");
+            assert_eq!(
+                row[name]["path"][1],
+                "step/transfer_verification/transfer_fraud_risk"
+            );
+            assert_eq!(row[name]["path"][2], "step/transfer_verification/proof");
         }
     }
     assert_eq!(fs::metadata(output.join("errors.jsonl")).unwrap().len(), 0);
@@ -421,18 +432,22 @@ fn c1_r5_mixed_rows_reconcile_exclusions_and_conflicting_indices() {
     copy(example(), &base);
     let path = base.join("pipelines/transfer-verification.yaml");
     let source = fs::read_to_string(&path).unwrap();
-    let step = source
-        .split("  step:\n")
-        .nth(1)
-        .unwrap()
-        .split("  decision:")
-        .next()
-        .unwrap();
-    let extra = step
+    let start = source.find("    - id: proof").unwrap();
+    let end = source.find("  decision:").unwrap();
+    let extra = source[start..end]
         .replace("id: proof", "id: preliminary")
         .replace("vars.proof", "vars.preliminary")
         .replace("next: end", "next: proof");
-    fs::write(path, source.replace(step, &format!("{extra}{step}"))).unwrap();
+    fs::write(
+        path,
+        format!(
+            "{}{}{}",
+            source[..start].replace("next: proof", "next: preliminary"),
+            extra,
+            &source[start..]
+        ),
+    )
+    .unwrap();
     let p = Policy::load_repository(&base).unwrap();
     let facts = read(&data().join("request.json"));
     let mut f = fs::File::create(root.join("input")).unwrap();

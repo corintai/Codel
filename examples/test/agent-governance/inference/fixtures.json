@@ -1,12 +1,8 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "list.suspended_tenants": [
-      "suspended/"
-    ],
-    "list.text_models": [
-      "^text-(small|large)$"
-    ],
+    "list.suspended_tenants": {"match_type": "PREFIX", "entries": ["suspended/"]},
+    "list.text_models": {"match_type": "REGEX", "entries": ["^text-(small|large)$"]},
     "service.compute_pool.health": {
       "status": 200,
       "body": {

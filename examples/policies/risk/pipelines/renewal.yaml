@@ -1,6 +1,5 @@
 import:
   pipelines: [pipelines/renewal-screen.yaml]
-  services: [services/borrower-records.yaml]
   features: [features/payroll.yaml]
   rules: [rules/renewal-income.yaml]
   states: [states/renewal-flags.yaml]
@@ -8,7 +7,7 @@ import:
 
 pipeline:
   id: renewal
-  name: "续贷时核对工资稳定性，记录连续复核次数"
+  name: "连续两次自动转复核时，提示调用方升级处理"
 
   step:
     - id: screen
@@ -83,8 +82,10 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: COUNT_RENEWAL_REVIEW
+            to: renewal_review_counter
         set:
           consecutive_reviews: "${state.renewal_flags.value}"
+          escalate_review: "${state.renewal_flags.value >= 2}"
 
     - when: exists(vars.max_installment_cents)
       results:

@@ -2,9 +2,6 @@ import:
   rulesets:
     - rulesets/repayment-risk.yaml
 
-action:
-  - id: REVIEW_REPAYMENT_HISTORY
-
 pipeline:
   id: credit_scoring
   name: "Score repayment risk"

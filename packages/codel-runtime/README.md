@@ -92,20 +92,21 @@ feature:
       field: score
       where: uid == facts.uid
 
-list:
-  - {id: blocked_accounts, from: blocked_accounts}
-
-service:
-  - id: risk_checks
-    from: risk_checks
-    operation:
-      - id: assess
-        read_only: true
-        response:
-          fields: {score: NUMBER}
+pipeline:
+  id: screen
+  step:
+    - {id: risk, service: risk_checks.assess, next: end}
+  decision:
+    - when: service.risk.score == null
+      results: {outcome: REVIEW}
+    - when: service.risk.score < 0.5
+      results: {outcome: APPROVE}
+    - default: true
+      results: {outcome: REVIEW}
 ```
 
-Configure connections and permissions once in a trusted `bindings.yaml`.
+Configure connections and permissions in a trusted Resource Bindings file
+(`bindings.yaml`).
 The examples give each provider a driver or type suffix. For instance,
 `history_postgres` publishes `customer_risk_scores` from the `profiles`
 table. Only the business ID appears in the policy.
@@ -143,7 +144,7 @@ provider:
       blocked_accounts:
         description: "Blocked accounts"
         key: {type: STRING, description: "Account ID"}
-        match_types: [EXACT]
+        match_type: EXACT
     entries: [acct_7, acct_8]
 
   - id: risk_http
@@ -235,7 +236,8 @@ provider when State needs different credentials.
 
 ### Binding contract
 
-Use the same object for a YAML file and a database JSON document.
+Resource Bindings map logical resources to providers. Use the same object
+for a YAML file and a database JSON document.
 
 | Key | Operator configuration |
 |---|---|
@@ -246,15 +248,15 @@ A provider publishes the assets it serves. Use a unique logical name across
 all kinds. Consult the [language rules](../../spec/0.1/overall.md#external-capabilities)
 for how policies select them. There is no implicit route by policy ID.
 
-| Provider and catalog group | Inline contract | Policy declaration |
+| Provider and Resource Catalog group | Inline contract | Policy reference |
 |---|---|---|
 | `feature_sources` | `lookup`, `aggregate` or `temporal` alongside `fields` or `value` | `feature` |
-| `lists` | `key` and `match_types` | `list` |
-| `graphs` | `start`, `relation`, `target` and `max_hops` | `graph` |
-| `models` | `inputs` and `outputs` alongside the private `path` | `model` |
+| `lists` | `key` and `match_type` | `list.<asset>` |
+| `graphs` | `start`, `relation`, `target` and `max_hops` | `graph: <asset>` |
+| `models` | `inputs` and `outputs` alongside the private `path` | `model: <asset>` |
 | `services` | `operations` with typed parameters and responses | `service` |
 | `state_stores` | `key_types` and `value_types` | `state` |
-| `destinations` | `params` shared by all subscribers | `action` |
+| `destinations` | `params` shared by all subscribers | `to: <destination>` |
 
 Only SQL and Redis query providers can publish `feature_sources`. An HTTP provider
 with `feature_sources`, `feature.lookup`, `feature.aggregate` or `feature.temporal`
@@ -271,11 +273,11 @@ entry is keyed by the local operation ID. Set `method` to `GET`, `POST`,
 encodes `{param}` path segments and the listed `query_params`. For POST,
 PUT or PATCH, a `request_body` JSON template can insert typed values
 such as `{"id":${customer}}`. Use a positive `timeout_ms` per operation
-(default 10000). A policy requiring `read_only: true` must resolve to GET.
+(default 10000). Parallel calls must resolve to GET. The Catalog publishes the derived read-only flag.
 
 Optional `mapping` maps each logical output key to a path in the decoded
-body, such as `risk.score` or `items[0].score`. When the policy declares
-`response.fields`, a supplied mapping must cover exactly those names.
+body, such as `risk.score` or `items[0].score`. A mapping must cover the operation’s declared `response` fields.
+A successful response must contain every declared field with the correct type.
 Without a mapping, use the response keys directly. Record logical parameters
 and projected replies for replay. See the [payment fixtures](../../examples/test/fraud/payment/online/fixtures.json).
 
@@ -336,7 +338,7 @@ Use the following fields to document the deployment.
 | Group | Binding and published metadata |
 |---|---|
 | `feature_sources` | Keep typed `fields` alongside the query modes. Optional `nullable` describes stored values. Omit it when unknown. Declare one or more modes. SQL `lookup.keys` lists the key columns. Redis declares ordered `lookup.keys` and either a scalar `value` or a `format` with typed `fields`. Both `aggregate` and `temporal` declare `dimensions`. Supply `timestamp` for window or temporal queries and `methods` for aggregates. |
-| `lists` | Give the key a type and a description. Enumerate `match_types`. List entries stay private. |
+| `lists` | Give the key a type and a description. Choose one `match_type` from `EXACT`, `PREFIX` and `REGEX`. List entries stay private. |
 | `services` | Describe every operation under `operations`. Each has `description`, `params` and `response`. Declare every path, body and query parameter. Path and body placeholders are mandatory. Query parameters may be optional. Projected response names must agree with the mapping. The runtime derives `read_only` from GET. |
 | `models` | Declare a private `path`, typed `inputs` and typed `outputs`. Match an adapter signature when supplied. |
 | `graphs` | Describe the typed `start` key and supply `relation`, `target` and `max_hops`. Match the relation and target of an in-memory graph. |
@@ -353,15 +355,16 @@ use `ARRAY` and `OBJECT`. Those types check the container only. See the
 [Agent governance](../../examples/config/agent-governance/bindings.yaml)
 configurations for complete examples.
 
-## Resource catalog
+## Resource Catalog
 
-`Bindings` is the public name for a decoded `RuntimeConfig`. Construct it from
+The Rust type `Bindings` represents Resource Bindings and is an alias for
+`RuntimeConfig`. Construct it from
 a YAML or JSON file with `Bindings::from_file`, from bytes with `from_yaml`
 or `from_json`, or from a database JSON object with `from_value`. Calling
 `bindings.catalog()` projects logical metadata without resolving secrets,
 opening connections or scanning databases. Apply any host restrictions first.
 After activation, `runtime.catalog()` projects the authorized assets.
-The [v10 snapshot](schema/catalog.json) contains `schema_version: 10`,
+The [v11 snapshot](schema/catalog.json) contains `schema_version: 11`,
 a content hash in `revision` and one map per nonempty resource group.
 A resource's group and map key identify it. Read the authorized signature
 directly from the entry. For example, `describe("borrower_profiles")`
@@ -374,6 +377,13 @@ A Service operation contains `params`, `response` and the derived
 either `[read]` or `[read, write]`. Provider-level capability allowlists
 still restrict what the host may expose. See the
 [matching rules](../../spec/0.1/contracts.md) for each resource kind.
+
+For v11 replace the old list of supported modes with one `match_type` per
+logical List. Publish two names if consumers need distinct modes.
+A State store with one value type allows the policy to omit `value_type`.
+Model inputs and outputs, Graph relation and target, and delivery parameters
+belong to the corresponding Catalog entries. Use `Policy::with_catalog`
+to run an offline fixture with resolved List modes and output types.
 
 Rename the old provider keys `datasets` and `stores` to `feature_sources`
 and `state_stores`. Rebuild exported snapshots from the migrated bindings.
@@ -406,11 +416,11 @@ object from the working directory captured when the handle opens. Prefer
 absolute paths for external assets. A live handle retains that object across
 policy reloads. To change the document, prepare a new handle or use a
 [Rust host loader](../codel-sdk-rust/README.md#database-backed-bindings).
-Catalog access requires a managed runtime.
+Resource Catalog access requires a managed runtime.
 
 ## Trusted bindings
 
-Store `bindings.yaml` in a [runtime home](../codel-cli/README.md#runtime-home-and-catalog).
+Store `bindings.yaml` in a [runtime home](../codel-cli/README.md#runtime-home-and-resource-catalog).
 Use one mapping in Codel's restricted YAML syntax. Duplicate keys, aliases,
 anchors and tags are rejected. An explicit `--bindings` path accepts YAML
 or JSON. Keep production access decisions under
@@ -682,7 +692,7 @@ lists:
   watched_accounts:
     description: "Accounts under review"
     key: {type: STRING, description: "Account ID"}
-    match_types: [EXACT]
+    match_type: EXACT
     table: memberships
     field: account
     visible_at: valid_from
@@ -861,13 +871,13 @@ key. Decision drops a built-in receipt after the journal has finalized the
 transaction. Retain receipts for every unresolved request.
 HTTP reads support `timeout_ms`, `concurrency`, `read_retries` (0–2) and
 `trip_after`. Service, model and commit calls are never automatically retried.
-For Service the smaller of the binding timeout and policy timeout applies.
+A Service operation timeout yields [FAILED](../../spec/0.1/service.md#failure-handling). The overall request deadline aborts execution.
 Keep the host journal for cross-process idempotency and reconciliation.
 
 ### Diagnostics and verification
 
 The Rust Policy API exposes feature_catalog, feature_plan, prepare_features,
-feature_values and model_plan. Prepare a standalone feature projection against
+and feature_values. Prepare a standalone feature projection against
 the target runtime before calling feature_values. A request reuses each
 observation. Runtime.cache_stats reports cross-request lookup hits and misses
 per provider. Runtime.clear_cache invalidates stored SQL lists and lookup
@@ -966,14 +976,13 @@ Path("bindings.json").write_text(json.dumps({
 ```
 
 For a policy that already uses other resources, merge this entry into its
-bindings. For example, the corresponding policy can declare this model.
+bindings. The corresponding Pipeline can use this step.
 
 ```yaml
-model:
-  - id: payment_risk
-    from: payment_risk
-    params: {age: facts.age, amount: facts.amount, count: facts.count}
-    fields: {risk: NUMBER}
+- id: payment_risk
+  model: payment_risk
+  params: {age: "${facts.age}", amount: "${facts.amount}", count: "${facts.count}"}
+  next: end
 ```
 
 The dedicated protocol uses the provider's `model.identity` to verify
@@ -982,7 +991,7 @@ All aliases for that deployment share the same path prefix. Use `/` for
 the service root. The client appends `/v1/describe` or the prediction
 endpoint to the prefix. Match all input and output names. The
 service accepts numeric, boolean and string inputs. Missing policy facts
-still fail before prediction. Declare all outputs as `NUMBER`. The runtime
+still fail before prediction. Publish all outputs as `NUMBER` in the binding. The runtime
 orders named values by the schema, checks output names and ranges, and
 exposes `model.payment_risk.risk` in this example.
 

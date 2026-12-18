@@ -6,13 +6,6 @@ import:
   pipelines:
     - pipelines/identity-review.yaml
 
-action:
-  - id: BLOCK_PAYMENT
-
-  - id: REQUEST_IDENTITY_CHECK
-
-  - id: OPEN_REVIEW
-
 pipeline:
   id: payment
   name: "Payment fraud screening"

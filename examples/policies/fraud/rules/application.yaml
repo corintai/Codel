@@ -1,6 +1,3 @@
-import:
-  lists: [lists/blocked-accounts.yaml]
-
 rule:
   - id: restricted_applicant
     name: "申请人已被限制"

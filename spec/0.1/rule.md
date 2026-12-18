@@ -46,22 +46,30 @@ rule:
 ```
 
 In the [text inspection example](service.md#text-inspection), change
-`scan` to continue with `next: inspect`. The following step calls the
-Rule only when both checks are complete.
+`scan` to continue with `next: analyze`. The following steps call the
+Rule after both reads complete and both coverage checks pass.
 
 ```yaml
+- id: analyze
+  parallel:
+    - {id: authors, graph: author_network, start: facts.author_id, hops: 2}
+    - id: submission
+      model: submission_moderation
+      params: {text: "${facts.text}", link_count: "${facts.link_count}"}
+  next: inspect
 - id: inspect
   rule: flagged_submission
   when:
     all:
+      - results.scan.status == "COMPLETED"
       - service.scan.complete
+      - results.analyze.status == "COMPLETED"
       - graph.authors.complete
   next: record_flag
 ```
 
 The guard makes `graph.authors.count` available inside the Rule. The
-`any` group stops at the first match. Inference runs only if both
-preceding conditions are false.
+`any` group stops at the first match. Reading a step output never repeats a call.
 
 Append the [State steps](state.md#writes) `record_flag` and `clear_flags`
 after `inspect`. Replace the original Pipeline decision with the

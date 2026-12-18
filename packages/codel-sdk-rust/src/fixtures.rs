@@ -112,6 +112,24 @@ impl Fixtures {
             if let Some(code) = response["error"].as_str() {
                 return Err(err(code, "simulated provider failure"));
             }
+            // Without a Catalog a fixture may supply the matching mode along with its snapshot.
+            if call.kind == "list" {
+                if let Some(entries) = response["entries"].as_array() {
+                    let mode = response["match_type"]
+                        .as_str()
+                        .filter(|s| matches!(*s, "EXACT" | "PREFIX" | "REGEX"))
+                        .ok_or_else(|| invalid("invalid fixture List mode"))?;
+                    if call.declaration["match_type"]
+                        .as_str()
+                        .is_some_and(|m| m != mode)
+                    {
+                        return Err(invalid("fixture List mode differs from Catalog"));
+                    }
+                    return crate::StaticList::new(entries.clone())?
+                        .matches(mode, &call.args)
+                        .map(Value::Bool);
+                }
+            }
             Ok(response.clone())
         };
         let time = case
@@ -119,7 +137,7 @@ impl Fixtures {
             .or(as_of)
             .unwrap_or(self.as_of);
         let record = policy.record(facts, time, &provider);
-        // A Service fallback must never mask an incomplete fixture.
+        // A missing fixture reply is a test setup error, even for a recoverable outage.
         for obs in &record.observations {
             let id = key(&obs.call);
             if reply(&id).is_none() {

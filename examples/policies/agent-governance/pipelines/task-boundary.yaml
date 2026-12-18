@@ -2,9 +2,6 @@ import:
   rulesets:
     - rulesets/report-scope.yaml
 
-action:
-  - id: REQUEST_TASK_EXTENSION
-
 pipeline:
   id: task_boundary
   name: "Enforce a report-only task boundary"

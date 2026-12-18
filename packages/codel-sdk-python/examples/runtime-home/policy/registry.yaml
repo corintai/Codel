@@ -4,10 +4,6 @@ registry:
   - when: "true"
     pipeline: screen
 
-list:
-  - id: flagged_devices
-    from: flagged_devices
-
 pipeline:
   id: screen
 

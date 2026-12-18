@@ -97,7 +97,7 @@ pub fn lint(p: &Policy) -> Value {
     conditions(p, "registry", p.registry(), &mut warnings);
     for (id, _) in p.resources("table") {
         if let Some(rows) = p.table_rows(id) {
-            conditions(p, &format!("table/{id}/row"), rows, &mut warnings);
+            conditions(p, &format!("table/{id}/rows"), rows, &mut warnings);
         }
     }
     for (id, set) in p.resources("ruleset") {
@@ -210,20 +210,39 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     result
 }
 
+pub fn format_runtime_file(path: &std::path::Path, check: bool, catalog: bool) -> Report {
+    let root = path.parent().ok_or("expected a YAML file")?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid file name")?;
+    let src = codel::read_source(root, name)?;
+    let out = super::format::runtime_yaml(&src, catalog)?;
+    let mut changes = Vec::new();
+    if src != out {
+        changes.push((name, src, out));
+    }
+    write_formatted(root, check, changes)
+}
+
 pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) -> Report {
     let a = &policy.source;
     let originals = codel::resolve_for_format(&a.root, a.entry_in(&a.root)?)?;
     let mut names: BTreeSet<&str> = originals.keys().map(String::as_str).collect();
     names.insert(&policy.input);
     const BINDINGS: &str = "bindings.yaml";
-    // Local bindings are optional and outside the Registry's import graph.
+    const CATALOGS: [&str; 2] = ["catalog.yaml", "catalog.yml"];
+    // Local runtime files are optional and outside the Registry's import graph.
     // Read them as source only, without preparing any runtime connectors.
-    if include_bindings {
-        match a.root.join(BINDINGS).symlink_metadata() {
+    for name in CATALOGS
+        .into_iter()
+        .chain(include_bindings.then_some(BINDINGS))
+    {
+        match a.root.join(name).symlink_metadata() {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
             Ok(_) => {
-                names.insert(BINDINGS);
+                names.insert(name);
             }
         }
     }
@@ -246,16 +265,15 @@ pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) 
         } else {
             codel::read_source(&a.root, name)?
         };
-        let quoted = codel::quote_yaml_conflicts(&src);
-        let mut out =
-            super::format::normalized(quoted.as_deref().unwrap_or(&src)).map_err(|error| {
-                if name == BINDINGS {
-                    codel::err("E_BINDING", "invalid YAML in bindings.yaml")
-                } else {
-                    error
-                }
-            })?;
-        if name != BINDINGS && name != policy.input {
+        let catalog =
+            CATALOGS.contains(&name) && !originals.contains_key(name) && name != policy.input;
+        let mut out = if catalog || name == BINDINGS {
+            super::format::runtime_yaml(&src, catalog)?
+        } else {
+            let quoted = codel::quote_yaml_conflicts(&src);
+            super::format::normalized(quoted.as_deref().unwrap_or(&src))?
+        };
+        if !catalog && name != BINDINGS && name != policy.input {
             if let Some(updated) = super::format::format_conditions(&out) {
                 // Flow guards can now be laid out as ordinary block collections.
                 out = super::format::normalized(&updated)?;
@@ -285,15 +303,23 @@ pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) 
             }
         }
     }
+    write_formatted(&a.root, check, changes)
+}
+
+fn write_formatted(
+    root: &std::path::Path,
+    check: bool,
+    changes: Vec<(&str, String, String)>,
+) -> Report {
     let paths: Vec<_> = changes.iter().map(|(name, ..)| *name).collect();
     if check && !paths.is_empty() {
         return Err(format!("format required: {paths:?}").into());
     }
     for (name, original, out) in &changes {
-        if codel::read_source(&a.root, name)? != *original {
+        if codel::read_source(root, name)? != *original {
             return Err(format!("changed during format: {name}").into());
         }
-        let dest = a.root.join(name);
+        let dest = root.join(name);
         let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
         use std::io::Write;
         tmp.write_all(out.as_bytes())?;

@@ -2,9 +2,6 @@ import:
   rulesets:
     - rulesets/identity-conflicts.yaml
 
-action:
-  - id: REQUEST_IDENTITY_REVIEW
-
 pipeline:
   id: identity_fraud
   name: "Route identity checks during onboarding"

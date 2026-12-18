@@ -13,9 +13,7 @@ pub(super) fn schema(id: &str, c: &V) -> Result<()> {
         .expect("valid contract schema")
     });
     if !validator.is_valid(c)
-        || (c["type"] == "list"
-            && c["key"]["type"] != "STRING"
-            && items(&c["match_types"]).iter().any(|m| m != "EXACT"))
+        || (c["type"] == "list" && c["key"]["type"] != "STRING" && c["match_type"] != "EXACT")
     {
         return Err(err("E_BINDING", format!("invalid contract for {id}")));
     }
@@ -84,9 +82,7 @@ pub(super) fn validate_catalog(data: &V) -> Result<()> {
             if !names.insert(id) {
                 return Err(invalid_catalog());
             }
-            if kind == "list"
-                && entry["key"]["type"] != "STRING"
-                && items(&entry["match_types"]).iter().any(|m| m != "EXACT")
+            if kind == "list" && entry["key"]["type"] != "STRING" && entry["match_type"] != "EXACT"
             {
                 return Err(invalid_catalog());
             }
@@ -225,9 +221,8 @@ impl RuntimeConfig {
                         if !list.accepts_type(ty) {
                             return Err(bad());
                         }
-                        for mode in items(&c["match_types"]) {
-                            list.validate_mode(text(mode)).map_err(|_| bad())?;
-                        }
+                        list.validate_mode(text(&c["match_type"]))
+                            .map_err(|_| bad())?;
                     }
                 }
                 "graph" => {

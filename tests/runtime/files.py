@@ -15,7 +15,6 @@ with TemporaryDirectory() as temp:
     (root / "input-schema.yaml").write_text("name: query\nfields: {n: {type: NUMBER, required: true}}\n")
     (root / "registry.yaml").write_text("""codel: "0.1"
 registry: [{pipeline: classify, when: "true"}]
-list: [{id: nums, from: nums}]
 pipeline:
   id: classify
   name: Numeric membership
@@ -32,7 +31,7 @@ pipeline:
     pin = hashlib.sha256(source).hexdigest()
 
     contracts = {"nums": {"description": "Blocked numbers",
-                          "key": {"type": "NUMBER", "description": "Number"}, "match_types": ["EXACT"]}}
+                          "key": {"type": "NUMBER", "description": "Number"}, "match_type": "EXACT"}}
 
     def load(uri, **settings):
         provider = dict(id="local", type="file", driver="json", path=uri, **settings)

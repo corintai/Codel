@@ -2,9 +2,6 @@ import:
   rulesets:
     - rulesets/coupon-exclusions.yaml
 
-action:
-  - id: CHECK_DEVICE_SHARING
-
 pipeline:
   id: promotion_abuse
   name: "Protect a welcome coupon"

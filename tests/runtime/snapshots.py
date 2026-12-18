@@ -38,8 +38,6 @@ feature_group:
       - id: age
         fallback: -1
         temporal: {method: TIME_SINCE, unit: MINUTES}
-list:
-  - {id: watch, from: watch, match_type: PREFIX}
 pipeline:
   id: risk
   name: Assess recent payments
@@ -54,7 +52,7 @@ pipeline:
     time_fields = dict(dimensions=["user_id"], timestamp="event_timestamp")
     contracts = dict(
         events=dict(aggregate=dict(**time_fields, methods=["COUNT"]), temporal=time_fields),
-        watch=dict(description="Watched users", match_types=["PREFIX"],
+        watch=dict(description="Watched users", match_type="PREFIX",
                    key=dict(type="STRING", description="User ID")),
     )
     rows = dict(field="records", fields=dict(user_id="STRING", status="STRING", event_timestamp="STRING"),

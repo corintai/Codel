@@ -406,7 +406,7 @@ Without `--supplement` the CLI takes the P1 path for Records.
    Never predict a path past a gap. The comparison reads only frozen
    files and repeats matching, even for adapter-generated supplements.
 3. Materialize only read-only Feature provider calls, Model, List, Graph
-   reads and explicitly [read-only Service operations](../../../spec/0.1/service.md#operation-fields).
+   reads and [parallel Service reads](../../../spec/0.1/pipeline.md#25-parallel-reads).
    Enforce eligibility against the compiled candidate. Expressions and
    derived Features execute in the engine with its normal caching and
    fallback rules. Supply their provider dependencies. Never inject a
@@ -653,7 +653,7 @@ The optional entry field `matching` selects one of two rules.
 | Value | Eligibility and behavior |
 |---|---|
 | `ordered` (default) | Use the forward cursor and [repeated-call rules](#repeated-calls) over ordered entries. Required for State, commits, mocks, invocation-dependent replies and repeated Service invocations. |
-| `snapshot` | Allow explicitly deterministic historical reads of Feature, Lookup, List, Graph, Model with a fixed recorded response or a [read-only Service](../../../spec/0.1/service.md#operation-fields) with a fixed answer. Index by exact Call independently of the forward cursor. Read-only metadata alone does not establish determinism. |
+| `snapshot` | Allow explicitly deterministic historical reads of Feature, Lookup, List, Graph, Model with a fixed recorded response or a [parallel Service read](../../../spec/0.1/pipeline.md#25-parallel-reads) with a fixed answer. Index by exact Call independently of the forward cursor. Read-only metadata alone does not establish determinism. |
 
 Reject unknown modes, ineligible snapshot entries and mixing both modes
 for one exact Call during preflight. For a snapshot, consider all unused
@@ -1172,6 +1172,7 @@ without State observations.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Require a compiled parallel read for Service snapshots and supplements. |
 | 2026-12-18 | Distinguish Model deployments by logical asset in the paired example. |
 | 2026-12-17 | Implement independent Event runs in the SDK and CLI. Link the frozen-input tests and document resolver positions. |
 | 2026-12-17 | Specify P2-B Event preparation, input projection, exact snapshot matching, source reporting and E1–E11 release checks. |

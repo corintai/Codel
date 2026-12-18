@@ -91,7 +91,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Preserve equivalent existing quoting during unrelated edits.
 - Quote the entire value when YAML would interpret punctuation as syntax.
   Use `description: "Risk: high"`, `when: "facts.label == \"Order #1\""`
-  and `conditions: [">= 700", "*"]`. Keep `when: facts.amount >= 100` plain.
+  and `- [">= 700", "*", APPROVE]`. Keep `when: facts.amount >= 100` plain.
 - Use bare uppercase enums in YAML, e.g. `mode: ALL`,
   `signal: APPROVE`, `outcome: APPROVE` and `visibility: INTERNAL`.
   Quote expression literals, e.g. `all: [results.risk.status == "COMPLETED", results.risk.signal == "APPROVE"]`. Preserve keys such as `all:`, identifiers,
@@ -110,51 +110,34 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Use `"customer-${facts.id}"` for text and `"$${facts.id}"` to display
   the placeholder itself. Multiple substitutions also produce text.
   Guard nullable values first. Never reinterpret returned data as source.
-- Declare `feature`, `feature_group`, `list`, `model`, `service`, `graph` and
+- Declare `feature`, `feature_group`, `list`, `model`, `graph` and
   `state` as nonempty sequences, even for a single item. Require `id` on every
   resource. Use `name` and `description` only for optional display text. Separate items with
   one blank line. A `feature_group` contains a `feature` sequence.
 - When migrating a Feature, use its old `feature_key` as `id`, or the old
   reference `name` if it had no `feature_key`. Preserve separate display text.
-  Keep opaque upstream identifiers in external metadata. For a Service or
-  Feature group, move the former identifying `name` to `id`. Check [ID
+  Keep opaque upstream identifiers in external metadata. For a Feature group, move the former identifying `name` to `id`. Check [ID
   scopes](../../../spec/0.1/overall.md#document-and-resource-constraints)
   across imports. Preserve logical asset names and operation IDs.
 - Keep [import groups](../../../spec/0.1/import.md#2-import-groups) plural.
-  Use `features` for both Features and groups, then `lists`, `models`,
-  `services`, `graphs` or `states` for the other external resources.
+  Use `features` for both Features and groups, `states` for State and
+  `actions` for typed return intents. Resolve Lists, Models, Graphs and
+  Services directly against the Catalog.
   Pipeline selectors such as `service: catalog.stock` and `state: attempts`
   stay scalar.
-- Verify `from` on external declarations and optional `to` on Actions against the host’s catalog. Keep providers, transport
+- Verify `from` on external Features and State and `to` on delivered Action intents against the host’s Catalog. Keep providers, transport
   details and physical delivery endpoints in operator-managed [bindings](../../../packages/codel-runtime/README.md#binding-contract).
-- Write [Service operations](../../../spec/0.1/service.md#operation-fields)
-  as a nonempty `operation` list, even for a single operation. Move the old
-  map key to `id`, such as `- id: stock`. Require unique IDs per Service.
-  Use `name` and `description` only for optional display text. Leave
-  `service: catalog.stock` unchanged. Mark operations used in parallel reads with `read_only: true`.
-- Use `response.fields` for required scalar results. List output names with
-  `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`. Match fallback keys and
-  types. Test missing, null and mistyped values as `INVALID_RESPONSE`.
-- For [text inspection](../../../spec/0.1/service.md#text-inspection), use
-  `import.services` and an explicit HTTP Service step. Remove legacy `content`
-  declarations, local detectors and `content.inspect` grants. Authorize
-  before sending text. Handle incomplete scans explicitly in the policy.
-  For a conditional step use `output: vars.inspection` and check
-  `exists(vars.inspection)` before reading fields.
-- Put Service operations under `operation`. Use `service: catalog.stock`
-  on a step or parallel member. Put `params` beside `service` to override
-  operation defaults by name. Use scalar `operation: SET` or `operation: INCREMENT`
-  only on State write steps. Read the response via `service.<step_id>` or the member ID.
-  With typed fields, match every output key
-  exactly in the fallback value. Use `fallback.on` only for intended error
-  categories and `fallback.value` for the literal result. Test a covered
-  failure, an uncovered failure and a missing mapped field separately.
-  For scalar facts, guard reads with `exists(facts.scores[0])`.
-- Keep bare paths in Model parameters, Graph start and
-  State key. Use bare fact paths in Feature `where` predicates.
+- Call a [Service](../../../spec/0.1/service.md) directly with
+  `service: catalog.stock` and step-level `params`. Its Catalog operation
+  owns the signature. Omit Service declarations, imports and recovery settings.
+  Check `results.<step_id>.status == "COMPLETED"` or guard the specific
+  field with `!= null`. Test failed calls, skips and contract violations separately.
+  For text inspection, authorize before sending text and check the returned
+  coverage flag before acting on a match.
+- Use value expressions in Model parameters and bare fact paths for Graph start and State key. Use bare fact paths in Feature `where` predicates.
   Redis requires one nonempty string per key. For composite keys, keep the
   components separate in `where.all` and avoid `:` in each value.
-- [Service parameters](../../../spec/0.1/service.md#operation-defaults)
+- [Service parameters](../../../spec/0.1/service.md#parameters)
   evaluate only at the top level. In `payload: {id: "${facts.id}"}` the
   nested ID stays literal. To send a dynamic ID, bind `id: ${facts.id}`
   in `params` and let the host construct the body.
@@ -169,9 +152,9 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Put `from` beside the group ID, `where` and `timestamp` in `source`, and
   durations like `window: 10m` on member aggregates. Reference members as
   `feature.<id>` via `import.features`. Keep expressions outside the group.
-- Declare Lists with `id`. Directly import every
-  cross-file reference, including defaults declared by a Service.
-  Host configuration supplies connections, storage and credentials.
+- Use `facts.email in list.blocked_emails` for membership. The Catalog
+  specifies the key type and matching mode. Host configuration supplies
+  connections, storage and credentials.
 - Write a whole variable or local Service output, never a subfield.
   A replacement invalidates old child paths. Check the exact dynamic
   scalar field with `vars.stock.available != null`. Use
@@ -179,23 +162,25 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Split dependent assignments into ordered Rules. Map keys evaluate
   in ASCII order against one snapshot.
 - Write each step directly under `step`, e.g. `- {id: check, ruleset: risk, next: end}`.
-  Use exactly one of `rule`, `ruleset`, `table`, `pipeline`, `service`, `parallel`, `state` or `route`.
+  Use exactly one of `rule`, `ruleset`, `table`, `pipeline`, `service`, `model`, `graph`, `parallel`, `state` or `route`.
   Omit nested `- step:` wrappers and `type`. The step's `name` is optional.
   Omit `entry`. When steps are present, exactly one must have no incoming edges.
   Follow explicit `next` targets independent of declaration order. Keep `end` lowercase.
   Omit `step` for a decision-only Pipeline.
 - Use a standalone [table](../../../spec/0.1/table.md) and `import.tables` for
-  ordered matrices. Use `table.row` for the row list. Keep `columns` and
-  `conditions` plural. Supply one comparison string or `"*"` per column, one
-  final default and a signal or assignment per row. Check overlapping rows,
+  ordered matrices. Each entry in `rows` has one comparison or `"*"` per
+  `inputs` path followed by one cell per `outputs` target (`signal` or `vars.*`).
+  Use `{skip: true}` to preserve a variable in a row. In the required `default`
+  mapping omit unwritten variables. Check overlapping rows,
   boundary values and the fallback. Only the first match writes variables.
 - Use [parallel](../../../spec/0.1/pipeline.md#25-parallel-reads) for 2–8
-  independent read-only GETs. Give each member a unique ID and a
-  `service: <service_id>.<operation_id>` selector. Put `when` and `next` on the group. Read `service.<member_id>`
-  after the group. Test skipped branches, timeouts and reversed reply order.
-- Declare typed outputs under `action`. Import through `import.actions`
-  across files. Use `results.actions` on entry decisions only, with one
-  `{action: ID, params: {...}}` per ID. Omit `params` for no arguments.
+  independent service reads, graph traversals or predictions. Give each
+  member a unique ID. Put `when` and `next` on the group. Test skipped
+  branches, timeouts and reversed reply order.
+- Declare typed return intents under `action` and import those across
+  files through `import.actions`. Put `to` on delivery intents. Use
+  `results.actions` on entry decisions only, once per ID. Omit `params`
+  for no arguments.
   Keep routes and credentials in trusted runtime bindings. Use `SIMULATE`
   for offline route checks.
 - End each `route`, `decision` and `conclusion` list with one `default: true` row.
@@ -238,8 +223,8 @@ the selected version permits them. Create only needed files and directories.
   decision unchanged. Check every caller of shared resources and every
   incoming path to optional reads, including skips and Router bypasses.
 - Separate sections in every policy file with one blank line. Keep each
-  Registry route, resource declaration, Pipeline step, decision row, table row
-  and Service operation in its own block. Keep a condition with its result.
+  Registry route, resource declaration, Pipeline step and decision row in its own block. Keep a condition with its result.
+  Group Table matrix rows together, one array per line.
   Separate Rules with one blank line. Keep all fields of each Rule together,
   including `when`, `score` and `set`.
 - Review the final diff for unintended changes to defaults, assignments,

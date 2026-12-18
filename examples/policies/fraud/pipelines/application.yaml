@@ -2,7 +2,6 @@ import:
   actions: [actions/decisions.yaml]
   rulesets: [rulesets/application.yaml]
   pipelines: [pipelines/identity.yaml]
-  graphs: [graphs/restricted-account-links.yaml]
 
 pipeline:
   id: application
@@ -18,6 +17,16 @@ pipeline:
     - id: verify
       pipeline: identity
       when: results.screening.signal == "PASS"
+      next: restricted_account_links
+
+    - id: restricted_account_links
+      graph: restricted_account_links
+      start: facts.subject
+      hops: 2
+      when:
+        all:
+          - results.verify.status == "COMPLETED"
+          - results.verify.signal == "PASS"
       next: end
 
   decision:
@@ -57,8 +66,10 @@ pipeline:
           - action: REJECT_IDENTITY
 
     - when:
-        not:
-          - graph.restricted_account_links.complete
+        any:
+          - results.restricted_account_links.status != "COMPLETED"
+          - not:
+              - graph.restricted_account_links.complete
       results:
         outcome: HOLD
         actions:

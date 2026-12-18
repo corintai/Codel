@@ -121,38 +121,43 @@ fn p2a_3_atomic_parallel_group_and_original_order() {
 
 #[test]
 fn p2a_3_5_ambiguity_indices_and_recorded_timeout_win_over_extra_data() {
-    let one = policy(&LOOKUP.replace(FIRST, ""));
+    let one = parallel(&["A", "B"]);
     let none = policy(EMPTY);
     let blank = empty(&none);
     let plan = Plan {
         baseline: &none,
         candidate: &one,
     };
-    let good = supplied(plan, &blank).remove(0);
+    let mut supplied = supplied(plan, &blank);
+    let good = supplied.remove(0);
+    let other = supplied.remove(0);
     let mut different = good.clone();
     different.observation.response = Ok(reply(1));
     let mut mock = different.clone();
     mock.source = Source::Mock;
     mock.available_at = None;
-    let row = compare(plan, &blank, vec![mock.clone(), good.clone()]);
-    assert_eq!(row["candidate"]["supplement_used"], json!([1]));
-    assert_eq!(row["candidate"]["decision"]["outcome"], "APPROVE");
-    let row = compare(plan, &blank, vec![mock, good.clone(), different]);
-    assert_eq!(row["candidate"]["candidate_indices"], json!([1, 2]));
-    assert_eq!(row["candidate"]["index_source"], "supplement");
-    let two = policy(LOOKUP);
     let row = compare(
-        Plan {
-            baseline: &two,
-            ..plan
-        },
-        &record(&two, false, Some(1)),
-        vec![good.clone()],
+        plan,
+        &blank,
+        vec![mock.clone(), good.clone(), other.clone()],
     );
-    assert_eq!(row["candidate"]["candidate_indices"], json!([0, 1]));
-    assert_eq!(row["candidate"]["index_source"], "record");
-    let renamed = policy(&LOOKUP.replace(FIRST, "").replace("second", "renamed"));
-    let original = record(&one, false, None);
+    assert_eq!(row["candidate"]["supplement_used"], json!([1, 2]));
+    assert_eq!(row["candidate"]["decision"]["outcome"], "APPROVE");
+    let row = compare(plan, &blank, vec![mock, good.clone(), different, other]);
+    assert_eq!(
+        row["candidate"]["candidate_indices"],
+        json!([1, 2]),
+        "{row}"
+    );
+    assert_eq!(row["candidate"]["index_source"], "supplement");
+    let renamed = parallel(&["A", "B"]);
+    let original = one.record(json!({"user":"secret"}), 1000, &|c: &Call| {
+        if c.args["params"]["item"] == "A" {
+            Err(err("E_TIMEOUT", "slow"))
+        } else {
+            Ok(reply(7))
+        }
+    });
     let row = compare(
         Plan {
             baseline: &one,
@@ -163,7 +168,7 @@ fn p2a_3_5_ambiguity_indices_and_recorded_timeout_win_over_extra_data() {
     );
     assert_eq!(row["candidate"]["decision"]["outcome"], "DECLINE");
     assert_eq!(row["candidate"]["supplement_used"], json!([]));
-    assert_eq!(row["candidate"]["observations_used"], json!([0]));
+    assert_eq!(row["candidate"]["observations_used"], json!([0, 1]));
 }
 
 const DERIVED: &str = r#"feature:
@@ -232,18 +237,10 @@ fn p2a_2_4_cache_lookup_miss_null_and_visibility() {
 }
 
 #[test]
-fn p2a_6_changed_arguments_or_declarations_require_new_evidence() {
-    let doc = LOOKUP.replace(FIRST, "");
-    let base = policy(&doc);
+fn p2a_6_changed_arguments_require_new_evidence() {
+    let base = parallel(&["A", "B"]);
     let r = record(&base, false, Some(7));
-    for changed in [
-        doc.replace(
-            "service: scoring.lookup,",
-            "service: scoring.lookup, params: {country: US},",
-        ),
-        doc.replace("score: NUMBER", "score: INTEGER"),
-    ] {
-        let candidate = policy(&changed);
+    for candidate in [parallel(&["A", "C"]), parallel(&["X", "Y"])] {
         let plan = Plan {
             baseline: &base,
             candidate: &candidate,
@@ -275,15 +272,11 @@ fn p2a_8_state_writable_services_and_original_limits() {
     let row = compare(plan, &r, entries);
     assert_eq!(row["candidate"]["kind"], "commit");
     assert_eq!(row["status"], "missing");
-    let writable = policy(
-        &LOOKUP
-            .replace(FIRST, "")
-            .replace("read_only: true", "read_only: false"),
-    );
+    let writable = policy(&LOOKUP.replace(FIRST, ""));
     let mut observation = record(&writable, false, Some(7)).observations.remove(0);
     for forged in [false, true] {
         if forged {
-            observation.call.declaration["operations"]["lookup"]["read_only"] = json!(true);
+            observation.call.declaration["operations"]["lookup"]["parallel"] = json!(true);
         }
         let entry = Supplement {
             source: Source::Historical,
@@ -311,7 +304,7 @@ fn p2a_8_state_writable_services_and_original_limits() {
 #[test]
 fn p2a_9_bounded_ordered_window_and_cancellation() {
     let base = policy(EMPTY);
-    let candidate = policy(LOOKUP);
+    let candidate = parallel(&["A", "B"]);
     let r = empty(&base);
     let plan = Plan {
         baseline: &base,

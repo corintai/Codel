@@ -1,4 +1,0 @@
-list:
-  - id: blocked_payees
-    from: blocked_payees
-    match_type: REGEX

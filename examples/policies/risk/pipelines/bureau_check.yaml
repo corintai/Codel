@@ -1,5 +1,4 @@
 import:
-  actions: [actions/decisions.yaml]
   features: [features/bureau_check.yaml]
   rulesets: [rulesets/bureau_check.yaml]
 

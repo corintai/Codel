@@ -103,84 +103,75 @@ fn feature_modes_keys_and_types() {
     );
 }
 #[test]
-fn operation_defaults_and_parallel_overrides() {
+fn direct_operations_check_each_parallel_member() {
     let c = catalog("risk");
-    let service="service: [{id: borrower_records, from: borrower_records, operation: [{id: credit, read_only: true, params: {id: demo}, response: {fields: {score: INTEGER, overdue: BOOLEAN}}}]}]";
-    let calls="  step: [{id: group, parallel: [{id: a, service: borrower_records.credit}, {id: b, service: borrower_records.credit, params: {id: other}}], next: end}]";
-    policy(service, calls, "").check_catalog(&c).unwrap();
-    rejects(
-        &c,
-        policy(&service.replace("params: {id: demo}, ", ""), calls, ""),
-        "missing parameter id",
-    );
-    rejects(
-        &c,
-        policy(service, &calls.replace("id: other", "id: 42"), ""),
-        "STRING",
-    );
-    rejects(
-        &c,
-        policy(service, &calls.replace("id: other", "unknown: 1"), ""),
-        "unknown parameter",
-    );
-    rejects(
-        &c,
-        policy(&service.replace("INTEGER", "STRING"), calls, ""),
-        "output",
-    );
+    let calls="  step: [{id: group, parallel: [{id: a, service: borrower_records.credit, params: {id: demo}}, {id: b, service: borrower_records.credit, params: {id: other}}], next: end}]";
+    policy("", calls, "").check_catalog(&c).unwrap();
+    for (from, to, why) in [
+        (", params: {id: demo}", "", "missing parameter id"),
+        ("id: other", "id: 42", "STRING"),
+        ("id: other", "unknown: 1", "unknown parameter"),
+        ("credit", "unknown", "operation"),
+        ("borrower_records", "missing", "asset"),
+    ] {
+        rejects(&c, policy("", &calls.replace(from, to), ""), why);
+    }
+    for (expr, valid) in [
+        ("service.a.score == null", true),
+        ("service.a.missing == null", false),
+        ("service.a.score != null && service.a.score > 3", true),
+        ("service.a.overdue != null && service.a.overdue > 3", false),
+    ] {
+        let p = policy("", calls, &format!(r#"set: {{v: "${{{expr}}}"}}"#));
+        assert_eq!(p.check_catalog(&c).is_ok(), valid, "{expr}");
+    }
 }
 #[test]
 fn models_require_typed_inputs_and_outputs() {
     let c = catalog("risk");
-    let model = r#"model: [{id: m, from: affordability_risk, params: {monthly_income: facts.n, projected_debt: facts.n}, fields: {probability: NUMBER}}]"#;
-    let make = |s: &str| value(s, "model.m.probability");
+    let model = r#"  step: [{id: m, model: affordability_risk, params: {monthly_income: "${facts.n}", projected_debt: "${facts.n}"}, next: end}]"#;
+    let make = |s: &str| policy("", s, r#"set: {v: "${model.m.probability != null}"}"#);
     make(model).check_catalog(&c).unwrap();
     for (a, b, why) in [
         ("projected_debt", "debt", "parameter"),
         ("facts.n", "facts.subject", "INTEGER"),
-        ("NUMBER", "BOOLEAN", "output"),
     ] {
-        rejects(&c, make(&model.replace(a, b)), why)
+        rejects(&c, make(&model.replace(a, b)), why);
     }
+    rejects(
+        &c,
+        policy("", model, r#"set: {v: "${model.m.missing != null}"}"#),
+        "missing",
+    );
 }
 #[test]
 fn lists_graphs_and_stores_check_operands() {
-    let list = "list: [{id: watch, from: defaulted_borrowers}]";
     let c = catalog("risk");
-    value(list, "facts.subject in list.watch")
+    value("", "facts.subject in list.defaulted_borrowers")
         .check_catalog(&c)
         .unwrap();
-    rejects(&c, value(list, "facts.n in list.watch"), "STRING");
     rejects(
         &c,
-        value(
-            &list.replace(
-                "defaulted_borrowers",
-                "defaulted_borrowers, match_type: PREFIX",
-            ),
-            "facts.subject in list.watch",
-        ),
-        "match_type",
+        value("", "facts.n in list.defaulted_borrowers"),
+        "STRING",
     );
-    let graph="graph: [{id: g, from: restricted_account_links, start: facts.subject, relation: shares_device, target: restricted_account, hops: 2}]";
+    rejects(&c, value("", "facts.subject in list.unknown"), "unknown");
+    let graph="  step: [{id: g, graph: restricted_account_links, start: facts.subject, hops: 2, next: end}]";
     let c = catalog("fraud");
-    value(graph, "graph.g.complete").check_catalog(&c).unwrap();
+    let make = |s: &str| policy("", s, r#"set: {v: "${graph.g.complete != null}"}"#);
+    make(graph).check_catalog(&c).unwrap();
+    rejects(&c, make(&graph.replace("hops: 2", "hops: 3")), "traversal");
     rejects(
         &c,
-        value(&graph.replace("hops: 2", "hops: 3"), "graph.g.complete"),
-        "traversal",
-    );
-    rejects(
-        &c,
-        value(
-            &graph.replace("facts.subject", "facts.n"),
-            "graph.g.complete",
-        ),
+        make(&graph.replace("facts.subject", "facts.n")),
         "STRING",
     );
     let state = "state: [{id: s, from: agent_counters, key: facts.subject, value_type: INTEGER}]";
     let c = catalog("agent-governance");
     value(state, "state.s.found").check_catalog(&c).unwrap();
+    value(&state.replace(", value_type: INTEGER", ""), "state.s.found")
+        .check_catalog(&c)
+        .unwrap();
     for bad in [
         state.replace("INTEGER", "BOOLEAN"),
         state.replace("facts.subject", "facts.n"),
@@ -192,28 +183,24 @@ fn lists_graphs_and_stores_check_operands() {
 fn destination_is_shared_and_intents_can_be_local() {
     let c = catalog("fraud");
     let p = policy(
-        "action: [{id: review, to: open_manual_review}]",
         "",
-        "actions: [{action: review}]",
+        "",
+        "actions: [{action: review, to: open_manual_review}]",
     );
     assert!(p
         .simulate_actions(&file("fraud"), &json!({"actions":[]}))
         .is_err());
     rejects(&c, p, "operation");
-    policy("action: [{id: review}]", "", "actions: [{action: review}]")
+    policy("", "", "actions: [{action: review}]")
         .check_catalog(&c)
         .unwrap();
-    let decl="action: [{id: review, to: open_manual_review, params: {transfer_id: STRING, operation: STRING, probability: NUMBER}}]";
+    let decl = "";
     let args =
-        "actions: [{action: review, params: {transfer_id: tx, operation: test, probability: 1}}]";
+        "actions: [{action: review, to: open_manual_review, params: {transfer_id: tx, operation: test, probability: 1}}]";
     policy(decl, "", args).check_catalog(&c).unwrap();
     rejects(
         &c,
-        policy(
-            &decl.replace("NUMBER", "BOOLEAN"),
-            "",
-            &args.replace(": 1", ": true"),
-        ),
+        policy(decl, "", &args.replace(": 1", ": true")),
         "NUMBER",
     );
 }
@@ -295,9 +282,9 @@ fn contracts_cannot_publish_settings_or_exceed_grants() {
 fn incomplete_metadata_and_live_contract_checks() {
     let mut doc =
         json!({"provider":[{"id":"memory","type":"memory","entries":["x"],"lists":["names"]}]});
-    let p = value("list: [{id: watch, from: names}]", "facts.n in list.watch");
+    let p = value("", "facts.n in list.names");
     bad_binding(doc.clone());
-    let list = json!({"description":"Members","key":{"type":"STRING","description":"Member ID"},"match_types":["EXACT"]});
+    let list = json!({"description":"Members","key":{"type":"STRING","description":"Member ID"},"match_type":"EXACT"});
     doc["provider"][0]["lists"] = json!({"names":list});
     let runtime =
         Runtime::from_bindings(Bindings::from_value(&doc).unwrap(), Path::new(".")).unwrap();
@@ -555,9 +542,9 @@ fn optional_arguments_and_subscriber_projections_must_agree() {
     doc["provider"].as_array_mut().unwrap().pop();
     let c = Bindings::from_value(&doc).unwrap().catalog();
     let p = policy(
-        "action: [{id: a, to: review, params: {id: STRING}}]",
         "",
-        "actions: [{action: a, params: {id: case1}}]",
+        "",
+        "actions: [{action: a, to: review, params: {id: case1}}]",
     );
     p.check_catalog(&c).unwrap();
     doc["provider"][0]["fields"] = json!(["missing"]);
@@ -577,12 +564,16 @@ fn missing_service_contract_inputs_and_unknown_outputs_fail() {
         .unwrap()
         .remove("params");
     bad_binding(doc);
-    let service = "service: [{id: s, from: transfer_identity, operation: [{id: verify}]}]";
+    let service = "";
     let step =
-        "  step: [{id: a, service: s.verify, params: {id: transfer, sender: user}, next: end}]";
+        "  step: [{id: a, service: transfer_identity.verify, params: {id: transfer, sender: user}, next: end}]";
     rejects(&catalog("fraud"), policy(service, step, ""), "amount");
     let complete = step.replace("sender: user", "sender: user, amount: 50");
-    let unknown = policy(service, &complete, r#"set: {v: "${service.a.unknown}"}"#);
+    let unknown = policy(
+        service,
+        &complete,
+        r#"set: {v: "${service.a.unknown == null}"}"#,
+    );
     assert_eq!(
         unknown.check_catalog(&catalog("fraud")).unwrap_err().code,
         "E_BINDING"
@@ -700,4 +691,141 @@ fn action_subscribers_share_one_definition_in_either_order() {
     );
     doc["provider"][1]["destinations"]["review"] = definition;
     bad_binding(doc);
+}
+
+#[test]
+fn mixed_parallel_reads_keep_local_names_and_independent_coverage() {
+    let source = r#"codel: "0.1"
+registry: [{when: "true", pipeline: check}]
+pipeline:
+  id: check
+  step:
+    - id: fetch
+      parallel:
+        - id: risk
+          model: affordability_risk
+          params: {monthly_income: 100, projected_debt: 20}
+        - id: links
+          graph: guarantor_links
+          start: facts.subject
+          hops: 1
+        - id: bureau
+          service: borrower_records.credit
+          params: {id: "${facts.subject}"}
+      next: end
+  decision:
+    - when:
+        all:
+          - results.fetch.status == "COMPLETED"
+          - graph.links.complete
+          - graph.links.count == 0
+          - model.risk.probability < 0.3
+          - service.bureau.score > 600
+      results: {outcome: PASS}
+    - when:
+        all:
+          - results.fetch.status == "FAILED"
+          - results.risk.status == "FAILED"
+          - results.links.status == "COMPLETED"
+          - graph.links.complete
+      results: {outcome: HOLD}
+    - default: true
+      results: {outcome: REVIEW}
+"#;
+    let compile = |s: &str| {
+        Policy::compile(
+            &["registry.yaml"],
+            "name: demo\nfields: {subject: {type: STRING, required: true}}",
+            |_| Ok(s.to_owned()),
+        )
+    };
+    let c = catalog("risk");
+    let p = compile(source).unwrap().with_catalog(&c).unwrap();
+    for (complete, fail, expected) in [
+        (true, false, "PASS"),
+        (false, false, "REVIEW"),
+        (true, true, "HOLD"),
+    ] {
+        let record = p.record(json!({"subject":"s"}), 0, &|call: &codel::Call| {
+            Ok(match call.kind.as_str() {
+                "model" if fail => return Err(codel::err("E_TIMEOUT", "slow prediction")),
+                "model" => json!({"probability":0.1}),
+                "graph" => {
+                    assert_eq!(call.declaration["hops"], 1);
+                    json!({"complete":complete,"count":0})
+                }
+                "service" => json!({"status":200,"body":{"score":700,"overdue":false}}),
+                _ => panic!("unexpected call"),
+            })
+        });
+        assert_eq!(record.result.as_ref().unwrap()["outcome"], expected);
+        assert_eq!(p.replay(&record).unwrap(), record);
+    }
+    assert!(
+        compile(&source.replace("graph.links.complete\n", "graph.links.complete != null\n"))
+            .is_err()
+    );
+    assert!(compile(&source.replace(
+        "monthly_income: 100",
+        "monthly_income: '${service.bureau.score}'"
+    ))
+    .is_err());
+    rejects(
+        &c,
+        compile(&source.replace("model.risk.probability", "model.risk.unknown")).unwrap(),
+        "unknown",
+    );
+}
+
+#[test]
+fn state_type_inference_requires_a_unique_store_type() {
+    let state = "state: [{id: attempts, from: risk_counters, key: facts.subject}]";
+    let step = "  step: [{id: bump, state: attempts, operation: INCREMENT, value: 1, next: end}]";
+    let p = policy(state, step, "set: {done: true}");
+    let binding = |types: Value| {
+        Bindings::from_value(&json!({"provider":[{
+            "id":"counts","type":"sql","driver":"sqlite","path":"counts.sqlite","state_stores":{"risk_counters":{
+              "description":"Counters","key_types":["STRING"],"value_types":types
+            }}
+        }]}))
+        .unwrap()
+        .catalog()
+    };
+    p.check_catalog(&binding(json!(["INTEGER"]))).unwrap();
+    let ambiguous = binding(json!(["INTEGER", "STRING"]));
+    assert!(p
+        .check_catalog(&ambiguous)
+        .unwrap_err()
+        .message
+        .contains("value_type"));
+    policy(
+        &state.replace("key:", "value_type: INTEGER, key:"),
+        step,
+        "set: {done: true}",
+    )
+    .check_catalog(&ambiguous)
+    .unwrap();
+    assert!(p
+        .check_catalog(&binding(json!(["STRING"])))
+        .unwrap_err()
+        .message
+        .contains("INCREMENT"));
+}
+
+#[test]
+fn catalog_list_mode_applies_to_offline_snapshots_and_rejects_legacy_bindings() {
+    let p = value("", "facts.subject in list.paused_channels")
+        .with_catalog(&catalog("risk"))
+        .unwrap();
+    let result = p
+        .execute(
+            json!({"subject":"paused/web","n":0}),
+            0,
+            &|_: &codel::Call| Ok(json!(["paused/"])),
+        )
+        .unwrap();
+    assert_eq!(result["set"]["v"], true);
+    bad_binding(
+        json!({"provider":[{"id":"memory","type":"memory","entries":["x"],"lists":{"old":{"description":"Old","key":{"type":"STRING","description":"Member"},"match_types":["EXACT"]}}}]}),
+    );
 }

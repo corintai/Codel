@@ -1,26 +1,52 @@
 use super::*;
 use eval::{equal, scalar};
 impl Run<'_> {
-    pub(super) async fn service_step(&mut self, s: &V) -> Result<()> {
-        let (id, name) = service_target(s)?;
-        let args = self.service_args(id, name, s).await?;
-        let decl = self.p.get("service", id)?;
-        let response = self.call("service", id, decl, args).await;
-        self.apply_service(s, response)
+    async fn external_call(&mut self, s: &V) -> Result<Call> {
+        let kind = step_kind(s)?;
+        let (id, operation) = if kind == "service" {
+            service_target(s)?
+        } else {
+            (text(&s[kind]), "")
+        };
+        let mut declaration = self.p.get(kind, id)?.clone();
+        let args = if kind == "graph" {
+            declaration["hops"] = s["hops"].clone();
+            self.fact(text(&s["start"]))?
+        } else {
+            let mut params = json!({});
+            for (key, expr) in pairs(&s["params"]).collect::<BTreeMap<_, _>>() {
+                let value = self.value(expr).await?;
+                if kind == "model" {
+                    scalar(&value)?;
+                }
+                params[key] = value;
+            }
+            if kind == "service" {
+                json!({"operation":operation,"params":params})
+            } else {
+                params
+            }
+        };
+        Ok(Call {
+            kind: kind.into(),
+            id: id.into(),
+            binding: id.into(),
+            declaration,
+            args,
+            as_of: self.record.as_of,
+        })
+    }
+    pub(super) async fn external_step(&mut self, s: &V) -> Result<()> {
+        let call = self.external_call(s).await?;
+        self.reserve_calls(1)?;
+        let response = self.provider.invoke(&call).await;
+        self.record_reply(call, &response);
+        self.apply_external(s, response)
     }
     pub(super) async fn parallel(&mut self, members: &[V]) -> Result<()> {
         let mut calls = Vec::with_capacity(members.len());
         for member in members {
-            let (id, name) = service_target(member)?;
-            let decl = self.p.get("service", id)?;
-            calls.push(Call {
-                kind: "service".into(),
-                id: id.into(),
-                binding: text(&decl["from"]).into(),
-                declaration: decl.clone(),
-                args: self.service_args(id, name, member).await?,
-                as_of: self.record.as_of,
-            });
+            calls.push(self.external_call(member).await?);
         }
         self.reserve_calls(calls.len() as u64)?;
         let mut replies = self.provider.parallel(&calls).await;
@@ -30,7 +56,7 @@ impl Run<'_> {
             let error = provider_error("wrong number of parallel replies");
             replies = vec![Err(error); calls.len()];
         }
-        // Record the entire group before applying fallbacks or returning the first error.
+        // Record the entire group before publishing results or returning the first error.
         if self.trace {
             for member in members {
                 self.event("parallel_member", member["id"].clone());
@@ -40,90 +66,82 @@ impl Run<'_> {
             self.record_reply(call, reply)
         }
         for (member, reply) in members.iter().zip(replies) {
-            self.apply_service(member, reply)?;
+            self.apply_external(member, reply)?;
         }
         Ok(())
     }
-    async fn service_args(&mut self, id: &str, name: &str, s: &V) -> Result<V> {
-        let decl = self.p.get("service", id)?;
-        let op = &decl["operations"][name];
-        let mut params = json!({});
-        let mut inputs: BTreeMap<_, _> = pairs(&op["params"]).collect();
-        inputs.extend(pairs(&s["params"]));
-        for (k, v) in inputs {
-            params[k] = self.value(v).await?
-        }
-        Ok(json!({"operation":name,"params":params}))
-    }
-    fn apply_service(&mut self, s: &V, response: Result<V>) -> Result<()> {
-        let (id, name) = service_target(s)?;
-        let decl = self.p.get("service", id)?;
-        let op = &decl["operations"][name];
-        let mapping = &op["response"]["fields"];
-        let fallback = &op["response"]["fallback"];
-        let mapped = pairs(mapping).next().is_some();
+    fn apply_external(&mut self, s: &V, response: Result<V>) -> Result<()> {
+        let kind = step_kind(s)?;
         let result = match response {
             Err(e) => match e.code.as_str() {
-                "E_TIMEOUT" => Err(("TIMEOUT", e)),
-                "E_TRANSPORT" => Err(("UNAVAILABLE", e)),
+                "E_TIMEOUT" => Err("TIMEOUT"),
+                "E_TRANSPORT" => Err("UNAVAILABLE"),
                 _ => return Err(e),
             },
-            Ok(wire) => {
-                let status = wire["status"]
-                    .as_u64()
-                    .filter(|s| (100..=599).contains(s))
-                    .ok_or_else(|| provider_error("invalid HTTP status"))?;
-                if !(200..300).contains(&status) {
-                    Err(("SERVICE_ERROR", provider_error("HTTP failure")))
-                } else if wire.get("body").is_none() || mapped && !wire["body"].is_object() {
-                    Err(("INVALID_RESPONSE", provider_error("invalid response body")))
-                } else if mapped {
-                    let data = &wire["body"];
-                    if pairs(&op["response"]["fields"])
-                        .any(|(k, t)| !matches_type(&data[k], text(t)))
-                    {
-                        Err((
-                            "INVALID_RESPONSE",
-                            provider_error("invalid Service response field"),
-                        ))
-                    } else {
-                        Ok(V::Object(
-                            pairs(mapping)
-                                .map(|(k, _)| (k.clone(), data[k].clone()))
-                                .collect(),
-                        ))
-                    }
-                } else {
-                    Ok(wire["body"].clone())
-                }
-            }
-        };
-        let value = match result {
-            Ok(data) => data,
-            Err((kind, error)) => {
-                let value = if let Some(on) = fallback.get("on") {
-                    if !items(on).iter().any(|v| v == kind) {
-                        return Err(error);
-                    }
-                    &fallback["value"]
-                } else if !fallback.is_null()
-                    && matches!(kind, "SERVICE_ERROR" | "INVALID_RESPONSE")
+            Ok(v) if kind == "model" => {
+                if !v.is_object()
+                    || pairs(&v).next().is_none()
+                    || pairs(&v).any(|(_, x)| scalar(x).is_err())
                 {
-                    fallback
-                } else {
-                    return Err(error);
-                };
-                if self.trace {
-                    self.event("fallback", json!({"step":s["id"],"reason":kind}));
+                    return Err(provider_error("invalid model prediction"));
                 }
-                value.clone()
+                let decl = self.p.get("model", text(&s["model"]))?;
+                if pairs(&decl["fields"]).any(|(key, ty)| !matches_type(&v[key], text(ty))) {
+                    return Err(provider_error("invalid model prediction type"));
+                }
+                Ok(v)
+            }
+            Ok(v) if kind == "graph" => {
+                let complete = v["complete"]
+                    .as_bool()
+                    .ok_or_else(|| provider_error("invalid coverage"))?;
+                let mut result = json!({"complete":complete});
+                if complete {
+                    let n = v["count"]
+                        .as_u64()
+                        .filter(|n| *n <= MAX_INT as u64)
+                        .ok_or_else(|| provider_error("invalid Graph count"))?;
+                    result["count"] = json!(n);
+                }
+                Ok(result)
+            }
+            Ok(mut wire) => match wire["status"].as_u64() {
+                Some(500..=599) => Err("SERVICE_ERROR"),
+                Some(200..=299) if wire["body"].is_object() => {
+                    if pairs(&wire["body"])
+                        .any(|(_, x)| x.is_number() && !matches_type(x, "NUMBER"))
+                    {
+                        return Err(provider_error("invalid numeric Service response"));
+                    }
+                    Ok(wire["body"].take())
+                }
+                Some(200..=299) => return Err(provider_error("invalid Service response body")),
+                Some(100..=499) => return Err(provider_error("HTTP failure")),
+                _ => return Err(provider_error("invalid HTTP status")),
+            },
+        };
+        let id = text(&s["id"]);
+        let value = match result {
+            Ok(value) => {
+                self.results[id] = json!({"status":"COMPLETED"});
+                value
+            }
+            Err(reason) => {
+                self.results[id] = json!({"status":"FAILED"});
+                if self.trace {
+                    self.event(
+                        &format!("{kind}_failed"),
+                        json!({"step":id,"reason":reason}),
+                    );
+                }
+                V::Null
             }
         };
         let key = s["output"].as_str().unwrap_or("");
         if let Some(name) = key.strip_prefix("vars.") {
             self.vars[name] = value
         } else {
-            self.service[key.strip_prefix("service.").unwrap_or(text(&s["id"]))] = value
+            self.outputs[kind][key.strip_prefix("service.").unwrap_or(text(&s["id"]))] = value
         }
         Ok(())
     }
@@ -157,57 +175,6 @@ impl Run<'_> {
         }
         let result = match k {
             "feature" => Box::pin(self.feature(id, d)).await?,
-            "model" => {
-                for name in &self.p.model_plans[id] {
-                    let cache_key = format!("model.{name}");
-                    if self.cache.contains_key(&cache_key) {
-                        continue;
-                    }
-                    let decl = self.p.get("model", name)?;
-                    let mut params = json!({});
-                    for (param, source) in pairs(&decl["params"]) {
-                        let path = text(source);
-                        let value = if let Some(feature) = path.strip_prefix("feature.") {
-                            Box::pin(self.observe("feature", feature)).await?
-                        } else if let Some((model, field)) = path
-                            .rsplit_once('.')
-                            .filter(|(x, _)| x.starts_with("model."))
-                        {
-                            self.cache[model][field].clone()
-                        } else {
-                            self.fact(path)?
-                        };
-                        scalar(&value)?;
-                        params[param] = value;
-                    }
-                    let v = self.call("model", name, decl, params).await?;
-                    let mut out = json!({});
-                    for (field, t) in pairs(&decl["fields"]) {
-                        if !matches_type(&v[field], text(t)) {
-                            return Err(provider_error("invalid model field"));
-                        }
-                        out[field] = v[field].clone();
-                    }
-                    self.cache.insert(cache_key, out);
-                }
-                return Ok(self.cache[&key].clone());
-            }
-            "graph" => {
-                let x = self.fact(text(&d["start"]))?;
-                let response = self.call(k, id, d, x).await?;
-                let complete = response["complete"]
-                    .as_bool()
-                    .ok_or_else(|| provider_error("invalid coverage"))?;
-                let mut v = json!({"complete":complete});
-                if complete {
-                    let count = response["count"]
-                        .as_u64()
-                        .filter(|x| *x <= MAX_INT as u64)
-                        .ok_or_else(|| provider_error("invalid Graph count"))?;
-                    v["count"] = json!(count)
-                }
-                v
-            }
             "state" => {
                 let input = self.fact(text(&d["key"]))?;
                 let raw = self.call(k, id, d, input).await?;
@@ -215,7 +182,10 @@ impl Run<'_> {
                     .as_bool()
                     .ok_or_else(|| provider_error("missing State presence"))?;
                 if found
-                    && (!matches_type(&raw["value"], text(&d["value_type"]))
+                    && (scalar(&raw["value"]).is_err()
+                        || d["value_type"]
+                            .as_str()
+                            .is_some_and(|t| !matches_type(&raw["value"], t))
                         || raw["revision"].is_null())
                 {
                     return Err(provider_error("invalid State value or revision"));
@@ -234,11 +204,18 @@ impl Run<'_> {
     }
     pub(super) async fn write_state(&mut self, id: &str, s: &V) -> Result<()> {
         let mut value = self.value(&s["value"]).await?;
-        if !matches_type(&value, text(&self.p.get("state", id)?["value_type"])) {
+        scalar(&value)?;
+        if self.p.get("state", id)?["value_type"]
+            .as_str()
+            .is_some_and(|t| !matches_type(&value, t))
+        {
             return Err(failure("State type mismatch"));
         }
         let old = self.observe("state", id).await?;
         if s["operation"] == "INCREMENT" {
+            if old["found"] == true && !old["value"].is_i64() {
+                return Err(failure("INCREMENT requires integer State"));
+            }
             value = integer(
                 old["value"].as_i64().unwrap_or(0) as i128
                     + value.as_i64().ok_or_else(|| failure("invalid delta"))? as i128,

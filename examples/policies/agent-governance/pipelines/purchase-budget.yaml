@@ -1,31 +1,16 @@
 import:
   rules:
     - rules/eligible.yaml
-  states:
-    - states/reserved.yaml
-  actions:
-    - actions/decisions.yaml
-    - actions/purchase-budget.yaml
+  features:
+    - features/purchase-balance.yaml
 
 pipeline:
   id: purchase_budget
-  name: "Reserve funds only for eligible and confirmed purchases"
+  name: "核对采购资格、账本可用余额和确认信息，交由采购系统执行"
 
   step:
     - id: check
       rule: eligible
-      next: reserve
-
-    - id: reserve
-      state: reserved
-      operation: INCREMENT
-      value: ${facts.amount_cents}
-      when:
-        all:
-          - results.check.matched
-          - any:
-              - facts.amount_cents <= 100000
-              - facts.confirmed
       next: end
 
   decision:
@@ -35,6 +20,16 @@ pipeline:
       results:
         outcome: DECLINE
         reasons: [{code: PURCHASE_CHECK_FAILED, visibility: INTERNAL}]
+
+    - when: feature.available_cents == null
+      results:
+        outcome: HOLD
+        reasons: [{code: BUDGET_UNAVAILABLE, visibility: INTERNAL}]
+
+    - when: facts.amount_cents > feature.available_cents
+      results:
+        outcome: DECLINE
+        reasons: [{code: BUDGET_EXCEEDED, visibility: INTERNAL}]
 
     - when:
         all:
@@ -49,6 +44,6 @@ pipeline:
     - default: true
       results:
         outcome: APPROVE
-        reasons: [{code: FUNDS_RESERVED, visibility: INTERNAL}]
+        reasons: [{code: PURCHASE_AUTHORIZED, visibility: INTERNAL}]
         actions:
           - action: SUBMIT_PURCHASE

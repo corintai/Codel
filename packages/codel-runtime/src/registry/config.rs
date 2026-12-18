@@ -65,7 +65,7 @@ fn take_fields(options: &mut V, keys: &[&str]) -> Result<V> {
 fn contract(kind: &str, options: &mut V) -> Result<V> {
     let fields: &[&str] = match kind {
         "feature" => &["lookup", "aggregate", "temporal"],
-        "list" => &["description", "key", "match_types"],
+        "list" => &["description", "key", "match_type"],
         "state" => &["description", "key_types", "value_types"],
         "graph" => &["description", "start", "relation", "target", "max_hops"],
         "model" => &["description", "inputs", "outputs"],

@@ -1,7 +1,9 @@
 # Codel State
 
 State stores a typed value by key across requests. A policy can read that
-value and stage changes for later requests.
+value and stage changes for later requests. A [Feature](feature.md)
+can read an external observation. Only a State step can stage a change
+to a State record.
 
 Check the [external contract](contracts.md#list-graph-and-state) when a catalog is supplied.
 
@@ -17,11 +19,14 @@ state:
   - id: strikes
     from: strikes
     key: facts.author_id
-    value_type: INTEGER
 ```
 
-A [State definition](schema/external.json#/definitions/state) also requires
-`key` and `value_type`. The key references a string or
+A [State definition](schema/external.json#/definitions/state) requires `key`.
+When the store exposes one `value_types` entry, infer `value_type`
+from it. For example, the declaration above needs no type for a store
+restricted to integers. If several types are available require an explicit
+`value_type`. An explicit type must belong to the store. Without a Catalog,
+defer inference and compatibility checks to the binding host. The key references a string or
 integer fact. The value type is `BOOLEAN`, `INTEGER`, `NUMBER` or `STRING`.
 Records are scoped by host, provider, State ID and typed key. Integer `42`
 and string `"42"` are distinct.
@@ -69,7 +74,7 @@ such as `value: ${facts.delta}`. Interpolation produces text and is
 valid only for `SET` on a string State.
 Reject known incompatible types at compile time and check dynamic values before staging. A false guard skips the step.
 Stage writes in order. Later reads across parent and child Pipelines see
-the latest staged value and `found: true`. Only State steps can write State.
+the latest staged value and `found: true`.
 
 ### Guarded writes
 
@@ -134,7 +139,11 @@ The engine waits until the entry decision and its response expressions
 succeed. It skips commit if no writes ran. A request can read from
 multiple providers, but all staged writes must target one provider.
 That provider applies the writes atomically only if every written key
-still matches its observed revision or absence.
+still matches its observed revision or absence. This check covers only
+written keys. It does not validate read-only keys or Feature observations.
+The commit excludes external [Service](service.md) calls and
+[Action](action.md) delivery. A later delivery failure leaves the committed
+values in place.
 
 | Case | Effect on State | What the caller receives |
 |---|---|---|
@@ -148,4 +157,6 @@ still matches its observed revision or absence.
 On failure the engine withholds the decision and action intents. It never
 retries the commit or rolls back earlier Service calls. An
 [unknown commit outcome](errors.md#execution) gives no guarantee that
-the stored values are unchanged.
+the stored values are unchanged. A new evaluation may apply the same
+increment again. State provides no automatic request deduplication,
+expiry or deletion. A `SET` to zero leaves a present record.

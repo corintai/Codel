@@ -1,7 +1,0 @@
-graph:
-  - id: restricted_account_links
-    from: restricted_account_links
-    start: facts.subject
-    relation: shares_device
-    target: restricted_account
-    hops: 2

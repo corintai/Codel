@@ -19,15 +19,17 @@ with TemporaryDirectory() as temp:
     (root / "input-schema.yaml").write_text("name: model_test\nfields: {x: {type: NUMBER, required: true}, a: {type: NUMBER, required: true}}\n")
     (root / "registry.yaml").write_text("""codel: "0.1"
 registry: [{when: "true", pipeline: score}]
-model:
-  - id: risk
-    from: risk
-    params: {x: facts.x, a: facts.a}
-    fields: {probability: NUMBER}
 pipeline:
   id: score
   name: Score risk
+  step:
+    - id: risk
+      model: risk
+      params: {x: "${facts.x}", a: "${facts.a}"}
+      next: end
   decision:
+    - when: results.risk.status != "COMPLETED"
+      results: {outcome: REVIEW}
     - default: true
       results:
         outcome: PASS

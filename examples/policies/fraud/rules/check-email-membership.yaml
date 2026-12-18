@@ -1,6 +1,3 @@
-import:
-  lists: [lists/payment.yaml]
-
 rule:
   id: email_on_blocklist
   name: "Mark blocked email membership"

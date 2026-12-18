@@ -10,22 +10,13 @@ use std::{
 
 const LOOKUP: &str = r#"codel: "0.1"
 registry: [{pipeline: evaluate, when: "true"}]
-service:
-  - id: scoring
-    from: scoring
-    operation:
-      - id: lookup
-        read_only: true
-        response:
-          fields: {score: NUMBER}
-          fallback: {on: [TIMEOUT], value: {score: 0}}
 pipeline:
   id: evaluate
   step:
     - {id: first, service: scoring.lookup, next: second}
     - {id: second, service: scoring.lookup, next: end}
   decision:
-    - when: service.second.score == 7
+    - when: {all: [service.second.score != null, service.second.score == 7]}
       results: {outcome: APPROVE}
     - default: true
       results: {outcome: DECLINE}
@@ -240,7 +231,7 @@ fn r5_r6_ambiguous_responses_equal_replies_and_parallel_bounds() {
     );
     let parallel=policy(&LOOKUP.replace(FIRST,"").replace("{id: second, service: scoring.lookup, next: end}",
         "{id: collect, parallel: [{id: first, service: scoring.lookup}, {id: second, service: scoring.lookup}], next: end}"));
-    let (aligned, _) = run(&base, &parallel, vec![records[0].clone()]);
+    let (aligned, _) = run(&parallel, &parallel, vec![record(&parallel, true, Some(7))]);
     assert_eq!(aligned[0]["candidate"]["observations_used"], json!([0, 1]));
     records.push(record(&base, false, Some(7)));
     let (rows, reports) = run(&base, &one, records);

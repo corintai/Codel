@@ -5,7 +5,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       agent_counters:
-        description: "按主体或预算编号保存调用次数、配额或违规次数"
+        description: "按任务记录已授予的调用次数，按作者记录连续命中的投稿次数。"
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -32,6 +32,7 @@ provider:
               model: {type: STRING, description: "模型编号"}
             response:
               free: {type: INTEGER, description: "可接收的 token 数"}
+
       tool_authorization:
         description: "工具调用授权核验"
         operations:
@@ -49,6 +50,7 @@ provider:
             response:
               available: {type: BOOLEAN, description: "检查结果是否可用"}
               authorized: {type: BOOLEAN, description: "工具是否已获授权"}
+
       document_scan:
         description: "文档内容检查"
         operations:
@@ -62,6 +64,7 @@ provider:
             response:
               complete: {type: BOOLEAN, description: "检查是否完成"}
               matched: {type: BOOLEAN, description: "是否命中检测规则"}
+
       instruction_scan:
         description: "指令安全检查"
         operations:
@@ -75,6 +78,7 @@ provider:
             response:
               complete: {type: BOOLEAN, description: "检查是否完成"}
               matched: {type: BOOLEAN, description: "是否命中检测规则"}
+
       outbound_scan:
         description: "外发内容检查"
         operations:
@@ -151,22 +155,26 @@ provider:
         params:
           agent_id: {type: STRING, description: "智能体编号"}
           tool: {type: STRING, description: "工具标识"}
+
       log_tool_call:
         description: "记录已授权的调用"
         params:
           agent_id: {type: STRING, description: "智能体编号"}
           tool: {type: STRING, description: "工具标识"}
           risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+
       redact_content:
         description: "请求脱敏"
         params:
           agent_id: {type: STRING, description: "智能体编号"}
           tool: {type: STRING, description: "工具标识"}
+
       request_inspection:
         description: "请求重新检查待发内容"
         params:
           agent_id: {type: STRING, description: "智能体编号"}
           tool: {type: STRING, description: "工具标识"}
+
       retry_authorization:
         description: "重新检查工具授权"
         params:
@@ -179,19 +187,16 @@ provider:
     brokers: ['${CODEL_AGENT_KAFKA}']
     topic: agent.quota.events
     destinations:
-      check_quota:
-        description: "请求配额核查"
-        params:
-          task_id: {type: STRING, description: "任务编号"}
       request_more_quota:
         description: "申请更多配额"
         params:
           task_id: {type: STRING, description: "任务编号"}
+
       reserve_call:
-        description: "记录已提交的配额预留"
+        description: "通知调用方本次授权已消耗配额，工具执行失败也不退还。"
         params:
           task_id: {type: STRING, description: "任务编号"}
-          reserved: {type: INTEGER, description: "已预留的配额"}
+          reserved: {type: INTEGER, description: "本任务累计获准调用的次数"}
 
   - id: vendors_memory
     type: memory
@@ -200,7 +205,7 @@ provider:
       approved_vendors:
         description: "已批准的供应商"
         key: {type: STRING, description: "供应商编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: document_sources_memory
     type: memory
@@ -209,7 +214,7 @@ provider:
       trusted_sources:
         description: "受信任的文档来源"
         key: {type: STRING, description: "来源编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: submission_moderation_http
     type: http
@@ -258,6 +263,14 @@ provider:
     url: '${CORINT_SCENARIO_DB}'
     default_schema: main
     feature_sources:
+      purchase_balances:
+        description: "采购账本按预算编号提供的可用余额快照，实际扣款由采购系统核验。"
+        fields:
+          budget_id: {type: STRING, description: "预算编号"}
+          available_cents: {type: INTEGER, description: "预算扣除已结算金额和待处理预占后的余额，单位为分。"}
+        lookup:
+          keys: [budget_id]
+
       inference_usage:
         description: "推理用量（token）"
         fields:
@@ -270,6 +283,7 @@ provider:
           dimensions: [subject]
           timestamp: occurred_at
           methods: [COUNT, DISTINCT, SUM, MEDIAN, MAX, MIN, AVG, PERCENTILE, STDDEV]
+
       inference_usage_history:
         description: "按主体分组的推理调用时间记录"
         fields:
@@ -279,6 +293,7 @@ provider:
         temporal:
           dimensions: [subject]
           timestamp: occurred_at
+
       inference_usage_limits:
         description: "滚动七天的 token 预算"
         fields:
@@ -294,7 +309,7 @@ provider:
       suspended_tenants:
         description: "停用租户前缀"
         key: {type: STRING, description: "停用租户前缀的匹配键"}
-        match_types: [PREFIX]
+        match_type: PREFIX
 
   - id: text_models_memory
     type: memory
@@ -303,7 +318,7 @@ provider:
       text_models:
         description: "允许的文本模型编号"
         key: {type: STRING, description: "允许的文本模型编号的匹配键"}
-        match_types: [REGEX]
+        match_type: REGEX
 
   - id: inference_pool_probe_http
     type: http

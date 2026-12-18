@@ -15,6 +15,7 @@ provider:
         temporal:
           dimensions: [subject]
           timestamp: occurred_at
+
       login_attempts:
         table: attempts
         description: "按账户主体记录的登录尝试。"
@@ -26,6 +27,7 @@ provider:
           dimensions: [subject]
           timestamp: occurred_at
           methods: [COUNT]
+
       transfer_history:
         table: transfers
         description: "转账历史，每条记录对应一笔转账。"
@@ -40,6 +42,7 @@ provider:
           dimensions: [subject]
           timestamp: occurred_at
           methods: [SUM, DISTINCT, AVG, PERCENTILE, STDDEV, MIN, MAX, MEDIAN]
+
       customer_registrations:
         table: customers
         description: "客户注册记录，用于计算客户账户年龄。"
@@ -49,6 +52,7 @@ provider:
         temporal:
           dimensions: [customer_id]
           timestamp: created_at
+
       customer_scores:
         description: "每位客户当前的信任评分。"
         fields:
@@ -56,6 +60,7 @@ provider:
           customer_trust_score: {type: INTEGER, description: "客户信任分，分数越高表示信任度越高"}
         lookup:
           keys: [customer_id]
+
       device_logins:
         table: logins
         description: "按账户记录的设备登录历史。"
@@ -67,6 +72,7 @@ provider:
           dimensions: [account_id]
           timestamp: at
           methods: [DISTINCT]
+
       user_login_events:
         description: "按用户记录的登录事件。"
         fields:
@@ -77,6 +83,7 @@ provider:
           dimensions: [user_id]
           timestamp: at
           methods: [COUNT]
+
       payment_history:
         table: payments
         field: records
@@ -91,13 +98,14 @@ provider:
           dimensions: [customer_id]
           timestamp: occurred_at
           methods: [COUNT, SUM]
+
     lists:
       blocked_accounts:
         table: blocklist
         json: true
         description: "已拒绝的账户"
         key: {type: STRING, description: "账户主体编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: card_postgres
     type: sql
@@ -168,6 +176,7 @@ provider:
             response:
               available: {type: BOOLEAN, description: "检查结果是否可用"}
               verified: {type: BOOLEAN, description: "身份是否验证通过"}
+
       customer_risk:
         description: "支付风险评估"
         operations:
@@ -208,6 +217,7 @@ provider:
               note: {type: STRING, description: "审核备注"}
             response:
               text: {type: STRING, description: "风险说明"}
+
       transfer_identity:
         description: "转账身份验证"
         operations:
@@ -232,7 +242,7 @@ provider:
       blocked_emails:
         description: "已封禁的邮箱"
         key: {type: STRING, description: "客户邮箱"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: trusted_customers_memory
     type: memory
@@ -241,7 +251,7 @@ provider:
       trusted_customers:
         description: "可信客户"
         key: {type: STRING, description: "客户编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: payout_instruments_memory
     type: memory
@@ -250,7 +260,7 @@ provider:
       flagged_payout_instruments:
         description: "已标记的收款工具"
         key: {type: STRING, description: "收款工具编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: verified_links_memory
     type: memory
@@ -259,7 +269,7 @@ provider:
       fraud_linked_accounts:
         description: "已确认与欺诈账户关联的账户"
         key: {type: STRING, description: "账户编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: blocked_devices_memory
     type: memory
@@ -268,7 +278,7 @@ provider:
       blocked_devices:
         description: "已封禁的设备"
         key: {type: STRING, description: "设备编号"}
-        match_types: [EXACT]
+        match_type: EXACT
 
   - id: blocked_device_families_memory
     type: memory
@@ -277,7 +287,7 @@ provider:
       blocked_device_families:
         description: "禁用设备系列，按带分隔符的编号前缀匹配"
         key: {type: STRING, description: "设备编号"}
-        match_types: [PREFIX]
+        match_type: PREFIX
 
   - id: transfer_review_kafka
     type: mq
@@ -349,7 +359,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       fraud_counters:
-        description: "同一付款人连续需要补充验证的转账次数"
+        description: "按付款人累计策略连续要求追加核验的次数，正常转账清零。"
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -360,7 +370,7 @@ provider:
       blocked_payees:
         description: "冻结的收款账户编号"
         key: {type: STRING, description: "冻结的收款账户编号的匹配键"}
-        match_types: [REGEX]
+        match_type: REGEX
 
   - id: identity_probe_http
     type: http

@@ -1,10 +1,6 @@
 import:
   tables:
     - tables/limit_cents_bands.yaml
-  services:
-    - services/borrower-records.yaml
-  actions:
-    - actions/credit-limit.yaml
 
 pipeline:
   id: credit_limit

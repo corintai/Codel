@@ -1,6 +1,4 @@
 import:
-  services: [services/document-scan.yaml]
-  graphs: [graphs/author-network.yaml]
   rules: [rules/flagged.yaml]
   states: [states/strikes.yaml]
 
@@ -13,6 +11,16 @@ pipeline:
       service: document_scan.inspect
       params:
         text: "${facts.text}"
+      next: author_network
+
+    - id: author_network
+      graph: author_network
+      start: facts.author_id
+      hops: 2
+      when:
+        all:
+          - results.scan.status == "COMPLETED"
+          - service.scan.complete
       next: inspect
 
     - id: inspect
@@ -20,8 +28,21 @@ pipeline:
       rule: flagged_submission
       when:
         all:
+          - results.scan.status == "COMPLETED"
           - service.scan.complete
+          - results.author_network.status == "COMPLETED"
           - graph.author_network.complete
+      next: submission_moderation
+
+    - id: submission_moderation
+      model: submission_moderation
+      params:
+        link_count: "${facts.link_count}"
+        text: "${facts.text}"
+      when:
+        all:
+          - results.inspect.status == "COMPLETED"
+          - results.inspect.matched == false
       next: record_flag
 
     - id: record_flag
@@ -30,9 +51,13 @@ pipeline:
       operation: INCREMENT
       value: 1
       when:
-        all:
-          - results.inspect.status == "COMPLETED"
-          - results.inspect.matched
+        any:
+          - all:
+              - results.inspect.status == "COMPLETED"
+              - results.inspect.matched
+          - all:
+              - results.submission_moderation.status == "COMPLETED"
+              - model.submission_moderation.flagged
       next: clear_flags
 
     - id: clear_flags
@@ -42,13 +67,15 @@ pipeline:
       value: 0
       when:
         all:
-          - results.inspect.status == "COMPLETED"
-          - not:
-              - results.inspect.matched
+          - results.submission_moderation.status == "COMPLETED"
+          - model.submission_moderation.flagged == false
       next: end
 
   decision:
-    - when: results.inspect.status == "SKIPPED"
+    - when:
+        any:
+          - results.inspect.status == "SKIPPED"
+          - results.submission_moderation.status == "FAILED"
       results:
         outcome: REVIEW
         reasons: [{code: INCOMPLETE_COVERAGE, visibility: INTERNAL}]
@@ -63,9 +90,8 @@ pipeline:
 
     - when:
         all:
-          - results.inspect.status == "COMPLETED"
-          - not:
-              - results.inspect.matched
+          - results.submission_moderation.status == "COMPLETED"
+          - model.submission_moderation.flagged == false
       results:
         outcome: APPROVE
 

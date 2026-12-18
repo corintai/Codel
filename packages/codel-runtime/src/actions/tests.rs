@@ -5,7 +5,6 @@ use tempfile::tempdir;
 
 const SOURCE: &str = r#"codel: "0.1"
 registry: [{when: "true", pipeline: review}]
-action: [{id: open_case, to: open_case, params: {count: INTEGER, internal: STRING}}]
 state: [{id: strikes, from: strikes, key: facts.id, value_type: INTEGER}]
 pipeline:
   id: review
@@ -16,6 +15,7 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: open_case
+            to: open_case
             params: {count: "${state.strikes.value}", internal: "private"}
 "#;
 
@@ -345,16 +345,11 @@ fn only_bound_actions_create_receipts() {
         })
     })
     .unwrap();
-    let mixed = SOURCE
-        .replace(
-            "action: [{id: open_case,",
-            "action: [{id: local}, {id: open_case,",
-        )
-        .replace(
-            "- action: open_case",
-            "- action: local
+    let mixed = SOURCE.replace(
+        "- action: open_case",
+        "- action: local
           - action: open_case",
-        );
+    );
     let report = rt
         .dispatch_actions(&compile(&mixed), json!({"id":"A"}), 7, "d1", &db)
         .unwrap();
@@ -373,7 +368,11 @@ fn only_bound_actions_create_receipts() {
             "params":{"count":1,"internal":"private"}
         })
     );
-    let unbound = compile(&SOURCE.replace("to: open_case, ", ""));
+    let unbound = compile(&SOURCE.replace("            to: open_case\n", "").replacen(
+        "\npipeline:",
+        "\naction: [{id: open_case, params: {count: INTEGER, internal: STRING}}]\npipeline:",
+        1,
+    ));
     let rt = Runtime::from_json(cfg.to_string().as_bytes(), dir.path()).unwrap();
     let report = rt
         .dispatch_actions(&unbound, json!({"id":"A"}), 7, "d2", &db)

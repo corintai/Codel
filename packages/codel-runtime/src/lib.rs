@@ -31,6 +31,16 @@ use std::{
 pub use RuntimeConfig as Bindings;
 
 type Map<T> = BTreeMap<String, T>;
+fn check_state_value(contract: &V, value: &V) -> Result<()> {
+    if !codel_lang::items(&contract["value_types"])
+        .iter()
+        .any(|ty| codel_lang::matches_type(value, codel_lang::text(ty)))
+    {
+        return Err(err("E_PROVIDER", "invalid stored State type"));
+    }
+    Ok(())
+}
+
 // Raw connector probes may lack a policy declaration. Compiled calls always
 // carry the immutable logical asset, even after binding is resolved privately.
 fn logical(c: &Call) -> &str {
@@ -439,33 +449,14 @@ impl Runtime {
                         Instant::now() + Duration::from_secs(30),
                     )?;
                 }
-                Route::Graph => cfg.graphs[name].check(d)?,
-                Route::LocalModel => self.models.get(asset).ok_or_else(invalid)?.check(d)?,
+                Route::Graph => cfg.graphs[name].check(&cfg.contracts[asset])?,
+                Route::LocalModel => self
+                    .models
+                    .get(asset)
+                    .ok_or_else(invalid)?
+                    .check(&cfg.model_signature(asset)?)?,
                 Route::RemoteModel => {
-                    let model = &self.remote[name];
-                    model.check(d)?;
-                    let mut types = Map::new();
-                    for (param, path) in codel_lang::pairs(&d["params"]) {
-                        let parts: Vec<_> = codel_lang::text(path).split('.').collect();
-                        let ty = match parts.as_slice() {
-                            ["facts", tail @ ..] => {
-                                tail.iter().fold(&p.input, |v, key| &v["fields"][*key])["type"]
-                                    .as_str()
-                            }
-                            ["model", upstream, field] => {
-                                p.get("model", upstream)?["fields"][*field].as_str()
-                            }
-                            ["feature", id] => match p.get("feature", id)?["type"].as_str() {
-                                Some("AGGREGATION" | "TEMPORAL") => Some("NUMBER"),
-                                _ => None,
-                            },
-                            _ => None,
-                        };
-                        if let Some(ty) = ty {
-                            types.insert(param.clone(), ty.to_owned());
-                        }
-                    }
-                    model.check_inputs(&types)?;
+                    self.remote[name].check(&cfg.model_signature(asset)?)?;
                     activate.insert(name);
                 }
                 Route::State => {}
@@ -479,40 +470,30 @@ impl Runtime {
             }
         }
         // Check only referenced operations, including every parallel member.
-        for (_, pipeline) in p.all("pipeline") {
-            for step in codel_lang::items(&pipeline["step"])
-                .iter()
-                .flat_map(|s| std::iter::once(s).chain(codel_lang::items(&s["parallel"])))
-            {
-                if step.get("service").is_none() {
-                    continue;
-                }
-                let (id, operation) = codel_lang::service_target(step)?;
-                if !services.contains(id) {
-                    continue;
-                }
-                let service = p.get("service", id)?;
-                let asset = codel_lang::text(&service["from"]);
-                let name = cfg.provider_for("service", asset);
-                if self.custom.contains_key(name) {
-                    continue;
-                }
-                let op = cfg.operation(asset, operation)?;
-                let decl = &service["operations"][operation];
-                op.check(decl)?;
-                let mut dummy = json!({});
-                for (k, _) in
-                    codel_lang::pairs(&decl["params"]).chain(codel_lang::pairs(&step["params"]))
-                {
-                    dummy[k] = json!(1);
-                }
-                op.args(operation, &dummy)?;
-                cfg.registry.service(
-                    name,
-                    operation,
-                    &json!({"method":op.method,"path":op.path}),
-                )?;
+        for (step, parallel) in p.service_calls() {
+            let (id, operation) = codel_lang::service_target(step)?;
+            if !services.contains(id) {
+                continue;
             }
+            let name = cfg.provider_for("service", id);
+            if self.custom.contains_key(name) {
+                if parallel {
+                    return Err(err(
+                        "E_BINDING",
+                        format!("missing read-only contract for {id}.{operation}"),
+                    ));
+                }
+                continue;
+            }
+            let op = cfg.operation(id, operation)?;
+            op.check(parallel)?;
+            let mut dummy = json!({});
+            for (k, _) in codel_lang::pairs(&step["params"]) {
+                dummy[k] = json!(1);
+            }
+            op.args(operation, &dummy)?;
+            cfg.registry
+                .service(name, operation, &json!({"method":op.method,"path":op.path}))?;
         }
         // Only contact model services once all static checks pass.
         let until = Instant::now() + Duration::from_secs(30);
@@ -621,15 +602,16 @@ impl Runtime {
                     .registry
                     .authorize(c)
                     .and_then(|_| self.config.check_arguments(c))
-                    .and_then(|_| self.remote[&c.binding].check(&c.declaration))
-                {
+                    .and_then(|_| {
+                        self.remote[&c.binding].check(&self.config.model_signature(logical(c))?)
+                    }) {
                     Ok(()) => groups.entry(c.binding.clone()).or_default().push(i),
                     Err(e) => results[i] = Err(e),
                 }
             } else if c.kind != "commit"
                 && (c.kind != "service"
                     || c.declaration["operations"][codel_lang::text(&c.args["operation"])]
-                        ["read_only"]
+                        ["parallel"]
                         == true)
             {
                 results[i] = self.dispatch(c, None, false, evaluation);
@@ -682,6 +664,20 @@ impl Runtime {
             resolved.binding = route.provider.clone();
             if c.kind == "list" {
                 cfg.list_settings(logical(c), &mut resolved.declaration);
+            } else if c.kind == "model" {
+                resolved.declaration = cfg.model_signature(logical(c))?;
+            } else if c.kind == "graph" {
+                let graph = &cfg.contracts[logical(c)];
+                let hops = c.declaration["hops"].as_u64().ok_or_else(invalid)?;
+                if hops == 0
+                    || hops > graph["max_hops"].as_u64().ok_or_else(invalid)?
+                    || !codel_lang::matches_type(&c.args, codel_lang::text(&graph["start"]["type"]))
+                {
+                    return Err(invalid());
+                }
+                for key in ["relation", "target"] {
+                    resolved.declaration[key] = graph[key].clone();
+                }
             }
             &resolved
         } else if c.declaration.get("from").is_some() {
@@ -708,7 +704,7 @@ impl Runtime {
         let operation = if c.kind == "service" && !self.custom.contains_key(name) {
             let id = c.args["operation"].as_str().ok_or_else(invalid)?;
             let op = cfg.operation(logical(c), id)?;
-            op.check(&c.declaration["operations"][id])?;
+            op.check(c.declaration["operations"][id]["parallel"] == true)?;
             // Grants apply to the trusted template, never to a caller-supplied wire request.
             cfg.registry
                 .resolve(name, "service", logical(c), &c.declaration, false)?;
@@ -743,7 +739,13 @@ impl Runtime {
             Route::Graph => return cfg.graphs[name].traverse(c),
             Route::State => {
                 let scope = json!([self.config.state_namespace, name]).to_string();
-                return cfg.states[name].run(&scope, c, transaction, status, until);
+                let result = cfg.states[name].run(&scope, c, transaction, status, until)?;
+                if c.kind == "state" && result["found"] == true {
+                    if let Some(contract) = cfg.contracts.get(logical(c)) {
+                        check_state_value(contract, &result["value"])?;
+                    }
+                }
+                return Ok(result);
             }
             Route::LocalModel => {
                 return wait(
@@ -830,9 +832,32 @@ impl Runtime {
         if let Some(rule) = rule {
             rule.extract(&bytes, c, proofs)
         } else {
-            let reply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-            if let Some((op, _)) = operation {
-                op.project(reply)
+            let reply: V = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            if c.kind == "list" && reply.is_array() {
+                let entries = serde_json::from_value(reply).map_err(|_| invalid())?;
+                return StaticList::new(entries)?
+                    .matches(local::mode(&c.declaration), &c.args)
+                    .map(V::Bool);
+            }
+            if c.kind == "state" && reply["found"] == true {
+                if let Some(contract) = cfg.contracts.get(logical(c)) {
+                    check_state_value(contract, &reply["value"])?;
+                }
+            }
+            if c.kind == "model" {
+                let contract = cfg.contracts.get(logical(c)).ok_or_else(invalid)?;
+                let mut prediction = json!({});
+                for (field, def) in codel_lang::pairs(&contract["outputs"]) {
+                    if !codel_lang::matches_type(&reply[field], codel_lang::text(&def["type"])) {
+                        return Err(err("E_PROVIDER", format!("invalid model output {field}")));
+                    }
+                    prediction[field] = reply[field].clone();
+                }
+                return Ok(prediction);
+            }
+            if let Some((op, id)) = operation {
+                let contract = cfg.contracts.get(logical(c)).ok_or_else(invalid)?;
+                op.project(reply, &contract["operations"][id]["response"])
             } else {
                 Ok(reply)
             }

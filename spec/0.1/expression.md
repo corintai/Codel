@@ -10,13 +10,13 @@ expressions or interpolated strings.
 | Position | Form | Example |
 |---|---|---|
 | Registry, Rule, Pipeline, step, route, conclusion or decision `when` | Bare Boolean expression or condition group | `when: facts.enabled` |
-| [Table](table.md) cell | Wildcard or comparison with a scalar literal | `">= 750"` |
-| Rule or Table `set`, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
-| Service operation and step `params` | JSON literal, expression or text | `customer_id: ${facts.customer.id}` |
+| [Table](table.md) input cell | Wildcard or comparison with a scalar literal | `">= 750"` |
+| Rule `set`, Table variable output, decision `results.set`, State `value` | Scalar literal, expression or text | `vars.limit: ${facts.income * 3}` |
+| Service step `params` | JSON literal, expression or text | `customer_id: ${facts.customer.id}` |
 | Feature query | [Row predicates](feature.md#row-filters-and-templates) with bare fact paths | `where: id == facts.id` |
 | Feature formula or row predicate | [Feature grammar](feature.md#expression) | `where: status in facts.statuses` |
 | State key, Graph start | Bare fact path | `key: facts.id` |
-| [Model parameters](model.md#input-dependencies) | Bare scalar path in facts, Features or upstream Models | `frequency: feature.count` |
+| [Model parameters](model.md#input-dependencies) | Scalar literal or value expression | `frequency: "${feature.count}"` |
 
 ### Value expressions and interpolation
 
@@ -72,7 +72,7 @@ Boolean in a value field. `"true"` is a string.
 
 Keep conditions bare. Use `when: {not: [facts.disabled]}` for a negated
 condition and `when: "true"` for a constant condition.
-[Service parameters](service.md#operation-defaults) use the same value rules.
+[Service parameters](service.md#parameters) use the same value rules.
 
 ## Array indices
 
@@ -368,7 +368,7 @@ Use `== null` or `!= null` to test the value of an evaluated operand.
 Either side may be the null literal. The other side must be a value
 expression. A successful read of null compares equal to null. Every
 non-null scalar, including zero, `false`, `""` and the string `"null"`,
-compares unequal. Reject arrays and objects. No conversion applies.
+compares unequal. Reject arrays and objects except for a direct [Service output guard](service.md#typed-response-fields). No conversion applies.
 
 ```yaml
 when:
@@ -378,8 +378,10 @@ when:
 ```
 
 A null score skips the ordering comparison. Both reads use the same
-Feature observation. A mapped `service.check.score == null` can test
-a missing source field after a successful mapping.
+Feature observation. For [Service, Model or Graph outputs](service.md#typed-response-fields),
+a direct null comparison also permits the whole response object.
+`service.check.score == null` succeeds when the reached call failed.
+A successful call must satisfy its response contract.
 
 A declared `vars` path compared directly with the null literal may be
 unassigned. A missing path segment or out-of-range index also counts as
@@ -422,7 +424,7 @@ A null, object or array in a scalar-only position raises `E_TYPE`.
 In particular, `feature.customer_score >= 80` fails on a null score.
 No implicit zero, false or empty string is substituted. The explicit
 null rules for [Feature formulas](feature.md#expression), [List queries](list.md#matching)
-and [Service parameters](service.md#operation-defaults) apply in those contexts.
+and [Service parameters](service.md#parameters) apply in those contexts.
 
 | Invalid expression | Reason or repair |
 |---|---|

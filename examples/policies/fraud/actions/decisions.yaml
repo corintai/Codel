@@ -1,53 +1,7 @@
 action:
-  - id: VERIFY_FIRST_TRANSFER
-
-  - id: BLOCK_TRANSFER
-
-  - id: ALLOW_TRANSFER
-
-  - id: VERIFY_PAYEE
-
-  - id: STOP_APPLICATION
-
-  - id: RETRY_IDENTITY
-
-  - id: REJECT_IDENTITY
-
-  - id: RECHECK_LINKS
-
-  - id: REVIEW_LINKED_APPLICATIONS
-
-  - id: CONTINUE_APPLICATION
-
-  - id: VERIFY_ORDER
-
-  - id: RECONCILE_ORDER
-
-  - id: STOP_REFUND
-
-  - id: VERIFY_DESTINATION
-
-  - id: REFUND_TO_ORIGINAL
-
-  - id: BLOCK_LOGIN
-
-  - id: VERIFY_DEVICE
-
-  - id: REQUIRE_MFA
-
-  - id: VERIFY_CARD
-
-  - id: REQUEST_DATA
-
-  - id: VERIFY_LOCATION
-
   - id: REVIEW_RECIPIENT
     description: "由调用方按指定队列和优先级分配收款人复核任务。"
 
     params:
       queue: STRING
       priority: STRING
-
-  - id: PROBE_IDENTITY_SERVICE
-    to: identity_probe
-    description: "触发身份核验服务健康检查，不重放转账请求。"

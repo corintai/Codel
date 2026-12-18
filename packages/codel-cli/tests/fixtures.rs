@@ -56,7 +56,8 @@ fn domain_registries_have_offline_baselines_and_routed_examples() {
             .join("bindings.yaml")
             .is_file());
         let report = run(&p, &["test"], true);
-        assert_eq!(report["cases"], 1, "{domain}");
+        let baseline_cases = if domain == "agent-governance" { 6 } else { 1 };
+        assert_eq!(report["cases"], baseline_cases, "{domain}");
         let suite: Value = serde_json::from_slice(
             &fs::read(examples().join("test").join(domain).join("cases.json")).unwrap(),
         )
@@ -203,7 +204,7 @@ fn named_fixture_explain_replays_and_unknown_cases_fail() {
 }
 
 #[test]
-fn missing_mock_cannot_trigger_fallback_and_incorrect_assertions_fail() {
+fn missing_mock_is_not_an_outage_and_incorrect_assertions_fail() {
     let p = examples().join("policies/fraud");
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("suite.json");
@@ -258,8 +259,7 @@ fn each_domain_covers_the_core_language() {
         assert!(!graph["registry"].as_array().unwrap().is_empty());
         let resources = &graph["resources"];
         for kind in [
-            "pipeline", "rule", "ruleset", "table", "feature", "list", "service", "model", "graph",
-            "state", "action",
+            "pipeline", "rule", "ruleset", "table", "feature", "state", "action",
         ] {
             assert!(
                 resources[kind]
@@ -268,17 +268,22 @@ fn each_domain_covers_the_core_language() {
                 "{domain}: missing {kind}"
             );
         }
+        let policy = codel::Policy::load_repository(&root).unwrap();
+        for kind in ["list", "model", "graph", "service"] {
+            assert!(resources.get(kind).is_none());
+            assert!(policy.requirements().keys().any(|(k, _)| k == kind));
+        }
         let declarations = |kind: &str| resources[kind].as_object().unwrap().values();
         assert!(
             declarations("rule").any(|rule| rule.get("set").is_some()),
             "{domain}: missing Rule assignment"
         );
         assert!(
-            declarations("table").any(|table| table["row"]
+            declarations("table").any(|table| table["outputs"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|row| row.get("set").is_some())),
+                .any(|key| key.as_str().unwrap().starts_with("vars."))),
             "{domain}: missing Table assignment"
         );
         let require = |kind: &str, actual: BTreeSet<&str>, expected: &[&str]| {
@@ -288,7 +293,6 @@ fn each_domain_covers_the_core_language() {
         };
         for (kind, key, expected) in [
             ("ruleset", "mode", &["ALL", "VETO"][..]),
-            ("list", "match_type", &["EXACT", "PREFIX", "REGEX"]),
             (
                 "feature",
                 "type",
@@ -311,11 +315,7 @@ fn each_domain_covers_the_core_language() {
                 ],
             ),
         ] {
-            let values = declarations(kind).filter_map(|item| {
-                item[key]
-                    .as_str()
-                    .or_else(|| (kind == "list").then_some("EXACT"))
-            });
+            let values = declarations(kind).filter_map(|item| item[key].as_str());
             require(kind, values.collect(), expected);
         }
         let mut steps = BTreeSet::new();
@@ -340,14 +340,14 @@ fn each_domain_covers_the_core_language() {
                     let action = &resources["action"][intent["action"].as_str().unwrap()];
                     let has_params = intent.get("params").is_some();
                     assert_eq!(
-                        has_params,
+                        has_params && intent.get("to").is_none(),
                         action.get("params").is_some(),
                         "{domain}: {intent}"
                     );
                     if has_params {
                         assert!(intent["params"].as_object().is_some_and(|p| !p.is_empty()));
                     }
-                    actions.insert(match (action["to"].is_string(), has_params) {
+                    actions.insert(match (intent["to"].is_string(), has_params) {
                         (false, false) => "caller signal",
                         (false, true) => "caller with params",
                         (true, false) => "destination signal",
@@ -361,7 +361,8 @@ fn each_domain_covers_the_core_language() {
             "step",
             steps,
             &[
-                "rule", "ruleset", "table", "pipeline", "service", "parallel", "route", "state",
+                "rule", "ruleset", "table", "pipeline", "service", "model", "graph", "parallel",
+                "route", "state",
             ],
         );
         require("state operation", writes, &["SET", "INCREMENT"]);

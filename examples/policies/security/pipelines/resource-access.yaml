@@ -1,11 +1,3 @@
-import:
-  lists:
-    - lists/system-administrators.yaml
-  services:
-    - services/document-access.yaml
-  actions:
-    - actions/resource-access.yaml
-
 pipeline:
   id: resource_access
   name: "Check project isolation before querying a document grant"

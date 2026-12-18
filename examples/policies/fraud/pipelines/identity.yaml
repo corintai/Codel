@@ -1,6 +1,3 @@
-import:
-  services: [services/applicant-verification.yaml]
-
 pipeline:
   id: identity
   name: "核验申请人身份"
@@ -13,7 +10,10 @@ pipeline:
       next: end
 
   decision:
-    - when: service.verify.available != true
+    - when:
+        any:
+          - results.verify.status != "COMPLETED"
+          - service.verify.available != true
       results:
         outcome: HOLD
 

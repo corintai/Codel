@@ -1,8 +1,0 @@
-action:
-  - id: ISOLATE_CONTENT
-
-  - id: REQUEST_FULL_SCAN
-
-  - id: REVIEW_SOURCE
-
-  - id: USE_AS_UNTRUSTED_DATA

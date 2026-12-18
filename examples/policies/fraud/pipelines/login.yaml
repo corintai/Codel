@@ -1,7 +1,5 @@
 import:
   actions: [actions/decisions.yaml]
-  lists: [lists/blocked-accounts.yaml]
-  graphs: [graphs/restricted-account-links.yaml]
   features: [features/login.yaml]
   rulesets: [rulesets/login.yaml]
 
@@ -10,16 +8,23 @@ pipeline:
   name: "登录名单、设备关联及短时行为筛查"
 
   step:
+    - id: restricted_account_links
+      graph: restricted_account_links
+      start: facts.subject
+      hops: 2
+      when: facts.subject not in list.blocked_accounts
+      next: evaluate
+
     - id: evaluate
       ruleset: login_risk
       when:
         all:
-          - facts.subject not in list.blocked_accounts
+          - results.restricted_account_links.status == "COMPLETED"
           - graph.restricted_account_links.complete
       next: end
 
   decision:
-    - when: facts.subject in list.blocked_accounts
+    - when: results.restricted_account_links.status == "SKIPPED"
       results:
         outcome: DECLINE
         reasons: [{code: ACCOUNT_RESTRICTED, visibility: PUBLIC}]

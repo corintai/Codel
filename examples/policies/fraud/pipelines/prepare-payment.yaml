@@ -1,6 +1,5 @@
 import:
   features: [features/payment.yaml]
-  services: [services/customer-risk.yaml]
   rulesets: [rulesets/payment-markers.yaml]
 
 pipeline:

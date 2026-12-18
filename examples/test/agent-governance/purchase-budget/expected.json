@@ -1,10 +1,9 @@
 {
   "outcome": "APPROVE",
   "reasons": [
-    {"code": "FUNDS_RESERVED", "visibility": "INTERNAL"}
+    {"code": "PURCHASE_AUTHORIZED", "visibility": "INTERNAL"}
   ],
   "actions": [
     {"action": "SUBMIT_PURCHASE"}
-  ],
-  "state_after": {"reserved": 180000}
+  ]
 }

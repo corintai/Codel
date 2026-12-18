@@ -1,5 +1,5 @@
 state:
   - id: calls
+    description: "每次授权消耗一次任务配额，外部工具成功与否不改变计数。"
     from: agent_counters
     key: facts.subject
-    value_type: INTEGER

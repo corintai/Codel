@@ -10,8 +10,8 @@
 | Configure Action delivery and recover a pending decision | [Action design](domains/actions/design.md) |
 | Reuse compiled policies across agent shell calls | [Local CLI daemon](architecture.md#local-cli-daemon) |
 | Understand how the SDK, CLI, compiler and engine fit together | [Architecture](architecture.md) |
-| Generate a policy from an input schema and a catalog | [Authoring steps](guides/policy-authoring.md#generate-from-a-catalog) · [Contract rules](../spec/0.1/contracts.md) |
-| Supply bindings from a runtime home or a database and publish a catalog | [Resource catalog](architecture.md#resource-catalog) · [Working example](examples.md#one-policy-with-file-and-database-bindings) |
+| Generate a policy from an input schema and a Resource Catalog | [Authoring steps](guides/policy-authoring.md#generate-from-a-resource-catalog) · [Contract rules](../spec/0.1/contracts.md) |
+| Supply Resource Bindings from a runtime home or a database and publish a Resource Catalog | [Resource Bindings](architecture.md#resource-bindings) · [Resource Catalog](architecture.md#resource-catalog) · [Working example](examples.md#one-policy-with-file-and-database-bindings) |
 | Implement and verify offline backtesting | [Backtesting design](domains/backtesting/design.md) · [Acceptance criteria](domains/backtesting/design.md#acceptance-criteria) |
 | Review the alternatives behind the backtesting design | [Architect and Reviewer proposals (中文)](domains/backtesting/implementation-options.md) |
 | Compare five backtesting designs and their trade-offs | [Design comparison (中文)](domains/backtesting/comparison.md) |
@@ -25,6 +25,8 @@
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-18 | Link the Resource Bindings definition and its relationship to the Resource Catalog. |
+| 2026-12-18 | Index Resource Catalog generation and policy authoring. |
 | 2026-12-18 | Index policy generation from required external contracts. |
 | 2026-12-17 | Link the payment walkthrough. |
 | 2026-12-17 | Index runtime configuration and catalog generation. |

@@ -306,6 +306,8 @@ impl Endpoint {
         }
         if status.is_success() {
             Ok(bytes)
+        } else if status.is_server_error() && matches!(c.kind.as_str(), "graph" | "model") {
+            Err(err("E_TRANSPORT", "remote provider unavailable"))
         } else {
             Err(unavailable())
         }

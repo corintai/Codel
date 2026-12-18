@@ -1,5 +1,4 @@
 import:
-  actions: [actions/decisions.yaml]
   tables: [tables/limits.yaml]
   features: [features/credit.yaml]
 

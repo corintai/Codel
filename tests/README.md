@@ -24,7 +24,7 @@ suite when changing the corresponding behavior.
 | Expression precedence, mapping paths, interpolation and limits | `cargo test --locked -p codel-lang --test expressions` |
 | YAML decoding, input schemas, import limits and diagnostics | `cargo test --locked -p codel-compiler --test contracts` |
 | Numeric semantics, input validation and concurrent providers | `cargo test --locked -p codel-engine --lib` |
-| Service fallback, table thresholds, request isolation and replay | `cargo test --locked -p codel --all-features --test parallel_table` |
+| Service failure statuses, table thresholds, request isolation and replay | `cargo test --locked -p codel --all-features --test parallel_table` |
 | State transactions, failed reads and lost commit acknowledgements | `cargo test --locked -p codel-tests --test scenarios cases::` |
 | CLI home selection, catalog refresh and offline checks | `cargo test --locked -p codel-cli --test catalog` |
 | In-memory grants, catalog privacy and atomic reload | `cargo test --locked -p codel --features runtime --test runtime_catalog` |
@@ -68,10 +68,10 @@ routing fields for each policy. The Fraud Registry routes other event types to `
 
 | Domain | Fact-only variations | Provider-backed variations |
 |---|---:|---:|
-| [Risk](data/risk.json) | 13 | 27 |
-| [Fraud](data/fraud.json) | 15 | 27 |
-| [Security](data/security.json) | 9 | 17 |
-| [Agent governance](data/agent-governance.json) | 21 | 23 |
+| [Risk](data/risk.json) | 13 | 28 |
+| [Fraud](data/fraud.json) | 15 | 28 |
+| [Security](data/security.json) | 9 | 20 |
+| [Agent governance](data/agent-governance.json) | 21 | 26 |
 
 For fact-only decisions, each domain file is keyed by example directory.
 Add a unique `name`, a nested `changes` object and an independently specified
@@ -79,7 +79,11 @@ Add a unique `name`, a nested `changes` object and an independently specified
 
 For external resources, put responses, ordered provider calls and named
 cases in the example's [fixture suite](../docs/examples.md#run-the-examples-locally).
-The matrix covers 27 baseline decisions and 152 named variations. The
+The matrix covers 27 baseline decisions and 160 named variations.
+The separate [quota suite](../examples/test/agent-governance/fixtures.json)
+checks the first and last authorizations, exhaustion, conflicting writes
+and provider failures. The [SQLite seed tests](runtime/test_example_seed.py)
+distinguish a budget without holds from a missing budget. The
 [SDK tests](../packages/codel-sdk-rust/tests/scenarios.rs) replay the provider
 cases, including the separate payment preparation stage. The
 [CLI tests](../packages/codel-cli/tests/fixtures.rs) exercise all 27 scenarios

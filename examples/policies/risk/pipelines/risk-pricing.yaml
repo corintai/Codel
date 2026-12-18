@@ -1,5 +1,4 @@
 import:
-  actions: [actions/decisions.yaml]
   rulesets:
     - rulesets/price-offer.yaml
 

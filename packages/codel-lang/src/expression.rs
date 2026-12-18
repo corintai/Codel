@@ -94,7 +94,7 @@ pub enum Expression {
     Unary(UnaryOperator, Box<Self>),
 }
 impl Expression {
-    /// Only a direct variable path can be absent in a comparison with literal null.
+    /// Direct null guards on request variables and Service results.
     pub fn variable_null_path(&self) -> Option<&[String]> {
         let Self::Binary(left, Operator::Eq | Operator::Ne, right) = self else {
             return None;
@@ -102,7 +102,8 @@ impl Expression {
         match (left.as_ref(), right.as_ref()) {
             (Self::FieldAccess(path), Self::Literal(Value::Null))
             | (Self::Literal(Value::Null), Self::FieldAccess(path))
-                if path.len() >= 2 && path[0] == "vars" =>
+                if path.len() >= 2
+                    && matches!(path[0].as_str(), "vars" | "service" | "model" | "graph") =>
             {
                 Some(path)
             }

@@ -98,7 +98,7 @@ when: "facts.label == \"Order #1\""
 ```
 
 The condition compares the label with the complete string `Order #1`.
-For [Table cells](table.md#structure), write `conditions: [">= 700", "*"]`.
+For [Table cells](table.md#structure), write `- [">= 700", "*", APPROVE]`.
 Keep actual numbers, Booleans and nulls in their original types.
 
 ## Minimal policy
@@ -167,8 +167,7 @@ Every other resource requires an `id`. References and dependency checks use this
 identity or supplies a missing ID.
 
 Rule, Ruleset, Table and Pipeline IDs share one namespace. Step IDs are local
-to their Pipeline. Feature, Feature Group, List, Service, Model, State,
-Graph and Action each have their own namespace across all resolved files. Standalone
+to their Pipeline. Feature, Feature Group, State and typed Action each have their own namespace across all resolved files. Standalone
 Features and group members share the Feature namespace. Reject duplicate
 IDs in the same namespace with `E_DUPLICATE_ID`.
 
@@ -185,21 +184,20 @@ own schema and requires a name.
 | `table` | One object | `import.tables` by file, `table` by ID |
 | `rule`, `ruleset` | One object or a nonempty sequence of objects | `import.rules`, `import.rulesets` by file, calls by ID |
 | [`feature_group`](feature.md#feature-groups) | Nonempty sequence of shared sources and their members | `import.features`, then `feature.<id>` |
-| `feature`, `list` | Nonempty sequence of objects | Matching plural import group, then `feature.<id>` or `list.<id>` |
+| `feature` | Nonempty sequence of objects | `import.features`, then `feature.<id>` |
 | [`action`](action.md) | Nonempty sequence of typed output declarations | `import.actions`, then `action` by ID |
-| `service` | Nonempty sequence of named Services | `import.services`, then call by Service ID and operation ID |
-| `model`, `state`, `graph` | Nonempty sequence per key | [Plural import group](import.md#2-import-groups), then singular kind and ID |
+| `state` | Nonempty sequence per key | [Plural import group](import.md#2-import-groups), then singular kind and ID |
 
 ### Declaration and collection names
 
 Use singular keys for resource declarations and for the nested declarations
-`service.operation`, `pipeline.step`, `step.route` and `table.row`. A sequence
+`pipeline.step` and `step.route`. A sequence
 indicates how many items are declared. A single item still uses the sequence
-form for these four keys. Step and operation IDs identify declarations.
+form for these two keys. Step IDs identify declarations.
 Routes and table rows use their position and have no ID.
 
 Keep plural keys for file imports, ID references such as `ruleset.rules`
-and `dependencies`, and data collections such as `columns`, `conditions`,
+and `dependencies`, and data collections such as `inputs`, `outputs`, `rows`,
 `params` and `fields`. Each external reference identifies a resource by kind and ID.
 The Service selector `service: catalog.stock` and State write
 `operation: INCREMENT` remain scalar values.
@@ -207,8 +205,7 @@ The Service selector `service: catalog.stock` and State write
 Each external resource
 declaration is a nonempty sequence, even for a single item. A `feature_group`
 contains its own `feature` sequence and shares `import.features` with standalone
-Features. Each Service declares a nonempty `operation` sequence.
-[Operation IDs](service.md#operation-fields) are unique within their Service.
+Features. A [Service call](service.md) directly selects a Catalog operation.
 
 Use [file headers](import.md#1-source-structure) and the resource keys above.
 The request schema and the request itself are separate inputs. Pass the [business object](context.md#facts-and-results) directly without an envelope. `facts`, `vars` and `results` name
@@ -296,19 +293,19 @@ apply regardless of which provider or storage backend the host binds.
 | [State](state.md) | A keyed value shared across requests | Read on demand. Stage `SET` and `INCREMENT` steps. Commit through one provider before returning the decision. |
 | [Graph](graph.md) | A count of connected entities | Traverse a named relation within the hop limit. Only complete coverage exposes the distinct count. |
 
-Every referenced resource requires a visible declaration, including Lists.
-An external declaration has two independent names. Its `id` identifies the
-resource inside the policy. Its required `from` selects a logical asset in
-the deployment catalog. Several declarations may read the same asset.
-Select the [catalog group](contracts.md#reading-a-catalog-entry) by declaration.
+Resolve List, Model, Graph and Service references directly in the
+[Resource Catalog](contracts.md#reading-a-resource-catalog-entry).
+Reject independent declarations or imports for these kinds.
+Features and States name policy-specific computations and persistent
+records. Multiple declarations may use the same underlying asset.
 
-| Declaration | Field | Catalog group |
+| Use | Selector | Resource Catalog group |
 |---|---|---|
 | Aggregate, temporal or lookup Feature, or Feature group | `from` | `feature_sources` |
-| List | `from` | `lists` |
-| Graph | `from` | `graphs` |
-| Model | `from` | `models` |
-| Service | `from` | `services` |
+| List | `list.<asset>` | `lists` |
+| Graph | `graph: <asset>` | `graphs` |
+| Model | `model: <asset>` | `models` |
+| Service step | `service: <asset>.<operation>` | `services` |
 | State | `from` | `state_stores` |
 | Action | optional `to` | `destinations` |
 
@@ -317,9 +314,9 @@ one or more case-sensitive identifiers separated by dots. Dynamic paths,
 templates and connector settings are invalid. Put `from` beside `id`.
 A [Feature group](feature.md#feature-groups) supplies it once to all
 members. Reject it on members and local expression Features. Resolve a
-Service operation within the asset selected by its Service declaration.
+Service operation by splitting the selector at its final dot.
 An Action without `to` returns an intent only, even when its ID matches a
-destination. An intent cannot override its declaration's `to`.
+destination. Put `to` only on a delivery intent.
 
 Check syntax and policy references independently of deployment. When a
 catalog is supplied, check the asset name, kind, required capabilities
@@ -373,7 +370,7 @@ field, calling path and expected values where applicable.
 
 - Check every identifier, literal and type, even in unreachable operands.
   Enforce [numeric ranges](context.md#numeric-values), [request depth and field count](context.md#facts-and-results),
-  [Service selectors](service.md#service-invocation-in-a-pipeline), [fallback keys](service.md#output-scope)
+  [Service selectors](service.md#service-invocation-in-a-pipeline), [nullable outputs](service.md#output-scope)
   and [effective Lookup field names](feature.md#lookup).
   Validate [graph limits](pipeline.md#23-call-sites-and-graph-limits) independently of guards.
 - Prove optional inputs and variables available at each ordinary read.
@@ -387,10 +384,11 @@ field, calling path and expected values where applicable.
 - Resolve Rule references before allowing `total_score` in a conclusion.
   Reject `results.<step_id>.score`, `results.<step_id>.total_score` and aliases everywhere.
   Declared facts such as `facts.total_score` remain ordinary data.
-- Resolve [external reads](context.md#external-reads) through the declaration’s `from`.
+- Resolve [external reads](context.md#external-reads) using the selector for each kind.
   Verify fact paths, model field names, coverage guards and State value
   types. Reject `INCREMENT` on non-integer State, even in skipped steps.
-- Require one final default in each `route`, `decision`, `table.row` and `conclusion` list.
+- Require one final default in each `route`, `decision` and `conclusion` list.
+  A [Table](table.md) has a separate `default` mapping.
 
 ## Worked example
 
@@ -465,11 +463,6 @@ pipeline:
 ```
 
 ```yaml
-action:
-  - id: CREATE_OFFER
-```
-
-```yaml
 ruleset:
   id: admission
   mode: VETO
@@ -487,14 +480,13 @@ rule:
 ```yaml
 table:
   id: limit_table
-  columns: [facts.credit_score]
-  row:
-    - conditions: [">= 700"]
-      set: {vars.limit_fen: 800000}
-    - conditions: [">= 600"]
-      set: {vars.limit_fen: 500000}
-    - default: true
-      set: {vars.limit_fen: 200000}
+  inputs: [facts.credit_score]
+  outputs: [vars.limit_fen]
+  rows:
+    - [">= 700", 800000]
+    - [">= 600", 500000]
+  default:
+    vars.limit_fen: 200000
 ```
 
 The guard on `screen` proves that the optional boolean exists when
@@ -624,9 +616,8 @@ The credit cases assume `facts.type == "credit_application"`. The separate
 | Compare `facts.amount_fen` with `100` | Compare the numeric values. The host supplies amounts in fen. |
 | Source contains `on`, `"012"` or plain `012` | The first two are strings. Reject the last before schema validation. |
 | A Rule ID, assignment target, import path, Feature window or operation ID ends in a decoded newline | Reject the entire value. Never trim it to obtain a match. |
-| A Service declaration or call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
-| A Service declares `response.fields` | Check field names and types at compilation and validate each mapped value before exposing the result. A missing or mistyped field triggers `INVALID_RESPONSE`. |
-| A Service maps `risk` only and supplies a fallback | Accept null or a fallback value with the single key `risk`, including the explicit `on` form. Reject scalars at schema validation and mismatched object keys at compilation. |
+| A Service call uses `customer-risk` or operation `"get score"` | Reject both spellings. Use `customer_risk` and `get_score` consistently. |
+| A Service response violates the Catalog contract | Reject the invalid response with `E_PROVIDER`. |
 | A Pipeline omits `step` | Run its guard and decision. Reject explicit `entry` and empty step lists. |
 | A Ruleset uses `rules: [a, b]` | Evaluate in the same order as a block sequence. |
 | A Router bypasses a call only when `facts.manual` is true | In the [routing example](pipeline.md#4-routing-and-guarded-calls), short-circuiting protects the read on the manual path. Reversing the operands is invalid. |
@@ -652,15 +643,14 @@ and the external calls made during evaluation.
 | A Feature declares dependencies `[b, a]` and its formula also reads `a` then `c` | Visit `b`, `a`, `c` in that order, reusing each prior observation. |
 | A Rule writes `vars.stock: false` and a Service targets `vars.stock.available` | Reject the nested output. A whole response can replace a compatible root. |
 | A guarded Service skips after a prior write | No parameter evaluation or call. Preserve the previous value without treating it as fresh. |
-| The same Service default is used at two call sites | Check availability at each use. An override prevents evaluation of that default. |
-| A List is bound by the host but has no declaration | Reject with `E_UNRESOLVED_REFERENCE` before configuration. A reachable declaration missing a direct import gives `E_IMPORT_REQUIRED`. |
+| A List has a matching Catalog entry and no declaration | Accept the membership test if its operand type matches. |
 | A first State operation sets an unread key, then a concurrent writer changes it | Compare against the first observed revision or absence. Return `E_STATE_CONFLICT` without publishing the decision. |
 | A required string array contains `["admin"]`, `[]` or `[1]` | `facts.roles contains "admin"` and `"admin" in facts.roles` are true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
 | A null Feature is read in `all: [feature.score != null, feature.score >= 70]` | Return false. A score of 70 returns true. Each request computes the Feature once. |
 | A declared variable is unassigned, explicitly null or zero | `vars.limit == null` is true for the first two. `exists(vars.limit)` is true for the last two. |
 | A conditional Rule writes a positive limit | Allow `all: [vars.limit != null, vars.limit > 0]` even when the Rule can miss. Reject a comparison with an undeclared variable. |
-| A mapped `service.lookup.score` is null, the call is bypassed, or it times out | The null test succeeds only in the first case. Reject an unguarded read after bypass. Propagate an unhandled timeout. |
+| A Service call is bypassed | Reject an unproven output or status read, even inside a null comparison. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | An INTEGER request contains `100000`, `100000.0` or `1e5` | All three inputs evaluate to the same integer. A fractional value fails before routing. |
 | A Lookup or Temporal query has a fallback | Recover from query, transport and timeout failures. Propagate historical snapshot, binding and budget failures without returning a decision. |
@@ -681,8 +671,8 @@ and the external calls made during evaluation.
 | Two Lookups select the same field and value using different providers or different key columns | Keep their cache entries separate. |
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |
-| A Service times out | Only an explicit `TIMEOUT` fallback can recover. A plain fallback propagates the failure. |
-| Two calls read different fields of the same Model | Invoke the model once. Reject any missing or mistyped declared field. |
+| A Service operation times out | Set the output to null and the status to `FAILED`. Continue to the next step. |
+| Two expressions read the same Model step | Run the step once. Two separate steps invoke the model independently. |
 | Two paths reach the same target node, and a cycle returns to the start | Count the target once and exclude the start. |
 | Graph coverage is incomplete | Expose `complete: false`. Reject unguarded reads of `count`. |
 | A State counter is absent, then incremented by one | The decision sees one. A successful commit makes it visible to the next request. |

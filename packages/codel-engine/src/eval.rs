@@ -340,7 +340,7 @@ impl Run<'_> {
                     }
                     "vars" => lookup(&self.vars, &a[1..])?.cloned(),
                     "results" => lookup(&self.results, &a[1..])?.cloned(),
-                    "service" => lookup(&self.service, &a[1..])?.cloned(),
+                    "service" | "model" | "graph" => lookup(&self.outputs, a)?.cloned(),
                     k => {
                         let x = Box::pin(self.observe(k, &a[1])).await?;
                         lookup(&x, &a[2..])?.cloned()
@@ -352,6 +352,9 @@ impl Run<'_> {
                 let E::FieldAccess(a) = &args[0] else {
                     return Err(failure("invalid exists"));
                 };
+                if a[0] == "vars" && a.len() > 2 && self.vars.get(&a[1]).is_some_and(V::is_null) {
+                    return Ok(json!(false));
+                }
                 Ok(json!(lookup(
                     if a[0] == "facts" {
                         &self.record.facts
@@ -384,8 +387,17 @@ impl Run<'_> {
                     // Account for both operands even though lookup bypasses ordinary reads.
                     Self::charge(&mut self.remaining.max_evaluations)?;
                     Self::charge(&mut self.remaining.max_evaluations)?;
-                    let value = lookup(&self.vars, &path[1..])?;
-                    if value.is_some_and(|v| v.is_array() || v.is_object()) {
+                    let outputs = if path[0] != "vars" {
+                        &self.outputs[&path[0]]
+                    } else {
+                        &self.vars
+                    };
+                    let value = if outputs.get(&path[1]).is_some_and(V::is_null) {
+                        None
+                    } else {
+                        lookup(outputs, &path[1..])?
+                    };
+                    if value.is_some_and(|v| v.is_array() || v.is_object() && path.len() != 2) {
                         return Err(failure("null comparison requires scalar"));
                     }
                     return Ok(json!(value.is_none_or(V::is_null) == (*op == Eq)));

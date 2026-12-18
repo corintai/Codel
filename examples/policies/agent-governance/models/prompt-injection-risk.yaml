@@ -1,7 +1,0 @@
-model:
-  - id: prompt_injection_risk
-    from: prompt_injection_risk
-    params:
-      document: facts.text
-    fields:
-      probability: NUMBER

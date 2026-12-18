@@ -1,7 +1,7 @@
 {
   "as_of": 1767225600,
   "responses": {
-    "list.allowed_export_targets": ["^vault_[ab]$"],
+    "list.allowed_export_targets": {"match_type": "REGEX", "entries": ["^vault_[ab]$"]},
     "service.export_scan.inspect": {
       "status": 200,
       "body": {"complete": true, "matched": false}
