@@ -1,0 +1,320 @@
+{
+  "schema_version": 12,
+  "revision": "16c22b7b0458a149b81daaa1fe2dfa78770c25c9e353988b17df53a94da7d377",
+  "destinations": {
+    "affordability_review": {
+      "description": "偿付能力人工复核队列",
+      "params": {
+        "applicant_id": {
+          "description": "申请人编号",
+          "type": "STRING"
+        },
+        "debt_ratio": {
+          "description": "月负债占月收入的比例，0.4 表示 40%",
+          "type": "NUMBER"
+        }
+      }
+    },
+    "renewal_review_counter": {
+      "description": "统计转入复核的续贷申请总量，不发送合同和收入信息。",
+      "params": {}
+    }
+  },
+  "feature_sources": {
+    "account_balances": {
+      "description": "每个账户当前已占用的额度。",
+      "fields": {
+        "account_id": {
+          "description": "账户编号",
+          "type": "STRING"
+        },
+        "outstanding": {
+          "description": "已用额度，单位为分，不含待处理的预占金额",
+          "type": "INTEGER"
+        }
+      },
+      "lookup": {
+        "keys": [
+          "account_id"
+        ]
+      }
+    },
+    "borrower_profiles": {
+      "description": "借款人信用档案，每位借款人一条记录。",
+      "fields": {
+        "credit_points": {
+          "description": "信用分，分数越高表示信用越好",
+          "type": "INTEGER"
+        },
+        "subject": {
+          "description": "借款人编号",
+          "type": "STRING"
+        }
+      },
+      "lookup": {
+        "keys": [
+          "subject"
+        ]
+      }
+    },
+    "credit_bureau_reports": {
+      "description": "每笔申请对应的征信报告摘要。",
+      "fields": {
+        "application_id": {
+          "description": "申请编号",
+          "type": "INTEGER"
+        },
+        "inquiries_3m": {
+          "description": "近三个月的征信查询次数",
+          "type": "INTEGER"
+        }
+      },
+      "lookup": {
+        "keys": [
+          "application_id"
+        ]
+      }
+    },
+    "fund_reservations": {
+      "aggregate": {
+        "dimensions": [
+          "account_id"
+        ],
+        "methods": [
+          "SUM"
+        ]
+      },
+      "description": "账户资金预占记录，每条记录代表一次资金预占。",
+      "fields": {
+        "account_id": {
+          "description": "资金所属账户的唯一标识",
+          "type": "STRING"
+        },
+        "amount_cents": {
+          "description": "本次预占金额，单位为分",
+          "type": "INTEGER"
+        },
+        "event_timestamp": {
+          "description": "预占发生时间，UTC Unix 时间戳，单位为秒",
+          "type": "INTEGER"
+        },
+        "status": {
+          "description": "预占状态，pending 表示预占中，released 表示已释放",
+          "type": "STRING"
+        }
+      },
+      "timestamp": "event_timestamp"
+    },
+    "loan_repayments": {
+      "aggregate": {
+        "dimensions": [
+          "subject"
+        ],
+        "methods": [
+          "MAX",
+          "COUNT",
+          "MIN",
+          "MEDIAN"
+        ]
+      },
+      "description": "借款人的还款历史，每条记录对应一次还款。",
+      "fields": {
+        "days_late": {
+          "description": "逾期天数，0 表示按时还款",
+          "type": "INTEGER"
+        },
+        "occurred_at": {
+          "description": "还款时间，UTC Unix 秒",
+          "type": "INTEGER"
+        },
+        "subject": {
+          "description": "借款人编号",
+          "type": "STRING"
+        }
+      },
+      "timestamp": "occurred_at"
+    },
+    "payroll_deposits": {
+      "aggregate": {
+        "dimensions": [
+          "subject"
+        ],
+        "methods": [
+          "AVG",
+          "DISTINCT",
+          "STDDEV",
+          "PERCENTILE"
+        ]
+      },
+      "description": "工资收入（分）",
+      "fields": {
+        "income_cents": {
+          "description": "单笔工资收入（分）",
+          "type": "INTEGER"
+        },
+        "occurred_at": {
+          "description": "发生时间，UTC Unix 秒",
+          "type": "INTEGER"
+        },
+        "payer": {
+          "description": "工资发放方编号",
+          "type": "STRING"
+        },
+        "posted_at": {
+          "description": "可见时间，UTC Unix 秒",
+          "type": "INTEGER"
+        },
+        "subject": {
+          "description": "主体编号",
+          "type": "STRING"
+        }
+      },
+      "timestamp": "occurred_at"
+    },
+    "payroll_deposits_history": {
+      "description": "按主体分组的工资入账时间记录",
+      "fields": {
+        "occurred_at": {
+          "description": "工资入账时间，UTC",
+          "type": "STRING"
+        },
+        "posted_at": {
+          "description": "记录可见时间，UTC",
+          "type": "STRING"
+        },
+        "subject": {
+          "description": "主体编号",
+          "type": "STRING"
+        }
+      },
+      "temporal": {
+        "dimensions": [
+          "subject"
+        ]
+      },
+      "timestamp": "occurred_at"
+    }
+  },
+  "graphs": {
+    "guarantor_links": {
+      "description": "两跳内有违约记录的担保人",
+      "max_hops": 2,
+      "relation": "guaranteed_by",
+      "start": {
+        "description": "主体编号",
+        "type": "STRING"
+      },
+      "target": "defaulted"
+    }
+  },
+  "lists": {
+    "defaulted_borrowers": {
+      "description": "有违约记录的借款人",
+      "key": {
+        "description": "借款人编号",
+        "type": "STRING"
+      },
+      "match_type": "EXACT"
+    },
+    "paused_channels": {
+      "description": "暂停受理的渠道前缀",
+      "key": {
+        "description": "暂停受理的渠道前缀的匹配键",
+        "type": "STRING"
+      },
+      "match_type": "PREFIX"
+    },
+    "renewable_contracts": {
+      "description": "可续贷的合同编号格式",
+      "key": {
+        "description": "可续贷的合同编号格式的匹配键",
+        "type": "STRING"
+      },
+      "match_type": "REGEX"
+    }
+  },
+  "models": {
+    "affordability_risk": {
+      "description": "预测偿付风险",
+      "inputs": {
+        "monthly_income": {
+          "description": "月收入，单位为分",
+          "type": "INTEGER"
+        },
+        "projected_debt": {
+          "description": "预计债务，单位为分",
+          "type": "INTEGER"
+        }
+      },
+      "outputs": {
+        "probability": {
+          "description": "预测概率，范围为 0 至 1",
+          "type": "NUMBER"
+        }
+      }
+    }
+  },
+  "services": {
+    "borrower_records": {
+      "description": "信用和收入信息",
+      "operations": {
+        "credit": {
+          "description": "查询客户信用记录",
+          "params": {
+            "id": {
+              "description": "客户编号",
+              "type": "STRING"
+            }
+          },
+          "read_only": true,
+          "response": {
+            "overdue": {
+              "description": "是否逾期",
+              "type": "BOOLEAN"
+            },
+            "score": {
+              "description": "评分",
+              "type": "INTEGER"
+            }
+          }
+        },
+        "income": {
+          "description": "查询客户月收入",
+          "params": {
+            "id": {
+              "description": "客户编号",
+              "type": "STRING"
+            },
+            "months": {
+              "description": "收入统计月数",
+              "required": false,
+              "type": "INTEGER"
+            }
+          },
+          "read_only": true,
+          "response": {
+            "monthly": {
+              "description": "月收入，单位为分",
+              "type": "INTEGER"
+            }
+          }
+        }
+      }
+    }
+  },
+  "state_stores": {
+    "risk_counters": {
+      "capabilities": [
+        "read",
+        "write"
+      ],
+      "description": "每位借款人被续贷策略连续转复核的次数，与人工审核结果无关。",
+      "key_types": [
+        "STRING"
+      ],
+      "value_types": [
+        "INTEGER"
+      ]
+    }
+  }
+}

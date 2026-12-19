@@ -498,7 +498,7 @@ and a windowed count on another. An Action with multiple subscribers
 also has a single contract. A policy author can check the parameters
 without learning how many subscribers will receive the intent.
 
-Resource Catalog v11 uses the same seven [groups](../spec/0.1/overall.md#external-capabilities)
+Resource Catalog v12 uses the same seven [groups](../spec/0.1/overall.md#external-capabilities)
 as bindings. The provider list stays private. The runtime merges authorized
 entries by group and logical ID and omits empty groups. Each entry contains
 its signature directly. For State, the published `capabilities` reflect
@@ -531,7 +531,8 @@ status meanings where they affect a decision. A short type such as
 feature_sources:
   fund_reservations:
     table: reservations
-    aggregate: {dimensions: [account_id], timestamp: event_timestamp, methods: [SUM]}
+    timestamp: event_timestamp
+    aggregate: {dimensions: [account_id], methods: [SUM]}
     description: "One hold on an account per row."
     fields:
       account_id: STRING
@@ -545,6 +546,11 @@ feature_sources:
         type: INTEGER
         description: "Time of the hold in UTC Unix seconds"
 ```
+
+The provider binds one [event time](../spec/0.1/feature.md#event-time)
+per logical source. The Catalog publishes that choice with the source.
+Other time columns can stay on the same table. Changing the selection
+changes the Catalog revision without rewriting any policy.
 
 Use the same logical types in bindings and the catalog. Declare all columns the policy needs,
 including lookup keys, grouping dimensions, filters and window timestamps.

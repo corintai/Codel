@@ -6,6 +6,16 @@ fn program(method: &str, field: &str, condition: &str) -> Program {
     named_program("metric", method, field, condition)
 }
 fn named_program(name: &str, method: &str, field: &str, condition: &str) -> Program {
+    aggregate_program(name, method, field, condition, "window: 1m")
+}
+
+fn aggregate_program(
+    name: &str,
+    method: &str,
+    field: &str,
+    condition: &str,
+    window: &str,
+) -> Program {
     let doc = format!(
         r#"codel: "0.1"
 registry: [{{when: "true", pipeline: p}}]
@@ -23,7 +33,7 @@ feature:
     aggregate:
       method: {method}
       field: {field}
-      window: {{size: 1m, on: occurred}}
+      {window}
       where: {{all: [uid == facts.uid, {condition}]}}
 "#
     );
@@ -53,10 +63,10 @@ fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
                 "feature_sources": {
                     "attempts": {
                         "fields": {"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
+                        "timestamp": "occurred",
                         "aggregate": {
                             "dimensions": ["uid"],
-                            "timestamp": "occurred",
-                            "methods": ["COUNT","DISTINCT","SUM","AVG","MIN","MAX"]
+                            "methods": ["COUNT","DISTINCT","SUM","AVG","MIN","MAX","STDDEV"]
                         }
                     }
                 }
@@ -92,8 +102,8 @@ fn exercise(rt: &Runtime, show: bool) {
         ("DISTINCT", json!(2), json!(0)),
         ("SUM", json!(11), V::Null),
         ("AVG", json!(11.0 / 3.0), V::Null),
-        ("MIN", json!(1.0), V::Null),
-        ("MAX", json!(5.0), V::Null),
+        ("MIN", json!(1), V::Null),
+        ("MAX", json!(5), V::Null),
     ] {
         let p = program(method, "amount", "status == facts.status");
         check(rt, &p).unwrap();
@@ -152,6 +162,29 @@ fn exercise(rt: &Runtime, show: bool) {
             .len(),
         6
     );
+    let stddev = program("STDDEV", "amount", "status == facts.status");
+    check(rt, &stddev).unwrap();
+    for (uid, expected) in [
+        ("large", json!(0.5)),
+        ("reverse", json!(0.5)),
+        ("y", json!(0.0)),
+        ("missing", V::Null),
+    ] {
+        let rec = codel_engine::execute(
+            &stddev,
+            &request,
+            json!({"uid":uid,"status":"failed"}),
+            120,
+            true,
+        );
+        let result = rec.result.as_ref().unwrap();
+        assert_eq!(result["set"]["value"], expected, "{uid}");
+        assert_eq!(
+            result["outcome"],
+            if expected.is_null() { "REVIEW" } else { "PASS" }
+        );
+        assert_eq!(codel_engine::replay(&stddev, &rec).unwrap(), rec);
+    }
     let null = program("COUNT", "amount", "status == null");
     check(rt, &null).unwrap();
     assert_eq!(run(&null, 120).unwrap()["set"]["value"], 1);
@@ -183,6 +216,189 @@ fn sqlite_prepared_aggregates() {
             &runtime("sqlite", "main", "CODEL_SQLITE_EVENTS", show),
             show,
         );
+    }
+}
+
+#[test]
+fn sqlite_and_row_providers_share_exact_reductions_and_result_types() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("precision.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT, occurred INTEGER, published INTEGER, amount INTEGER, price REAL);
+      INSERT INTO attempts VALUES ('x',80,81,4503599627370496,4),('x',81,82,4503599627370497,4),
+        ('x',82,83,NULL,NULL),('x',100,121,1,100),('x',120,120,1,100),
+        ('y',100,101,NULL,NULL),('z',95,96,1,1e16),('z',96,97,1,1),('z',97,98,1,-1e16);").unwrap();
+    std::env::set_var("CODEL_PRECISION_DB", format!("sqlite://{}", path.display()));
+    let rt = configured(
+        dir.path(),
+        json!({"provider":[{
+            "id":"db","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_PRECISION_DB}",
+            "feature_sources":{"attempts":{"append_only":true,"available_at":"published","timestamp":"occurred",
+                "fields":{"uid":"STRING","occurred":"INTEGER","amount":"INTEGER","price":"NUMBER"},
+                "aggregate":{"dimensions":["uid"],"methods":["COUNT","DISTINCT","MIN","MAX","SUM","AVG","STDDEV","MEDIAN","PERCENTILE"]}
+            }}
+        }]}),
+    );
+    let source = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+feature:
+  - id: metric
+    from: attempts
+    aggregate: {method: METHOD, field: FIELD, where: uid == facts.uid, window: 1m}
+pipeline:
+  id: p
+  decision:
+    - when: feature.metric == null
+      results: {outcome: HOLD}
+    - when: feature.metric > 0.6
+      results: {outcome: DECLINE, set: {v: "${feature.metric}"}, actions: [{action: save, params: {v: "${feature.metric}"}}]}
+    - default: true
+      results: {outcome: PASS, set: {v: "${feature.metric}"}}
+action: [{id: save, params: {v: OUTPUT}}]
+"#;
+    let compile = |method: &str, field: &str, ty: &str| {
+        let doc = source
+            .replace("METHOD", method)
+            .replace("FIELD", field)
+            .replace("OUTPUT", ty);
+        codel_compiler::compile(
+            &["registry.yaml"],
+            "name: sample\nfields: {uid: {type: STRING, required: true}}",
+            |_| Ok(doc.clone()),
+        )
+        .unwrap()
+    };
+    let facts = json!({"uid":"x"});
+    let provider = |_: &Call| {
+        Ok(
+            json!({"timestamp":"occurred","input_type":"INTEGER","rows":[
+                {"uid":"x","occurred":80,"amount":4503599627370496_i64},
+                {"uid":"x","occurred":81,"amount":4503599627370497_i64},
+                {"uid":"x","occurred":82,"amount":null}
+            ]}),
+        )
+    };
+    for (method, want) in [
+        ("STDDEV", json!(0.5)),
+        ("MIN", json!(4503599627370496_i64)),
+        ("MAX", json!(4503599627370497_i64)),
+        ("AVG", json!(4503599627370496.0)),
+        ("MEDIAN", json!(4503599627370496.0)),
+        ("PERCENTILE", json!(4503599627370496.0)),
+    ] {
+        let p = compile(method, "amount", codel_lang::scalar_type(&want));
+        check(&rt, &p).unwrap();
+        let sql = codel_engine::execute(&p, &rt, facts.clone(), 120, true);
+        let local = codel_engine::execute(&p, &provider, facts.clone(), 120, true);
+        assert_eq!(sql.result, local.result, "{method}");
+        let decision = sql.result.as_ref().unwrap();
+        assert_eq!(decision["set"]["v"], want, "{method}");
+        assert_eq!(
+            decision["outcome"],
+            if method == "STDDEV" {
+                "PASS"
+            } else {
+                "DECLINE"
+            }
+        );
+        assert_eq!(codel_engine::replay(&p, &sql).unwrap(), sql);
+    }
+    let sum = compile("SUM", "amount", "INTEGER");
+    check(&rt, &sum).unwrap();
+    assert_eq!(
+        codel_engine::execute(&sum, &rt, facts.clone(), 120, true)
+            .result
+            .unwrap_err()
+            .code,
+        "E_NUMBER_OVERFLOW"
+    );
+    assert_eq!(
+        codel_engine::execute(&sum, &rt, json!({"uid":"z"}), 120, true)
+            .result
+            .unwrap()["set"]["v"],
+        3
+    );
+    for method in ["MIN", "MAX", "SUM", "AVG", "STDDEV", "MEDIAN", "PERCENTILE"] {
+        let p = compile(method, "price", "NUMBER");
+        check(&rt, &p).unwrap();
+        for (uid, expected) in [
+            (
+                "x",
+                match method {
+                    "STDDEV" => json!(0.0),
+                    "SUM" => json!(8.0),
+                    _ => json!(4.0),
+                },
+            ),
+            ("y", V::Null),
+            ("empty", V::Null),
+        ] {
+            let rec = codel_engine::execute(&p, &rt, json!({"uid":uid}), 120, true);
+            let result = rec.result.unwrap();
+            assert_eq!(result["set"]["v"], expected, "{method}");
+            if expected.is_null() {
+                assert_eq!(result["outcome"], "HOLD");
+            }
+        }
+        if method == "SUM" {
+            assert_eq!(
+                codel_engine::execute(&p, &rt, json!({"uid":"z"}), 120, true)
+                    .result
+                    .unwrap()["set"]["v"],
+                json!(1.0)
+            );
+        }
+    }
+    for method in ["MIN", "MAX", "SUM"] {
+        assert_eq!(
+            check(&rt, &compile(method, "price", "INTEGER"))
+                .unwrap_err()
+                .code,
+            "E_BINDING"
+        );
+    }
+}
+
+#[test]
+fn binding_selects_both_sql_bounds_on_one_table() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("times.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT, status TEXT, occurred INTEGER, event_timestamp INTEGER);
+        INSERT INTO attempts VALUES ('x','failed',59,120),('x','failed',60,121),('x','failed',119,70),('x','failed',120,120);").unwrap();
+    std::env::set_var("CODEL_SOURCE_CLOCK", format!("sqlite://{}", path.display()));
+    let windowed = program("COUNT", "status", "status == facts.status");
+    let all = aggregate_program("metric", "COUNT", "status", "status == facts.status", "");
+    for (field, recent, total) in [("occurred", 2, 3), ("event_timestamp", 1, 1)] {
+        let bindings = Bindings::from_value(&json!({"provider":[{
+            "id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_SOURCE_CLOCK}",
+            "feature_sources":{"attempts":{
+                "fields":{"uid":"STRING","status":"STRING","occurred":"INTEGER","event_timestamp":"INTEGER"},
+                "timestamp":field, "aggregate":{"dimensions":["uid"],"methods":["COUNT"]}
+            }}
+        }]})).unwrap();
+        let rt = Runtime::from_bindings(bindings, Path::new(".")).unwrap();
+        assert_eq!(
+            rt.catalog().describe("attempts").unwrap()["timestamp"],
+            field
+        );
+        let evaluation = rt.evaluation(
+            std::time::UNIX_EPOCH + Duration::from_secs(120),
+            Instant::now() + Duration::from_secs(5),
+            None,
+        );
+        for (p, want) in [(&windowed, recent), (&all, total)] {
+            check(&rt, p).unwrap();
+            let rec = codel_engine::execute(
+                p,
+                &evaluation,
+                json!({"uid":"x","status":"failed"}),
+                120,
+                true,
+            );
+            assert_eq!(rec.result.as_ref().unwrap()["set"]["value"], want);
+            assert_eq!(codel_engine::replay(p, &rec).unwrap(), rec);
+        }
     }
 }
 
@@ -229,9 +445,9 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
                             "append_only": true,
                             "available_at": "received",
                             "fields": {"uid":"STRING","occurred":"INTEGER","amount":"INTEGER","status":"STRING"},
+                            "timestamp": "occurred",
                             "aggregate": {
                                 "dimensions": ["uid"],
-                                "timestamp": "occurred",
                                 "methods": ["STDDEV","MEDIAN","PERCENTILE","COUNT"]
                             }
                         }
@@ -318,7 +534,8 @@ provider:
     feature_sources:
       attempts:
         fields: {uid: STRING, occurred: INTEGER, status: STRING, amount: INTEGER}
-        aggregate: {dimensions: [uid], timestamp: occurred, methods: [DISTINCT, SUM]}
+        timestamp: occurred
+        aggregate: {dimensions: [uid], methods: [DISTINCT, SUM]}
     scope: {region: a}
 "#;
     let distinct = program("DISTINCT", "status", "amount > 0");
@@ -364,7 +581,10 @@ provider:
     }
     let sql = trace.entries();
     assert!(sql[0]["sql"].as_str().unwrap().contains("COUNT(DISTINCT"));
-    assert!(sql[1]["sql"].as_str().unwrap().contains("SUM("));
+    assert!(sql[1]["sql"]
+        .as_str()
+        .unwrap()
+        .starts_with("SELECT `amount` FROM"));
     let unexpected = call(
         "lookup",
         "other",
@@ -422,7 +642,8 @@ fn prepared_sql_resolves_on_first_read_and_reuses_the_pool() {
                 "feature_sources": {
                     "attempts": {
                         "fields": {"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
-                        "aggregate": {"dimensions":["uid"],"timestamp":"occurred","methods":["SUM"]}
+                        "timestamp":"occurred",
+                        "aggregate": {"dimensions":["uid"],"methods":["SUM"]}
                     }
                 }
             }

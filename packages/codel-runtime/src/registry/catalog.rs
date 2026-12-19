@@ -6,7 +6,7 @@ use serde::Serialize;
 
 mod check;
 mod contracts;
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 // Shared by binding extraction, publication and offline resolution.
 pub(super) const GROUPS: [(&str, &str); 7] = [

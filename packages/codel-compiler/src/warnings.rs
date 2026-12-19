@@ -1,9 +1,28 @@
-//! Authoring suggestions use checked conditions, never free text or generated table cells.
+//! Authoring suggestions for source declarations and checked conditions.
 use codel_lang::{
     items, json, pairs, Expression as E, ExpressionParser, Operator as Op, Program,
     UnaryOperator::{Negate, Not},
     V,
 };
+
+// Inspect the original syntax before both spellings normalize to the same Feature.
+pub(super) fn legacy_expressions(source: &str, docs: &[V], out: &mut Vec<V>) {
+    for doc in docs {
+        for (i, f) in items(&doc["feature"]).iter().enumerate() {
+            if f["type"] == "EXPRESSION" {
+                let mut suggestion = f.clone();
+                let fields = suggestion.as_object_mut().unwrap();
+                fields.remove("type");
+                fields.remove("method");
+                out.push(json!({
+                    "code":"deprecated_expression_feature", "source":source, "field":format!("/feature/{i}"),
+                    "message":"Explicit EXPRESSION declarations are deprecated. Remove type and method and keep expression.",
+                    "suggestion":suggestion
+                }));
+            }
+        }
+    }
+}
 
 pub(super) fn collect(p: &Program) -> Vec<V> {
     let mut warnings = Vec::new();

@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"payment_history": "occurred_at"},
   "responses": {
     "service.customer_risk.assess": {
       "status": 200,

@@ -38,7 +38,8 @@ config["provider"][0].update(id="velocity_sqlite", driver="sqlite", default_sche
 with sqlite3.connect(root / 'features.sqlite') as db:
     db.execute("CREATE TABLE user_counts(user_id TEXT, transaction_count_5m INT, published_at INT, complete_through INT, source_rev TEXT)")
     db.executemany("INSERT INTO user_counts VALUES (?,?,?,?,?)",
-                   [("alice",12,118,115,"v1"), ("alice",1,121,121,"v1"), ("bob",1,118,114,"v1"), ("new",0,118,115,"v1")])
+                   [("alice",12,118,115,"v1"), ("alice",1,121,121,"v1"), ("bob",1,118,114,"v1"), ("new",0,118,115,"v1"),
+                    ("null",None,118,115,"v1"), ("wrong","invalid",118,115,"v1")])
 PYTHON
 fi
 native=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)

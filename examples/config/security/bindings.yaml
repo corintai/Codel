@@ -92,9 +92,9 @@ provider:
           device: {type: STRING, description: "下载设备编号"}
           occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
           posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [subject]
-          timestamp: occurred_at
           methods: [COUNT, DISTINCT, SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE, STDDEV]
 
       download_log_history:
@@ -103,9 +103,9 @@ provider:
           subject: {type: STRING, description: "主体编号"}
           occurred_at: {type: STRING, description: "下载时间，UTC"}
           posted_at: {type: STRING, description: "记录可见时间，UTC"}
+        timestamp: occurred_at
         temporal:
           dimensions: [subject]
-          timestamp: occurred_at
 
       download_log_limits:
         description: "滚动 24 小时下载上限（MB）"

@@ -81,7 +81,11 @@
       "if": {
         "required": ["type"]
       },
-      "then": {"$ref": "external.json#/definitions/expressionFeature"},
+      "then": {
+        "deprecated": true,
+        "description": "Legacy expression Feature. Remove type and method and keep expression.",
+        "allOf": [{"$ref": "external.json#/definitions/expressionFields"}]
+      },
       "else": {
         "if": {"required": ["expression"]},
         "then": {"properties": {"from": false}},
@@ -117,7 +121,6 @@
           "type": "array",
           "items": {"$ref": "common.json#/definitions/identifier"}
         },
-        "fallback": {},
         "aggregate": {"$ref": "#/definitions/aggregate"},
         "temporal": {"$ref": "#/definitions/temporal"},
         "lookup": {"$ref": "#/definitions/lookup"},
@@ -137,24 +140,7 @@
         {
           "required": ["expression"]
         }
-      ],
-      "dependencies": {
-        "fallback": {
-          "anyOf": [
-            {
-              "required": ["temporal"]
-            },
-            {
-              "required": ["lookup"]
-            }
-          ]
-        },
-        "temporal": {
-          "properties": {
-            "fallback": {"$ref": "external.json#/definitions/temporalFeature/properties/fallback"}
-          }
-        }
-      }
+      ]
     },
     "aggregate": {
       "type": "object",
@@ -174,8 +160,7 @@
               "additionalProperties": false,
               "required": ["size"],
               "properties": {
-                "size": {"$ref": "external.json#/definitions/aggregationFeature/properties/window"},
-                "on": {"$ref": "common.json#/definitions/text"}
+                "size": {"$ref": "external.json#/definitions/aggregationFeature/properties/window"}
               }
             }
           ]
@@ -190,8 +175,7 @@
         "method": {"const": "TIME_SINCE"},
         "unit": {"$ref": "external.json#/definitions/temporalFeature/properties/unit"},
         "where": {"$ref": "external.json#/definitions/rowFilter"},
-        "available_at": {"$ref": "common.json#/definitions/identifier"},
-        "on": {"$ref": "common.json#/definitions/text"}
+        "available_at": {"$ref": "common.json#/definitions/identifier"}
       }
     },
     "lookup": {
@@ -217,7 +201,6 @@
           "additionalProperties": false,
           "required": ["where"],
           "properties": {
-            "timestamp": {"$ref": "common.json#/definitions/text"},
             "available_at": {"$ref": "common.json#/definitions/identifier"},
             "where": {"$ref": "external.json#/definitions/rowFilter"}
           }
@@ -240,7 +223,7 @@
                 }
               },
               "temporal": {
-                "properties": {"available_at": false, "on": false}
+                "properties": {"available_at": false}
               }
             }
           }

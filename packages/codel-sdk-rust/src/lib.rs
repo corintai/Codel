@@ -109,6 +109,33 @@ impl Policy {
     pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
         self.check_catalog(catalog)?;
         let mut p = (*self.0).clone();
+        p.source_timestamps.clear();
+        p.feature_inputs.clear();
+        for (id, query) in &p.queries {
+            if let Some(source) = catalog.describe(&query.entity) {
+                if let Some(field) = &query.field {
+                    if let Some(ty) = source["fields"][field]["type"].as_str() {
+                        p.feature_inputs.insert(id.clone(), ty.into());
+                    }
+                }
+                if let Some(timestamp) = source["timestamp"].as_str() {
+                    p.source_timestamps
+                        .insert(query.entity.clone(), timestamp.into());
+                }
+            }
+        }
+        for (id, decl) in p.resources.get("feature").into_iter().flatten() {
+            if decl["type"] != "LOOKUP" {
+                continue;
+            }
+            let field = decl["lookup"]["field"].as_str().unwrap_or(id);
+            if let Some(source) = catalog.describe(codel_lang::text(&decl["from"])) {
+                let output = source.get("value").unwrap_or(&source["fields"][field]);
+                if let Some(ty) = output["type"].as_str() {
+                    p.feature_inputs.insert(id.clone(), ty.into());
+                }
+            }
+        }
         for kind in ["list", "model", "state", "action"] {
             for d in p
                 .resources

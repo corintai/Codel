@@ -182,7 +182,7 @@ impl ContractTypes {
         {
             return Ok(());
         }
-        verify_with(p, &feature::Expansion::default(), Some(self)).map_err(|mut e| {
+        verify(p, Some(self)).map_err(|mut e| {
             e.code = "E_BINDING".into();
             e
         })
@@ -193,6 +193,7 @@ impl ContractTypes {
 struct Check<'a> {
     contracts: Option<&'a ContractTypes>,
     p: Option<&'a Program>,
+    feature_types: BTreeMap<String, String>,
     vars: BTreeMap<String, String>,
     calls: BTreeMap<String, (String, String)>,
     scope: &'static str,
@@ -479,16 +480,8 @@ impl Check<'_> {
             };
         }
         if kind == "feature" && a.len() == 2 {
-            let v = p.get("feature", id)?;
             self.feature_facts(id, b, &mut Proof::new())?;
-            if let Some(t) = self.contracts.and_then(|c| c.features.get(id)) {
-                return Ok(t.clone());
-            }
-            return Ok(match text(&v["method"]) {
-                "COUNT" | "DISTINCT" | "TIME_SINCE" => "INTEGER",
-                _ => "?",
-            }
-            .into());
+            return Ok(self.feature_types[id].clone());
         }
         if a.len() != 3 || kind != "state" {
             return Err(issue());
@@ -573,6 +566,11 @@ impl Check<'_> {
                 format!("ARRAY:{t}")
             }
             E::Literal(x) => scalar_type(x).into(),
+            // Formula references were resolved by collect(). Both bare and
+            // qualified names refer to already inferred dependencies.
+            E::FieldAccess(a) if self.scope == "formula" && (a.len() == 1 || a[0] == "feature") => {
+                self.feature_types[a.last().unwrap()].clone()
+            }
             E::FieldAccess(a) => self.path(a, b, false)?,
             E::Call(name, args) => {
                 let function = Builtin::resolve(name, args.len())?;
@@ -891,7 +889,7 @@ impl Check<'_> {
                         };
                         ("table", path)
                     }
-                    None => ("rule", format!("/rule/set/{key}")),
+                    None => return p.locate(e, "rule", id, &format!("/set/{key}")),
                 };
                 e.at(&p.origins[&(kind.into(), id.clone())], &path)
             };
@@ -924,17 +922,20 @@ impl Check<'_> {
         self.visited.insert(id.into());
         self.scope = "rule";
         let v = p.get("rule", id)?;
-        self.cond(&v["when"], b)?;
+        self.cond(&v["when"], b)
+            .map_err(|e| p.locate(e, "rule", id, "/when"))?;
         let mut matched = b.clone();
         self.refine(&mut matched, &v["when"], true);
         let mut writes = vec![];
         for (key, val) in pairs(&v["set"]) {
-            let t = self.value(val, &matched)?;
-            scalar(&t)?;
+            let locate = |e| p.locate(e, "rule", id, &format!("/set/{key}"));
+            let t = self.value(val, &matched).map_err(locate)?;
+            scalar(&t).map_err(locate)?;
             writes.push((key, t))
         }
         for (key, t) in writes {
-            self.writer(key, t)?;
+            self.writer(key, t)
+                .map_err(|e| p.locate(e, "rule", id, &format!("/set/{key}")))?;
             b.mappings.remove(key);
             b.retain(|x| !x.starts_with(&format!("{key}.")));
             if v["when"] == "true" {
@@ -986,12 +987,12 @@ impl Check<'_> {
             let r = p.get("rule", text(rule))?;
             scored |= r.get("score").is_some();
             if v["mode"] != "VETO" {
-                self.rule(text(rule), b)?;
+                self.rule(text(rule), b).map_err(|e| e.via(id))?;
                 continue;
             }
             // A veto hit exits immediately. Only misses reach the next rule.
             let mut hit = b.clone();
-            self.rule(text(rule), &mut hit)?;
+            self.rule(text(rule), &mut hit).map_err(|e| e.via(id))?;
             let when = &r["when"];
             if reachable && when != "false" {
                 self.refine(&mut hit, when, true);
@@ -1159,9 +1160,13 @@ impl Check<'_> {
                 }
                 _ => {
                     match k {
-                        "rule" => self.rule(target, &mut env)?,
-                        "table" => self.table(target, &mut env)?,
-                        "ruleset" => self.ruleset(target, &mut env)?,
+                        "rule" => self.rule(target, &mut env).map_err(|e| e.via(id))?,
+                        "table" => self
+                            .table(target, &mut env)
+                            .map_err(|e| p.locate(e, k, target, "").via(id))?,
+                        "ruleset" => self
+                            .ruleset(target, &mut env)
+                            .map_err(|e| p.locate(e, k, target, "").via(id))?,
                         "pipeline" => {
                             conditional |= p.get(k, target)?.get("when").is_some();
                             let old = std::mem::take(&mut self.calls);
@@ -1177,7 +1182,8 @@ impl Check<'_> {
                             self.vars.retain(|x, _| !local(x));
                             let mut child = env.clone();
                             child.retain(|s| !local(s) && !s.contains(".#writer."));
-                            self.pipeline(target, &mut child)?;
+                            self.pipeline(target, &mut child)
+                                .map_err(|e| p.locate(e, k, target, "").via(id))?;
                             env.retain(|s| local(s));
                             child.retain(|s| !local(s) && !s.contains(".#writer."));
                             env.extend(child.known);
@@ -1285,14 +1291,7 @@ fn dependency_depth<'a>(
     depths.insert(id, depth);
     Ok(depth)
 }
-pub fn verify(p: &Program, expansion: &feature::Expansion) -> Result<()> {
-    verify_with(p, expansion, None)
-}
-fn verify_with(
-    p: &Program,
-    expansion: &feature::Expansion,
-    contracts: Option<&ContractTypes>,
-) -> Result<()> {
+pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
     let mut c = Check {
         contracts,
         p: Some(p),
@@ -1303,15 +1302,33 @@ fn verify_with(
     let mut seen = Proof::new();
     c.anonymous = true;
     for id in p.dependencies.keys() {
-        let locate = |e: Error| {
-            e.at(
-                &p.origins[&("feature".into(), id.clone())],
-                expansion.path("feature", id, "/feature"),
-            )
-        };
+        let locate = |e| p.locate(e, "feature", id, "");
         dependency_depth(p, id, &mut BTreeSet::new(), &mut depths).map_err(locate)?;
         c.feature_facts(id, &Proof::new(), &mut seen)
             .map_err(locate)?
+    }
+    // Infer once per Feature, with dependencies before their readers. Explicit
+    // ordering dependencies need not be numeric unless used in the formula.
+    let mut ordered: Vec<_> = depths.into_iter().collect();
+    ordered.sort_by_key(|(_, depth)| *depth);
+    c.scope = "formula";
+    for (id, _) in ordered {
+        let v = p.get("feature", id)?;
+        let ty = if let Some(s) = v["expression"].as_str() {
+            let numeric = c
+                .expression(&p.expressions[s], &Proof::new())
+                .and_then(|ty| {
+                    require(&ty, "NUMBER")?;
+                    Ok(ty)
+                });
+            numeric.map_err(|e| p.locate(e, "feature", id, "/expression"))?
+        } else {
+            contracts
+                .and_then(|c| c.features.get(id))
+                .cloned()
+                .unwrap_or_else(|| aggregate_type(text(&v["method"]), "?").into())
+        };
+        c.feature_types.insert(id.into(), ty);
     }
     c.anonymous = false;
     for (_, v) in p.all("state") {

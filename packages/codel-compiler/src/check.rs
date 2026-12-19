@@ -411,6 +411,7 @@ impl Code {
                 self.table_output(g, f, &mut out, text(name), value)
                     .map_err(|e| e.at(f, &format!("/table/rows/{i}/{}", inputs.len() + j)))?;
             }
+            out.sort_all_objects();
             compiled.push(out);
         }
         let mut fallback = json!({"default":true});
@@ -418,6 +419,7 @@ impl Code {
             self.table_output(g, f, &mut fallback, key, value)
                 .map_err(|e| e.at(f, &format!("/table/default/{key}")))?;
         }
+        fallback.sort_all_objects();
         compiled.push(fallback);
         self.tables.insert(id.into(), compiled);
         Ok(())
@@ -425,7 +427,15 @@ impl Code {
     fn resource(&mut self, g: &Graph, f: &str, k: &str, id: &str, v: &V) -> Result<()> {
         match k {
             "table" => self.table(g, f, id, v)?,
-            "pipeline" | "rule" | "ruleset" => {
+            "rule" => {
+                self.condition(g, f, &v["when"])
+                    .map_err(|e| g.program.locate(e, k, id, "/when"))?;
+                for (key, value) in pairs(&v["set"]) {
+                    self.value(g, f, value)
+                        .map_err(|e| g.program.locate(e, k, id, &format!("/set/{key}")))?;
+                }
+            }
+            "pipeline" | "ruleset" => {
                 self.object(g, f, v)?;
                 if k == "pipeline" {
                     self.steps.insert(id.to_owned(), steps(v)?);
@@ -505,10 +515,6 @@ impl Code {
                         FeatureQuery {
                             entity: text(&v["from"]).into(),
                             dimension: text(&v["dimension"]).into(),
-                            timestamp: v["timestamp_field"]
-                                .as_str()
-                                .unwrap_or("event_timestamp")
-                                .into(),
                             window_seconds: window,
                             method: text(&v["method"]).into(),
                             field: v["field"].as_str().map(str::to_owned),
@@ -524,6 +530,16 @@ impl Code {
     }
 }
 pub fn compile(g: &mut Graph) -> Result<()> {
+    // A host can enable serde_json/preserve_order via Cargo feature unification.
+    // Canonicalize computed maps once, including nested results and Action params.
+    for resource in g
+        .program
+        .resources
+        .values_mut()
+        .flat_map(|defs| defs.values_mut())
+    {
+        resource.sort_all_objects();
+    }
     let mut c = Code::default();
     let registry = &g.program.origins[&("registry".into(), String::new())];
     for (i, row) in items(&g.program.registry).iter().enumerate() {
@@ -606,5 +622,5 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     p.templates = c.tpl;
     p.patterns = c.patterns;
     p.dependencies = c.deps;
-    super::flow::verify(p, &g.expansion)
+    super::flow::verify(p, None)
 }

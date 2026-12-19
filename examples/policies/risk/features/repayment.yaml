@@ -4,7 +4,6 @@ feature_group:
 
     source:
       where: subject == facts.subject
-      timestamp: occurred_at
 
     feature:
       - id: max_days_late

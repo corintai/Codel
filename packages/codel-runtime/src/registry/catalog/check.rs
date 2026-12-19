@@ -177,13 +177,6 @@ fn template<'a>(p: &'a Program, value: &V) -> &'a str {
     }
     scalar_type(value)
 }
-fn aggregate_type(c: &V, d: &V) -> &'static str {
-    match text(&d["method"]) {
-        "COUNT" | "DISTINCT" | "TIME_SINCE" => "INTEGER",
-        "MIN" | "MAX" | "SUM" if c["fields"][text(&d["field"])]["type"] == "INTEGER" => "INTEGER",
-        _ => "NUMBER",
-    }
-}
 fn check_resource(
     c: &V,
     p: &Program,
@@ -262,17 +255,18 @@ fn check_resource(
                 template(p, &d["dimension_value"]),
                 column(&q.dimension)?,
             )?;
-            if (temporal || q.window_seconds.is_some()) && query["timestamp"] != q.timestamp {
-                return Err(bad("unsupported timestamp"));
-            }
             if !temporal && !contains(&query["methods"], &q.method) {
                 return Err(bad("unsupported aggregate method"));
             }
-            if temporal || q.window_seconds.is_some() {
-                column(&q.timestamp)?;
-            }
+            column(
+                c["timestamp"]
+                    .as_str()
+                    .ok_or_else(|| bad("missing source timestamp"))?,
+            )?;
             if let Some(field) = d["available_at_field"].as_str() {
-                column(field)?;
+                if !matches!(column(field)?, "INTEGER" | "STRING") {
+                    return Err(bad("invalid publication timestamp type"));
+                }
             }
             if let Some(field) = q.field.as_deref().filter(|_| q.method != "COUNT") {
                 let ty = column(field)?;
@@ -281,12 +275,21 @@ fn check_resource(
                 }
             }
             for pred in &q.predicates {
-                let ty = column(&pred.path[0])?;
+                let [field] = pred.path.as_slice() else {
+                    return Err(bad("cannot traverse a scalar field"));
+                };
+                let ty = column(field)?;
+                if matches!(
+                    pred.op,
+                    codel_lang::Operator::Contains | codel_lang::Operator::NotContains
+                ) {
+                    assign(field, ty, "STRING")?;
+                }
                 let check = |v: &str| {
                     if v == "null" || v == "NUMBER" && ty == "INTEGER" {
                         Ok(())
                     } else {
-                        assign(&format!("{label}.{}", pred.path[0]), v, ty)
+                        assign(&format!("{label}.{field}"), v, ty)
                     }
                 };
                 match &pred.operand {
@@ -297,12 +300,20 @@ fn check_resource(
                     }
                     Expression::Literal(v) => check(scalar_type(v))?,
                     Expression::FieldAccess(a) => check(fact(p, &a.join(".")))?,
-                    _ => {}
+                    Expression::Unary(codel_lang::UnaryOperator::Negate, inner) => {
+                        let Expression::Literal(value) = inner.as_ref() else {
+                            return Err(bad("expected a numeric literal"));
+                        };
+                        check(scalar_type(value))?;
+                    }
+                    _ => return Err(bad("invalid row predicate operand")),
                 }
             }
-            types
-                .features
-                .insert(id.into(), aggregate_type(c, d).into());
+            let input = text(&c["fields"][text(&d["field"])]["type"]);
+            types.features.insert(
+                id.into(),
+                codel_lang::aggregate_type(&q.method, input).into(),
+            );
         }
         "list" => {
             types

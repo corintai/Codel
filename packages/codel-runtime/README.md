@@ -30,7 +30,7 @@ Expected decision is `{"outcome":"DECLINE","set":{"count":12}}`. The publication
 at second 121 is invisible at 120. The publication at 118 covers events through
 115. Its lag equals the configured five-second limit. At 117 the lookup fails
 with `E_AS_OF_UNAVAILABLE`. At 120 user `bob` has a stale watermark and gets
-`E_FEATURE_FRESHNESS`. Neither failure uses the policy's zero fallback.
+`E_FEATURE_FRESHNESS`. Both failures terminate evaluation.
 User `new` has a published empty window and gets `PASS`. User `unknown`
 has no historical proof and gets `E_AS_OF_UNAVAILABLE`.
 Replay reads the tape alone. Keep these files private since they contain facts,
@@ -342,7 +342,7 @@ Use the following fields to document the deployment.
 
 | Group | Binding and published metadata |
 |---|---|
-| `feature_sources` | Keep typed `fields` alongside the query modes. Optional `nullable` describes stored values. Omit it when unknown. Declare one or more modes. SQL `lookup.keys` lists the key columns. Redis declares ordered `lookup.keys` and either a scalar `value` or a `format` with typed `fields`. Both `aggregate` and `temporal` declare `dimensions`. Supply `timestamp` for window or temporal queries and `methods` for aggregates. |
+| `feature_sources` | Keep typed `fields` alongside the query modes. Optional `nullable` describes stored values. Omit it when unknown. Declare one or more modes. SQL `lookup.keys` lists the key columns. Redis declares ordered `lookup.keys` and either a scalar `value` or a `format` with typed `fields`. Both `aggregate` and `temporal` declare `dimensions`. Set `timestamp` once beside these modes, including for unwindowed aggregates. Declare `methods` under `aggregate`. |
 | `lists` | Give the key a type and a description. Choose one `match_type` from `EXACT`, `PREFIX` and `REGEX`. List entries stay private. |
 | `services` | Describe every operation under `operations`. Each has `description`, `params` and `response`. Declare every path, body and query parameter. Path and body placeholders are mandatory. Query parameters may be optional. Projected response names must agree with the mapping. The runtime derives `read_only` from GET. |
 | `models` | Declare a private `path`, typed `inputs` and typed `outputs`. Match an adapter signature when supplied. |
@@ -369,7 +369,7 @@ or `from_json`, or from a database JSON object with `from_value`. Calling
 `bindings.catalog()` projects logical metadata without resolving secrets,
 opening connections or scanning databases. Apply any host restrictions first.
 After activation, `runtime.catalog()` projects the authorized assets.
-The [v11 snapshot](schema/catalog.json) contains `schema_version: 11`,
+The [v12 snapshot](schema/catalog.json) contains `schema_version: 12`,
 a content hash in `revision` and one map per nonempty resource group.
 A resource's group and map key identify it. Read the authorized signature
 directly from the entry. For example, `describe("borrower_profiles")`
@@ -382,6 +382,13 @@ A Service operation contains `params`, `response` and the derived
 either `[read]` or `[read, write]`. Provider-level capability allowlists
 still restrict what the host may expose. See the
 [matching rules](../../spec/0.1/contracts.md) for each resource kind.
+
+For v12 move `aggregate.timestamp` and `temporal.timestamp` to one
+`feature_sources.<name>.timestamp` in Bindings. Choose the column that
+represents [event time](../../spec/0.1/feature.md#event-time) for the source.
+Remove time selectors from policies and regenerate the Catalog. Keep
+`available_at` for publication visibility. A missing event time binding
+fails with `E_BINDING`, even if a column is named `event_timestamp`.
 
 For v11 replace the old list of supported modes with one `match_type` per
 logical List. Publish two names if consumers need distinct modes.
@@ -594,9 +601,9 @@ provider:
           amount: INTEGER
           payee: STRING
           status: STRING
+        timestamp: occurred_at
         aggregate:
           dimensions: [uid]
-          timestamp: occurred_at
           methods: [COUNT, SUM, DISTINCT]
 ~~~
 
@@ -619,8 +626,9 @@ See [snapshot tests](../../tests/runtime/snapshots.py).
 
 #### Event aggregation
 
-Without a snapshot field, each event occupies one row. Codel derives the
-table, dimension, timestamp, projection, window and filters from the Feature.
+Without a snapshot field, each event occupies one row. The source binding
+selects the table and event timestamp. The Feature selects the dimension,
+projection, window and filters.
 Use a non-null integer Unix timestamp in UTC seconds and a complete event
 source where an empty match proves zero events.
 
@@ -633,9 +641,8 @@ Declare the dimension, timestamp, projected and filtered fields in
 |---|---|---|
 | COUNT | All matching rows, including null fields | 0 |
 | DISTINCT | Any declared column, ignoring nulls | 0 |
-| MIN, MAX | Integer or number | null |
-| SUM, AVG | Integer | null |
-| STDDEV, MEDIAN, PERCENTILE | Integer or number on SQLite, PostgreSQL and RisingWave with the required SQL functions | null |
+| MIN, MAX, SUM | Integer or number, preserving the input type | null |
+| AVG, STDDEV, MEDIAN, PERCENTILE | Integer or number, returning NUMBER | null |
 
 Use `==` and `!=` on typed columns and ordering comparisons on numeric columns.
 A literal null comparison compiles to `IS NULL` or `IS NOT NULL`. Use a flat
@@ -647,12 +654,15 @@ The interval is `[as_of - window, as_of)`. Without a window the upper bound
 still applies. For indexed reads, index scope, dimension, equality filters
 and timestamp in that order.
 
-AVG retrieves the integer sum and non-null count and divides once in Codel.
-Use columns whose sums fit the backend accumulator. Unsupported types, methods
-or filters fail binding validation. Use row snapshots for other reductions,
-including floating-point sums. SQL population standard deviation and
-interpolated percentiles use database arithmetic. Use row snapshots when
-exact agreement with the in-engine floating-point reduction is required.
+The [precision and rounding rules](../../spec/0.1/feature.md#precision-and-rounding)
+apply to every database. SQL computes counts, exact distinct counts and
+integer minima and maxima. For other numeric aggregates, SQL filters rows
+and projects the input column and any required publication time. Codel
+computes the result with the same accumulator used for row snapshots.
+This transfers more data than a scalar query. The SQLx drivers stream
+rows. ClickHouse reads a bounded HTTP response. Median and percentile
+retain the non-null samples for sorting. The tape stores the final tagged
+result. Unsupported types, methods or filters fail with `E_BINDING`.
 
 Historical reads require versioned snapshots or a complete immutable event log.
 For the latter, set *append_only* and *available_at* on the entity. The named column must hold the actual publication
@@ -666,7 +676,8 @@ append-only guarantee. Freshness-protected resources still require snapshots.
 feature_sources:
   payment_events:
     table: events
-    aggregate: {dimensions: [uid], timestamp: event_timestamp, methods: [SUM]}
+    timestamp: event_timestamp
+    aggregate: {dimensions: [uid], methods: [SUM]}
     available_at: received
     append_only: true
     fields: {uid: STRING, event_timestamp: INTEGER, received: INTEGER, amount: INTEGER}
@@ -716,7 +727,7 @@ The latest version at or before the cutoff must be unique. An optional
 A protected Feature also needs `watermark` and `source_revision` columns.
 Times are integer Unix seconds. Require a matching revision,
 `0 ≤ watermark ≤ visible_at ≤ as_of` and `as_of − watermark ≤ max_lag_seconds`.
-A verified miss may use the configured fallback. A missing historical row
+A verified miss returns null. A missing historical row
 alone cannot prove a miss. For example, a grouped view may omit users with
 zero events. Publish a row with `found=false` and valid evidence for each
 known absent user, or a row with a verified count of zero. Unknown history

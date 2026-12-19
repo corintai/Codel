@@ -50,6 +50,13 @@ if os.getenv("CODEL_TEST_BINDINGS"):
         declined = {"outcome": "DECLINE", "set": {"count": 12}}
         assert native.execute(valid, 120) == declined
         assert native.execute({"user_id": "new"}, 120) == {"outcome": "PASS"}
+        if provider == "velocity_sqlite":
+            assert native.execute({"user_id": "null"}, 120) == {"outcome": "HOLD"}
+            try:
+                native.execute({"user_id": "wrong"}, 120)
+                raise AssertionError("invalid Lookup type produced a decision")
+            except codel.CodelError as exc:
+                assert exc.diagnostic["code"] == "E_BINDING"
         assert asyncio.run(native.execute_async(valid, 120)) == declined
         if os.getenv("CODEL_TAPES"):
             journal = Path(os.environ["CODEL_TAPES"]) / "actions.sqlite"
@@ -65,7 +72,7 @@ if os.getenv("CODEL_TEST_BINDINGS"):
                                ("bob", 120, "E_FEATURE_FRESHNESS")]:
             try:
                 native.execute({"user_id":user}, at)
-                raise AssertionError("unverified data used fallback")
+                raise AssertionError("unverified data produced a decision")
             except codel.CodelError as exc:
                 assert exc.diagnostic["code"] == code
 
@@ -165,7 +172,7 @@ with codel.Policy("tests/bindings/history", unavailable) as history:
     for run in (history.execute, lambda data, at: asyncio.run(history.execute_async(data, at))):
         try:
             run({}, 0)
-            raise AssertionError("historical failure used a fallback")
+            raise AssertionError("historical failure produced a decision")
         except codel.CodelError as e:
             assert e.diagnostic["code"] == "E_AS_OF_UNAVAILABLE"
 

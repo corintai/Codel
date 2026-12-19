@@ -175,6 +175,7 @@
           }
         },
         "lookup": {"$ref": "contract.json#/definitions/lookup"},
+        "timestamp": {"$ref": "contract.json#/definitions/feature/properties/timestamp"},
         "aggregate": {"$ref": "contract.json#/definitions/feature/properties/aggregate"},
         "temporal": {"$ref": "contract.json#/definitions/feature/properties/temporal"},
         "table": {"type": "string"},
@@ -190,6 +191,7 @@
         "cache_ttl_seconds": {"type": "integer", "minimum": 0},
         "description": {"$ref": "contract.json#/definitions/description"}
       },
+      "allOf": [{"$ref": "contract.json#/definitions/eventTime"}],
       "anyOf": [{"required": ["lookup"]}, {"required": ["aggregate"]}, {"required": ["temporal"]}]
     },
     "list": {

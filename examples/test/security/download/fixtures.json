@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"download_log": "occurred_at", "download_log_history": "occurred_at"},
   "responses": {
     "list.blocked_networks": {"match_type": "PREFIX", "entries": ["quarantine/"]},
     "graph.session_links": {

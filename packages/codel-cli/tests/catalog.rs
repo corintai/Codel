@@ -202,7 +202,7 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
     assert_eq!(borrower_profiles["lookup"]["keys"], json!(["subject"]));
     assert_eq!(cli(dir, &["catalog", "search", "dataset"], true), json!([]));
     let mut snapshot = cli(dir, &["catalog", "export"], true);
-    assert_eq!(snapshot["schema_version"], 11);
+    assert_eq!(snapshot["schema_version"], 12);
     assert!(snapshot.get("catalog").is_none());
     let entries = &snapshot["feature_sources"];
     assert_eq!(entries["borrower_profiles"], borrower_profiles);
@@ -409,7 +409,7 @@ provider:
     default_schema: main
     url: "sqlite://local.sqlite"
     feature_sources:
-      events: {temporal: {dimensions: [uid], timestamp: occurred}, fields: {uid: STRING, occurred: INTEGER}}
+      events: {timestamp: occurred, temporal: {dimensions: [uid]}, fields: {uid: STRING, occurred: INTEGER}}
       summary: {lookup: {keys: [uid]}, fields: {uid: STRING, score: INTEGER}}
     lists:
       blocked: {json: true, description: "Blocked", key: {type: STRING, description: "ID"}, match_type: EXACT}

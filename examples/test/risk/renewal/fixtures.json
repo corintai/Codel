@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"payroll_deposits": "occurred_at", "payroll_deposits_history": "occurred_at"},
   "responses": {
     "list.paused_channels": {"match_type": "PREFIX", "entries": ["paused/"]},
     "list.renewable_contracts": {"match_type": "REGEX", "entries": ["^LN-[0-9]{6}$"]},

@@ -173,8 +173,10 @@ for [null comparisons](#null-comparisons).
 
 [External reads](context.md#external-reads) follow the same path and
 short-circuit rules. Require a presence or coverage guard where applicable.
-For example, `all: [graph.authors.complete, graph.authors.count >= 2]` skips
-the count when the traversal is incomplete.
+After the [authors Graph step](graph.md#declaration), use
+`all: [results.authors.status == "COMPLETED", graph.authors.complete, graph.authors.count >= 2]`.
+A failed or skipped step exposes no coverage flag. An incomplete traversal
+exposes no count. Each guard protects the next read.
 
 Write expression string literals with double quotes, as in `facts.country == "US"`.
 The grammar also accepts single quotes. Both styles accept

@@ -91,8 +91,7 @@ pub(super) fn valid_reply(observation: &Observation) -> bool {
     };
     match call.kind.as_str() {
         "feature" => {
-            v.as_array()
-                .is_some_and(|rows| rows.iter().all(Value::is_object))
+            codel_engine::feature_rows(v).is_ok_and(|(_, rows)| rows.iter().all(Value::is_object))
                 || (d["type"] == "AGGREGATION"
                     && codel_engine::validate_aggregate_response(codel_lang::text(&d["method"]), v)
                         .is_ok())

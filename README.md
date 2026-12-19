@@ -2,31 +2,37 @@
   <img src="assets/brand/codel-logo.png" alt="Codel" width="360">
 </h1>
 
-<p align="center"><strong>Corint Decision Language</strong></p>
+<p align="center">Corint Decision Language</p>
+<p align="center"><strong>AI-Written Policies. Deterministic Decisions.</strong></p>
 
-Codel is a decision language for risk management, fraud prevention, security
-and AI agent governance. People and AI agents write policies in plain YAML.
-A Rust engine runs the same policies from the command line or inside your
-application.
+Codel is an open-source decision language and Rust engine for risk management,
+fraud prevention, security and AI agent governance. Write a YAML policy that
+defines what data to fetch, how to evaluate it and what action to request.
+Run it from the command line or embed it in your application.
 
 [Install the CLI](#install-the-cli) · [Use the SDKs](#use-the-sdks) · [Explore four business domains](docs/examples.md) · [Read the specification](spec/README.md) · [See benchmarks](#performance)
 
 ## Why Codel?
 
-- **Designed for LLMs, readable by people.** An agent can use the
+- **Designed for AI agents.** Agents can use the
   [language specification](spec/0.1/overall.md), [schemas](spec/0.1/schema/authoring.json)
-  and [Codel Toolkit skill](skills/codel-toolkit/SKILL.md) to generate a policy,
-  edit an existing rule and test the result. A reviewer can read the exact
-  conditions that will run. Evaluation needs no LLM.
-- **Policies live in Git.** Rules, inputs and decision flows are ordinary YAML.
-  Commit a policy change alongside its test cases, review the diff in a pull
-  request and roll back by reverting the commit.
-- **Decisions are explainable.** Trace which rules matched, inspect the
-  resulting scores and reasons, and replay a recorded decision with the same
-  policy revision and recorded provider responses.
-- **One policy can serve concurrent requests.** Compile once and share the
-  immutable policy across Rust workers. The [benchmark](#performance) measured
-  312,372 evaluations per second with 100 simple rules and four workers.
+  and [Codel Toolkit skill](skills/codel-toolkit/SKILL.md) to draft policies,
+  update rules and test boundary cases.
+- **Human-readable YAML.** Reviewers can follow a decision from its conditions
+  to its outcome in the same YAML the engine runs.
+- **One policy from data to action.** A policy can [compute features across
+  data sources](#external-capabilities-and-data-sources), call services and
+  models when needed, and request follow-up actions. Your application
+  doesn't have to precompute every input.
+- **Rust performance.** Compile once and share the policy across workers.
+  With 100 simple rules, the [Apple M4 benchmark](#performance) measured
+  11.83 µs median latency on one thread and 312,372 evaluations per second
+  on four threads.
+- **Deterministic execution.** The engine needs no LLM. Given the same policy
+  revision, request, evaluation time and provider responses, it returns the
+  same decision.
+- **Policy as code.** Commit policies and tests together in Git, review the
+  diff in a pull request and roll back by reverting the commit.
 
 ### What a policy change looks like
 
@@ -254,10 +260,34 @@ intents. To send them through HTTP, Kafka or RabbitMQ, configure
 
 ### External capabilities and data sources
 
-Codel defines when to request data and how to evaluate each response.
-The [standard runtime](packages/codel-runtime/README.md) reads trusted [Resource Bindings](docs/architecture.md#resource-bindings)
-and supplies connectors for all six
-[resource kinds](docs/guides/policy-authoring.md#choosing-a-resource).
+The [login policy](examples/policies/fraud/pipelines/login.yaml) checks a
+blocklist before querying account relationships. Its [feature definitions](examples/policies/fraud/features/login.yaml)
+count failed logins over the past hour and compute account age from a separate
+data source. You can change the time window in YAML without changing the
+request your application sends.
+
+The [transfer policy](examples/policies/fraud/pipelines/transfer-verification.yaml)
+calls an identity service only when the model's fraud probability falls
+in the range `0.80 ≤ p < 0.95`. The same policy specifies when to request
+manual review.
+
+Codel provides six [resource kinds](docs/guides/policy-authoring.md#choosing-a-resource)
+for gathering and updating data. Actions describe what should happen after
+the decision.
+
+| Capability | Example use |
+|---|---|
+| [Feature](spec/0.1/feature.md) | Count payments over a time window or look up a customer's risk tier. |
+| [List](spec/0.1/list.md) | Check whether a device appears on a watchlist. |
+| [Service](spec/0.1/service.md) | Verify identity or inspect text and validate typed response fields. |
+| [Model](spec/0.1/model.md) | Request a fraud probability and apply policy thresholds. |
+| [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
+| [State](spec/0.1/state.md) | Track repeated violations across requests and detect conflicting updates. |
+| [Action](spec/0.1/action.md) | Request a login challenge or send a transfer to manual review. |
+
+The [standard runtime](packages/codel-runtime/README.md) reads trusted
+[Resource Bindings](docs/architecture.md#resource-bindings) to connect policies
+to data sources and services.
 Each [provider](packages/codel-runtime/README.md#named-providers) publishes logical assets.
 Use `from` on external declarations and `to` on Actions intended for delivery.
 An expression Feature runs locally. An Action without `to` returns an intent only.
@@ -267,15 +297,6 @@ uses `~/.corint/codel/bindings.yaml` by default. Migrate [policy declarations an
 [Resource Catalog](docs/architecture.md#resource-catalog) with policy authors.
 Rust hosts can authorize a database row with `Repository::from_bindings_with`
 or register [custom providers](packages/codel-sdk-rust/README.md#providing-data).
-
-| Resource | Example use |
-|---|---|
-| [Feature](spec/0.1/feature.md) | Count payments over a time window or look up a customer's risk tier. |
-| [List](spec/0.1/list.md) | Check whether a device appears on a watchlist. |
-| [Service](spec/0.1/service.md) | Verify identity or inspect text and validate typed response fields. |
-| [Model](spec/0.1/model.md) | Request a fraud probability and apply policy thresholds. |
-| [State](spec/0.1/state.md) | Track repeated violations across requests and detect conflicting updates. |
-| [Graph](spec/0.1/graph.md) | Count connections between an applicant and known fraudulent accounts. |
 
 Use the [RisingWave walkthrough](packages/codel-runtime/README.md#query-a-risingwave-materialized-view)
 to query a versioned materialized view from the CLI or SDK, verify the source

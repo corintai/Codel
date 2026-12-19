@@ -175,7 +175,6 @@ const DERIVED: &str = r#"feature:
   - id: quantity
     from: quantity
     lookup: {where: id == 'k'}
-    fallback: 0
   - id: doubled
     expression: feature.quantity + feature.quantity
 "#;
@@ -185,7 +184,7 @@ fn p2a_2_4_cache_lookup_miss_null_and_visibility() {
     let candidate = policy(
         &(EMPTY.replace(
             "    - default:",
-            "    - when: feature.doubled > 5\n      results: {outcome: DECLINE}\n    - default:",
+            "    - when: feature.quantity == null\n      results: {outcome: HOLD}\n    - when: feature.doubled > 5\n      results: {outcome: DECLINE}\n    - default:",
         ) + DERIVED),
     );
     let r = empty(&base);
@@ -213,7 +212,7 @@ fn p2a_2_4_cache_lookup_miss_null_and_visibility() {
     let changed = policy(
         &(EMPTY.replace(
             "    - default:",
-            "    - when: feature.doubled > 6\n      results: {outcome: DECLINE}\n    - default:",
+            "    - when: feature.quantity == null\n      results: {outcome: HOLD}\n    - when: feature.doubled > 6\n      results: {outcome: DECLINE}\n    - default:",
         ) + DERIVED),
     );
     for value in [json!({"found":false}), json!({"found":true,"value":null})] {

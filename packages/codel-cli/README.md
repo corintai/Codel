@@ -243,8 +243,10 @@ The operator runs `codel catalog init` once to create an empty bindings file
 without overwriting an existing one. This is independent of `codel init`,
 which creates a policy. Put each resource or Action destination's
 [logical contract](../codel-runtime/README.md#logical-contracts) in its binding.
-Resource Catalog v11 publishes one `match_type` per List. Update bindings
-and re-export frozen snapshots. Reference Lists directly in conditions.
+Resource Catalog v12 publishes one `timestamp` per aggregate or temporal
+source. Move the time field to the logical source in Bindings, remove
+policy time selectors and re-export frozen snapshots. Each List publishes
+one `match_type`. Reference Lists directly in conditions.
 Call Models and Graphs in Pipeline steps. Use `to` on a delivery intent
 and keep declarations only for parameterized return intents. The
 `test --catalog` command checks the signatures and uses their logical

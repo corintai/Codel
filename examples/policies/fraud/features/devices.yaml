@@ -5,6 +5,4 @@ feature:
       method: DISTINCT
       field: device
       where: account_id == facts.account_id
-      window:
-        size: 24h
-        on: at
+      window: 24h

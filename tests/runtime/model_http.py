@@ -263,7 +263,8 @@ pipeline:
         db.execute("INSERT INTO events VALUES (?,?,118,115,'v1')", (row["label"], json.dumps(rows)))
     mapping = dict(field="records", fields=dict(label="STRING", event_timestamp="STRING", received="INTEGER"),
                    visible_at="at", watermark="wm", source_revision="rev")
-    mapping["aggregate"] = dict(dimensions=["label"], timestamp="event_timestamp", methods=["COUNT"])
+    mapping["timestamp"] = "event_timestamp"
+    mapping["aggregate"] = dict(dimensions=["label"], methods=["COUNT"])
     source = dict(type="sql", driver="sqlite", url="${CODEL_MODEL_CHAIN_TEST}", default_schema="main",
                   feature_sources=dict(events=mapping))
     rest = dict(id="scores_http", type="http", url=url + "/base/", models={
