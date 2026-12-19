@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"device_logins": "at"},
   "responses": {
     "graph.fraud_account_links": {"complete": true, "count": 2},
     "list.flagged_payout_instruments": ["card_3"],

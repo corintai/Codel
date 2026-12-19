@@ -39,6 +39,11 @@ impl Error {
         self.operation = s.into();
         self
     }
+    /// Keep caller context separate from the location of the failing expression.
+    pub fn via(mut self, caller: &str) -> Self {
+        self.message = format!("{caller} -> {}", self.message);
+        self
+    }
     pub fn at(mut self, s: &str, p: &str) -> Self {
         if self.source.is_empty() {
             self.source = s.into();
@@ -59,6 +64,16 @@ pub fn number(n: f64) -> Result<V> {
     serde_json::Number::from_f64(n)
         .map(V::Number)
         .ok_or_else(|| err("E_NUMBER_OVERFLOW", "nonfinite number"))
+}
+/// Non-null Feature result type. A source-dependent type stays unknown until binding.
+pub fn aggregate_type(method: &str, input: &str) -> &'static str {
+    match method {
+        "COUNT" | "DISTINCT" | "TIME_SINCE" => "INTEGER",
+        "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE" => "NUMBER",
+        "MIN" | "MAX" | "SUM" if input == "INTEGER" => "INTEGER",
+        "MIN" | "MAX" | "SUM" if input == "NUMBER" => "NUMBER",
+        _ => "?",
+    }
 }
 pub fn scalar_type(x: &V) -> &'static str {
     match x {
@@ -126,7 +141,6 @@ impl StepPlan {
 pub struct FeatureQuery {
     pub entity: String,
     pub dimension: String,
-    pub timestamp: String,
     pub window_seconds: Option<i64>,
     pub method: String,
     pub field: Option<String>,
@@ -157,9 +171,15 @@ impl RowPredicate {
 pub struct Program {
     /// Non-blocking authoring diagnostics, separate from executable predicates.
     pub warnings: Vec<V>,
+    /// Logical bindings from a resolved Catalog, independent of policy declarations.
+    pub source_timestamps: BTreeMap<String, String>,
+    /// Catalog field type selected by a Lookup or aggregate, including offline providers.
+    pub feature_inputs: BTreeMap<String, String>,
     pub queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     pub resources: Resources,
     pub origins: BTreeMap<(String, String), String>,
+    /// Original paths of declarations lowered from collections or groups.
+    pub source_paths: BTreeMap<(String, String), String>,
     pub registry: V,
     pub input: V,
     pub revision: String,
@@ -172,6 +192,17 @@ pub struct Program {
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {
+    pub fn locate(&self, error: Error, kind: &str, id: &str, suffix: &str) -> Error {
+        let key = (kind.to_owned(), id.to_owned());
+        let Some(source) = self.origins.get(&key) else {
+            return error;
+        };
+        let path = match self.source_paths.get(&key) {
+            Some(base) => format!("{base}{suffix}"),
+            None => format!("/{kind}{suffix}"),
+        };
+        error.at(source, &path)
+    }
     pub fn get(&self, k: &str, id: &str) -> Result<&V> {
         self.resources
             .get(k)

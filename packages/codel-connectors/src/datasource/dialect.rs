@@ -71,26 +71,11 @@ impl Dialect {
         Ok(match method {
             "DISTINCT" if self == Self::ClickHouse => format!("uniqExact({col})"),
             "DISTINCT" => format!("COUNT(DISTINCT {col})"),
-            "MIN" | "MAX" if ty.numeric() => {
+            "MIN" | "MAX" if ty == Type::Integer => {
                 if self == Self::ClickHouse {
                     format!("{}OrNull({col})", method.to_ascii_lowercase())
                 } else {
                     format!("{method}({col})")
-                }
-            }
-            // Integer sums are exact. Transport the intermediate as text so
-            // an average may have a numerator outside the Codel integer range.
-            "SUM" | "AVG" if ty == Type::Integer => {
-                let sum = match self {
-                    Self::ClickHouse => format!("toString(sumOrNull(toDecimal128({col}, 0)))"),
-                    Self::MySql => format!("CAST(SUM({col}) AS CHAR)"),
-                    Self::RisingWave => format!("CAST(SUM({col}) AS VARCHAR)"),
-                    _ => format!("CAST(SUM({col}) AS TEXT)"),
-                };
-                if method == "AVG" {
-                    format!("{sum}, COUNT({col})")
-                } else {
-                    sum
                 }
             }
             _ => return Err(err("E_BINDING", "unsupported SQL aggregate or column type")),

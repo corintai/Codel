@@ -829,7 +829,7 @@ impl Runtime {
                 e
             }
         })?;
-        if let Some(rule) = rule {
+        let reply = if let Some(rule) = rule {
             rule.extract(&bytes, c, proofs)
         } else {
             let reply: V = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
@@ -861,7 +861,43 @@ impl Runtime {
             } else {
                 Ok(reply)
             }
+        }?;
+        if c.kind == "lookup" && reply["found"] == true {
+            let output = &cfg
+                .resource("lookup", logical(c))
+                .ok_or_else(invalid)?
+                .output;
+            let field = c.declaration["lookup"]["field"].as_str().unwrap_or(&c.id);
+            let ty = output
+                .value
+                .as_ref()
+                .or_else(|| output.fields.get(field))
+                .ok_or_else(invalid)?;
+            let value = reply.get("value").ok_or_else(invalid)?;
+            if !value.is_null() && !codel_lang::matches_type(value, &ty.kind) {
+                return Err(err("E_BINDING", format!("lookup expected {}", ty.kind)));
+            }
         }
+        // Record the binding with row snapshots so replay needs no live Catalog.
+        if c.kind == "feature" && reply.is_array() {
+            let timestamp = cfg
+                .contracts
+                .get(logical(c))
+                .and_then(|source| source["timestamp"].as_str())
+                .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
+            let mut snapshot = json!({"timestamp":timestamp});
+            if let Some(field) = c.declaration["field"].as_str() {
+                if let Some(ty) = cfg
+                    .resource("feature", logical(c))
+                    .and_then(|r| r.output.fields.get(field))
+                {
+                    snapshot["input_type"] = json!(ty.kind);
+                }
+            }
+            snapshot["rows"] = reply;
+            return Ok(snapshot);
+        }
+        Ok(reply)
     }
 }
 impl Provider for Runtime {

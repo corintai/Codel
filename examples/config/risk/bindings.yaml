@@ -13,9 +13,9 @@ provider:
           payer: {type: STRING, description: "工资发放方编号"}
           occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
           posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [subject]
-          timestamp: occurred_at
           methods: [AVG, DISTINCT, STDDEV, PERCENTILE]
 
       payroll_deposits_history:
@@ -24,9 +24,9 @@ provider:
           subject: {type: STRING, description: "主体编号"}
           occurred_at: {type: STRING, description: "工资入账时间，UTC"}
           posted_at: {type: STRING, description: "记录可见时间，UTC"}
+        timestamp: occurred_at
         temporal:
           dimensions: [subject]
-          timestamp: occurred_at
 
       borrower_profiles:
         table: profiles
@@ -44,9 +44,9 @@ provider:
           subject: {type: STRING, description: "借款人编号"}
           occurred_at: {type: INTEGER, description: "还款时间，UTC Unix 秒"}
           days_late: {type: INTEGER, description: "逾期天数，0 表示按时还款"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [subject]
-          timestamp: occurred_at
           methods: [MAX, COUNT, MIN, MEDIAN]
 
       account_balances:
@@ -66,9 +66,9 @@ provider:
           amount_cents: {type: INTEGER, description: "本次预占金额，单位为分"}
           status: {type: STRING, description: "预占状态，pending 表示预占中，released 表示已释放"}
           event_timestamp: {type: INTEGER, description: "预占发生时间，UTC Unix 时间戳，单位为秒"}
+        timestamp: event_timestamp
         aggregate:
           dimensions: [account_id]
-          timestamp: event_timestamp
           methods: [SUM]
 
   - id: bureau_mysql

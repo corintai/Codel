@@ -51,9 +51,8 @@ source and normalized policies. The operation identifies the stage.
 | `E_STATE_CONFLICT` | State revision or absence changed before commit. No writes applied. |
 | `E_STATE_COMMIT` | Other commit failure, multiple write providers or uncertain commit. Indicate whether the commit outcome is unknown. |
 
-Apply the resource's explicit fallback rules before reporting an unhandled
-provider failure. For [Lookup and Temporal](feature.md#query-failures),
-a historical visibility failure always stops execution. For [Service calls](service.md#failure-handling),
+Every [Feature query failure](feature.md#query-failures) stops execution.
+Only a successful Lookup or Temporal query can report an absent value as null. For [Service calls](service.md#failure-handling),
 operation timeouts, transport failures and HTTP 5xx produce a null
 output and `FAILED` status. A request deadline still aborts evaluation.
 

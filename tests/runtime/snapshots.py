@@ -36,7 +36,6 @@ feature_group:
       - id: payments
         aggregate: {method: COUNT, window: 5m}
       - id: age
-        fallback: -1
         temporal: {method: TIME_SINCE, unit: MINUTES}
 pipeline:
   id: risk
@@ -44,18 +43,20 @@ pipeline:
   decision:
     - when: facts.user_id in list.watch
       results: {outcome: REVIEW}
+    - when: feature.age == null
+      results: {outcome: HOLD}
     - when: feature.payments > 10
       results: {outcome: DECLINE, set: {count: "${feature.payments}", minutes: "${feature.age}"}}
     - default: true
       results: {outcome: PASS, set: {minutes: "${feature.age}"}}
 """)
-    time_fields = dict(dimensions=["user_id"], timestamp="event_timestamp")
+    time_fields = dict(dimensions=["user_id"])
     contracts = dict(
-        events=dict(aggregate=dict(**time_fields, methods=["COUNT"]), temporal=time_fields),
+        events=dict(timestamp="occurred", aggregate=dict(**time_fields, methods=["COUNT"]), temporal=time_fields),
         watch=dict(description="Watched users", match_type="PREFIX",
                    key=dict(type="STRING", description="User ID")),
     )
-    rows = dict(field="records", fields=dict(user_id="STRING", status="STRING", event_timestamp="STRING"),
+    rows = dict(field="records", fields=dict(user_id="STRING", status="STRING", occurred="STRING", event_timestamp="INTEGER"),
                 visible_at="at", watermark="wm", source_revision="rev")
     rule = dict(max_lag_seconds=5, source_revision="v1")
     cfg = dict(type="sql", driver="sqlite", url="${SNAPSHOT_TEST_DB}", default_schema="main",
@@ -74,16 +75,24 @@ pipeline:
         fails(policy, facts, "E_AS_OF_UNAVAILABLE")
         db.execute("INSERT INTO events VALUES ('alice','[]',118,115,'v1')")
         db.commit()
-        assert policy.execute(facts, 120) == {"outcome": "PASS", "set": {"minutes": -1}}
+        assert policy.execute(facts, 120) == {"outcome": "HOLD"}
+        db.execute("UPDATE events SET records=?", (json.dumps([dict(facts, status="ok", occurred="invalid")]),))
+        db.commit()
+        fails(policy, facts, "E_PROVIDER")
         for dim in ({}, {"user_id": "other"}, facts):
-            payload = [dict(dim, status="ok", event_timestamp="1970-01-01T00:00:10Z")] * 12
-            payload.append(dict(dim, status="ignored", event_timestamp="1970-01-01T00:01:59Z"))
+            payload = [dict(dim, status="ok", event_timestamp=120, occurred="1970-01-01T00:00:10Z")] * 12
+            payload.append(dict(dim, status="ignored", event_timestamp=120, occurred="1970-01-01T00:01:59Z"))
             db.execute("UPDATE events SET records=?", (json.dumps(payload),))
             db.commit()
             if dim == facts:
                 assert policy.execute(facts, 120) == {"outcome": "DECLINE", "set": {"count": 12, "minutes": 1}}
             else:
                 fails(policy, facts, "E_BINDING")
+        # Only the binding changes. The other column is exactly at the exclusive cutoff.
+        cfg["feature_sources"]["events"]["timestamp"] = "event_timestamp"
+        binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(events=rule))))
+        with Policy(folder, bindings=binding) as switched:
+            assert switched.execute(facts, 120) == {"outcome": "PASS", "set": {"minutes": 0}}
         # The previous List answer must not be reused at another cutoff.
         try:
             policy.execute({"user_id": "test-7"}, 121)

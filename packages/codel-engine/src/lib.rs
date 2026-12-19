@@ -10,7 +10,7 @@ pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
 pub use external::StaticList;
 mod feature;
-pub use feature::{integer_average, validate_aggregate_response};
+pub use feature::{feature_rows, integer_average, validate_aggregate_response, NumericAggregate};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Call {
     pub kind: String,
@@ -129,6 +129,8 @@ struct Run<'a> {
     total: i32,
     stack: Vec<String>,
     cache: BTreeMap<String, V>,
+    // Custom providers and replay must use one binding across all reads of a source.
+    observed_timestamps: BTreeMap<String, String>,
     writes: BTreeMap<String, V>,
     baseline: BTreeMap<String, V>,
     formula: bool,
@@ -307,6 +309,7 @@ fn new_run<'a>(
         total: 0,
         stack: vec![],
         cache: BTreeMap::new(),
+        observed_timestamps: BTreeMap::new(),
         writes: BTreeMap::new(),
         baseline: BTreeMap::new(),
         formula: false,
@@ -585,10 +588,16 @@ impl Run<'_> {
         }
         Ok(None)
     }
-    async fn assign(&mut self, r: &V) -> Result<()> {
+    async fn assign(&mut self, r: &V, rule: Option<&str>) -> Result<()> {
         if let Some(set) = r.get("set") {
             // Evaluate against the snapshot before any assignment.
-            let mut values = self.values(set).await?;
+            let p = self.p;
+            let mut values = self
+                .values_at(set, |key, e| match rule {
+                    Some(id) => p.locate(e, "rule", id, &format!("/set/{key}")),
+                    None => e,
+                })
+                .await?;
             for (k, v) in values.as_object_mut().unwrap() {
                 self.vars[&k[5..]] = if self.trace { v.clone() } else { v.take() };
             }
@@ -604,12 +613,15 @@ impl Run<'_> {
             .choose(rows)
             .await?
             .ok_or_else(|| failure("missing table default"))?;
-        self.assign(row).await?;
+        self.assign(row, None).await?;
         Ok(row.get("signal").cloned().unwrap_or_else(|| json!("PASS")))
     }
     async fn rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let timer = self.diagnostics.as_ref().map(|_| std::time::Instant::now());
-        let result = self.evaluate_rule(id, scored).await;
+        let result = self.evaluate_rule(id, scored).await.map_err(|e| {
+            let e = self.p.locate(e, "rule", id, "");
+            self.stack.iter().rev().fold(e, |e, caller| e.via(caller))
+        });
         if let Some(start) = timer {
             self.timing("rule", id, start);
         }
@@ -617,7 +629,10 @@ impl Run<'_> {
     }
     async fn evaluate_rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let r = self.p.get("rule", id)?;
-        let matched = self.when(&r["when"]).await?;
+        let matched = self
+            .when(&r["when"])
+            .await
+            .map_err(|e| self.p.locate(e, "rule", id, "/when"))?;
         if self.trace {
             self.event("rule", json!({"id":id,"matched":matched}));
         }
@@ -627,11 +642,15 @@ impl Run<'_> {
             } else {
                 0
             };
-            let total = self
-                .total
-                .checked_add(score)
-                .ok_or_else(|| err("E_SCORE_OVERFLOW", "Ruleset total overflow"))?;
-            self.assign(r).await?;
+            let total = self.total.checked_add(score).ok_or_else(|| {
+                self.p.locate(
+                    err("E_SCORE_OVERFLOW", "Ruleset total overflow"),
+                    "rule",
+                    id,
+                    "/score",
+                )
+            })?;
+            self.assign(r, Some(id)).await?;
             if self.trace && scored && !r["score"].is_null() {
                 self.event("score", json!({"id":id,"points":score,"total":total}));
             }
@@ -768,12 +787,18 @@ impl Run<'_> {
                             "rule" => res["matched"] = json!(self.rule(id, false).await?),
                             "table" => {
                                 self.stack.push(id.into());
-                                res["signal"] = self.table(id).await?;
+                                res["signal"] = self
+                                    .table(id)
+                                    .await
+                                    .map_err(|e| self.p.locate(e, "table", id, ""))?;
                                 self.stack.pop();
                             }
                             "ruleset" => {
                                 self.stack.push(id.into());
-                                res["signal"] = self.ruleset(id).await?;
+                                res["signal"] = self
+                                    .ruleset(id)
+                                    .await
+                                    .map_err(|e| self.p.locate(e, "ruleset", id, ""))?;
                                 self.stack.pop();
                             }
                             "pipeline" => {

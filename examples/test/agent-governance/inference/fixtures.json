@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"inference_usage": "occurred_at", "inference_usage_history": "occurred_at"},
   "responses": {
     "list.suspended_tenants": {"match_type": "PREFIX", "entries": ["suspended/"]},
     "list.text_models": {"match_type": "REGEX", "entries": ["^text-(small|large)$"]},
@@ -111,6 +112,32 @@
           }
         ]
       }
+    },
+    {
+      "name": "hold when there is no matching usage history",
+      "facts": {"requested_tokens": 4000},
+      "responses": {
+        "lookup.weekly_tokens": {"found": true, "value": 7000},
+        "feature.usage_days": []
+      },
+      "calls": [
+        "list.suspended_tenants", "list.text_models", "service.compute_pool.health",
+        "service.compute_pool.capacity", "lookup.weekly_tokens", "feature.request_count", "feature.usage_days"
+      ],
+      "expected": {"outcome": "HOLD"}
+    },
+    {
+      "name": "a usage history timeout stops the request",
+      "facts": {"requested_tokens": 4000},
+      "responses": {
+        "lookup.weekly_tokens": {"found": true, "value": 7000},
+        "feature.usage_days": {"error": "E_TIMEOUT"}
+      },
+      "calls": [
+        "list.suspended_tenants", "list.text_models", "service.compute_pool.health",
+        "service.compute_pool.capacity", "lookup.weekly_tokens", "feature.request_count", "feature.usage_days"
+      ],
+      "error": "E_TIMEOUT"
     },
     {
       "name": "reduce the request to the unused budget",

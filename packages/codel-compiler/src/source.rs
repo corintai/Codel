@@ -400,12 +400,7 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
                         }
                     }
                 }
-                "feature" => {
-                    integer_at(item, "percentile")?;
-                    if item["type"] == "TEMPORAL" {
-                        integer_at(item, "fallback")?;
-                    }
-                }
+                "feature" => integer_at(item, "percentile")?,
                 _ => (),
             }
         }

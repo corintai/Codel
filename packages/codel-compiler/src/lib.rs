@@ -56,6 +56,7 @@ pub struct Graph {
     bytes: usize,
     expansion: feature::Expansion,
     heights: BTreeMap<String, usize>,
+    import_paths: BTreeMap<String, Vec<String>>,
     pub imports: BTreeMap<String, V>,
     pub files: BTreeMap<String, String>,
 }
@@ -125,8 +126,12 @@ impl Graph {
                     .unwrap_or_else(|| std::slice::from_ref(raw));
                 for (index, obj) in coll.iter().enumerate() {
                     let id = text(&obj["id"]);
-                    if matches!(kind, "state" | "action") {
+                    if raw.is_array() && kind != "feature" {
                         self.expansion.record_item(kind, id, index);
+                    }
+                    let path = self.expansion.path(kind, id, "");
+                    if !path.is_empty() {
+                        p.source_paths.insert((kind.into(), id.into()), path.into());
                     }
                     let conflict = matches!(kind, "pipeline" | "rule" | "ruleset" | "table")
                         && ["pipeline", "rule", "ruleset", "table"]
@@ -159,15 +164,14 @@ impl Graph {
         self.imports
             .insert(label_.into(), docs[0]["import"].clone());
         let mut height = 1;
+        self.import_paths.insert(label_.into(), chain.clone());
         chain.push(label_.into());
         for (group, paths) in pairs(&docs[0]["import"]) {
             let k = group.trim_end_matches('s');
             for path in items(paths) {
                 let name = text(path);
-                self.visit(name, load, chain, bytes).map_err(|mut e| {
-                    e.message = format!("{label_} -> {}", e.message);
-                    e
-                })?;
+                self.visit(name, load, chain, bytes)
+                    .map_err(|e| e.via(label_))?;
                 height = height.max(1 + self.heights[name]);
                 if !self
                     .program
@@ -214,6 +218,7 @@ pub fn resolve(entries: &[&str], mut load: impl FnMut(&str) -> Result<String>) -
     let mut read_docs = |path: &str| {
         let src = load(path)?;
         let docs = source::decode_at(&src, path, Some(&mut notes))?;
+        warnings::legacy_expressions(path, &docs, &mut notes);
         Ok((src, docs))
     };
     for &path in entries {
@@ -277,7 +282,14 @@ pub fn compile_with_dependencies(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(entries, &g.files, contract)).unwrap())
     );
-    check::compile(&mut g)?;
+    check::compile(&mut g).map_err(|mut e| {
+        if let Some(chain) = g.import_paths.get(&e.source) {
+            for source in chain.iter().rev() {
+                e = e.via(source);
+            }
+        }
+        e
+    })?;
     g.program.warnings.extend(warnings::collect(&g.program));
     Ok((g.program, g.files))
 }

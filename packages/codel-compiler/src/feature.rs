@@ -112,11 +112,6 @@ fn event(out: &mut Object, op: &V, group: Option<&V>) -> Result<()> {
         "window",
         window.get("size").or_else(|| op.get("window")),
     );
-    let timestamp = source
-        .get("timestamp")
-        .or_else(|| op.get("on"))
-        .or_else(|| window.get("on"));
-    put(out, "timestamp_field", timestamp);
 
     let mut filters = predicates(&source["where"]).to_vec();
     let mut dimension = None;
@@ -148,9 +143,6 @@ fn event(out: &mut Object, op: &V, group: Option<&V>) -> Result<()> {
 }
 
 fn lower(feature: &mut V, group: Option<&V>) -> Result<()> {
-    if feature.get("type").is_some() {
-        return Ok(());
-    }
     let out = feature.as_object_mut().expect("validated Feature");
     let kind = if let Some(aggregate) = out.remove("aggregate") {
         event(out, &aggregate, group)?;
@@ -162,6 +154,7 @@ fn lower(feature: &mut V, group: Option<&V>) -> Result<()> {
         lookup(op)?;
         "LOOKUP"
     } else {
+        out.insert("method".into(), json!("EXPRESSION"));
         "EXPRESSION"
     };
     out.insert("type".into(), V::String(kind.into()));

@@ -249,7 +249,7 @@ feature:
     aggregate:
       method: METHOD
       field: amount_cents
-      window: {size: 1h, on: occurred_at}
+      window: 1h
       where:
         all: [customer_id == facts.customer.id, status in facts.settled_statuses, currency == facts.currency]
 pipeline:
@@ -294,7 +294,7 @@ pipeline:
         let rows = |amount: Value| {
             run(&p, request(), &|c: &Call| {
                 let mut values = db.call(c)?;
-                for row in values.as_array_mut().unwrap() {
+                for row in values["rows"].as_array_mut().unwrap() {
                     row["amount_cents"] = amount.clone();
                 }
                 Ok(values)

@@ -3,7 +3,6 @@ feature_group:
     from: download_log
 
     source:
-      timestamp: occurred_at
       available_at: posted_at
       where: subject == facts.subject
 
@@ -65,10 +64,8 @@ feature_group:
 feature:
   - id: download_days
     from: download_log_history
-    fallback: 0
     temporal:
       method: TIME_SINCE
-      on: occurred_at
       available_at: posted_at
       where: subject == facts.subject
       unit: DAYS

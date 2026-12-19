@@ -8,10 +8,8 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, ErrorKind, Read, Write},
-    net::Shutdown,
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
         net::{UnixListener, UnixStream},
         process::CommandExt,
     },
@@ -21,9 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod wire;
+
 const WORKERS: usize = 8;
 const IDLE: Duration = Duration::from_secs(900);
-const MAX_REQUEST: u64 = 4 << 20;
+const QUEUE: usize = 64;
 
 #[derive(Serialize, Deserialize)]
 enum Request {
@@ -51,7 +51,7 @@ fn socket(home: Option<PathBuf>) -> io::Result<PathBuf> {
     let binary = env::current_exe()?.metadata()?;
     let mut hash = Sha256::new();
     hash.update(format!(
-        "v1:{}:{}:{}:{}",
+        "v2:{}:{}:{}:{}",
         binary.dev(),
         binary.ino(),
         binary.mtime(),
@@ -90,12 +90,27 @@ fn socket(home: Option<PathBuf>) -> io::Result<PathBuf> {
 }
 
 fn connect(path: &Path) -> io::Result<Option<UnixStream>> {
-    match UnixStream::connect(path) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-            Ok(None)
+    // A transient connect failure is safe to retry only before sending data.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match UnixStream::connect(path) {
+            Ok(stream) => return Ok(Some(stream)),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                return Ok(None)
+            }
+            Err(e)
+                if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) => {
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("connecting to CLI daemon: {e}"),
+                ))
+            }
         }
-        Err(e) => Err(e),
     }
 }
 
@@ -143,6 +158,7 @@ fn start(path: &Path, home: Option<PathBuf>) -> io::Result<UnixStream> {
 }
 
 fn exchange(home: Option<PathBuf>, message: Request, auto_start: bool) -> io::Result<Reply> {
+    let request = wire::encode(&message)?;
     let path = socket(home.clone())?;
     let mut stream = match connect(&path)? {
         Some(stream) => stream,
@@ -154,15 +170,21 @@ fn exchange(home: Option<PathBuf>, message: Request, auto_start: bool) -> io::Re
     };
     // Never retry after sending: a failed read cannot tell us whether the
     // requested evaluation already made a state change.
-    let request = serde_json::to_vec(&message)?;
-    if request.len() as u64 > MAX_REQUEST {
-        return Err(io::Error::other("daemon arguments exceed 4 MiB"));
-    }
-    stream.write_all(&request)?;
-    stream.shutdown(Shutdown::Write)?;
+    stream
+        .write_all(&request)
+        .map_err(|e| io::Error::new(e.kind(), format!("sending CLI daemon request: {e}")))?;
     let mut response = Vec::new();
-    stream.read_to_end(&mut response)?;
-    Ok(serde_json::from_slice(&response)?)
+    stream
+        .read_to_end(&mut response)
+        .map_err(|e| reply_error(e.kind(), e))?;
+    serde_json::from_slice(&response).map_err(|e| reply_error(ErrorKind::InvalidData, e))
+}
+
+fn reply_error(kind: ErrorKind, error: impl std::fmt::Display) -> io::Error {
+    io::Error::new(
+        kind,
+        format!("failed to read CLI daemon reply (execution outcome unknown): {error}"),
+    )
 }
 
 pub fn request(home: Option<PathBuf>) -> Reply {
@@ -197,17 +219,6 @@ fn send(mut stream: UnixStream, result: Report) {
     }
 }
 
-fn read_message(stream: &UnixStream) -> io::Result<Request> {
-    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
-    let mut bytes = Vec::new();
-    stream.take(MAX_REQUEST + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_REQUEST {
-        return Err(io::Error::other("daemon request too large"));
-    }
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
 fn serve(home: Option<PathBuf>) -> Report {
     let path = socket(home)?;
     let owner = lock_file(&path.with_extension("lock"))?;
@@ -221,7 +232,7 @@ fn serve(home: Option<PathBuf>) -> Report {
     }
     let listener = UnixListener::bind(&path)?;
     let cache = Cache::default();
-    let (jobs, queue) = mpsc::sync_channel::<(UnixStream, Cli, PathBuf)>(64);
+    let (jobs, queue) = mpsc::sync_channel::<(UnixStream, Cli, PathBuf)>(QUEUE);
     let queue = Mutex::new(queue);
     let (shutdown, stop) = mpsc::channel::<()>();
     let mut stopping = None;
@@ -263,22 +274,9 @@ fn accept(
     jobs: &mpsc::SyncSender<(UnixStream, Cli, PathBuf)>,
     stopping: &mut Option<UnixStream>,
 ) -> io::Result<()> {
-    let mut poll = libc::pollfd {
-        fd: listener.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    loop {
-        // SAFETY: the descriptor is borrowed from the live listener and poll
-        // points to exactly one initialized, writable pollfd.
-        match unsafe { libc::poll(&mut poll, 1, IDLE.as_millis() as i32) } {
-            0 => break,
-            -1 if io::Error::last_os_error().kind() == ErrorKind::Interrupted => continue,
-            -1 => return Err(io::Error::last_os_error()),
-            _ => {}
-        }
-        let (stream, _) = listener.accept()?;
-        match read_message(&stream) {
+    let mut inbox = wire::Inbox::new(listener)?;
+    while let Some((stream, request)) = inbox.next()? {
+        match request {
             Err(e) => send(stream, Err(e.into())),
             Ok(Request::Stop) => {
                 *stopping = Some(stream);
@@ -304,4 +302,37 @@ fn accept(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lost_reply_does_not_resubmit_a_run() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Some(root.path().to_owned());
+        let path = socket(home.clone()).unwrap();
+        let listener = UnixListener::bind(&path).unwrap();
+        let mut inbox = wire::Inbox::new(&listener).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let caller = thread::spawn(move || {
+            let run = Request::Run {
+                cwd: PathBuf::from("/"),
+                args: vec!["codel".into(), "execute".into()],
+            };
+            let _ = tx.send(exchange(home, run, true).err());
+        });
+        let (stream, request) = inbox.next().unwrap().unwrap();
+        assert!(matches!(request, Ok(Request::Run { .. })));
+        // Simulate a worker that committed State but lost the connection.
+        drop(stream);
+        let result = rx.recv_timeout(Duration::from_secs(5));
+        let next = listener.accept();
+        fs::remove_file(path).unwrap();
+        assert!(matches!(next, Err(e) if e.kind() == ErrorKind::WouldBlock));
+        let error = result.unwrap().unwrap();
+        assert!(error.to_string().contains("execution outcome unknown"));
+        caller.join().unwrap();
+    }
 }

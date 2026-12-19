@@ -475,7 +475,6 @@ fn format_imported_features_and_groups() {
     from: repayments
     source:
       where: {all: [subject == facts.amount, region == facts.amount]} # 查询条件
-      timestamp: occurred_at
     feature:
       - id: max_days_late
         aggregate: {method: MAX, field: days_late, window: 90d}
@@ -510,7 +509,6 @@ feature:
     source:
       where:  # 查询条件
         all: [subject == facts.amount, region == facts.amount]
-      timestamp: occurred_at
 
     feature:
       - id: max_days_late
@@ -642,7 +640,7 @@ feature_sources:
     fields: {}
 revision: abc123 # snapshot
 
-schema_version: 11
+schema_version: 12
 services:
   records: {}
 "#;
@@ -659,7 +657,7 @@ services:
     assert_eq!(
         formatted,
         r#"# Resource Catalog
-schema_version: 11
+schema_version: 12
 revision: abc123 # snapshot
 
 destinations:
@@ -702,11 +700,11 @@ fn fmt_standalone_runtime_yaml_needs_no_registry_or_provider() {
     let root = tmp.path();
     for (flag, name, src, expected) in [
         ("--catalog", "flow.yaml",
-         "{lists: {}, revision: abc, schema_version: 11} # snapshot\n",
-         "# snapshot\nschema_version: 11\nrevision: abc\n\nlists: {}\n"),
+         "{lists: {}, revision: abc, schema_version: 12} # snapshot\n",
+         "# snapshot\nschema_version: 12\nrevision: abc\n\nlists: {}\n"),
         ("--catalog", "snapshot.yml",
-         "revision: v1\nlists: {a: {description: A}, b: {description: B}}\nschema_version: 11\n",
-         "schema_version: 11\nrevision: v1\n\nlists:\n  a:\n    description: \"A\"\n\n  b:\n    description: \"B\"\n"),
+         "revision: v1\nlists: {a: {description: A}, b: {description: B}}\nschema_version: 12\n",
+         "schema_version: 12\nrevision: v1\n\nlists:\n  a:\n    description: \"A\"\n\n  b:\n    description: \"B\"\n"),
         ("--bindings", "bindings.yaml",
          "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: 'It''s a review'\n        params: {}\n      metric: {}\n",
          "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: \"It's a review\"\n        params: {}\n\n      metric: {}\n"),

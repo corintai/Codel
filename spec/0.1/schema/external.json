@@ -49,7 +49,6 @@
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
         "available_at_field": {"$ref": "common.json#/definitions/identifier"},
-        "timestamp_field": {"$ref": "common.json#/definitions/text"},
         "when": {"$ref": "#/definitions/rowFilter"},
         "method": {
           "enum": ["COUNT", "SUM", "AVG", "MIN", "MAX", "DISTINCT", "STDDEV", "MEDIAN", "PERCENTILE"]
@@ -90,17 +89,19 @@
         "dimension": {"$ref": "common.json#/definitions/text"},
         "dimension_value": {"$ref": "common.json#/definitions/boundScalar"},
         "available_at_field": {"$ref": "common.json#/definitions/identifier"},
-        "timestamp_field": {"$ref": "common.json#/definitions/text"},
         "when": {"$ref": "#/definitions/rowFilter"},
         "method": {"const": "TIME_SINCE"},
         "unit": {
           "enum": ["MINUTES", "HOURS", "DAYS"]
-        },
-        "fallback": {"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}
+        }
       },
       "required": ["id", "type", "method", "from", "dimension", "dimension_value", "unit"]
     },
     "expressionFeature": {
+      "allOf": [{"$ref": "#/definitions/expressionFields"}],
+      "required": ["method"]
+    },
+    "expressionFields": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -142,7 +143,6 @@
         },
         "version": {"type": "string"},
         "type": {"const": "LOOKUP"},
-        "fallback": {},
         "lookup": {"$ref": "#/definitions/lookupQuery"}
       },
       "required": ["id", "from", "type", "lookup"]

@@ -10,6 +10,9 @@ type Fields = BTreeMap<String, Value>;
 #[serde(deny_unknown_fields)]
 pub struct Fixtures {
     as_of: i64,
+    /// Offline provider bindings, keyed by logical source (never Feature ID).
+    #[serde(default)]
+    timestamps: BTreeMap<String, String>,
     responses: Fields,
     calls: Vec<String>,
     #[serde(default)]
@@ -111,6 +114,28 @@ impl Fixtures {
             let response = reply(&id).ok_or_else(|| invalid(format!("missing reply for {id}")))?;
             if let Some(code) = response["error"].as_str() {
                 return Err(err(code, "simulated provider failure"));
+            }
+            if call.kind == "feature" && response.is_array() {
+                let timestamp = match (
+                    policy.0.source_timestamps.get(&call.binding),
+                    self.timestamps.get(&call.binding),
+                ) {
+                    (Some(a), Some(b)) if a != b => {
+                        return Err(err("E_BINDING", "fixture timestamp differs from Catalog"))
+                    }
+                    (Some(t), _) | (None, Some(t)) => t,
+                    (None, None) => {
+                        return Err(err(
+                            "E_BINDING",
+                            format!("missing timestamp for {}", call.binding),
+                        ))
+                    }
+                };
+                let mut snapshot = serde_json::json!({"timestamp":timestamp, "rows":response});
+                if let Some(input) = policy.0.feature_inputs.get(&call.id) {
+                    snapshot["input_type"] = Value::String(input.clone());
+                }
+                return Ok(snapshot);
             }
             // Without a Catalog a fixture may supply the matching mode along with its snapshot.
             if call.kind == "list" {

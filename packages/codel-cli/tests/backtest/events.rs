@@ -365,16 +365,16 @@ fn e3_time_window_proof_and_freshness_error() {
         all:
           - amount == facts.amount
           - 'status in ["paid", "complete"]'
-      window: {size: 24h, on: at}
+      window: 24h
       available_at: visible
 "#;
     let p = write_policy(root, "new", &policy, SCHEMA);
     let plan = EventPlan::new(&p);
     let facts = json!({"amount":10});
-    let raw = json!([
+    let raw = json!({"timestamp":"at","rows":[
         {"amount":10,"status":"paid","at":"1970-01-01T00:16:39Z","visible":999},
         {"amount":10,"status":"paid","at":"1970-01-01T00:16:39Z","visible":"1970-01-01T00:16:40.800Z"}
-    ]);
+    ]});
     let mut data = vec![];
     for (id, response) in [
         ("late", Ok(raw.clone())),

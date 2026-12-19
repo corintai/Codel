@@ -27,7 +27,8 @@ search for an ordinary condition on a known input.
 - For a precomputed value, check the lookup contract. Keep calculation
   filters and windows in the computation that produces it. Distinguish
   missing rows, stored null, zero, incomplete coverage and provider failure.
-  Add a fallback only when its meaning is established for all relevant cases.
+  Handle a missing Lookup or Temporal result with an explicit Pipeline
+  null check. Feature errors terminate evaluation. Never emit `fallback`.
 - If a binding is unavailable, state what could not be verified. Never
   invent a provider, infer a request field from a table column, or embed
   credentials. For other external resources apply the same contract checks
@@ -145,11 +146,12 @@ and [expression grammar](../../../spec/0.1/expression.md).
   backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
 - Choose exactly one [Feature operator](../../../spec/0.1/feature.md#field-selection)
   per new item. Use `from` and `where` for history queries and SQL
-  lookups. Give a timed aggregate a `window` with `size` and `on` fields.
+  lookups. Write `window: 10m` on a timed aggregate. For a formula, use
+  `expression` directly and omit the deprecated `type` and `method` selectors.
   Use `where.all` for multiple predicates. Separate Features,
   groups and the group's `source` and `feature` sections with a blank line.
 - Share an event source through [Feature groups](../../../spec/0.1/feature.md#feature-groups).
-  Put `from` beside the group ID, `where` and `timestamp` in `source`, and
+  Read the event time field from the Catalog. Put `from` beside the group ID, `where` in `source`, and
   durations like `window: 10m` on member aggregates. Reference members as
   `feature.<id>` via `import.features`. Keep expressions outside the group.
 - Use `facts.email in list.blocked_emails` for membership. The Catalog

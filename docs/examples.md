@@ -148,9 +148,9 @@ In `corint/risk`, open `features/balances.yaml`. Command-click or Ctrl-click
 feature_sources:
   fund_reservations:
     description: "账户资金预占记录，每条记录代表一次资金预占。"
+    timestamp: event_timestamp
     aggregate:
       dimensions: [account_id]
-      timestamp: event_timestamp
       methods: [SUM]
     fields:
       account_id: {type: STRING, description: "资金所属账户的唯一标识"}
@@ -491,6 +491,9 @@ cannot contact a live service, persist State or dispatch Actions.
    per call key. Examples include `service.borrower_records.income`, `lookup.outstanding`,
    `feature.pending` and `commit`. A reply such as `{"error":"E_TIMEOUT"}`
    simulates a provider failure. A missing reply fails the run.
+   For row arrays the offline provider binds `timestamps` by logical source,
+   for example `{"fund_reservations":"event_timestamp"}`. With a Catalog,
+   the suite can omit this map. Any supplied value must match the Catalog.
 3. Each entry in `cases` starts from the baseline. Give it a unique `name`,
    the ordered `calls` and either `expected` or `error`. Use `facts` to replace
    top-level fields and `responses` to replace whole replies. A case-specific

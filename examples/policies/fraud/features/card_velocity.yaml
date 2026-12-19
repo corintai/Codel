@@ -7,6 +7,4 @@ feature:
         all:
           - subject == facts.subject
           - status == "declined"
-      window:
-        size: 10m
-        on: occurred_at
+      window: 10m

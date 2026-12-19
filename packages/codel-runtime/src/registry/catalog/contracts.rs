@@ -37,7 +37,7 @@ pub(super) fn project_feature(
         let query = &c[mode];
         if query.is_null()
             || !permitted(cap)
-            || query.get("timestamp").is_some_and(|x| !allowed(x))
+            || (cap != Lookup && !allowed(&c["timestamp"]))
             || (!output.uses_string_keys() && !items(&query["keys"]).iter().all(allowed))
             || query
                 .get("dimensions")
@@ -50,6 +50,9 @@ pub(super) fn project_feature(
             xs.retain(allowed);
         }
         any = true;
+    }
+    if c.get("aggregate").is_none() && c.get("temporal").is_none() {
+        c.as_object_mut().unwrap().remove("timestamp");
     }
     any
 }
@@ -89,18 +92,19 @@ pub(super) fn validate_catalog(data: &V) -> Result<()> {
             if kind != "feature" || entry.get("format").is_some() || entry.get("value").is_some() {
                 continue;
             }
+            if let Some(field) = entry.get("timestamp") {
+                let ty = &entry["fields"][text(field)]["type"];
+                if !matches!(text(ty), "INTEGER" | "STRING") {
+                    return Err(invalid_catalog());
+                }
+            }
             for (mode, _) in MODES {
                 let query = &entry[mode];
                 for field in items(&query["keys"])
                     .iter()
                     .chain(items(&query["dimensions"]))
-                    .chain(query.get("timestamp"))
                 {
-                    let ty = &entry["fields"][text(field)]["type"];
-                    if ty.is_null()
-                        || (field == &query["timestamp"]
-                            && !matches!(text(ty), "INTEGER" | "STRING"))
-                    {
+                    if entry["fields"].get(text(field)).is_none() {
                         return Err(invalid_catalog());
                     }
                 }
@@ -158,6 +162,15 @@ impl RuntimeConfig {
                     if !redis && declared.get(id).is_none_or(Map::is_empty) {
                         return Err(bad());
                     }
+                    if let Some(field) = c.get("timestamp") {
+                        let ty = declared
+                            .get(id)
+                            .and_then(|fields| fields.get(text(field)))
+                            .ok_or_else(bad)?;
+                        if !matches!(ty.as_str(), "INTEGER" | "STRING") {
+                            return Err(bad());
+                        }
+                    }
                     for (mode, cap) in MODES {
                         let Some(query) = c.get(mode) else { continue };
                         if !entry.routes.contains_key(&cap) || (redis && cap != Lookup) {
@@ -169,15 +182,8 @@ impl RuntimeConfig {
                         for field in items(&query["keys"])
                             .iter()
                             .chain(items(&query["dimensions"]))
-                            .chain(query.get("timestamp"))
                         {
-                            let ty = declared
-                                .get(id)
-                                .and_then(|cs| cs.get(text(field)))
-                                .ok_or_else(bad)?;
-                            if field == &query["timestamp"]
-                                && !matches!(ty.as_str(), "INTEGER" | "STRING")
-                            {
+                            if !declared[id].contains_key(text(field)) {
                                 return Err(bad());
                             }
                         }

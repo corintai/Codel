@@ -90,7 +90,7 @@ impl Provider for Db {
                     .unwrap()
                     .collect::<rusqlite::Result<Vec<_>>>()
                     .unwrap();
-                Ok(Value::Array(rows))
+                Ok(json!({"timestamp":"occurred_at","rows":rows}))
             }
             ("feature", _, "account_age_days") => {
                 let mut stmt = db
@@ -106,7 +106,7 @@ impl Provider for Db {
                     .unwrap()
                     .collect::<rusqlite::Result<Vec<_>>>()
                     .unwrap();
-                Ok(Value::Array(rows))
+                Ok(json!({"timestamp":"created_at","rows":rows}))
             }
             ("lookup", _, "customer_trust_score") => {
                 let score = db

@@ -31,7 +31,9 @@ An invocation returns one object with either `ok` or `error`. Release it with
 when a State batch was definitively rejected. No exceptions may cross the ABI.
 If the requested historical snapshot is unavailable, return
 `{"error":"E_AS_OF_UNAVAILABLE"}` through the callback or `resume`.
-This stops execution even when the Feature defines a fallback.
+Feature failures stop execution. Report a successful Lookup miss as
+`{"ok":{"found":false}}` and a stored null as `{"ok":{"found":true,"value":null}}`.
+Both yield null in the policy.
 
 | Operation | Input | Successful value |
 |---|---|---|

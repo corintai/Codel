@@ -7,16 +7,13 @@ feature:
         all:
           - subject == facts.subject
           - status == "failed"
-      window:
-        size: 1h
-        on: occurred_at
+      window: 1h
 
   - id: account_days
     from: account_openings
     temporal:
       method: TIME_SINCE
       where: subject == facts.subject
-      on: occurred_at
       unit: DAYS
 
   - id: pressure

@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"transfer_history": "occurred_at"},
   "responses": {
     "service.applicant_verification.identity": {
       "status": 200,

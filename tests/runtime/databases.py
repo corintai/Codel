@@ -65,7 +65,7 @@ def run(driver):
                     result = p.execute({"user_id": key}, 120)
                     assert result == {"outcome": "DECLINE", "set": {"count": count}}, result
                     assert type(result["set"]["count"]) is int
-                assert p.execute({"user_id": "empty"}, 120)["outcome"] == "PASS"
+                assert p.execute({"user_id": "empty"}, 120)["outcome"] == "HOLD"
                 for key, code in [("bob", "E_FEATURE_FRESHNESS"), ("other", "E_AS_OF_UNAVAILABLE")]:
                     try:
                         p.execute({"user_id": key}, 120)

@@ -12,9 +12,9 @@ provider:
         fields:
           subject: {type: STRING, description: "账户主体编号"}
           occurred_at: {type: STRING, description: "开户时间，UTC ISO 8601 字符串"}
+        timestamp: occurred_at
         temporal:
           dimensions: [subject]
-          timestamp: occurred_at
 
       login_attempts:
         table: attempts
@@ -23,9 +23,9 @@ provider:
           subject: {type: STRING, description: "账户主体编号"}
           status: {type: STRING, description: "登录结果，failed 表示失败，success 表示成功"}
           occurred_at: {type: INTEGER, description: "登录尝试时间，UTC Unix 秒"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [subject]
-          timestamp: occurred_at
           methods: [COUNT]
 
       transfer_history:
@@ -38,9 +38,9 @@ provider:
           status: {type: STRING, description: "交易状态，settled 表示已结算，failed 表示失败"}
           occurred_at: {type: INTEGER, description: "转账时间，UTC Unix 秒"}
           recorded_at: {type: INTEGER, description: "流水可供决策查询的时间，UTC Unix 秒"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [subject]
-          timestamp: occurred_at
           methods: [SUM, DISTINCT, AVG, PERCENTILE, STDDEV, MIN, MAX, MEDIAN]
 
       customer_registrations:
@@ -49,9 +49,9 @@ provider:
         fields:
           customer_id: {type: STRING, description: "客户编号"}
           created_at: {type: STRING, description: "注册时间，UTC ISO 8601 字符串"}
+        timestamp: created_at
         temporal:
           dimensions: [customer_id]
-          timestamp: created_at
 
       customer_scores:
         description: "每位客户当前的信任评分。"
@@ -68,9 +68,9 @@ provider:
           account_id: {type: STRING, description: "登录账户编号"}
           device: {type: STRING, description: "登录设备编号，用于统计不同设备数"}
           at: {type: INTEGER, description: "登录时间，UTC Unix 秒"}
+        timestamp: at
         aggregate:
           dimensions: [account_id]
-          timestamp: at
           methods: [DISTINCT]
 
       user_login_events:
@@ -79,9 +79,9 @@ provider:
           user_id: {type: STRING, description: "用户编号"}
           status: {type: STRING, description: "登录结果，failed 表示登录失败"}
           at: {type: INTEGER, description: "登录时间，UTC Unix 秒"}
+        timestamp: at
         aggregate:
           dimensions: [user_id]
-          timestamp: at
           methods: [COUNT]
 
       payment_history:
@@ -94,9 +94,9 @@ provider:
           currency: {type: STRING, description: "支付币种代码，例如 USD"}
           status: {type: STRING, description: "支付状态，settled 表示已结算"}
           occurred_at: {type: STRING, description: "支付时间，UTC ISO 8601 字符串"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [customer_id]
-          timestamp: occurred_at
           methods: [COUNT, SUM]
 
     lists:
@@ -119,9 +119,9 @@ provider:
           subject: {type: STRING, description: "银行卡编号"}
           status: {type: STRING, description: "授权结果，declined 表示拒绝，approved 表示通过"}
           occurred_at: {type: INTEGER, description: "交易尝试时间，UTC Unix 秒"}
+        timestamp: occurred_at
         aggregate:
           dimensions: [subject]
-          timestamp: occurred_at
           methods: [COUNT]
 
   - id: payments_risingwave

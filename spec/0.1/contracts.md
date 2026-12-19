@@ -35,9 +35,25 @@ execution when it becomes available. Accept an `INTEGER` input where
 Descriptions explain business meaning and units. They never supply names,
 types, defaults or permissions.
 
+## Policy and host checks
+
+The host validates the Catalog format, revision and binding configuration
+before supplying the logical contracts. Policy validation uses the published
+names, capabilities, signatures, constraints and types below. No connection
+details or credentials are needed to check a policy against a Catalog.
+Without a Catalog, check all types known from the policy and input schema.
+Defer only checks that require unavailable contracts or dynamic values.
+
+A signature describes the type of a present value. A parameter marked
+`required: false` may be omitted. This flag does not permit an explicit
+null. Apply each operation's absence rules separately, including
+[Lookup misses](feature.md#lookup-results), [empty aggregates](feature.md#aggregate-result-types)
+and [call failures](service.md#output-scope). A nullable result still has
+to match its declared type whenever present.
+
 ## Reading a Resource Catalog entry
 
-Resource Catalog v11 groups entries by role at the top level, alongside
+Resource Catalog v12 groups entries by role at the top level, alongside
 `schema_version` and `revision`. A missing group, entry or operation
 grants no access. Each group maps globally unique logical names to inline
 signatures. Use the map key, including any dots, as the complete `from`
@@ -67,7 +83,7 @@ that source or a write to a State bound to `attempts`.
 
 | Contract | Fields to match |
 |---|---|
-| Feature | Read `fields` or `value` on the entry. For lookup use `lookup.keys`. For `aggregate` use `methods`, `dimensions` and an optional `timestamp`. For `temporal` use `dimensions` and `timestamp`. |
+| Feature | Read `fields` or `value` on the entry. For lookup use `lookup.keys`. For `aggregate` use `methods` and `dimensions`. For `temporal` use `dimensions`. Both require the same source-level `timestamp`. |
 | List | `key.type`, `match_type` |
 | Graph | `start.type`, `relation`, `target`, `max_hops` |
 | State | `key_types`, `value_types` |
@@ -106,11 +122,34 @@ Join the values with `:` in declared key order. Use a single value as supplied.
 
 For an aggregate or temporal query, choose one allowed dimension and
 match its type. Check every referenced column and comparison operand.
-Use the published timestamp for a window or elapsed time, including when
-the policy relies on the timestamp default. A source without a timestamp
-cannot serve a window. Check the allowed methods. Numeric aggregates need a
+Published fields are scalar. Reject a nested path through one of these
+fields. Compare signed numeric literals by their numeric type just like
+positive literals. For a string `subject`, both `subject == -1` and
+`subject.foo == "x"` fail with `E_BINDING`.
+Read `feature_sources.<name>.timestamp` for [event time](feature.md#event-time).
+It names one `INTEGER` or `STRING` field in `fields`. Reject a missing,
+unknown or incompatible field with `E_BINDING`. A lookup-only source
+omits `timestamp`. If a query names an `available_at` field, also check
+that it is an `INTEGER` or `STRING` field. For example, both operations below use `placed_at`
+even if the order was updated later.
+
+```yaml
+feature_sources:
+  orders:
+    timestamp: placed_at
+    fields:
+      customer_id: {type: STRING}
+      placed_at: {type: INTEGER}
+      updated_at: {type: INTEGER}
+    aggregate: {dimensions: [customer_id], methods: [COUNT]}
+    temporal: {dimensions: [customer_id]}
+```
+
+Check the allowed methods. Numeric aggregates need a
 numeric field. `DISTINCT` accepts any published scalar field. `COUNT` ignores
-the field. A nullable column does not guarantee a result.
+the field. Infer the [aggregate result type](feature.md#aggregate-result-types)
+from the method and declared field type. Check [precision and rounding](feature.md#precision-and-rounding)
+before delegating calculations. A nullable column does not guarantee a result.
 
 For example, assume a source named `credit.profiles` supports only
 `lookup` with key `subject: STRING` and result column
