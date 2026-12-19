@@ -21,7 +21,7 @@ const FEATURE: &str = r#"feature:
       method: DISTINCT
       field: account_id
       where: device_id == facts.device_id
-      window: {size: 24h, on: at}
+      window: 24h
       available_at: visible
 "#;
 const CONTRACT: &str = "name: signals
@@ -145,7 +145,12 @@ fn p2a_1_4_engine_calls_visibility_and_strict_baseline() {
         root,
         "extra",
         &[
-            extra(plan, &r, 2, Value::Array(rows)),
+            extra(
+                plan,
+                &r,
+                2,
+                json!({"timestamp":"at","rows":Value::Array(rows)}),
+            ),
             first,
             extra(plan, &r, 1, count(8)),
         ],

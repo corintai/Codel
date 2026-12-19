@@ -32,10 +32,12 @@ fn no_connector_or_secret_access_for_offline_catalog() {
                             "description": "One row per login",
                             "fields": {
                                 "uid": "STRING",
+                                "at": "INTEGER",
                                 "successful": {"type":"BOOLEAN","description":"Login succeeded"},
                                 "tenant": {"type":"STRING","description":"Scope only"},
                                 "secret_field": {"type":"INTEGER","description":"Restricted column"}
                             },
+                            "timestamp": "at",
                             "aggregate": {"dimensions":["uid"],"methods":["COUNT"]}
                         },
                         "hidden": {
@@ -47,7 +49,7 @@ fn no_connector_or_secret_access_for_offline_catalog() {
                     },
                     "access": {
                         "scope": {"tenant":"x"},
-                        "tables": {"internal_events":{"columns":["uid","successful","tenant"]}}
+                        "tables": {"internal_events":{"columns":["uid","successful","tenant","at"]}}
                     }
                 },
                 {
@@ -168,6 +170,7 @@ fn no_connector_or_secret_access_for_offline_catalog() {
         logins["fields"],
         json!({
             "uid":{"type":"STRING"},
+            "at":{"type":"INTEGER"},
             "successful":{"type":"BOOLEAN","description":"Login succeeded"}
         })
     );
@@ -207,7 +210,7 @@ fn feature_source_descriptions_are_local_and_part_of_the_catalog_revision() {
                         "fields": {"uid":"STRING","score":{"type":"NUMBER","description":"Probability of default"}},
                         "lookup": {"keys":["uid"]}
                     },
-                    "attempts": {"fields":{"uid":"STRING"},"aggregate":{"dimensions":["uid"],"methods":["COUNT"]}}
+                    "attempts": {"fields":{"uid":"STRING","at":"INTEGER"},"timestamp":"at","aggregate":{"dimensions":["uid"],"methods":["COUNT"]}}
                 }
             }
         ]
@@ -357,7 +360,7 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
         let catalog = config.catalog();
         policy.check_catalog(&catalog).unwrap();
         let snapshot = json!(catalog);
-        assert_eq!(snapshot["schema_version"], 11);
+        assert_eq!(snapshot["schema_version"], 12);
         let loaded = ResourceCatalog::from_json(&serde_json::to_vec(&catalog).unwrap()).unwrap();
         policy.check_catalog(&loaded).unwrap();
         for (group, entries) in snapshot.as_object().unwrap() {

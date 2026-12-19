@@ -1,10 +1,11 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"fund_reservations": "event_timestamp"},
   "responses": {
     "lookup.outstanding": {"found": true, "value": 800000},
     "feature.pending": [
-      {"account_id": "acct_4", "amount_cents": 50000, "status": "pending"},
-      {"account_id": "acct_4", "amount_cents": 600000, "status": "released"},
+      {"account_id": "acct_4", "event_timestamp": 1767225500, "amount_cents": 50000, "status": "pending"},
+      {"account_id": "acct_4", "event_timestamp": 1767225500, "amount_cents": 600000, "status": "released"},
       {"account_id": "other", "amount_cents": 400000, "status": "pending"}
     ]
   },
@@ -83,7 +84,7 @@
       "name": "negative pending balance",
       "responses": {
         "feature.pending": [
-          {"account_id": "acct_4", "amount_cents": -1, "status": "pending"}
+          {"account_id": "acct_4", "event_timestamp": 1767225500, "amount_cents": -1, "status": "pending"}
         ]
       },
       "calls": ["feature.pending", "lookup.outstanding"],

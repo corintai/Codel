@@ -7,7 +7,7 @@ const assert = require('node:assert/strict')
     try {
       assert.equal(p.execute({ device: 'device-7' }, 0).outcome, 'REVIEW')
       const catalog = p.catalog()
-      assert.equal(catalog.schema_version, 11)
+      assert.equal(catalog.schema_version, 12)
       assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }

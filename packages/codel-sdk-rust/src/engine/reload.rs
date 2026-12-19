@@ -142,16 +142,16 @@ pub(super) fn changes(inputs: &Inputs) -> Inputs {
 pub(super) struct Worker {
     stop: Arc<AtomicBool>,
     wake: mpsc::SyncSender<()>,
-    task: Option<thread::JoinHandle<()>>,
+    thread_id: thread::ThreadId,
+    stopped: std::sync::Mutex<mpsc::Receiver<()>>,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.try_send(());
-        if let Some(task) = self.task.take() {
-            if task.thread().id() != thread::current().id() {
-                let _ = task.join();
-            }
+        if self.thread_id != thread::current().id() {
+            // A disconnected channel also releases us if the loader panics.
+            let _ = self.stopped.get_mut().unwrap().recv();
         }
     }
 }
@@ -176,7 +176,7 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
         let mut watcher = None;
         if config.mode == ReloadMode::Watch {
             let signal = wake.clone();
-            let observed = self.core.clone();
+            let observed = Arc::downgrade(&self.core);
             let error = |_: notify::Error| err("E_RELOAD_WATCH", "cannot watch policy source");
             let mut notify = RecommendedWatcher::new(
                 move |event: notify::Result<notify::Event>| {
@@ -184,7 +184,10 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
                         if event.kind.is_access() {
                             return;
                         }
-                        let files = observed.inputs();
+                        let Some(core) = observed.upgrade() else {
+                            return;
+                        };
+                        let files = core.inputs();
                         if !event.need_rescan()
                             && !event.paths.is_empty()
                             && !event
@@ -208,8 +211,11 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
                     .parent()
                     .ok_or_else(|| err("E_RELOAD_WATCH", "missing parent"))?
             };
-            notify
-                .watch(
+            // Install all roots in one transaction. On macOS each separate
+            // watch() would stop, join and restart the FSEvents stream.
+            let mut paths = notify.paths_mut();
+            paths
+                .add(
                     root,
                     if recursive {
                         RecursiveMode::Recursive
@@ -220,11 +226,12 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
                 .map_err(error)?;
             for input in inputs.keys().filter(|path| !path.starts_with(root)) {
                 if let Some(parent) = input.parent() {
-                    notify
-                        .watch(parent, RecursiveMode::NonRecursive)
+                    paths
+                        .add(parent, RecursiveMode::NonRecursive)
                         .map_err(error)?;
                 }
             }
+            paths.commit().map_err(error)?;
             watcher = Some(notify);
         }
         {
@@ -239,17 +246,26 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
         let stop = Arc::new(AtomicBool::new(false));
         let shutdown = stop.clone();
         let core = self.core.clone();
+        let (done, stopped) = mpsc::channel();
         let task = thread::Builder::new()
             .name("codel-reload".into())
             .spawn(move || {
-                let _watcher = watcher;
                 monitor(core, config, shutdown, rx);
+                // No more reloads are possible and the worker has released the
+                // core. FSEvents may block for seconds draining a native stream.
+                // Let this thread finish that cleanup without retaining a policy.
+                #[cfg(not(target_os = "macos"))]
+                drop(watcher);
+                let _ = done.send(());
+                #[cfg(target_os = "macos")]
+                drop(watcher);
             })
             .map_err(|_| err("E_RELOAD_WATCH", "cannot start reload worker"))?;
         self.worker = Some(Worker {
             stop,
             wake,
-            task: Some(task),
+            thread_id: task.thread().id(),
+            stopped: std::sync::Mutex::new(stopped),
         });
         Ok(self)
     }

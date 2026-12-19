@@ -39,7 +39,17 @@ fn feature_modes_keys_and_types() {
     let c = catalog("risk");
     let lookup = r#"feature: [{id: points, from: borrower_profiles, lookup: {where: subject == facts.subject, field: credit_points}}]"#;
     let make = |s: &str| value(s, "feature.points");
-    make(lookup).check_catalog(&c).unwrap();
+    let resolved = make(lookup).with_catalog(&c).unwrap();
+    let read = |v: Value| {
+        resolved.feature_values(
+            &["points"],
+            json!({"subject":"x","n":1}),
+            120,
+            &|_: &codel::Call| Ok(json!({"found":true,"value":v})),
+        )
+    };
+    assert_eq!(read(json!(null)).unwrap()["points"], Value::Null);
+    assert_eq!(read(json!("wrong type")).unwrap_err().code, "E_BINDING");
     rejects(
         &c,
         make(&lookup.replace("subject ==", "id ==")),
@@ -81,11 +91,6 @@ fn feature_modes_keys_and_types() {
         ("amount_cents", "status", "NUMBER"),
         ("account_id", "status", "dimension"),
         (
-            "field: amount_cents",
-            "field: amount_cents, window: {size: 1h, on: status}",
-            "timestamp",
-        ),
-        (
             "where: account_id == facts.subject",
             "where: {all: [account_id == facts.subject, status == 3]}",
             "STRING",
@@ -93,13 +98,12 @@ fn feature_modes_keys_and_types() {
     ] {
         rejects(&c, make(&sum.replace(a, b)), why)
     }
-    let temporal = r#"feature: [{id: points, from: account_openings, temporal: {method: TIME_SINCE, where: subject == facts.subject, on: occurred_at, unit: DAYS}}]"#;
+    let temporal = r#"feature: [{id: points, from: account_openings, temporal: {method: TIME_SINCE, where: subject == facts.subject, unit: DAYS}}]"#;
     let c = catalog("fraud");
     make(temporal).check_catalog(&c).unwrap();
-    rejects(
-        &c,
-        make(&temporal.replace("occurred_at", "subject")),
-        "timestamp",
+    assert_eq!(
+        c.describe("account_openings").unwrap()["timestamp"],
+        "occurred_at"
     );
 }
 #[test]
@@ -208,6 +212,129 @@ fn bad_binding(doc: Value) {
     assert_eq!(Bindings::from_value(&doc).err().unwrap().code, "E_BINDING");
 }
 #[test]
+fn one_source_timestamp_is_required_and_projected_for_both_modes() {
+    let mut doc = json!({"provider":[{
+        "id":"db","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+        "feature_sources":{"events":{
+            "field":"records","fields":{"uid":"STRING","at":"INTEGER","event_timestamp":"INTEGER","ok":"BOOLEAN"},
+            "lookup":{"keys":["uid"]},
+            "aggregate":{"dimensions":["uid"],"methods":["COUNT"]},
+            "temporal":{"dimensions":["uid"]},
+            "timestamp":"at"
+        }}
+    }]});
+    let original = Bindings::from_value(&doc).unwrap().catalog();
+    rejects(&original, value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, available_at: ok}}]", "feature.count"), "publication timestamp");
+    let entry = original.describe("events").unwrap();
+    assert_eq!(entry["timestamp"], "at");
+    for mode in ["aggregate", "temporal"] {
+        assert!(entry[mode].get("timestamp").is_none());
+        let mut old = doc.clone();
+        old["provider"][0]["feature_sources"]["events"][mode]["timestamp"] = json!("at");
+        bad_binding(old);
+        let mut missing = doc.clone();
+        let source = missing["provider"][0]["feature_sources"]["events"]
+            .as_object_mut()
+            .unwrap();
+        source.remove(mode);
+        source.remove("timestamp");
+        bad_binding(missing);
+    }
+    for invalid in [
+        json!("unknown"),
+        json!("ok"),
+        json!(["at", "event_timestamp"]),
+        Value::Null,
+    ] {
+        let mut invalid_doc = doc.clone();
+        invalid_doc["provider"][0]["feature_sources"]["events"]["timestamp"] = invalid;
+        bad_binding(invalid_doc);
+    }
+    let mut text_time = doc.clone();
+    let source = &mut text_time["provider"][0]["feature_sources"]["events"];
+    source["fields"]["at"] = json!("STRING");
+    Bindings::from_value(&text_time).unwrap();
+    text_time["provider"][0]["feature_sources"]["events"]
+        .as_object_mut()
+        .unwrap()
+        .remove("field");
+    bad_binding(text_time);
+    let mut snapshot = serde_json::to_value(&original).unwrap();
+    snapshot["feature_sources"]["events"]
+        .as_object_mut()
+        .unwrap()
+        .remove("timestamp");
+    assert_eq!(
+        ResourceCatalog::from_json(&serde_json::to_vec(&snapshot).unwrap())
+            .err()
+            .unwrap()
+            .code,
+        "E_BINDING"
+    );
+    doc["provider"][0]["feature_sources"]["events"]["timestamp"] = json!("event_timestamp");
+    let switched = Bindings::from_value(&doc).unwrap().catalog();
+    assert_ne!(original.revision(), switched.revision());
+    let p = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
+    let facts = json!({"subject":"x","n":0});
+    let mut fixture = json!({"as_of":120,"calls":["feature.count"],
+        "responses":{"feature.count":[{"uid":"x","at":60,"event_timestamp":120}]}});
+    let run = |catalog, f: &Value| {
+        let policy = p.with_catalog(catalog).unwrap();
+        let suite = codel::Fixtures::parse(&serde_json::to_vec(f).unwrap()).unwrap();
+        let record = suite.record(&policy, facts.clone(), None, None).unwrap();
+        assert_eq!(policy.replay(&record).unwrap(), record);
+        record.result
+    };
+    assert_eq!(run(&original, &fixture).unwrap()["set"]["v"], 1);
+    assert_eq!(run(&switched, &fixture).unwrap()["set"]["v"], 0);
+    fixture["timestamps"] = json!({"events":"at"});
+    assert_eq!(run(&switched, &fixture).unwrap_err().code, "E_BINDING");
+
+    doc["provider"][0]["access"] = json!({"tables":{"events":{"columns":["uid","at"]}}});
+    let projected = Bindings::from_value(&doc)
+        .unwrap()
+        .catalog()
+        .describe("events")
+        .unwrap();
+    assert!(projected["lookup"].is_object());
+    for k in ["timestamp", "aggregate", "temporal"] {
+        assert!(projected.get(k).is_none());
+    }
+}
+
+#[test]
+fn declared_number_preserves_result_type_for_whole_values_and_replay() {
+    let catalog = Bindings::from_value(&json!({"provider":[{
+        "id":"db","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+        "feature_sources":{"orders":{
+            "field":"records","fields":{"uid":"STRING","at":"INTEGER","amount":"NUMBER"},
+            "aggregate":{"dimensions":["uid"],"methods":["MIN","MAX","SUM"]},"timestamp":"at"
+        }}
+    }]}))
+    .unwrap()
+    .catalog();
+    let fixture = codel::Fixtures::parse(
+        br#"{"as_of":120,"calls":["feature.metric"],
+        "responses":{"feature.metric":[{"uid":"x","at":10,"amount":4}]}}"#,
+    )
+    .unwrap();
+    let facts = json!({"subject":"x","n":0});
+    for method in ["MIN", "MAX", "SUM"] {
+        let p = value(&format!("feature: [{{id: metric, from: orders, aggregate: {{method: {method}, field: amount, where: uid == facts.subject}}}}]"),"feature.metric");
+        let resolved = p.with_catalog(&catalog).unwrap();
+        let record = fixture
+            .record(&resolved, facts.clone(), None, None)
+            .unwrap();
+        assert_eq!(record.result.as_ref().unwrap()["set"]["v"], json!(4.0));
+        assert_eq!(p.replay(&record).unwrap(), record);
+        let pushed = resolved.record(facts.clone(), 120, &|_: &codel::Call| {
+            Ok(json!({"aggregate":method,"value":4}))
+        });
+        assert_eq!(pushed.result.unwrap()["set"]["v"], json!(4.0));
+    }
+}
+
+#[test]
 fn contracts_cannot_publish_settings_or_exceed_grants() {
     let mut doc = json!({
         "provider": [
@@ -248,7 +375,8 @@ fn contracts_cannot_publish_settings_or_exceed_grants() {
                     "profile": {
                         "fields": {"uid":"STRING","secret":"INTEGER","ts":"INTEGER"},
                         "lookup": {"keys":["secret"]},
-                        "aggregate": {"dimensions":["uid","secret"],"methods":["COUNT"],"timestamp":"ts"}
+                        "timestamp":"ts",
+                        "aggregate": {"dimensions":["uid","secret"],"methods":["COUNT"]}
                     }
                 },
                 "access": {"tables":{"profile":{"columns":["uid","ts"]}}}
@@ -367,6 +495,8 @@ fn feature_source_outputs_are_closed_and_are_checked_in_catalogs() {
     value(query, "feature.active")
         .check_catalog(&catalog)
         .unwrap();
+    let formula = query.replace("}}}]", "}}}, {id: bad, expression: 'active + 1'}]");
+    rejects(&catalog, value(&formula, "feature.bad"), "BOOLEAN");
     rejects(
         &catalog,
         value(&query.replace("id: active", "id: absent"), "feature.absent"),
@@ -828,4 +958,63 @@ fn catalog_list_mode_applies_to_offline_snapshots_and_rejects_legacy_bindings() 
     bad_binding(
         json!({"provider":[{"id":"memory","type":"memory","entries":["x"],"lists":{"old":{"description":"Old","key":{"type":"STRING","description":"Member"},"match_types":["EXACT"]}}}]}),
     );
+}
+
+#[test]
+fn catalog_checks_all_numeric_references_but_not_unused_ordering_dependencies() {
+    let c = catalog("risk");
+    let make = |expr: &str| {
+        value(
+            &format!(
+                r#"feature:
+  - {{id: result, expression: "intermediate + 1"}}
+  - {{id: intermediate, dependencies: [label], expression: "{expr}"}}
+  - {{id: disabled, enabled: false, expression: "2"}}
+  - {{id: label, from: borrower_profiles, lookup: {{where: subject == facts.subject, field: subject}}}}"#
+            ),
+            "feature.result",
+        )
+    };
+    for expr in [
+        "label",
+        "feature.label + 1",
+        "label + disabled",
+        "min(disabled, feature.label)",
+        "max(label, disabled)",
+    ] {
+        let e = make(expr).check_catalog(&c).unwrap_err();
+        assert_eq!(e.code, "E_BINDING", "{expr}");
+        assert_eq!(e.field, "/feature/1/expression");
+        assert!(e.message.contains("STRING"), "{e}");
+    }
+    make("facts.n + disabled").check_catalog(&c).unwrap();
+}
+
+#[test]
+fn catalog_checks_signed_literals_and_rejects_scalar_traversal() {
+    let c = catalog("risk");
+    let make = |pred: &str| {
+        value(
+            &format!(
+                r#"feature:
+  - id: count
+    from: loan_repayments
+    aggregate:
+      method: COUNT
+      where:
+        all:
+          - subject == facts.subject
+          - {pred}"#
+            ),
+            "feature.count",
+        )
+    };
+    for n in ["1", "-1", "1.5", "-1.5"] {
+        rejects(&c, make(&format!("subject == {n}")), "STRING");
+        make(&format!("days_late >= {n}"))
+            .check_catalog(&c)
+            .unwrap();
+    }
+    rejects(&c, make("subject.foo == 'x'"), "scalar");
+    rejects(&c, make("days_late contains 1"), "STRING");
 }

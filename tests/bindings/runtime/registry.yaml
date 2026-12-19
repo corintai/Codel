@@ -9,13 +9,15 @@ feature:
     from: user_transaction_counts
     lookup:
       where: user_id == facts.user_id
-    fallback: 0
 
 pipeline:
   id: check_velocity
   name: Check recent transaction count
 
   decision:
+    - when: feature.transaction_count_5m == null
+      results: {outcome: HOLD}
+
     - when: feature.transaction_count_5m > 10
       results:
         outcome: DECLINE

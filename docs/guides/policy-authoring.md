@@ -661,6 +661,25 @@ Keep scoring in the Ruleset. Test compound conditions explicitly and review a
 [historical diff](../../packages/codel-cli/README.md#compare-historical-records-offline)
 before deploying a change.
 
+## Handle missing Feature values
+
+When migrating a Feature, remove `fallback`. Decide what a successful
+miss means in the Pipeline. For example, route `feature.score == null` to
+`HOLD` before comparing the score with a threshold. A score of zero can
+then follow the normal scoring rules. The same pattern handles an empty
+Temporal history. A failed read stops execution before any business
+decision. See [Lookup results](../../spec/0.1/feature.md#lookup-results).
+
+For a calculated value, write `{id: total, expression: "facts.amount * 2"}`.
+The compiler warns about older explicit EXPRESSION declarations. Keep
+the formula, ID and metadata and remove `type` and `method`. Leave
+`aggregate.method` and `temporal.method` in place.
+
+Check the [aggregate return type](../../spec/0.1/feature.md#aggregate-result-types)
+before passing a result to an Action or State. For example, the minimum
+of integer amounts can populate an INTEGER parameter. Their average
+requires NUMBER even when it equals a whole number.
+
 ## Share the source for related Features
 
 Suppose a Rule checks recent declines and another uses all attempts for
@@ -690,10 +709,12 @@ feature:
         all:
           - subject == facts.subject
           - status == "declined"
-      window:
-        size: 10m
-        on: occurred_at
+      window: 10m
 ```
+
+Check `feature_sources.card_attempts.timestamp` in the Catalog to see
+which column counts as [event time](../../spec/0.1/feature.md#event-time).
+If the table has several time columns, the provider selects one in Bindings.
 
 To add the second count, replace that declaration with a group. Move the
 shared row selection into `source`. Keep
@@ -707,7 +728,6 @@ feature_group:
 
     source:
       where: subject == facts.subject
-      timestamp: occurred_at
 
     feature:
       - id: declines_10m

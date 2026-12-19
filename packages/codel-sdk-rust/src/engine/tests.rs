@@ -197,8 +197,10 @@ fn watch_detects_atomic_saves_and_ignores_unrelated_edits() {
     root.set("PASS");
     wait_until(|| engine.revision() == pinned.revision());
     assert_eq!(engine.reload_status().last_error, None);
+    let core = Arc::downgrade(&engine.core);
     let before = std::time::Instant::now();
     drop(engine);
+    assert!(core.upgrade().is_none(), "watcher retained the policy");
     assert!(before.elapsed() < std::time::Duration::from_secs(3));
 }
 

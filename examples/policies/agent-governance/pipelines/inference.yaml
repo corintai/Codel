@@ -27,6 +27,7 @@ pipeline:
           - results.pool.signal == "PASS"
           - feature.weekly_tokens != null
           - feature.request_count > 0
+          - feature.usage_days != null
       next: load
 
     - id: load

@@ -107,7 +107,7 @@ func main() {
 			} `json:"lists"`
 		}
 		check(json.Unmarshal(catalog, &snapshot))
-		if snapshot.Version != 11 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
+		if snapshot.Version != 12 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
 			!strings.Contains(string(decision), "REVIEW") {
 			panic("in-memory bindings")
 		}
@@ -207,7 +207,7 @@ func main() {
 	_, asyncErr := history.ExecuteContext(context.Background(), map[string]int{}, 0)
 	for _, e := range []error{syncErr, asyncErr} {
 		if d, ok := e.(*codel.Diagnostic); !ok || d.Code != "E_AS_OF_UNAVAILABLE" {
-			panic("historical failure used a fallback")
+			panic("historical failure produced a decision")
 		}
 	}
 	ready := make(chan struct{})

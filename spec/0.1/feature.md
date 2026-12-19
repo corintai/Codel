@@ -35,22 +35,23 @@ computing an enabled Feature. Stop at the first failure. A disabled Feature retu
 without computing dependencies. A missing dependency at evaluation is an error.
 
 On first use, evaluate the Feature and its dependencies. Reuse the resulting
-value, including null or a fallback, by Feature ID for the whole request.
+value, including null, by Feature ID for the whole request.
 This includes repeated direct reads and child calls. A skipped read causes
 no query. For example, `all: [feature.score != null, feature.score > 60]` observes
 one value. This request lifetime is independent of any provider cache.
 
 ## Field selection
 
-Put identity, metadata, `dependencies`, `enabled` and any
-`fallback` on the Feature. Put the calculation under exactly one operator.
-Declare `from` beside `id` for all three external operators. Omit it for `expression`. Only `temporal` and `lookup` accept
-a fallback. The following fields go inside the operator.
+Put identity, metadata, `dependencies` and `enabled` on the Feature.
+Choose exactly one operator. Declare `from` beside `id` for all three
+external operators. Omit it for `expression`. Reject `fallback` on every
+Feature, including group members, even when its value is null.
+The following fields go inside the operator.
 
 | Operator | Required fields | Optional fields |
 |---|---|---|
 | `aggregate` | `method`, `where` | `field`, `window`, `available_at`, `percentile` |
-| `temporal` | `method: TIME_SINCE`, `where`, `unit` | `on`, `available_at` |
+| `temporal` | `method: TIME_SINCE`, `where`, `unit` | `available_at` |
 | `lookup` | `where` | `field` |
 | `expression` | A nonblank arithmetic expression string | None |
 
@@ -59,10 +60,32 @@ with `fields`, lookups and field aggregates default `field` to the Feature ID.
 `COUNT` ignores `field`. Scalar lookups and temporal queries
 take no `field`. Reject `by` and `key` on all three operators and group sources.
 
+### Event time
+
+The provider declares exactly one `timestamp` on each logical source that
+supports `aggregate` or `temporal`. The [Catalog](contracts.md#reading-a-resource-catalog-entry)
+inherits this field from Bindings. All queries on that source use it, even
+when the same table has several time columns. Never infer a time field
+from a name or a row. A missing binding fails with `E_BINDING` before
+evaluating rows, even for an empty result.
+
+A Feature selects the source, calculation and optional window. Neither a
+Feature nor a group can name or override the event time field. Reject
+`aggregate.window.on`, `temporal.on` and `feature_group.source.timestamp`
+even when they agree with the source. `available_at` controls publication
+visibility independently of event time.
+
+Event times are integer UTC Unix seconds or timestamp strings. Accept
+RFC 3339 with an offset and `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`
+with optional fractional seconds. Interpret missing offsets as UTC.
+The provider converts native database timestamps to these representations
+without changing the instant. Apply the same conversion to publication time.
+
 ### Collection example
 
 Assume a required string `facts.customer_id`. Count orders, measure
-account age, compute a rate and fetch a stored label.
+account age, compute a rate and fetch a stored label. Assume the Catalog
+publishes `placed_at` as the timestamp for `orders` and `created_at` for `customers`.
 
 ```yaml
 feature:
@@ -71,17 +94,13 @@ feature:
     aggregate:
       method: COUNT
       where: customer_id == facts.customer_id
-      window:
-        size: 24h
-        on: placed_at
+      window: 24h
 
   - id: age_days
     from: customers
-    fallback: 0
     temporal:
       method: TIME_SINCE
       where: customer_id == facts.customer_id
-      on: created_at
       unit: DAYS
 
   - id: orders_per_hour
@@ -89,13 +108,12 @@ feature:
 
   - id: tier
     from: tier
-    fallback: "unknown"
     lookup:
       where: customer_id == facts.customer_id
 ```
 
 Use `when: feature.orders_24h >= 10` in a Rule. A Feature row
-predicate goes in `where`. A lookup fallback cannot replace a found null.
+predicate goes in `where`. Handle an absent value in the [Pipeline](#lookup-results).
 
 ## Feature groups
 
@@ -113,7 +131,6 @@ feature_group:
 
     source:
       where: subject == facts.subject
-      timestamp: occurred_at
 
     feature:
       - id: attempts_10m
@@ -137,8 +154,8 @@ feature:
     expression: feature.declines_10m / feature.attempts_10m
 ```
 
-- Require group-level `from` and `source.where`. Optional `timestamp` defaults to
-  `event_timestamp`. Optional `available_at` names a visibility timestamp.
+- Require group-level `from` and `source.where`. Optional `source.available_at`
+  names a publication time. All members use the source's [event time](#event-time).
 - Members use `aggregate` or `temporal`. Omit inherited fields and use
   a duration string for each aggregate window. Reject member overrides
   of the feature source, dimensions or time fields.
@@ -164,11 +181,10 @@ determine the revision.
 
 | Source | Normalized form |
 |---|---|
-| `aggregate`, `temporal`, `lookup`, `expression` | `type` is AGGREGATION, TEMPORAL, LOOKUP or EXPRESSION, respectively |
+| `aggregate`, `temporal`, `lookup`, `expression` | Set `type` to AGGREGATION, TEMPORAL, LOOKUP or EXPRESSION, respectively. For an expression also set `method: EXPRESSION`. |
 | External Feature `from` | Preserve `from` beside `id`. |
 | Aggregate and temporal `where`, `available_at` | `when`, `available_at_field` |
-| Aggregate `window: {size: 10m, on: at}` | `window: 10m`, `timestamp_field: at`. A duration alone uses the default timestamp outside a group. |
-| Temporal `on` or group `source.timestamp` | `timestamp_field` |
+| Standalone aggregate `window: {size: 10m}` or `window: 10m` | `window: 10m`. The normalized declaration contains no event time selector. |
 | Lookup `where` | Map key names to typed operands in `lookup.equals`. |
 
 For aggregate and temporal queries require at least one equality of the
@@ -192,22 +208,35 @@ as its access key and must still enforce every condition.
 ## Aggregation
 
 Select rows satisfying all conditions. Return one result without grouping.
-Windowed queries default to `event_timestamp`.
+Use the source’s [event time](#event-time) for both bounds.
 
-| `method` | Semantics |
-|---|---|
-| `COUNT` | Count rows. Ignore `field`. |
-| `DISTINCT` | Count distinct values of the selected `field`. |
-| `SUM`, `AVG`, `MIN`, `MAX`, `STDDEV`, `MEDIAN`, `PERCENTILE` | Aggregate the selected numeric `field` as defined below. |
+### Aggregate result types
 
-Use `timestamp_field` for windowed aggregation. The optional `percentile` is an integer from 0 to 100 (default 50) and
+Use the selected field's declared type, including when every `NUMBER`
+observation happens to be integral. A numeric result keeps the type below
+even when its mathematical value is a whole number. Without a declared
+type, a set of non-null numeric inputs has type `INTEGER` if all inputs
+are integers, otherwise `NUMBER`.
+
+| Method | Selected input | Non-null result | Empty result |
+|---|---|---|---|
+| `COUNT` | All matching rows, including rows with null fields | `INTEGER` | `0` |
+| `DISTINCT` | Any scalar field, ignoring nulls | `INTEGER` | `0` |
+| `MIN`, `MAX`, `SUM` | `INTEGER` | `INTEGER` | null |
+| `MIN`, `MAX`, `SUM` | `NUMBER` | `NUMBER` | null |
+| `AVG`, `STDDEV`, `MEDIAN`, `PERCENTILE` | `INTEGER` or `NUMBER` | `NUMBER` | null |
+
+`COUNT` ignores `field`. `DISTINCT` counts distinct non-null values.
+The optional `percentile` is an integer from 0 to 100 (default 50) and
 affects only the corresponding method. Reject unsupported methods. All
 field aggregates ignore null inputs. With no matching rows, `COUNT` is zero.
 With no non-null observations, `DISTINCT` is zero and every numeric aggregate
 returns null, including `SUM`. For three matching rows with a null field in
 each, `COUNT` is 3, `DISTINCT` is 0 and `AVG` is null.
 
-The order of rows must not change a result. For `SUM` of integers,
+### Precision and rounding
+
+The order of rows must not change a result. For an `INTEGER` result of `SUM`,
 accumulate exactly and check the exact integer range on the final result.
 For a mixed or binary64 sum, round the exact sum once to binary64.
 For `AVG`, divide the exact sum by the number of observations before
@@ -216,9 +245,16 @@ to binary64, then take its square root. One value gives zero. Round to
 nearest, ties to even. Nonfinite results raise `E_NUMBER_OVERFLOW`.
 For example, every permutation of `[1e16, 1.0, -1e16]` sums to 1.0.
 
-For percentile `p`, sort ascending and linearly
-interpolate at zero-based index `(n - 1) * p / 100`. Median uses 50.
-Bindings must honor the selected method or report `E_BINDING`.
+For percentile `p`, sort ascending and interpolate linearly at the exact
+zero-based index `(n - 1) * p / 100`. Round the interpolated value once
+to binary64, ties to even. Median uses 50. The median of `[-1e308, 1e308]`
+is `0.0`. For `[4503599627370496, 4503599627370497]`, the exact population
+variance is `0.25` and `STDDEV` is `0.5`.
+
+These rules apply to every provider. A database may compute a result only
+when it guarantees the specified type, precision, rounding and empty-set
+behavior. Otherwise use the Codel engine to compute it or reject the binding
+with `E_BINDING`. No approximation or error tolerance is permitted.
 
 ### Row filters and templates
 
@@ -254,8 +290,8 @@ query keys. Interpolation does not build keys in `where`.
 
 ### Time windows
 
-Omitting `window` removes the lower time bound. Include only history
-visible at the evaluation cutoff, subject to the other filters. Otherwise
+Omitting `window` removes the lower time bound. Still require event time
+strictly before `as_of`, subject to visibility and the other filters. Otherwise
 supply a positive integer without leading zeros followed by `s`, `m`, `h`, `d`, `w` or `mo`, optionally
 prefixed with `last_`. A day is 24 hours, a week 7 days and a month 30 days.
 Reject malformed windows and durations exceeding signed 64-bit seconds
@@ -293,18 +329,32 @@ is `MINUTES`, `HOURS` or `DAYS`. Subtract the earliest timestamp visible
 in the source snapshot from [`as_of`](#evaluation-time) and truncate toward
 zero in the declared unit. Preserve fractional seconds through subtraction
 (up to nanosecond precision). An elapsed 59.1 seconds is zero whole minutes.
-A future timestamp in that snapshot may yield a negative result. Accept ISO or supported
-SQL timestamp text and interpret missing offsets as UTC.
+A future timestamp in that snapshot may yield a negative result. Use the
+same [event time](#event-time) as aggregates on the source.
 
-If no timestamp matches, parsing or calculation fails, or the query fails,
-return the configured integer `fallback` or fail. Invalid units, filters,
-templates, bindings and unsupported methods fail without fallback.
-See [query failures](#query-failures) for the handling of provider errors.
+Return an `INTEGER` for a match. Return null if the query succeeds and no
+visible row matches. A matching row with a missing or invalid event time
+raises `E_PROVIDER`. Propagate calculation errors and [query failures](#query-failures).
 
 ## Expression
 
-`expression` supplies numeric arithmetic. Optional `method` defaults to
-`EXPRESSION`. No provider or window applies. Use the [expression tokens](expression.md#operator-precedence)
+Write a numeric expression directly. For example, given numeric `facts.amount`,
+
+```yaml
+feature:
+  - id: total
+    expression: "facts.amount * 2"
+```
+
+Omit `type` and `method` in new source. Normalization sets both to
+`EXPRESSION`. During migration, accept the deprecated explicit
+`type: EXPRESSION` with or without `method: EXPRESSION`. Emit a
+`deprecated_expression_feature` warning and suggest removing both selectors
+while keeping the expression and all metadata. An explicit `method` alone
+is invalid. No removal version is specified. Other operators retain their
+own method requirements.
+
+No provider or window applies. Use the [expression tokens](expression.md#operator-precedence)
 for numbers, identifiers and paths.
 
 ```text
@@ -320,8 +370,15 @@ are valid here. Their signatures, rounding and overflow rules apply to
 all non-null operands. Reject other functions with `E_INVALID_REF` and
 incorrect argument counts with `E_TYPE`.
 
-Evaluate operands and arguments from left to right. Feature formulas
-propagate null after evaluating all operands. Division or remainder by
+Infer formula types in dependency order. Reject a known nonnumeric
+reference even when another operand is always null. A dependency declared
+only to control evaluation order need not be numeric.
+
+Evaluate operands and arguments from left to right. Check every non-null
+operand before propagating null. For example, if a Lookup returns a string
+and a disabled Feature returns null, adding them fails with `E_TYPE`.
+Reject the mismatch with `E_BINDING` before execution if the Catalog
+declares that Lookup as `STRING`. Division or remainder by
 zero produces null here. In ordinary expressions these operations raise
 `E_DIVISION_BY_ZERO`. Missing inputs, type errors and nonfinite results
 still fail. See [types and errors](expression.md#types-and-errors).
@@ -375,27 +432,38 @@ never triggers another query.
 
 | Condition | Result |
 |---|---|
-| Found value, including null | Return unchanged. |
-| No row, missing key or missing member | Return `fallback` if configured, otherwise null. |
-| Multiple rows, query error or unavailable connection | Return `fallback` if configured, otherwise fail. |
-| Invalid configuration, binding, provider, mapping or template | Fail before querying without fallback. |
+| Found non-null value | Return it unchanged, including `0`, `false` and `""`. |
+| No row, missing key, missing member or a stored null | Return null. |
+| Multiple matching rows, malformed response, invalid type or failed query | Fail evaluation. |
 
-An omitted or null `fallback` disables fallback. Preserve JSON types without
-interpolation. Bound each query by the provider timeout. Cache only found
-values, including null. Reuse requires the same access scope, provider binding,
-result field and all resolved query inputs, including their types.
-Cache expiration cannot change a value already observed in this request.
+Preserve JSON types without interpolation. Bound each query by the provider
+timeout. A provider cache may store found values, including null. Reuse
+requires the same access scope, provider binding, result field and all
+resolved query inputs, including their types. Cache expiration cannot change
+a value already observed in this request.
+
+Choose the business outcome in the Pipeline. This example uses the
+`credit_points` Feature above and handles an absent score before comparison.
+
+```yaml
+pipeline:
+  id: score_check
+  decision:
+    - when: feature.credit_points == null
+      results: {outcome: HOLD}
+    - when: feature.credit_points < 600
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+```
 
 ### Query failures
 
-For Lookup and Temporal, a provider reporting a query failure
-(`E_PROVIDER`), connection or transfer failure (`E_TRANSPORT`), or
-deadline expiry (`E_TIMEOUT`) uses the configured non-null fallback.
-Without a fallback, propagate the original error. These rules do not
-change [Service recovery](service.md#failure-handling).
-
-A missing historical snapshot (`E_AS_OF_UNAVAILABLE`), invalid binding
-(`E_BINDING`) or exhausted budget (`E_EXECUTION_LIMIT`) always stops
-evaluation. A malformed success envelope also fails without recovery. A valid Lookup
-that finds a null returns null. Temporal timestamp parsing failures
-follow the separate [Temporal rules](#temporal).
+Propagate the original error immediately. This includes query errors
+(`E_PROVIDER`), connection and transfer errors (`E_TRANSPORT`), timeouts
+(`E_TIMEOUT`), missing historical evidence (`E_AS_OF_UNAVAILABLE`),
+invalid bindings (`E_BINDING`), exhausted budgets (`E_EXECUTION_LIMIT`)
+and type or parsing errors. A failed read produces no Feature value or
+status. Stop evaluation before later dependencies, decisions and actions.
+A successful miss requires evidence of absence when reading history.
+[Service recovery](service.md#failure-handling) follows its own rules.

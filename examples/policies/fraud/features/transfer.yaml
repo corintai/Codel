@@ -3,7 +3,6 @@ feature_group:
     from: transfer_history
 
     source:
-      timestamp: occurred_at
       available_at: recorded_at
       where:
         all:

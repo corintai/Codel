@@ -56,8 +56,18 @@ fn num(x: &V) -> Result<f64> {
 fn boolean(x: &V) -> Result<bool> {
     x.as_bool().ok_or_else(|| failure("expected Boolean"))
 }
+// Null suppresses the numeric result, never a type error in another operand.
+fn formula_null(a: &V, b: Option<&V>) -> Result<bool> {
+    if !a.is_null() && !b.is_some_and(V::is_null) {
+        return Ok(false);
+    }
+    for value in std::iter::once(a).chain(b).filter(|v| !v.is_null()) {
+        num(value)?;
+    }
+    Ok(true)
+}
 pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
-    if formula && (a.is_null() || b.is_null()) {
+    if formula && formula_null(a, Some(b))? {
         return Ok(V::Null);
     }
     match op {
@@ -177,7 +187,7 @@ fn key(v: &V) -> Key<'_> {
 
 fn builtin(function: Builtin, a: &V, b: Option<&V>, formula: bool) -> Result<V> {
     use Builtin::*;
-    if formula && (a.is_null() || b.is_some_and(V::is_null)) {
+    if formula && formula_null(a, b)? {
         return Ok(V::Null);
     }
     let second = || b.expect("arity checked by resolver");
@@ -248,10 +258,17 @@ impl Run<'_> {
         Ok(v.clone())
     }
     pub(super) async fn values(&mut self, v: &V) -> Result<V> {
+        self.values_at(v, |_, e| e).await
+    }
+    pub(super) async fn values_at(
+        &mut self,
+        v: &V,
+        locate: impl Fn(&str, Error) -> Error,
+    ) -> Result<V> {
         let mut out = json!({});
         for (k, x) in pairs(v) {
-            let value = self.value(x).await?;
-            scalar(&value)?;
+            let value = self.value(x).await.map_err(|e| locate(k, e))?;
+            scalar(&value).map_err(|e| locate(k, e))?;
             out[k] = value
         }
         Ok(out)

@@ -95,7 +95,7 @@ See [the scenario providers](tests/scenarios.rs) for complete examples.
 
 | Call kind | Successful response |
 |---|---|
-| `feature` | Array of source rows or a tagged aggregate, e.g. `{"aggregate":"COUNT","value":6}` |
+| `feature` | Bound rows such as `{"timestamp":"occurred_at","rows":[{"uid":"u","occurred_at":90}]}` or a tagged aggregate such as `{"aggregate":"COUNT","value":6}` |
 | `lookup` | Object with `found` and the selected `value` when found |
 | `list` | Collection of entries or an authoritative Boolean match |
 | `service` | For `{operation, params}`, return `status` and a decoded `body` with logical field names. Custom hosts must enforce the Catalog signature and parallel permissions. See [typed fields](../../spec/0.1/service.md#typed-response-fields). |
@@ -115,10 +115,26 @@ Inspect the planned filters, dimension, projection and window with
 `policy.check_runtime(&runtime)` before executing a policy with SQL events.
 This compiles the physical templates for that policy and provider.
 
-A provider returning a tagged aggregate must apply every filter and use the
-declared dimension, time bounds and method. COUNT and DISTINCT return
-nonnegative exact integers. SUM, AVG, MIN and MAX return a number or null
-when no non-null value matches. See [event aggregation](../codel-runtime/README.md#event-aggregation).
+For a row response, copy `timestamp` from the binding for `Call.binding`,
+including when `rows` is empty. Use the same field for every Feature on
+that source. The record retains the binding for replay. A bare row array
+lacks this information and fails with `E_BINDING`. When migrating older
+records, recover the field from the historical binding before replay.
+
+When a source declares a numeric field, include its `input_type` in row
+responses, especially for a `NUMBER` column whose samples are all integers.
+For example, `{"timestamp":"at","input_type":"NUMBER","rows":[{"uid":"u","at":90,"amount":2}]}`
+preserves a floating result for `MIN`. A resolved Catalog supplies this
+type for offline runs. A provider returning a tagged aggregate must honor
+every filter, dimension and time bound as well as the
+[result types](../../spec/0.1/feature.md#aggregate-result-types) and
+[precision rules](../../spec/0.1/feature.md#precision-and-rounding).
+If native arithmetic cannot satisfy the contract, return the bound rows
+for Codel to compute or reject the binding with `E_BINDING`.
+
+A successful Lookup miss, missing member, stored null or empty Temporal
+result yields null. Propagate errors directly. The Pipeline decides how
+to handle an absent value.
 Providers must honor `Call.as_of` and report `E_AS_OF_UNAVAILABLE` when they
 cannot reproduce historical visibility.
 
@@ -324,7 +340,9 @@ See [automatic reload](../../docs/architecture.md#automatic-reload) for
 timing, monitored files and status fields.
 
 Use the builder to enable native file notifications. Replace `.watch()`
-with `.poll()` for periodic checks. Dropping the engine stops its worker.
+with `.poll()` for periodic checks. Dropping the engine waits for the reload
+loop to stop. On macOS, native file notification cleanup can finish in the
+background after the worker releases the policy.
 
 ```rust
 use codel::Engine;

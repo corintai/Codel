@@ -34,6 +34,8 @@ pipeline:
   id: p
   name: "Measure"
   decision:
+    - when: feature.x == null
+      results: {{outcome: HOLD}}
     - default: true
       results: {{outcome: PASS, set: {{value: "${{feature.x}}"}}}}
 feature:
@@ -45,7 +47,13 @@ feature:
 }
 
 fn measure(policy: &Policy, response: Result<Value>) -> Result<Value> {
-    let rec = policy.record(json!({"n":1}), 1767225600, &|_: &Call| response.clone());
+    let rec = policy.record(json!({"n":1}), 1767225600, &|call: &Call| {
+        let data = response.clone()?;
+        if call.kind == "feature" && data.is_array() {
+            return Ok(json!({"timestamp":"event_timestamp","rows":data}));
+        }
+        Ok(data)
+    });
     assert_eq!(policy.replay(&rec).unwrap(), rec);
     assert_eq!(rec.observations.len(), 1);
     Ok(rec.result?["set"]["value"].clone())
@@ -76,34 +84,146 @@ fn feature_where_requires_bound_keys_and_defaults_the_value_field() {
         assert!(metric(&format!("    {invalid}")).is_err(), "{invalid}");
     }
     let sum = metric("    aggregate: {method: SUM, where: id == facts.n}").unwrap();
-    let rows = json!([{"id":1,"x":4},{"id":2,"x":100},{"id":1,"x":7}]);
+    let rows = json!([{"id":1,"event_timestamp":0,"x":4},{"id":2,"x":100},{"id":1,"event_timestamp":0,"x":7}]);
     assert_eq!(measure(&sum, Ok(rows)).unwrap(), 11);
 }
 
 #[test]
-fn fallback_distinguishes_query_failure_from_missing_history() {
+fn feature_absence_returns_null_and_errors_stop_evaluation() {
     for source in [TEMPORAL, LOOKUP] {
         let plain = metric(source).unwrap();
-        let recover = metric(&format!("{source}\n    fallback: 7")).unwrap();
-        for code in ["E_PROVIDER", "E_TRANSPORT", "E_TIMEOUT"] {
+        for removed in ["7", "null", "false", "{}", "[]"] {
+            assert!(metric(&format!("{source}\n    fallback: {removed}")).is_err());
+        }
+        for code in [
+            "E_PROVIDER",
+            "E_TRANSPORT",
+            "E_TIMEOUT",
+            "E_AS_OF_UNAVAILABLE",
+            "E_EXECUTION_LIMIT",
+            "E_BINDING",
+            "E_TYPE",
+        ] {
             assert_eq!(
                 measure(&plain, Err(err(code, "fault"))).unwrap_err().code,
                 code
             );
-            assert_eq!(measure(&recover, Err(err(code, "fault"))).unwrap(), 7);
-        }
-        for code in ["E_AS_OF_UNAVAILABLE", "E_EXECUTION_LIMIT", "E_BINDING"] {
-            assert_eq!(
-                measure(&recover, Err(err(code, "fault"))).unwrap_err().code,
-                code
-            );
         }
         assert_eq!(
-            measure(&recover, Ok(json!({"invalid":true})))
+            measure(&plain, Ok(json!({"invalid":true})))
                 .unwrap_err()
                 .code,
             "E_PROVIDER"
         );
+    }
+    let lookup = metric(LOOKUP).unwrap();
+    for response in [json!({"found":false}), json!({"found":true,"value":null})] {
+        assert_eq!(measure(&lookup, Ok(response)).unwrap(), Value::Null);
+    }
+    for x in [json!(0), json!(false), json!("")] {
+        assert_eq!(
+            measure(&lookup, Ok(json!({"found":true,"value":x}))).unwrap(),
+            x
+        );
+    }
+    let age = metric(TEMPORAL).unwrap();
+    for rows in [json!([]), json!([{"id":2,"event_timestamp":0}])] {
+        assert_eq!(measure(&age, Ok(rows)).unwrap(), Value::Null);
+    }
+    for rows in [json!([{"id":1}]), json!([{"id":1,"event_timestamp":"bad"}])] {
+        assert_eq!(measure(&age, Ok(rows)).unwrap_err().code, "E_PROVIDER");
+    }
+}
+
+#[test]
+fn legacy_expression_declarations_warn_and_normalize_like_compact_source() {
+    let compact = BASE.to_owned() + "feature: [{id: total, expression: \"facts.n * 2\"}]\n";
+    let current = compile(&compact).unwrap();
+    let catalog = current.feature_catalog(None);
+    let def = &catalog["total"]["definition"];
+    assert_eq!(def["type"], "EXPRESSION");
+    assert_eq!(def["method"], "EXPRESSION");
+    let code = "deprecated_expression_feature";
+    assert!(!current.warnings().iter().any(|w| w["code"] == code));
+    for legacy in ["type: EXPRESSION", "type: EXPRESSION, method: EXPRESSION"] {
+        let p = compile(&compact.replace("id: total,", &format!("id: total, {legacy},"))).unwrap();
+        assert_eq!(p.feature_catalog(None), catalog);
+        let warning = p.warnings().iter().find(|w| w["code"] == code).unwrap();
+        assert_eq!(warning["source"], "registry.yaml");
+        assert_eq!(warning["field"], "/feature/0");
+        assert_eq!(
+            warning["suggestion"],
+            json!({"id":"total","expression":"facts.n * 2"})
+        );
+        assert_eq!(
+            p.feature_values(&["total"], json!({"n":6}), 0, &Unbound)
+                .unwrap()["total"],
+            12
+        );
+    }
+    assert!(compile(&compact.replace("id: total,", "id: total, method: EXPRESSION,")).is_err());
+}
+
+#[test]
+fn aggregate_return_types_follow_the_input_even_for_whole_numbers() {
+    for method in [
+        "COUNT",
+        "DISTINCT",
+        "MIN",
+        "MAX",
+        "SUM",
+        "AVG",
+        "STDDEV",
+        "MEDIAN",
+        "PERCENTILE",
+    ] {
+        let p = metric(&format!(
+            "{AGG}\n      method: {method}\n      field: amount"
+        ))
+        .unwrap();
+        let count = matches!(method, "COUNT" | "DISTINCT");
+        let empty = measure(&p, Ok(json!([]))).unwrap();
+        assert_eq!(empty, if count { json!(0) } else { Value::Null });
+        let null = measure(&p, Ok(json!([{"id":1,"amount":null,"event_timestamp":0}]))).unwrap();
+        assert_eq!(
+            null,
+            match method {
+                "COUNT" => json!(1),
+                "DISTINCT" => json!(0),
+                _ => Value::Null,
+            }
+        );
+        for ty in ["INTEGER", "NUMBER"] {
+            let data = json!({"timestamp":"at","input_type":ty,"rows":[{"id":1,"amount":4,"at":0},{"id":1,"amount":4,"at":1}]});
+            let v = measure(&p, Ok(data)).unwrap();
+            let integral = count || (ty == "INTEGER" && matches!(method, "MIN" | "MAX" | "SUM"));
+            assert_eq!(v.is_i64(), integral, "{method} of {ty}: {v}");
+            assert_eq!(v.is_f64(), !integral, "{method} of {ty}: {v}");
+        }
+        if matches!(method, "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE") {
+            assert!(measure(&p, Ok(json!({"aggregate":method,"value":4})))
+                .unwrap()
+                .is_f64());
+        }
+    }
+}
+
+#[test]
+fn interpolation_does_not_overflow_between_finite_endpoints() {
+    for (method, expected) in [
+        ("MEDIAN", 0.0),
+        ("PERCENTILE\n      percentile: 0", -1e308),
+        ("PERCENTILE\n      percentile: 50", 0.0),
+        ("PERCENTILE\n      percentile: 100", 1e308),
+    ] {
+        let p = metric(&format!(
+            "{AGG}\n      method: {method}\n      field: amount"
+        ))
+        .unwrap();
+        for (low, want) in [(-1e308, expected), (1e308, 1e308)] {
+            let rows = json!([{"id":1,"amount":low,"event_timestamp":0},{"id":1,"amount":1e308,"event_timestamp":1}]);
+            assert_eq!(measure(&p, Ok(rows)).unwrap(), json!(want));
+        }
     }
 }
 
@@ -115,19 +235,23 @@ fn history_failure_stops_before_later_dependencies_or_actions() {
         |_| Ok(include_str!("../../../tests/bindings/history/registry.yaml").into()),
     )
     .unwrap();
-    let rec = policy.record(json!({}), 0, &|_: &Call| {
-        Err(err("E_AS_OF_UNAVAILABLE", "missing history"))
-    });
-    assert_eq!(rec.result.as_ref().unwrap_err().code, "E_AS_OF_UNAVAILABLE");
+    for code in [
+        "E_AS_OF_UNAVAILABLE",
+        "E_TIMEOUT",
+        "E_TRANSPORT",
+        "E_PROVIDER",
+    ] {
+        let rec = policy.record(json!({}), 0, &|_: &Call| Err(err(code, "unavailable")));
+        assert_eq!(rec.result.as_ref().unwrap_err().code, code);
+        assert_eq!(rec.observations.len(), 1);
+        assert_eq!(rec.observations[0].call.id, "score");
+        assert_eq!(policy.replay(&rec).unwrap(), rec);
+    }
+    let rec = policy.record(json!({}), 0, &|_: &Call| Ok(json!({"found":false})));
     assert_eq!(rec.observations.len(), 1);
-    assert_eq!(rec.observations[0].call.id, "score");
-    assert_eq!(policy.replay(&rec).unwrap(), rec);
-    let rec = policy.record(json!({}), 0, &|c: &Call| {
-        if c.id == "score" {
-            Err(err("E_TIMEOUT", "timeout"))
-        } else {
-            Ok(json!({"found":true,"value":1}))
-        }
+    assert_eq!(rec.result.unwrap(), json!({"outcome":"HOLD"}));
+    let rec = policy.record(json!({}), 0, &|_: &Call| {
+        Ok(json!({"found":true,"value":4}))
     });
     assert_eq!(rec.observations.len(), 2);
     assert_eq!(rec.observations[1].call.id, "later");
@@ -184,13 +308,19 @@ fn aggregates_are_permutation_invariant() {
             [2, 0, 1],
             [2, 1, 0],
         ] {
-            let rows = order.map(|i| json!({"id":1,"amount":xs[i]}));
+            let rows = order.map(|i| json!({"id":1,"event_timestamp":0,"amount":xs[i]}));
             assert_eq!(measure(&p, Ok(json!(rows))).unwrap(), json!(expected));
         }
     }
     let p = metric(&format!("{AGG}\n      method: SUM\n      field: n")).unwrap();
     let m = 9007199254740991i64;
-    let rows = |ns: &[i64]| Value::Array(ns.iter().map(|n| json!({"id":1,"n":n})).collect());
+    let rows = |ns: &[i64]| {
+        Value::Array(
+            ns.iter()
+                .map(|n| json!({"id":1,"event_timestamp":0,"n":n}))
+                .collect(),
+        )
+    };
     assert_eq!(measure(&p, Ok(rows(&[m, 2, -m]))).unwrap(), 2);
     assert_eq!(
         measure(&p, Ok(rows(&[m, 2]))).unwrap_err().code,
@@ -200,7 +330,7 @@ fn aggregates_are_permutation_invariant() {
 
 #[test]
 fn predicates_distinguish_missing_null_and_present_fields() {
-    let rows = json!([{"id":1},{"id":1,"status":null},{"id":1,"status":"paid","delta":-9}]);
+    let rows = json!([{"id":1,"event_timestamp":0},{"id":1,"event_timestamp":0,"status":null},{"id":1,"event_timestamp":0,"status":"paid","delta":-9}]);
     let make = |expr: &str| {
         metric(&format!("    aggregate:\n      method: COUNT\n      where:\n        all:\n          - id == 1\n          - {expr}"))
     };
@@ -220,7 +350,7 @@ fn predicates_distinguish_missing_null_and_present_fields() {
             "{expr}"
         );
     }
-    let tags = json!([{"id":1,"tags":[1, 2]}, {"id":1,"tags":[]}, {"id":1,"tags":null}, {"id":1}]);
+    let tags = json!([{"id":1,"event_timestamp":0,"tags":[1, 2]}, {"id":1,"event_timestamp":0,"tags":[]}, {"id":1,"event_timestamp":0,"tags":null}, {"id":1,"event_timestamp":0}]);
     for expr in ["tags contains facts.n", "tags not contains 1"] {
         assert_eq!(
             measure(&make(expr).unwrap(), Ok(tags.clone())).unwrap(),
@@ -495,4 +625,201 @@ fn pushed_count_matches_rows_and_replays_without_source_data() {
     }
     let sum = metric(&format!("{AGG}\n      method: SUM\n      field: amount")).unwrap();
     assert!(measure(&sum, Ok(pushed)).is_err());
+}
+
+#[test]
+fn formulas_check_non_null_operands_before_propagating_null() {
+    for formula in [
+        "feature.label + disabled",
+        "disabled + feature.label",
+        "min(label, disabled)",
+        "min(disabled, label)",
+        "max(feature.label, disabled)",
+        "max(disabled, feature.label)",
+    ] {
+        let doc = format!(
+            r#"{BASE}feature:
+  - {{id: result, expression: "{formula}"}}
+  - {{id: disabled, enabled: false, expression: "2"}}
+  - {{id: label, from: profiles, lookup: {{where: id == facts.n}}}}
+"#
+        );
+        let policy = compile(&doc).unwrap();
+        let read = |v: Value| {
+            policy.feature_values(&["result"], json!({"n":1}), 0, &|_: &Call| {
+                Ok(json!({"found":true,"value":v}))
+            })
+        };
+        for bad in [json!("x"), json!(true)] {
+            assert_eq!(read(bad).unwrap_err().code, "E_TYPE", "{formula}");
+        }
+        for valid in [json!(null), json!(2)] {
+            assert_eq!(read(valid).unwrap()["result"], Value::Null, "{formula}");
+        }
+    }
+}
+
+#[test]
+fn computed_maps_stop_at_the_first_ascii_key_before_later_reads() {
+    let source = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+feature:
+  - {id: late, from: profiles, lookup: {where: id == facts.n}}
+pipeline:
+  id: p
+  STEP
+  decision:
+    - default: true
+      results:
+        outcome: PASS
+        RESULT
+RESOURCE
+"#;
+    for (step, result, resource) in [
+        (
+            "step: [{id: check, rule: r, next: end}]",
+            "",
+            r#"rule: {id: r, when: "true", set: {vars.z: "${feature.late}", vars.b: "${sqrt(-1)}", vars.a: "${1/0}"}}"#,
+        ),
+        (
+            "step: [{id: check, table: t, next: end}]",
+            "",
+            r#"table:
+  id: t
+  inputs: [facts.n]
+  outputs: [vars.z, vars.b, vars.a]
+  rows: [['> 0', "${feature.late}", "${sqrt(-1)}", "${1/0}"]]
+  default: {vars.z: "${feature.late}", vars.b: "${sqrt(-1)}", vars.a: "${1/0}"}"#,
+        ),
+        (
+            "",
+            r#"set: {z: "${feature.late}", b: "${sqrt(-1)}", a: "${1/0}"}"#,
+            "",
+        ),
+        (
+            "",
+            r#"actions: [{action: send, to: queue, params: {z: "${feature.late}", b: "${sqrt(-1)}", a: "${1/0}"}}]"#,
+            "",
+        ),
+    ] {
+        let doc = source
+            .replace("STEP", step)
+            .replace("RESULT", result)
+            .replace("RESOURCE", resource);
+        let policy = compile(&doc).unwrap_or_else(|e| panic!("{e}\n{doc}"));
+        for n in [0, 1] {
+            let record = policy.record(json!({"n":n}), 0, &Unbound);
+            assert_eq!(
+                record.result.as_ref().unwrap_err().code,
+                "E_DIVISION_BY_ZERO",
+                "{doc}"
+            );
+            assert!(record.observations.is_empty());
+            if resource.starts_with("rule:") {
+                assert_eq!(
+                    record.result.as_ref().unwrap_err().field,
+                    "/rule/set/vars.a"
+                );
+            }
+            assert_eq!(policy.replay(&record).unwrap(), record);
+        }
+        let reads = doc.replace("sqrt(-1)", "feature.middle").replace("1/0", "feature.first")
+            .replace("feature:\n", "feature:\n  - {id: first, from: profiles, lookup: {where: id == facts.n}}\n  - {id: middle, from: profiles, lookup: {where: id == facts.n}}\n");
+        let ordered = compile(&reads).unwrap();
+        let record = ordered.record(json!({"n":1}), 0, &|_: &Call| {
+            Ok(json!({"found":true,"value":1}))
+        });
+        record.result.as_ref().unwrap();
+        assert_eq!(
+            record
+                .observations
+                .iter()
+                .map(|o| o.call.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "middle", "late"]
+        );
+    }
+}
+
+#[test]
+fn graph_coverage_and_repeated_model_reads_use_one_call_per_step() {
+    let doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+pipeline:
+  id: p
+  step:
+    - {id: authors, graph: network, start: facts.n, hops: 2, next: score}
+    - {id: score, model: scoring, params: {n: "${facts.n}"}, next: end}
+  decision:
+    - when:
+        all:
+          - results.authors.status == "COMPLETED"
+          - graph.authors.complete
+          - graph.authors.count >= 2
+          - results.score.status == "COMPLETED"
+          - model.score.value > 1
+      results: {outcome: PASS, set: {v: "${model.score.value}"}}
+    - default: true
+      results: {outcome: HOLD}
+"#;
+    let policy = compile(doc).unwrap();
+    for (graph, outcome) in [
+        (Err(err("E_TIMEOUT", "timeout")), "HOLD"),
+        (Ok(json!({"complete":false})), "HOLD"),
+        (Ok(json!({"complete":true,"count":2})), "PASS"),
+    ] {
+        let rec = policy.record(json!({"n":3}), 0, &|c: &Call| match c.kind.as_str() {
+            "graph" => graph.clone(),
+            "model" => Ok(json!({"value":2})),
+            _ => panic!("unexpected call"),
+        });
+        assert_eq!(rec.result.as_ref().unwrap()["outcome"], outcome);
+        assert_eq!(
+            rec.observations
+                .iter()
+                .map(|o| o.call.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["graph", "model"]
+        );
+        assert_eq!(policy.replay(&rec).unwrap(), rec);
+    }
+}
+
+#[test]
+fn imported_rule_diagnostics_keep_the_definition_and_caller() {
+    let (entry, _) = BASE.split_once("\nrule:").unwrap();
+    let root = entry.replace("registry:", "import: {rules: [checks.yaml]}\nregistry:");
+    for (condition, code) in [
+        ("facts.unknown > 1", "E_INVALID_REF"),
+        ("1 + true > 1", "E_TYPE"),
+        ("1 / 0 > 1", "E_DIVISION_BY_ZERO"),
+    ] {
+        for (prefix, path) in [("", "/rule/when"), ("- ", "/rule/0/when")] {
+            let rule = format!(
+                "rule:\n  {prefix}{{id: large, when: '{condition}', set: {{vars.limit: 500}}}}"
+            );
+            let compiled = Policy::compile(&["registry.yaml"], INPUT, |name| {
+                Ok(if name == "checks.yaml" {
+                    rule.clone()
+                } else {
+                    root.clone()
+                })
+            });
+            let error = if code == "E_DIVISION_BY_ZERO" {
+                compiled
+                    .unwrap()
+                    .execute(json!({"n":1}), 0, &Unbound)
+                    .unwrap_err()
+            } else {
+                compiled.unwrap_err()
+            };
+            assert_eq!(error.code, code, "{error}");
+            assert_eq!(error.source, "checks.yaml", "{error}");
+            assert_eq!(error.field, path, "{error}");
+            assert!(
+                error.message.contains("registry.yaml ->") || error.message.contains("p ->"),
+                "{error}"
+            );
+        }
+    }
 }

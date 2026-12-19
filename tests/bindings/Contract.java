@@ -111,7 +111,7 @@ public class Contract {
                 try {
                     if (async) history.executeAsync(new JsonObject(), 0, java.util.concurrent.ForkJoinPool.commonPool()).join();
                     else history.execute(new JsonObject(), 0);
-                    throw new AssertionError("historical failure used a fallback");
+                    throw new AssertionError("historical failure produced a decision");
                 } catch (Policy.Diagnostic | java.util.concurrent.CompletionException e) {
                     var failure = e instanceof Policy.Diagnostic ? e : e.getCause();
                     if (!(failure instanceof Policy.Diagnostic)

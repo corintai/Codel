@@ -9,7 +9,6 @@ feature:
     from: scores
     lookup:
       where: id == 'sample'
-    fallback: 7
 
   - id: later
     from: scores
@@ -24,6 +23,12 @@ pipeline:
   name: "Read a historical score"
 
   decision:
+    - when: feature.score == null
+      results: {outcome: HOLD}
+
+    - when: feature.later == null
+      results: {outcome: HOLD}
+
     - default: true
       results:
         outcome: PASS

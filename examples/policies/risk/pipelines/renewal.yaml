@@ -39,6 +39,7 @@ pipeline:
 
         - when:
             any:
+              - feature.payroll_days == null
               - feature.payroll_days < 90
               - feature.payer_count > 1
               - feature.payroll_spread > feature.mean_pay * 0.25

@@ -1,5 +1,6 @@
 {
   "as_of": 1767225600,
+  "timestamps": {"user_login_events": "at"},
   "responses": {
     "list.blocked_devices": ["d3"],
     "list.blocked_device_families": {"match_type": "PREFIX", "entries": ["emulator-"]},

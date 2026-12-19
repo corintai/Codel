@@ -12,6 +12,9 @@ fn instant(dt: DateTime<chrono::Utc>) -> i128 {
 }
 
 fn timestamp(v: &V) -> Result<i128> {
+    if let Some(seconds) = v.as_i64() {
+        return Ok(i128::from(seconds) * NANOS);
+    }
     let s = text(v);
     if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
         return Ok(instant(dt.to_utc()));
@@ -23,6 +26,22 @@ fn timestamp(v: &V) -> Result<i128> {
     }
     Err(provider_error("invalid timestamp"))
 }
+
+/// A row provider must carry the logical source's bound time field on tape.
+pub fn feature_rows(response: &V) -> Result<(&str, &[V])> {
+    let rows = response
+        .get("rows")
+        .unwrap_or(response)
+        .as_array()
+        .ok_or_else(|| provider_error("Feature provider must return rows"))?;
+    let field = response
+        .get("timestamp")
+        .and_then(V::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
+    Ok((field, rows))
+}
+
 // A finite binary64 is an integer multiple of 2^-1074. Accumulate in
 // those units so cancellation and even temporary overflow are order independent.
 fn units(x: f64) -> BigInt {
@@ -42,36 +61,131 @@ fn units(x: f64) -> BigInt {
     }
 }
 
-fn reduce_numeric(method: &str, xs: &[f64]) -> Result<V> {
-    let mut sum = BigInt::default();
-    let mut squares = BigInt::default();
-    for x in xs {
-        let v = units(*x);
-        if method == "STDDEV" {
-            squares += &v * &v;
+/// Shared by row providers and SQL scans. Only order statistics retain samples.
+pub struct NumericAggregate<'a> {
+    method: &'a str,
+    input: Option<&'a str>,
+    integral: bool,
+    count: u64,
+    sum: BigInt,
+    squares: BigInt,
+    extreme: Option<f64>,
+    percentile: u64,
+    samples: Vec<f64>,
+}
+
+impl<'a> NumericAggregate<'a> {
+    pub fn new(method: &'a str, input: Option<&'a str>, percentile: u64) -> Result<Self> {
+        if !matches!(
+            method,
+            "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE"
+        ) || !matches!(input, None | Some("NUMBER" | "INTEGER"))
+            || percentile > 100
+        {
+            return Err(err("E_BINDING", "invalid numeric aggregate"));
         }
-        sum += v;
+        Ok(Self {
+            method,
+            input,
+            integral: input != Some("NUMBER"),
+            count: 0,
+            sum: BigInt::default(),
+            squares: BigInt::default(),
+            extreme: None,
+            percentile: if method == "MEDIAN" { 50 } else { percentile },
+            samples: vec![],
+        })
     }
-    let n = BigInt::from(xs.len());
-    let ratio = match method {
-        "SUM" => BigRational::new_raw(sum, BigInt::from(1) << 1074),
-        "AVG" => BigRational::new_raw(sum, n << 1074),
-        // Population variance, rounded once before taking the square root.
-        "STDDEV" => BigRational::new_raw(squares * &n - &sum * &sum, (&n * &n) << 2148),
-        _ => unreachable!(),
-    };
-    let value = ratio
-        .to_f64()
-        .ok_or_else(|| err("E_NUMBER_OVERFLOW", "aggregate out of range"))?;
-    number(if method == "STDDEV" {
-        value.sqrt()
-    } else {
-        value
-    })
+
+    pub fn push(&mut self, value: &V) -> Result<()> {
+        if value.is_null() {
+            return Ok(());
+        }
+        if !matches_type(value, self.input.unwrap_or("NUMBER")) {
+            return Err(provider_error("numeric field required within range"));
+        }
+        self.integral &= value.is_i64();
+        self.count += 1;
+        let x = value
+            .as_f64()
+            .ok_or_else(|| provider_error("numeric field required"))?;
+        match self.method {
+            "MIN" => self.extreme = Some(self.extreme.map_or(x, |v| v.min(x))),
+            "MAX" => self.extreme = Some(self.extreme.map_or(x, |v| v.max(x))),
+            "MEDIAN" | "PERCENTILE" => self.samples.push(x),
+            _ => {
+                let u = units(x);
+                if self.method == "STDDEV" {
+                    self.squares += &u * &u;
+                }
+                self.sum += u;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<V> {
+        if self.count == 0 {
+            return Ok(V::Null);
+        }
+        let input = if self.integral { "INTEGER" } else { "NUMBER" };
+        let integer_result = aggregate_type(self.method, input) == "INTEGER";
+        if let Some(extreme) = self.extreme {
+            // Every valid INTEGER is exactly representable in binary64.
+            return if integer_result {
+                integer(extreme as i128)
+            } else {
+                number(extreme)
+            };
+        }
+        let n = BigInt::from(self.count);
+        let ratio = match self.method {
+            "SUM" if integer_result => {
+                let total = (self.sum >> 1074usize)
+                    .to_i128()
+                    .ok_or_else(|| err("E_NUMBER_OVERFLOW", "integer sum out of range"))?;
+                return integer(total);
+            }
+            "SUM" => BigRational::new_raw(self.sum, BigInt::from(1) << 1074),
+            "AVG" => BigRational::new_raw(self.sum, n << 1074),
+            "STDDEV" => {
+                BigRational::new_raw(self.squares * &n - &self.sum * &self.sum, (&n * &n) << 2148)
+            }
+            "MEDIAN" | "PERCENTILE" => {
+                self.samples.sort_by(f64::total_cmp);
+                // Interpolate in exact units so opposite endpoints cannot overflow.
+                let pos = u128::from(self.count - 1) * u128::from(self.percentile);
+                let i = (pos / 100) as usize;
+                let weight = (pos % 100) as u32;
+                let lo = self.samples[i];
+                if weight == 0 {
+                    return number(lo);
+                }
+                let hi = self.samples[i + 1];
+                BigRational::new_raw(
+                    units(lo) * (100 - weight) + units(hi) * weight,
+                    BigInt::from(100) << 1074,
+                )
+            }
+            _ => unreachable!(),
+        };
+        let value = ratio
+            .to_f64()
+            .ok_or_else(|| err("E_NUMBER_OVERFLOW", "aggregate out of range"))?;
+        number(if self.method == "STDDEV" {
+            value.sqrt()
+        } else {
+            value
+        })
+    }
 }
 
 /// Check and decode a pushed aggregate using the same rules for live and offline reads.
 pub fn validate_aggregate_response(method: &str, response: &V) -> Result<V> {
+    typed_aggregate_response(method, response, None)
+}
+
+fn typed_aggregate_response(method: &str, response: &V, input: Option<&str>) -> Result<V> {
     let invalid = || provider_error("invalid aggregate response");
     if response["aggregate"] != method || !response.as_object().is_some_and(|o| o.len() == 2) {
         return Err(invalid());
@@ -82,7 +196,14 @@ pub fn validate_aggregate_response(method: &str, response: &V) -> Result<V> {
         "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "PERCENTILE" | "MEDIAN"
             if value.is_null() || matches_type(value, "NUMBER") =>
         {
-            Ok(value.clone())
+            if value.is_null() {
+                return Ok(V::Null);
+            }
+            match aggregate_type(method, input.unwrap_or_else(|| scalar_type(value))) {
+                "INTEGER" if matches_type(value, "INTEGER") => Ok(value.clone()),
+                "NUMBER" => number(value.as_f64().ok_or_else(invalid)?),
+                _ => Err(invalid()),
+            }
         }
         _ => Err(invalid()),
     }
@@ -100,12 +221,12 @@ pub fn integer_average(sum: i128, count: u64) -> Result<V> {
     )
 }
 
-fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
+fn aggregate(d: &V, rows: &[&V], input: Option<&str>) -> Result<V> {
     let method = text(&d["method"]);
     if method == "COUNT" {
         return Ok(json!(rows.len()));
     }
-    let mut data = rows
+    let data = rows
         .iter()
         .map(|r| &r[text(&d["field"])])
         .filter(|x| !x.is_null());
@@ -121,43 +242,11 @@ fn aggregate(d: &V, rows: &[&V]) -> Result<V> {
         }
         return Ok(json!(keys.len()));
     }
-    let mut xs = Vec::new();
-    let mut integers = Some(0i128);
-    for v in &mut data {
-        if !matches_type(v, "NUMBER") {
-            return Err(provider_error("numeric field required within range"));
-        }
-        integers = integers.zip(v.as_i64()).map(|(sum, i)| sum + i128::from(i));
-        xs.push(
-            v.as_f64()
-                .ok_or_else(|| provider_error("numeric field required"))?,
-        )
+    let mut reducer = NumericAggregate::new(method, input, d["percentile"].as_u64().unwrap_or(50))?;
+    for value in data {
+        reducer.push(value)?;
     }
-    if xs.is_empty() {
-        return Ok(V::Null);
-    }
-    if let ("SUM", Some(total)) = (method, integers) {
-        return integer(total);
-    }
-    let n = xs.len() as f64;
-    match method {
-        "SUM" | "AVG" | "STDDEV" => reduce_numeric(method, &xs),
-        "MIN" => number(xs.into_iter().reduce(f64::min).unwrap()),
-        "MAX" => number(xs.into_iter().reduce(f64::max).unwrap()),
-        "MEDIAN" | "PERCENTILE" => {
-            xs.sort_by(f64::total_cmp);
-            let percentile = if method == "MEDIAN" {
-                50.
-            } else {
-                d["percentile"].as_f64().unwrap_or(50.)
-            };
-            let i = (n - 1.) * percentile / 100.;
-            let lo = xs[i.floor() as usize];
-            let hi = xs[i.ceil() as usize];
-            number(lo + (hi - lo) * i.fract())
-        }
-        _ => Err(provider_error("unknown aggregate")),
-    }
+    reducer.finish()
 }
 impl Run<'_> {
     pub(super) async fn feature(&mut self, id: &str, d: &V) -> Result<V> {
@@ -210,33 +299,30 @@ impl Run<'_> {
             }
             return Ok(x);
         }
-        let fb = &d["fallback"];
-        let fallback = |e: Error| {
-            if !fb.is_null()
-                && matches!(e.code.as_str(), "E_PROVIDER" | "E_TRANSPORT" | "E_TIMEOUT")
-            {
-                Ok(fb.clone())
-            } else {
-                Err(e)
-            }
-        };
         if kind == "LOOKUP" {
             let lookup = &d["lookup"];
             let key = self.values(&lookup["equals"]).await?;
             let field = lookup["field"].as_str().unwrap_or(id);
-            let raw = match self
+            let raw = self
                 .call("lookup", id, d, json!({"key":key,"field":field}))
-                .await
-            {
-                Ok(x) => x,
-                Err(e) => return fallback(e),
-            };
+                .await?;
             return match raw["found"].as_bool() {
-                Some(true) => raw
-                    .get("value")
-                    .cloned()
-                    .ok_or_else(|| provider_error("missing lookup value")),
-                Some(false) => Ok(fb.clone()),
+                Some(true) => {
+                    let value = raw
+                        .get("value")
+                        .ok_or_else(|| provider_error("missing lookup value"))?;
+                    if !value.is_null()
+                        && self
+                            .p
+                            .feature_inputs
+                            .get(id)
+                            .is_some_and(|ty| !matches_type(value, ty))
+                    {
+                        return Err(err("E_BINDING", "lookup value differs from Catalog"));
+                    }
+                    Ok(value.clone())
+                }
+                Some(false) => Ok(V::Null),
                 None => Err(provider_error("invalid lookup result")),
             };
         }
@@ -261,23 +347,30 @@ impl Run<'_> {
             };
             conditions.push((&filter.path, filter.op, operand, pattern))
         }
-        let ts = plan.timestamp.as_str();
         let window = plan.window_seconds;
         let predicates: Vec<_> = conditions
             .iter()
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
         let args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
-        let v = match self.call("feature", id, d, args).await {
-            Err(e) if kind == "TEMPORAL" => return fallback(e),
-            result => result?,
-        };
-        if kind == "AGGREGATION" && v.is_object() {
-            return validate_aggregate_response(&plan.method, &v);
+        let v = self.call("feature", id, d, args).await?;
+        let input = self.p.feature_inputs.get(id).map(String::as_str);
+        if kind == "AGGREGATION" && v.get("aggregate").is_some() {
+            return typed_aggregate_response(&plan.method, &v, input);
         }
-        let rows = v
-            .as_array()
-            .ok_or_else(|| provider_error("Feature provider must return rows"))?;
+        let (ts, rows) = feature_rows(&v)?;
+        if let Some(field) = self.p.source_timestamps.get(&plan.entity) {
+            if field != ts {
+                return Err(err("E_BINDING", "row timestamp differs from Catalog"));
+            }
+        } else if self
+            .observed_timestamps
+            .entry(plan.entity.clone())
+            .or_insert_with(|| ts.to_owned())
+            != ts
+        {
+            return Err(err("E_BINDING", "inconsistent timestamps for one source"));
+        }
         let mut selected = vec![];
         let mut earliest = None;
         let cutoff = i128::from(self.record.as_of) * NANOS;
@@ -287,15 +380,12 @@ impl Run<'_> {
                 continue;
             }
             if let Some(field) = d["available_at_field"].as_str() {
-                let visible = match row[field].as_i64() {
-                    Some(sec) => i128::from(sec) * NANOS,
-                    None => timestamp(&row[field]).map_err(|_| {
-                        err(
-                            "E_AS_OF_UNAVAILABLE",
-                            "missing or invalid availability timestamp",
-                        )
-                    })?,
-                };
+                let visible = timestamp(&row[field]).map_err(|_| {
+                    err(
+                        "E_AS_OF_UNAVAILABLE",
+                        "missing or invalid availability timestamp",
+                    )
+                })?;
                 if visible > cutoff {
                     continue;
                 }
@@ -323,18 +413,13 @@ impl Run<'_> {
                     continue 'rows;
                 }
             }
-            if kind == "TEMPORAL" || window.is_some() || row.get(ts).is_some() {
-                let t = match timestamp(&row[ts]) {
-                    Err(e) if kind == "TEMPORAL" => return fallback(e),
-                    x => x?,
-                };
-                if kind == "TEMPORAL" {
-                    earliest = Some(t.min(earliest.unwrap_or(t)));
-                    continue;
-                }
-                if t >= cutoff || window.is_some_and(|w| t < cutoff - i128::from(w) * NANOS) {
-                    continue;
-                }
+            let t = timestamp(&row[ts])?;
+            if kind == "TEMPORAL" {
+                earliest = Some(t.min(earliest.unwrap_or(t)));
+                continue;
+            }
+            if t >= cutoff || window.is_some_and(|w| t < cutoff - i128::from(w) * NANOS) {
+                continue;
             }
             selected.push(row)
         }
@@ -345,12 +430,21 @@ impl Run<'_> {
                 _ => 60,
             };
             return match earliest {
-                Some(t) => integer((cutoff - t) / (NANOS * unit))
-                    .or_else(|_| fallback(provider_error("invalid elapsed time"))),
-                None => fallback(provider_error("no timestamp")),
+                Some(t) => integer((cutoff - t) / (NANOS * unit)),
+                None => Ok(V::Null),
             };
         }
-        aggregate(d, &selected)
+        let recorded = v
+            .get("input_type")
+            .map(|x| {
+                x.as_str()
+                    .ok_or_else(|| provider_error("invalid input type"))
+            })
+            .transpose()?;
+        if matches!((input, recorded), (Some(a), Some(b)) if a != b) {
+            return Err(err("E_BINDING", "aggregate input differs from Catalog"));
+        }
+        aggregate(d, &selected, input.or(recorded))
     }
 }
 
@@ -359,7 +453,7 @@ fn distinct_respects_numeric_equality() {
     let rows = json!([{"x":1},{"x":1.0},{"x":0},{"x":-0.0},{"x":null}]);
     let refs = items(&rows).iter().collect::<Vec<_>>();
     assert_eq!(
-        aggregate(&json!({"method":"DISTINCT","field":"x"}), &refs).unwrap(),
+        aggregate(&json!({"method":"DISTINCT","field":"x"}), &refs, None).unwrap(),
         2
     );
 }

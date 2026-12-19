@@ -3,7 +3,6 @@ feature_group:
     from: payment_history
 
     source:
-      timestamp: occurred_at
       where:
         all:
           - customer_id == facts.customer.id
@@ -29,11 +28,9 @@ feature:
 
   - id: account_age_days
     from: customer_registrations
-    fallback: 0
     temporal:
       method: TIME_SINCE
       where: customer_id == facts.customer.id
-      on: created_at
       unit: DAYS
 
   - id: customer_trust_score
@@ -42,6 +39,5 @@ feature:
     enabled: true
     version: "1.0"
     tags: ["payment"]
-    fallback: 0
     lookup:
       where: customer_id == facts.customer.id

@@ -58,7 +58,12 @@ pub(super) struct Events {
 }
 
 impl Events {
-    pub(super) fn from_query(q: &FeatureQuery, declaration: &V, entity: &Entity) -> Result<Self> {
+    pub(super) fn from_query(
+        q: &FeatureQuery,
+        declaration: &V,
+        entity: &Entity,
+        timestamp: &str,
+    ) -> Result<Self> {
         let mut columns = BTreeMap::new();
         let column_type = |name: &str, inferred: Type| -> Result<Type> {
             let ty = if entity.columns.is_empty() {
@@ -99,7 +104,7 @@ impl Events {
             }
         }
         Ok(Self {
-            timestamp: q.timestamp.clone(),
+            timestamp: timestamp.to_owned(),
             available_at: declared
                 .map(str::to_owned)
                 .or_else(|| entity.available_at.clone()),
@@ -190,6 +195,7 @@ impl Builder {
             sql,
             slots: self.slots,
             aggregate,
+            reduce: None,
         }
     }
 }
@@ -198,6 +204,8 @@ pub(super) struct Template {
     sql: String,
     slots: Vec<Slot>,
     pub aggregate: Option<String>,
+    // SQL returns one projected value per matching row for a Codel reduction.
+    pub reduce: Option<Type>,
 }
 
 impl Template {
@@ -233,50 +241,38 @@ impl Template {
         Ok(b.finish(columns.join(", "), tail, None))
     }
 
-    pub fn events(cfg: &Config, m: &Mapping, q: &FeatureQuery, declaration: &V) -> Result<Self> {
+    pub fn events(cfg: &Config, m: &Mapping, q: &FeatureQuery) -> Result<Self> {
         let e = m.events.as_ref().ok_or_else(invalid)?;
-        if q.timestamp != e.timestamp || m.keys[0] != q.dimension {
+        if m.keys[0] != q.dimension {
             return Err(invalid());
         }
         let mut b = Builder::new(cfg, m)?;
-        let advanced = matches!(q.method.as_str(), "STDDEV" | "MEDIAN" | "PERCENTILE");
-        let sqlite_window = advanced && b.dialect == Dialect::Sqlite;
-        let pct = if q.method == "PERCENTILE" {
-            declaration["percentile"].as_u64().unwrap_or(50)
-        } else {
-            50
-        };
-        if pct > 100 {
-            return Err(invalid());
-        }
+        let mut reduce = None;
         let mut projection = if q.method == "COUNT" {
             "COUNT(*)".into()
         } else {
             let field = q.field.as_deref().ok_or_else(invalid)?;
             let ty = *e.columns.get(field).ok_or_else(invalid)?;
-            if advanced && ty.numeric() {
-                let col = b.dialect.quote(field);
-                match (b.dialect, q.method.as_str()) {
-                    (Dialect::Sqlite, _) => format!("CAST({col} AS REAL) AS x"),
-                    (Dialect::Postgres | Dialect::RisingWave, "STDDEV") => {
-                        format!("CAST(STDDEV_POP({col}) AS DOUBLE PRECISION)")
-                    }
-                    (Dialect::Postgres | Dialect::RisingWave, _) => {
-                        let fraction = pct as f64 / 100.0;
-                        format!("PERCENTILE_CONT({fraction:.2}) WITHIN GROUP (ORDER BY CAST({col} AS DOUBLE PRECISION))")
-                    }
-                    _ => return Err(invalid()),
+            match q.method.as_str() {
+                "DISTINCT" => b.dialect.aggregate("DISTINCT", field, ty)?,
+                "MIN" | "MAX" if ty == Type::Integer => {
+                    b.dialect.aggregate(&q.method, field, ty)?
                 }
-            } else {
-                b.dialect.aggregate(&q.method, field, ty)?
+                "MIN" | "MAX" | "SUM" | "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE"
+                    if ty.numeric() =>
+                {
+                    reduce = Some(ty);
+                    b.dialect.quote(field)
+                }
+                _ => return Err(invalid()),
             }
         };
         // Push every condition or reject the binding. Partial aggregation
         // cannot be repaired after the database has discarded source rows.
         if let Some(seconds) = q.window_seconds {
-            b.filter(&q.timestamp, ">=", Type::Integer, Slot::Start(seconds));
+            b.filter(&e.timestamp, ">=", Type::Integer, Slot::Start(seconds));
         }
-        b.filter(&q.timestamp, "<", Type::Integer, Slot::Cutoff);
+        b.filter(&e.timestamp, "<", Type::Integer, Slot::Cutoff);
         if let Some(col) = &e.available_at {
             // Keep unknown publication times in the query so they cannot
             // silently turn incomplete history into a successful zero count.
@@ -285,8 +281,8 @@ impl Template {
             let cutoff = b.dialect.parameter(b.slots.len(), Type::Integer);
             b.predicates
                 .push(format!("({column} IS NULL OR {column} <= {cutoff})"));
-            if sqlite_window {
-                projection.push_str(&format!(", {column} AS published"));
+            if reduce.is_some() {
+                projection.push_str(&format!(", {column}"));
             } else {
                 projection.push_str(&format!(", COUNT(*) - COUNT({column})"));
             }
@@ -333,29 +329,7 @@ impl Template {
             b.filter(field, op, ty, slot);
         }
         let mut template = b.finish(projection, String::new(), Some(q.method.clone()));
-        if sqlite_window {
-            let base = &template.sql;
-            let missing = if e.available_at.is_some() {
-                ", (SELECT COUNT(*) FROM data WHERE published IS NULL)"
-            } else {
-                ""
-            };
-            template.sql = if q.method == "STDDEV" {
-                format!(
-                    "WITH data AS ({base}), centered AS (
-                    SELECT x-AVG(x) OVER () AS dx FROM data
-                ) SELECT AVG(dx*dx), COUNT(dx){missing} FROM centered"
-                )
-            } else {
-                format!(
-                    "WITH data AS ({base}), ranked AS (
-                    SELECT x, ROW_NUMBER() OVER (ORDER BY x)-1 AS i,
-                    (COUNT(*) OVER ()-1)*{pct} AS pos FROM data WHERE x IS NOT NULL
-                ) SELECT MIN(x), MAX(x), MAX(pos)%100{missing} FROM ranked
-                WHERE i BETWEEN pos/100 AND (pos+99)/100"
-                )
-            };
-        }
+        template.reduce = reduce;
         Ok(template)
     }
 
@@ -396,28 +370,11 @@ pub(super) fn result(method: &str, rows: Rows) -> Result<V> {
         return Err(invalid());
     };
     let value = match (method, row.as_slice()) {
-        ("STDDEV" | "MEDIAN" | "PERCENTILE", [V::Null])
-        | ("STDDEV", [V::Null, _])
-        | ("MEDIAN" | "PERCENTILE", [V::Null, V::Null, V::Null]) => V::Null,
-        ("STDDEV" | "MEDIAN" | "PERCENTILE", [v]) => {
-            codel_lang::number(v.as_f64().ok_or_else(invalid)?)?
-        }
-        ("STDDEV", [v, _]) => codel_lang::number(v.as_f64().ok_or_else(invalid)?.sqrt())?,
-        ("MEDIAN" | "PERCENTILE", [a, b, p]) => {
-            let lo = a.as_f64().ok_or_else(invalid)?;
-            let hi = b.as_f64().ok_or_else(invalid)?;
-            codel_lang::number(lo + (hi - lo) * (p.as_f64().ok_or_else(invalid)? / 100.0))?
-        }
         ("COUNT" | "DISTINCT", [n]) => {
             codel_lang::integer(n.as_u64().ok_or_else(invalid)? as i128)?
         }
-        ("MIN" | "MAX" | "SUM", [V::Null]) | ("AVG", [V::Null, _]) => V::Null,
-        ("MIN" | "MAX", [n]) => codel_lang::number(n.as_f64().ok_or_else(invalid)?)?,
-        ("SUM", [V::String(s)]) => codel_lang::integer(s.parse().map_err(|_| invalid())?)?,
-        ("AVG", [V::String(s), n]) => codel_engine::integer_average(
-            s.parse().map_err(|_| invalid())?,
-            n.as_u64().ok_or_else(invalid)?,
-        )?,
+        ("MIN" | "MAX", [V::Null]) => V::Null,
+        ("MIN" | "MAX", [n]) => codel_lang::integer(i128::from(n.as_i64().ok_or_else(invalid)?))?,
         _ => return Err(invalid()),
     };
     Ok(json!({"aggregate":method,"value":value}))

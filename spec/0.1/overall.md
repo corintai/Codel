@@ -235,9 +235,7 @@ reject it as a [State increment](state.md#writes) while applying the explicit
 
 For integer configuration fields, accept integral numeric spellings
 such as `2`, `2.0` and `2e0` within the field's bounds. Normalize Rule
-`score`, Graph `hops`, aggregation
-`percentile` and Temporal `fallback` to
-integers. Reject fractions. This exception excludes State values, Service
+`score`, Graph `hops` and aggregation `percentile` to integers. Reject fractions. This exception excludes State values, Service
 payloads and other policy data. [Request numbers](context.md#facts-and-results)
 are decoded separately.
 
@@ -335,14 +333,14 @@ resources directly without redeclaring them.
 
 Evaluate steps and rows in control-flow order, operands left to right
 and computed map entries in ascending ASCII key order. Use this order
-for Rule assignments, selected response fields and effective Service
-parameters. Stop at the first unhandled error. Do not issue speculative
+for Rule and Table assignments, selected response fields, Action
+parameters and effective Service and Model parameters. Stop at the first unhandled error. Do not issue speculative
 calls or reorder observable operations. Only independent reads in an explicit
 [parallel group](pipeline.md#25-parallel-reads) may overlap. Process the
 group's replies in declaration order. Apply [Feature dependency order](feature.md#identity-and-dependencies)
 on first use. A skipped
 branch makes no call. A missing binding, missing value or failed operation
-follows the relevant resource's error and fallback rules. Reading a request
+follows the relevant resource's error and absence rules. Reading a request
 field or an existing Service result never starts a new call.
 
 ## Schemas
@@ -636,7 +634,7 @@ and the external calls made during evaluation.
 | `all: [exists(facts.text), length(trim(facts.text)) > 0]` | An absent field skips the call. Empty or whitespace-only text fails the condition. |
 | `intersects(["read"], ["read", "write"])` and `subset(["read", "write"], ["read"])` | Return true and false, respectively. |
 | `max(1 / 0, 2)` | A Feature formula yields null. An ordinary expression raises `E_DIVISION_BY_ZERO`. |
-| Two assignments target `vars.z` (Model read) and `vars.a` (division by zero) | Evaluate `a` first regardless of source order. No Model call or partial write. |
+| Two assignments target `vars.z` (first read of a Lookup Feature) and `vars.a` (division by zero) | Evaluate `vars.a` first regardless of source order. No lookup or partial write. |
 | A match both overflows the local score and has a failing assignment | Return `E_SCORE_OVERFLOW` before evaluating assignments. |
 | Two grouped Features share a source filter and only the first has a member filter | Apply both filters to the first and only the shared filter to the second. Query each member on demand. |
 | A standalone Feature and a group member have the same ID | Reject the policy with `E_DUPLICATE_ID`. |
@@ -653,7 +651,9 @@ and the external calls made during evaluation.
 | A Service call is bypassed | Reject an unproven output or status read, even inside a null comparison. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | An INTEGER request contains `100000`, `100000.0` or `1e5` | All three inputs evaluate to the same integer. A fractional value fails before routing. |
-| A Lookup or Temporal query has a fallback | Recover from query, transport and timeout failures. Propagate historical snapshot, binding and budget failures without returning a decision. |
+| A Feature declares `fallback`, even with a null value | Reject the declaration. |
+| A Lookup or Temporal query times out or fails | Propagate the error and stop evaluation. |
+| A Temporal query succeeds without a match | Return null. An invalid timestamp on a matching row raises `E_PROVIDER`. |
 | A Feature filter uses `status != null` | Match a string, skip a missing field and skip a null. |
 | A Temporal observation precedes the cutoff by 59.1 seconds | Return zero whole minutes. |
 | Three rows contain `1e16`, `1.0` and `-1e16` | Every row permutation gives SUM 1.0 and identical AVG and STDDEV results. |
@@ -667,7 +667,7 @@ and the external calls made during evaluation.
 | A reached branch evaluates a Feature, a List and a Service | Evaluation applies the declared dependencies, membership rules, parameters and response contracts using the supplied bindings. |
 | A dynamic Service field used as a Boolean contains the string `"false"` | Raise `E_TYPE` when evaluating that condition. Never parse the string or select the default row. |
 | A null Feature result is compared with a number in a Rule | Raise `E_TYPE` on evaluation. A short-circuited comparison performs no read. |
-| A Lookup with a fallback finds no row, then a row containing SQL NULL | Return the fallback for the miss and null for the found value. |
+| A Lookup succeeds with no row, an absent member or a SQL NULL | Return null in all three cases. |
 | Two Lookups select the same field and value using different providers or different key columns | Keep their cache entries separate. |
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |
 | A negated List lookup fails | Propagate the error without turning it into a match. |

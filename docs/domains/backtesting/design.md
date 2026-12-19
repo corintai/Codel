@@ -409,7 +409,7 @@ Without `--supplement` the CLI takes the P1 path for Records.
    reads and [parallel Service reads](../../../spec/0.1/pipeline.md#25-parallel-reads).
    Enforce eligibility against the compiled candidate. Expressions and
    derived Features execute in the engine with its normal caching and
-   fallback rules. Supply their provider dependencies. Never inject a
+   error propagation. Supply their provider dependencies. Never inject a
    variable, a Feature cache entry or a replacement `facts` field.
 4. If required input such as `device_id` is absent, the candidate's
    contract can fail with `E_INPUT_SCHEMA` before any read. Preserve the
@@ -430,13 +430,13 @@ then checks `feature.accounts > 5`. Eight distinct accounts were visible.
       "source": "historical", "source_id": "logins-snapshot-42", "available_at": 99999,
       "observation": {
         "call": {
-          "kind": "feature", "id": "accounts", "binding": "accounts", "as_of": 100000,
+          "kind": "feature", "id": "accounts", "binding": "logins", "as_of": 100000,
           "args": {"dimension": "D1", "filters": [], "window_seconds": 86400},
           "declaration": {
             "available_at_field": "visible", "dimension": "device_id",
-            "dimension_value": "${facts.device_id}", "entity": "logins",
+            "dimension_value": "${facts.device_id}", "from": "logins",
             "field": "account_id", "id": "accounts", "method": "DISTINCT",
-            "timestamp_field": "at", "type": "AGGREGATION", "window": "24h"
+            "type": "AGGREGATION", "window": "24h"
           }
         },
         "response": {"Ok": {"aggregate": "DISTINCT", "value": 8}}
@@ -449,7 +449,9 @@ then checks `feature.accounts > 5`. Eight distinct accounts were visible.
 Use the engine's provider wire format for each call. A pushed aggregate
 needs its method and value. A scalar `8` fails aggregate validation.
 Lookup responses distinguish `{"found":true,"value":8}` from
-`{"found":false}`. Temporal Features require rows. Preserve observed
+`{"found":false}`. Temporal Features require rows. For row responses, preserve the source
+binding with the snapshot, for example `{"timestamp":"at","rows":[{"device_id":"D1","at":99990}]}`.
+Replay reads the recorded field without consulting current Bindings. Preserve observed
 failures as `Err`. The adapter must validate responses against the
 candidate's provider contract before emitting them.
 
@@ -672,8 +674,8 @@ feasibility first, then ambiguity and explicit `E_AS_OF_UNAVAILABLE`.
 Report the first failing member within each check. On any gap, ambiguity
 or unavailable historical evidence, discard all tentative advances and
 retain only the prefix before the group. Intercept the failure in the
-driver before any member can trigger fallback. An observed timeout is
-still a real response and follows the policy's fallback rules.
+driver before evaluating the group. An observed timeout is a real response.
+Feature timeouts stop evaluation. Service timeouts follow the Service failure rules.
 
 ### State and ordering
 
@@ -1099,7 +1101,7 @@ Test names include the applicable case numbers.
 | ID | Exercise | Required observation |
 |---|---|---|
 | P2A-1 | Run [T003](#p2-a-supplemented-records) with tracing on and off. Repeat without the supplement and with a tampered original decision. | With the supplement, exit 0 and one comparable APPROVE → DECLINE pair with exactly the [documented references](#p2-a-evidence-reporting). Baseline reads no supplement. Original bytes and digest stay unchanged. P1 gives candidate `missing/E_INCOMPARABLE`. Tampering fails the run with `E_REPLAY`. |
-| P2A-2 | Raise T003's score to 85. Separately reach an unsupplied read with a fallback, then process a valid row. Exercise an unchanged but previously skipped declaration and a derived Feature reading it twice. | At 85 both decline without consuming the extra reply. The gap gives `missing/unrecorded_call`, no candidate decision or transition and no effect on the next row. The derived case uses the engine cache, consumes one supplied dependency and reports `newly_reached`. |
+| P2A-2 | Raise T003's score to 85. Separately reach an unsupplied read with a null guard, then process a valid row. Exercise an unchanged but previously skipped declaration and a derived Feature reading it twice. | At 85 both decline without consuming the extra reply. The gap gives `missing/unrecorded_call`, no candidate decision or transition and no effect on the next row. The derived case uses the engine cache, consumes one supplied dependency and reports `newly_reached`. |
 | P2A-3 | Mix Record reads A,B and a supplemental read-only Service X in parallel as A,X,B. Remove X. Try B,A and A,A against one recorded A plus an extra A. Repeat R5 on each sequence and offer a successful supplement for a recorded timeout, null or miss. | Mixed group consumes original indices 0,1 and supplement index 0 in member order. Missing X consumes neither sequence for the group. Reordering and exhaustion stay missing. R5 reports the correct file and indices without fallback. The original timeout, null or miss retains its policy semantics. |
 | P2A-4 | Prepare eight distinct accounts with only five visible at 100000. Include a same-second late correction. Try an unprovable snapshot, a future `available_at` and a mismatched call time. | The adapter supplies five and the candidate approves. Late data never enters the count. Unknown visibility produces missing evidence, preserving `E_AS_OF_UNAVAILABLE` when supplied. Invalid times fail preflight with `E_DATASET`, even on a skipped call. |
 | P2A-5 | Supply a mock with and without opt-in. With opt-in, skip it, consume it, then add historical evidence for the same call. | Default rejects the file with `E_DATASET`. All opted-in runs containing a mock are `synthetic_mixed`. Usage groups are respectively `none`, `mock`, `historical`. An ambiguous historical match cannot fall through to a mock. |

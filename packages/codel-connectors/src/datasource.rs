@@ -78,6 +78,7 @@ struct Entity {
 
 #[derive(Clone, Default)]
 struct DatasetPlan {
+    timestamp: Option<String>,
     redis: Option<RedisPlan>,
     lookup_keys: Vec<String>,
     aggregate: Vec<String>,
@@ -208,7 +209,24 @@ impl Mapping {
 }
 
 impl Config {
-    pub fn set_feature_contract(&mut self, id: &str, contract: &V, redis: Option<RedisPlan>) {
+    pub fn set_feature_contract(
+        &mut self,
+        id: &str,
+        contract: &V,
+        redis: Option<RedisPlan>,
+    ) -> Result<()> {
+        let timestamp = contract["timestamp"].as_str();
+        if contract.get("aggregate").is_some() {
+            let entity = self.entities.get(id).ok_or_else(invalid)?;
+            if entity.field.is_none()
+                && timestamp.and_then(|name| entity.columns.get(name)) != Some(&sql::Type::Integer)
+            {
+                return Err(err(
+                    "E_BINDING",
+                    format!("{id}: SQL event timestamp must be INTEGER seconds"),
+                ));
+            }
+        }
         let names = |values: &V| {
             codel_lang::items(values)
                 .iter()
@@ -218,12 +236,14 @@ impl Config {
         self.queries.insert(
             id.to_owned(),
             DatasetPlan {
+                timestamp: timestamp.map(str::to_owned),
                 redis,
                 lookup_keys: names(&contract["lookup"]["keys"]),
                 aggregate: names(&contract["aggregate"]["dimensions"]),
                 temporal: names(&contract["temporal"]["dimensions"]),
             },
         );
+        Ok(())
     }
 
     /// Only logical aliases and declared input types. Apply the same physical
@@ -352,7 +372,12 @@ impl Config {
                     if q.entity != logical || q.dimension != dimension {
                         return Err(invalid());
                     }
-                    m.events = Some(Events::from_query(q, d, entity)?);
+                    let timestamp = self
+                        .queries
+                        .get(logical)
+                        .and_then(|dataset| dataset.timestamp.as_deref())
+                        .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
+                    m.events = Some(Events::from_query(q, d, entity, timestamp)?);
                 } else {
                     // TEMPORAL and pre-grouped event histories use a row-array snapshot.
                     if let (Some(dataset), Some(query)) = (self.queries.get(logical), plan) {
@@ -706,7 +731,6 @@ impl Source {
                 &self.config,
                 &m,
                 plan.ok_or_else(invalid)?,
-                d,
             )?)
         } else {
             Some(Template::snapshot(&self.config, id, &m, strict)?)
@@ -922,25 +946,47 @@ impl Source {
                 .collect::<Vec<_>>()
         });
         let start = trace.map(|_| Instant::now());
-        let result = self.query(sql, values).await;
-        let elapsed = start.map(|t| t.elapsed().as_micros());
-        let decoded = result.and_then(|mut rows| {
-            if let Some(method) = &template.aggregate {
-                if m.events.as_ref().is_some_and(|e| e.available_at.is_some())
-                    && rows.first_mut().and_then(Vec::pop).and_then(|n| n.as_u64()) != Some(0)
-                {
+        let decoded = if let Some(ty) = template.reduce {
+            let method = template.aggregate.as_deref().ok_or_else(invalid)?;
+            let input = if ty == sql::Type::Integer {
+                "INTEGER"
+            } else {
+                "NUMBER"
+            };
+            let mut reducer = codel_engine::NumericAggregate::new(
+                method,
+                Some(input),
+                c.declaration["percentile"].as_u64().unwrap_or(50),
+            )?;
+            let visibility = m.events.as_ref().is_some_and(|e| e.available_at.is_some());
+            self.query_each(sql, values, |row| {
+                if visibility && row.get(1).is_none_or(V::is_null) {
                     return Err(history());
                 }
-                sql::result(method, rows)
-            } else if m.expires_at.is_some() {
-                if rows.len() > 10000 || rows.iter().any(|r| r.len() != 1) {
-                    return Err(invalid());
+                reducer.push(row.first().ok_or_else(invalid)?)
+            })
+            .await
+            .and_then(|()| Ok(json!({"aggregate":method,"value":reducer.finish()?})))
+        } else {
+            self.query(sql, values).await.and_then(|mut rows| {
+                if let Some(method) = &template.aggregate {
+                    if m.events.as_ref().is_some_and(|e| e.available_at.is_some())
+                        && rows.first_mut().and_then(Vec::pop).and_then(|n| n.as_u64()) != Some(0)
+                    {
+                        return Err(history());
+                    }
+                    sql::result(method, rows)
+                } else if m.expires_at.is_some() {
+                    if rows.len() > 10000 || rows.iter().any(|r| r.len() != 1) {
+                        return Err(invalid());
+                    }
+                    Ok(V::Array(rows.into_iter().flatten().collect()))
+                } else {
+                    self.snapshot(c, m, strict, rows)
                 }
-                Ok(V::Array(rows.into_iter().flatten().collect()))
-            } else {
-                self.snapshot(c, m, strict, rows)
-            }
-        });
+            })
+        };
+        let elapsed = start.map(|t| t.elapsed().as_micros());
         if let (Some(trace), Some(parameters)) = (trace, parameters) {
             if let Ok(mut items) = trace.0.lock() {
                 if items.len() < 64 {
@@ -1034,6 +1080,22 @@ impl Source {
         }
     }
     async fn query(&self, sql: &str, values: Vec<V>) -> Result<Rows> {
+        let mut rows = vec![];
+        self.query_each(sql, values, |row| {
+            rows.push(row);
+            Ok(())
+        })
+        .await?;
+        Ok(rows)
+    }
+
+    async fn query_each(
+        &self,
+        sql: &str,
+        values: Vec<V>,
+        mut receive: impl FnMut(Vec<V>) -> Result<()>,
+    ) -> Result<()> {
+        use futures_util::TryStreamExt;
         macro_rules! fetch {
             ($pool:expr,$decode:ident) => {{
                 // Rebuild plans after materialized view replacement on RisingWave.
@@ -1047,13 +1109,15 @@ impl Source {
                         _ => return Err(invalid()),
                     }
                 }
-                query
-                    .fetch_all($pool)
-                    .await
-                    .map_err(|_| unavailable())?
-                    .iter()
-                    .map(|row| (0..row.len()).map(|i| $decode(row, i)).collect())
-                    .collect()
+                let mut stream = query.fetch($pool);
+                while let Some(row) = stream.try_next().await.map_err(|_| unavailable())? {
+                    receive(
+                        (0..row.len())
+                            .map(|i| $decode(&row, i))
+                            .collect::<Result<_>>()?,
+                    )?;
+                }
+                Ok(())
             }};
         }
         match self.database().await? {
@@ -1086,10 +1150,10 @@ impl Source {
                     return Err(unavailable());
                 }
                 let data = super::http::body(res).await?;
-                serde_json::Deserializer::from_slice(&data)
-                    .into_iter::<Vec<V>>()
-                    .map(|row| row.map_err(|_| invalid()))
-                    .collect()
+                for row in serde_json::Deserializer::from_slice(&data).into_iter::<Vec<V>>() {
+                    receive(row.map_err(|_| invalid())?)?;
+                }
+                Ok(())
             }
         }
     }

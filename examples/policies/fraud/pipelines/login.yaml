@@ -21,6 +21,7 @@ pipeline:
         all:
           - results.restricted_account_links.status == "COMPLETED"
           - graph.restricted_account_links.complete
+          - feature.account_days != null
       next: end
 
   decision:

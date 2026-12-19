@@ -25,7 +25,6 @@ const GROUP: &str = r#"feature_group:
   - id: card_velocity
     from: card_attempts
     source:
-      timestamp: occurred_at
       available_at: published
       where:
         all:
@@ -43,7 +42,6 @@ const GROUP: &str = r#"feature_group:
           where: status == "declined"
       - id: age_minutes
         temporal: {method: TIME_SINCE, unit: MINUTES}
-        fallback: -1
 "#;
 fn compile(history: &str) -> Result<Policy> {
     Policy::compile(&["registry.yaml"], INPUT, |file| {
@@ -59,14 +57,14 @@ fn compile(history: &str) -> Result<Policy> {
 fn rows(call: &Call) -> Result<Value> {
     assert_eq!(call.binding, "card_attempts");
     assert_eq!(call.args["dimension"], "a");
-    Ok(json!([
+    Ok(json!({"timestamp":"occurred_at","rows":[
         {"subject":"a","tenant":"t","status":"declined","occurred_at":"1970-01-01T00:00:00Z","published":10},
         {"subject":"a","tenant":"t","status":"declined","occurred_at":"1970-01-01T00:10:00Z","published":600},
         {"subject":"a","tenant":"t","status":"declined","occurred_at":"1970-01-01T00:10:00Z","published":1201},
         {"subject":"a","tenant":"t","status":"ok","occurred_at":"1970-01-01T00:11:00Z","published":660},
         {"subject":"a","tenant":"other","status":"declined","occurred_at":"1970-01-01T00:11:00Z","published":660},
         {"subject":"b","tenant":"t","status":"declined","occurred_at":"1970-01-01T00:11:00Z","published":660}
-    ]))
+    ]}))
 }
 
 #[test]
@@ -87,7 +85,11 @@ fn group_only_import_has_independent_lazy_members_and_flat_provider_calls() {
     assert_eq!(catalog.as_object().unwrap().len(), 1);
     let query = p.feature_query("declines_10m").unwrap();
     assert_eq!(query.window_seconds, Some(600));
-    assert_eq!(query.timestamp, "occurred_at");
+    assert!(trace.observations[0]
+        .call
+        .declaration
+        .get("timestamp_field")
+        .is_none());
     assert_eq!(query.predicates.len(), 2);
     assert_eq!(
         p.feature_values(
@@ -102,6 +104,49 @@ fn group_only_import_has_independent_lazy_members_and_flat_provider_calls() {
 }
 
 #[test]
+fn bare_rows_never_infer_event_time() {
+    let p = compile(GROUP).unwrap();
+    for id in ["age_minutes", "attempts_1h"] {
+        for data in [
+            json!([]),
+            json!([{"event_timestamp":60}]),
+            json!({"rows":[]}),
+        ] {
+            let error = p
+                .feature_values(
+                    &[id],
+                    json!({"subject":"a","tenant":"t"}),
+                    1200,
+                    &|_: &Call| Ok(data.clone()),
+                )
+                .unwrap_err();
+            assert_eq!(error.code, "E_BINDING");
+        }
+    }
+}
+
+#[test]
+fn group_members_cannot_receive_different_time_bindings() {
+    let p = compile(GROUP).unwrap();
+    let error = p
+        .feature_values(
+            &["attempts_1h", "age_minutes"],
+            json!({"subject":"a","tenant":"t"}),
+            1200,
+            &|c: &Call| {
+                let field = if c.id == "attempts_1h" {
+                    "occurred"
+                } else {
+                    "updated"
+                };
+                Ok(json!({"timestamp":field,"rows":[]}))
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "E_BINDING");
+}
+
+#[test]
 fn inline_and_block_predicates_produce_identical_observations() {
     let structured = r#"feature:
   - id: declines_10m
@@ -110,7 +155,7 @@ fn inline_and_block_predicates_produce_identical_observations() {
       method: COUNT
       available_at: published
       where: {all: [subject == facts.subject, tenant == facts.tenant, status == "declined"]}
-      window: {size: 10m, on: occurred_at}
+      window: {size: 10m}
 "#;
     let flat = r#"feature:
   - id: declines_10m
@@ -118,7 +163,7 @@ fn inline_and_block_predicates_produce_identical_observations() {
     aggregate:
       method: COUNT
       available_at: published
-      window: {size: 10m, on: occurred_at}
+      window: 10m
       where:
         all:
           - subject == facts.subject
@@ -139,17 +184,15 @@ fn inline_and_block_predicates_produce_identical_observations() {
 }
 
 #[test]
-fn operators_support_typed_lookups_temporal_fallback_and_group_dependencies() {
+fn operators_support_typed_lookups_empty_history_and_group_dependencies() {
     let doc = GROUP.to_owned()
         + r#"feature:
   - id: age
     from: accounts
-    fallback: 9.0
     temporal:
       method: TIME_SINCE
       unit: DAYS
       where: id == facts.subject
-      on: created_at
   - id: sql
     from: clients
     lookup:
@@ -161,20 +204,19 @@ fn operators_support_typed_lookups_temporal_fallback_and_group_dependencies() {
   - id: get
     from: get
     lookup: {where: user == facts.subject}
-    fallback: 4
   - id: total
-    expression: feature.declines_10m + feature.get
+    expression: feature.declines_10m + feature.sql
 "#;
     let p = compile(&doc).unwrap();
     let values = p
         .feature_values(
-            &["age", "sql", "cache", "total"],
+            &["age", "sql", "cache", "get", "total"],
             json!({"subject":"a","tenant":"t"}),
             1200,
             &|c: &Call| match c.id.as_str() {
                 "age" => {
-                    assert_eq!(c.declaration["timestamp_field"], "created_at");
-                    Ok(json!([]))
+                    assert!(c.declaration.get("timestamp_field").is_none());
+                    Ok(json!({"timestamp":"created_at","rows":[]}))
                 }
                 "sql" => {
                     assert_eq!(c.declaration["from"], "clients");
@@ -191,12 +233,17 @@ fn operators_support_typed_lookups_temporal_fallback_and_group_dependencies() {
             },
         )
         .unwrap();
-    assert_eq!(values, json!({"age":9,"sql":7,"cache":8,"total":5}));
+    assert_eq!(
+        values,
+        json!({"age":null,"sql":7,"cache":8,"get":null,"total":8})
+    );
 }
 
 #[test]
 fn reject_ambiguous_overrides_duplicate_members_and_invalid_operators() {
     for invalid in [
+        GROUP.replace("source:", "source:\n      timestamp: occurred_at"),
+        GROUP.replace("window: 10m", "window: {size: 10m, on: occurred_at}"),
         GROUP.replace("window: 10m", "window: 0m"),
         GROUP.replace("method: COUNT", "method: UNKNOWN"),
         GROUP.replace("method: COUNT", "method: COUNT, from: other"),
@@ -206,7 +253,7 @@ fn reject_ambiguous_overrides_duplicate_members_and_invalid_operators() {
         GROUP.replace("method: COUNT", "method: COUNT, unexpected: 1"),
         GROUP.replace("feature:\n", "feature: []\n"),
         GROUP.replace("    feature:", "    features:"),
-        GROUP.replace("fallback: -1", "fallback: bad"),
+        GROUP.replace("id: age_minutes", "id: age_minutes\n        fallback: -1"),
         GROUP.replace(
             "id: age_minutes",
             "id: age_minutes\n        expression: feature.x",
@@ -216,6 +263,9 @@ fn reject_ambiguous_overrides_duplicate_members_and_invalid_operators() {
         assert!(validate(&invalid).is_err(), "{invalid}");
     }
     for item in [
+        "id: f, from: t, aggregate: {method: COUNT, where: id == 1, window: {size: 1h, on: occurred_at}}",
+        "id: f, from: t, temporal: {method: TIME_SINCE, unit: DAYS, where: id == 1, on: occurred_at}",
+        "id: f, from: t, timestamp: occurred_at, aggregate: {method: COUNT, where: id == 1}",
         "id: f, expression: '1', provider: bad",
         "id: f, expression: '1', aggregate: {method: COUNT}",
         "id: f, expression: '1', fallback: 0",
