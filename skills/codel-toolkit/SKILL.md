@@ -29,7 +29,7 @@ Respect a request to defer checks and identify unverified work.
 Find [spec/versions.json](../../spec/versions.json) relative to the real path
 of this skill. Resolve symlinks first. If the skill was copied separately,
 use `codel spec --path` from the matching CLI or a checkout supplied by the
-user. Links to `docs/`, `examples/`, `tests/` and `packages/` require a checkout.
+user. Check the matching source checkout for additional examples.
 For an offline installation, use the bundled spec and skill references,
 `codel <command> --help` and the installed SDK. Keep the specification
 directory, application project and policy import root distinct.
@@ -52,7 +52,7 @@ For language-dependent work, follow the [version manifest](../../spec/README.md)
 
 Read the relevant sections of `spec/<version>/overall.md` and the topic
 files in that same directory. Use the specification for semantics, its
-schemas for document shapes and [examples](../../docs/examples.md) for
+schemas for document shapes and the examples in the spec for
 illustrations. Select topics by the requested change.
 
 | Topic | Files |
@@ -64,13 +64,13 @@ illustrations. Select topics by the requested change.
 | Expressions, type checks, visibility | `expression.md`, `context.md` |
 | File boundaries and direct imports | `import.md` |
 | Language diagnostics | `errors.md` |
-| Trace and replay | [Codel Engine design](../../packages/codel-engine/README.md#trace-and-replay) |
+| Trace and replay | [CLI checks](references/cli.md#compare-an-edit) and [SDK calls](references/sdk.md) |
 | External resources | Matching `feature.md`, `list.md`, `service.md`, `model.md`, `state.md` or `graph.md` |
 
 ## Verify the result
 
 A released language version does not establish tool availability. Consult
-[package status](../../packages/README.md) and the actual SDK or CLI in the
+the installed SDK or CLI in the
 target project. Use documented, version-compatible interfaces. Label design
 examples and pseudocode clearly if implementation is pending.
 
@@ -104,7 +104,7 @@ Match each use against its [contract](../../spec/0.1/contracts.md).
 When supplied a snapshot, run `codel compile --catalog SNAPSHOT`. Treat
 missing or incompatible contracts as errors and report the asset IDs.
 Leave bindings and catalog publication to the operator during ordinary policy authoring. Report
-missing resources and required capabilities. Follow the [naming guide](../../docs/guides/policy-authoring.md#naming-declarations-and-collections).
+missing resources and required capabilities. Follow the [naming rules](../../spec/0.1/overall.md#declaration-and-collection-names).
 
 Select `service: <asset>.<operation>` directly from the Catalog. Put
 `params` on the call. Guard reads with `results.<step_id>.status == "COMPLETED"`

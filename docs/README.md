@@ -1,30 +1,31 @@
 # Codel documentation
 
-| Goal | Start here |
-|---|---|
-| Decide when to use a declarative policy and which inputs the host should supply | [Why use a declarative decision language?](architecture.md#why-use-a-declarative-decision-language) |
-| Follow a decision through a policy | [Getting started](getting-started.md) |
-| Write a batch review policy and add a pricing tier | [Developer tutorial](guides/policy-authoring.md) |
-| Use an agent for the Codel language, SDK or CLI | [Codel Toolkit skill](../skills/codel-toolkit/SKILL.md) |
-| Decide what the policy and its host should verify | [Domain modeling](domain-modeling.md) |
-| Configure Action delivery and recover a pending decision | [Action design](domains/actions/design.md) |
-| Reuse compiled policies across agent shell calls | [Local CLI daemon](architecture.md#local-cli-daemon) |
-| Understand how the SDK, CLI, compiler and engine fit together | [Architecture](architecture.md) |
-| Generate a policy from an input schema and a Resource Catalog | [Authoring steps](guides/policy-authoring.md#generate-from-a-resource-catalog) · [Contract rules](../spec/0.1/contracts.md) |
-| Supply Resource Bindings from a runtime home or a database and publish a Resource Catalog | [Resource Bindings](architecture.md#resource-bindings) · [Resource Catalog](architecture.md#resource-catalog) · [Working example](examples.md#one-policy-with-file-and-database-bindings) |
-| Implement and verify offline backtesting | [Backtesting design](domains/backtesting/design.md) · [Acceptance criteria](domains/backtesting/design.md#acceptance-criteria) |
-| Review the alternatives behind the backtesting design | [Architect and Reviewer proposals (中文)](domains/backtesting/implementation-options.md) |
-| Compare five backtesting designs and their trade-offs | [Design comparison (中文)](domains/backtesting/comparison.md) |
-| Find the definition of a field or expression | [Language specification](../spec/README.md) |
-| Trace a payment from evidence collection to a fraud decision | [Payment walkthrough](guides/payment.md) |
-| Compare policies and expected outcomes | [Scenario catalog](examples.md) |
-| Prepare, publish or resume a release | [Release runbook](runbooks/releasing.md) |
-| Locate an implementation package | [Package index](../packages/README.md) |
+[First decision](getting-started.md) · [CLI](cli/README.md) · [SDKs](sdk/README.md) · [Language specification](../spec/README.md)
+
+## Write a policy
+
+- [Model a business decision](domain-modeling.md) and [write a policy](guides/policy-authoring.md).
+- [Check available resources](runtime/catalog.md) and [generate from a Catalog](guides/policy-authoring.md#generate-from-a-resource-catalog).
+- [Trace a payment](guides/payment.md) or [explore the four example domains](examples.md).
+- Use the [Codel Toolkit](../skills/codel-toolkit/SKILL.md) and [agent reading index](AGENT_READING_INDEX.md).
+
+## Run and compare
+
+- [Install the CLI](cli/README.md#installation), [reuse the daemon](cli/README.md#reuse-a-policy-across-shell-calls) or [embed an SDK](sdk/README.md).
+- [Bind providers](runtime/bindings.md), [choose a connector](runtime/connectors.md) and [publish a Catalog](runtime/catalog.md).
+- [Deliver Actions and recover pending requests](domains/actions/design.md).
+- [Backtest Records or Events](cli/backtesting.md) and [interpret the results](domains/backtesting/design.md#result-files).
+
+## Maintain Codel
+
+- [Architecture](architecture.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
+- [Tests and benchmarks](runbooks/testing.md) · [Release procedure](runbooks/releasing.md)
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-19 | Organize documentation by task and separate current behavior from archived proposals. |
 | 2026-12-18 | Link the Resource Bindings definition and its relationship to the Resource Catalog. |
 | 2026-12-18 | Index Resource Catalog generation and policy authoring. |
 | 2026-12-18 | Index policy generation from required external contracts. |

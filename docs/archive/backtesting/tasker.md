@@ -1,12 +1,14 @@
 # 分期接入回测，先替换 Cognition 的固定指标
 
-**Tasker 独立提案** · [五案比较](comparison.md) · [共同设计背景](design.md)
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
+
+**Tasker 独立提案** · [五案比较](comparison.md) · [共同设计背景](../../domains/backtesting/design.md)
 
 ## 第一次交付解决什么问题
 
 Cognition 的 `EvaluateStrategy.backtest` 目前只统计 JSON 数组的长度。即使传入非数组，样本数为 0，仍可能成功返回固定的通过率、坏账率和捕获率。第一步让调用者拿到可信的比较计数。业务指标等到有逐笔决策和符合要求的标签再算。
 
-[原提案](design.md)第一期就提供逐笔决策、覆盖率和六份产物。这里增加一个过渡期 T0，直接复用 [`diff --records`](../../../packages/codel-cli/README.md#compare-historical-records-offline)。Cognition 可以先接入，代价是需要支持两套参数、报告和降级逻辑。当前 [`history::compare`](../../../packages/codel-cli/src/history.rs) 只保留前 100 个变化样本，T0 无法按请求归因。
+[原提案](../../domains/backtesting/design.md)第一期就提供逐笔决策、覆盖率和六份产物。这里增加一个过渡期 T0，直接复用 [`diff --records`](../../cli/backtesting.md#compare-historical-records-offline)。Cognition 可以先接入，代价是需要支持两套参数、报告和降级逻辑。当前 [`history::compare`](../../../packages/codel-cli/src/history.rs) 只保留前 100 个变化样本，T0 无法按请求归因。
 
 | 项目 | 本方案的职责 |
 |---|---|
@@ -60,7 +62,7 @@ stderr 发送 JSONL 进度，阶段为 `validate`、`evaluate`、`publish`。退
 
 增加 `event` 数据集及单策略运行。两侧按完整调用顺序匹配观测。历史观测要有来源、版本和 `available_at`，模拟观测使用 `source: mock` 和 `source_id`。禁止加载在线连接器。晚于[求值截止时间](../../../spec/0.1/feature.md#evaluation-time)的证据以 `E_DATASET` 拒绝。缺少调用证据只排除该行，保留 `E_INCOMPARABLE`。单策略运行的比较字段为 `null`，转移表为空。
 
-**验收与回退**　用[定价示例](design.md#dataset-contract)的两笔询价。24 个月从 650 变为 675 个基点，12 个月保持 550。两笔都是 `APPROVE`，故 `changed=1`、`outcome_changed=0`。另构造一条带未来观测的事件，验证求值前拒绝发布。回退后只接受 T1 支持的任务。
+**验收与回退**　用[定价示例](../../domains/backtesting/design.md#dataset-contract)的两笔询价。24 个月从 650 变为 675 个基点，12 个月保持 550。两笔都是 `APPROVE`，故 `changed=1`、`outcome_changed=0`。另构造一条带未来观测的事件，验证求值前拒绝发布。回退后只接受 T1 支持的任务。
 
 本期起 Cognition 按 ID 关联标签。比较收益时从可比较样本中选择符合指标定义且标签成熟的记录，列明各项分母和排除量。证据不足返回 `insufficient_evidence`，不自动批准上线。
 

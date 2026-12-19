@@ -1,10 +1,12 @@
 # 证据不完整时，哪些回测结论仍可使用
 
-**Reviewer 独立提案** · [五案比较](comparison.md) · [共同设计背景](design.md)
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
+
+**Reviewer 独立提案** · [五案比较](comparison.md) · [共同设计背景](../../domains/backtesting/design.md)
 
 一次回测可以正常完成，同时缺少足够的证据支持上线。建议 Codel 按请求记录证据和失败范围，Cognition 分别判断能否比较、能否报告业务收益、能否提交上线审批。
 
-相对[原提案](design.md)，本方案有三项变化。按来源区分证据，明确固定事件流的局限，并在能证明隔离的情况下缩小连续 State 的阻断范围。
+相对[原提案](../../domains/backtesting/design.md)，本方案有三项变化。按来源区分证据，明确固定事件流的局限，并在能证明隔离的情况下缩小连续 State 的阻断范围。
 
 ## 用反例确定执行规则
 

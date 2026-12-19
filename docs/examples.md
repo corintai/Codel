@@ -134,7 +134,7 @@ Each resource definition contains its public contract and its private routing
 settings. For example, [Risk bindings](../examples/config/risk/bindings.yaml)
 publish `affordability_risk` with two integer inputs and one numeric output.
 Only the host needs the model path `/models/affordability_risk/2026-01/predict`.
-See [local and HTTP models](../packages/codel-runtime/README.md#http-prediction-paths).
+See [local and HTTP models](runtime/connectors.md#http-prediction-paths).
 
 The CLI checks its home catalog on each read. Re-export any frozen snapshots after changing resource IDs. Use a fresh State store
 and delivery journal for a new example run. If you need to keep existing
@@ -230,7 +230,7 @@ CORINT_SCENARIO_DB="sqlite://$work/scenario.sqlite" codel catalog check \
 ```
 
 Expect `scenario_sqlite` in `checked`. The SQLite views and JSON snapshots
-leave some field types [unverified](../packages/codel-runtime/README.md#check-sql-schemas).
+leave some field types [unverified](runtime/connectors.md#check-sql-schemas).
 Omit `--provider scenario_sqlite` to check all three Fraud databases. The full
 check also requires `CORINT_SCENARIO_POSTGRES_URL` and
 `CORINT_SCENARIO_RISINGWAVE_URL`. It fails if either variable is missing.
@@ -333,8 +333,9 @@ Its intent omits `to`, so its delivery plan is empty.
 ## Bind a file from object storage
 
 The four domains run without cloud credentials. To use a remote List
-in your own deployment, use `from: watched_accounts` and publish that asset with a binding
-like this one. The object must contain a JSON array of entries.
+in a policy with a string account ID, use `facts.account_id in list.watched_accounts`.
+The [membership test](../spec/0.1/list.md#identity-and-binding) refers directly to
+the List in the binding below. Store a JSON array of entries in the object.
 
 ```yaml
 provider:
@@ -351,7 +352,7 @@ provider:
 
 Set `AWS_REGION` and grant the host read access to that object. For a local
 copy, change `path` to `watch.json` next to the bindings file. See
-[file locations](../packages/codel-runtime/README.md#file-locations) for
+[file locations](runtime/connectors.md#file-locations) for
 other backends and the [executable example](../tests/runtime/files.py) for
 a local object storage fixture.
 
@@ -367,7 +368,7 @@ In `bindings.yaml`, look for `request_human_confirmation` in `destinations` on
 `reviewer_sms_http`. The `agent_state_sqlite` provider stores `agent_counters` in SQLite.
 The classifier and webhook both use `http`. The Model and Action references
 select their respective request bodies. The review topic uses `mq` with
-`driver: kafka`. See the [binding contract](../packages/codel-runtime/README.md#binding-contract). An Action without `to` only returns an intent.
+`driver: kafka`. See the [binding contract](runtime/bindings.md#binding-contract). An Action without `to` only returns an intent.
 
 | Destination | Action | Data sent in `params` |
 |---|---|---|
@@ -677,6 +678,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-19 | Reference the object storage List directly in the membership test. |
 | 2026-12-18 | Use direct List membership, Model and Graph steps, and inline destination intents. |
 | 2026-12-18 | Document the policy-owned counters and the purchase balance lookup. |
 | 2026-12-18 | Show direct Service calls and a timeout case. |

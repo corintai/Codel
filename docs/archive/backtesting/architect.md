@@ -1,6 +1,8 @@
 # 用独立回测库隔离两条状态历史
 
-**Architect 独立提案** · [五案比较](comparison.md) · [共同设计背景](design.md)
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
+
+**Architect 独立提案** · [五案比较](comparison.md) · [共同设计背景](../../domains/backtesting/design.md)
 
 ## 推荐方案
 
@@ -8,7 +10,7 @@
 
 回测需要分别回答两个问题。给定当时的历史，替换策略会改变哪些决策？如果两份策略分别积累自己的 State，后续决策又会如何变化？
 
-沿用[现有提案](design.md)的 CLI 和结果文件约定，调整执行模块的归属。保持 Codel 语法、`spec/` 和线上执行语义不变。
+沿用[现有提案](../../domains/backtesting/design.md)的 CLI 和结果文件约定，调整执行模块的归属。保持 Codel 语法、`spec/` 和线上执行语义不变。
 
 ## 系统边界
 

@@ -34,9 +34,8 @@ assessment with both score and reference. The response replaces
 `explanation_present` for the host, outside the second request. The step passes `flow: "payment"` as text and
 `amount_cents: ${facts.amount_cents}` as an integer. In the host’s HTTP template,
 `${amount_cents}` inserts that resolved parameter as a JSON number.
-The Feature dimensions use `${facts.customer.id}` to preserve the
-customer key. The row filter `currency == facts.currency` uses a bare
-path inside its predicate.
+Feature filters compare row columns with bare fact paths, for example
+`customer_id == facts.customer.id` and `currency == facts.currency`.
 
 [preparation_markers](../../examples/policies/fraud/rulesets/payment-markers.yaml) runs two unscored Rules in order.
 The [blocklist Rule](../../examples/policies/fraud/rules/check-email-membership.yaml) checks email membership.
@@ -47,8 +46,9 @@ alongside provider availability, score, payment count and any non-null
 average. A missing flag means the Rule missed. A failed List lookup
 aborts evaluation.
 
-The [settled_payments group](../../examples/policies/fraud/features/payment.yaml) defines the
-customer key, event timestamp and row filters once. Its two members count
+The [settled_payments group](../../examples/policies/fraud/features/payment.yaml) shares the customer,
+status and currency filters. The [payment_history binding](../../examples/config/fraud/bindings.yaml)
+selects `occurred_at` for [event time](../../spec/0.1/feature.md#event-time). The two members count
 payments and sum their amounts over the same hour. The average uses both
 members by their Feature IDs. Both history queries bind the
 string array `facts.settled_statuses`.
@@ -104,7 +104,9 @@ The example host supplies the following synthetic data to make results reproduci
   from the `customers` view. Both accounts were created about 400 days ago.
   The `customer_scores` table supplies a trust score of 90 for each customer.
   The [Feature](../../examples/policies/fraud/features/payment.yaml) looks up
-  the score by `customer_id` and falls back to 0 for a missing key.
+  the score by `customer_id`. A missing key returns `null`. The
+  [loyalty rule](../../examples/policies/fraud/rules/loyal-customer.yaml) checks for `null`
+  before comparing the score with 80. A lookup failure stops evaluation.
 - `blocked_emails` contains `blocked@example.test`; `trusted_customers` contains only `trusted/001`.
 - The projected assess fixture is `{"score":20,"available":true,"reference":"assessment/001"}`.
   The projected explain fixture includes `text: "Synthetic provider explanation"`.
@@ -187,6 +189,7 @@ provider bindings.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-19 | Correct the payment time source and missing score behavior. |
 | 2026-12-18 | Link payment membership tests to the published List settings. |
 | 2026-12-18 | Document payment preparation when the assessment fails. |
 | 2026-12-18 | Show the direct payment type check in the velocity Rule. |

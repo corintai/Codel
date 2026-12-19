@@ -24,20 +24,23 @@ Use when a task touches the specification, compiler, engine, SDK or CLI.
 - spec/README.md
 - spec/0.1/overall.md
 - docs/architecture.md
-- packages/README.md
+- docs/runtime/README.md
 
 Add when the task involves SDK or CLI usage in an application or workflow.
 
-- skills/codel-toolkit/SKILL.md
+- docs/sdk/README.md
+- docs/cli/README.md
 
 Add when the task involves historical comparisons, offline backtesting or State simulation.
 
+- docs/cli/backtesting.md
 - docs/domains/backtesting/design.md
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-19 | Point agents to the current reference guides. |
 | 2026-12-18 | Update the Resource Catalog authoring link. |
 | 2026-12-18 | Link required external contracts and policy generation. |
 | 2026-12-17 | Document typed Actions and reliable dispatch. |

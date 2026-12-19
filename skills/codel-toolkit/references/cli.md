@@ -2,8 +2,7 @@
 
 ## Verify the executable
 
-Check the [CLI package](../../../packages/codel-cli/README.md), project
-scripts and the executable in the environment that will run the check.
+Check project scripts and the executable in the environment that will run the check.
 Confirm the tool's identity, language support, syntax and options from its
 own documentation or help. An executable name or a successful help command
 alone provides no policy validation evidence.
@@ -62,12 +61,11 @@ Use `fmt --check` for read-only review or to verify the write.
 
 ## Choose the operation
 
-These are tasks in the [toolchain design](../../../docs/architecture.md#codel-sdk).
 Map them to commands actually supported by the detected release.
 
 | Task | Inputs and checks |
 |---|---|
-| Validate source | Use the Registry language. For an isolated resource, select the requested language or the latest supported one. Check scalar decoding, header syntax, shape and diagnostics. |
+| Validate source | Use the Registry language. Check isolated files with `codel validate --entry FILE` under the selected policy root. Check scalar decoding, header syntax, shape and diagnostics. |
 | Resolve references | Use the Registry entry and explicit import root. Apply its `codel` value to all dependencies. Check reachable files, direct imports, duplicate IDs and cycles. Distinguish missing imports from unresolved targets using the operation and code. |
 | Compile | Include the request schema and all reachable resources. Check expression types, optional reads and control flow. |
 | Evaluate or test | Use sample facts, controlled providers and independent expected outcomes. Compare fields, reasons, intents and effects. |
@@ -105,21 +103,22 @@ Read the optional `warnings` array on a successful `compile`. For
 `prefer_all`, `prefer_any`, `prefer_not` or `double_negation`, find the condition using `source` and
 `field`. Review any `suggestion` as a replacement for that whole condition.
 Check remaining warnings manually after formatting. Recompile after
-editing. See [advisory checks](../../../docs/guides/policy-authoring.md#advisory-checks).
+editing.
 
 Run `lint` and `fmt --check` on the formatted policy with the intended root.
 Use `test --coverage` with aligned request and expectation files. Inspect
 missed branches and add cases for any changed decision path. Use
 `diff --policy <before> --against <after> --facts requests.json` for local
 policies with shared inputs. Review changes to set fields, actions and reasons
-even for the same outcome. See the [CLI guide](../../../packages/codel-cli/README.md#review-policy-changes)
-for sampling limits and benchmark scope.
+even for the same outcome. Check `codel diff --help` for sampling options.
 
-For all per-request results use [independent Record backtesting](../../../packages/codel-cli/README.md#backtest-independent-records).
+For all per-request results use independent Record backtesting.
 Run `codel backtest --policy <candidate> --baseline <baseline> --dataset <records.jsonl>
 --output <new-directory> --progress jsonl`. Verify the completed manifest
-and report exclusions, including ambiguous observations. Only Record inputs
-and independent mode are supported.
+and report exclusions, including ambiguous observations. For independent Events, use
+`codel backtest --policy <candidate> --dataset <events.jsonl> --output <new-directory>`.
+Records require `--baseline`. Events can run with or without a baseline.
+Only independent mode is available. Check `codel backtest --help` for options.
 
 For a sampled report use `codel diff --policy <baseline> --against <candidate>
 --records <history> --report <new-file>`. Verify the baseline revision before
