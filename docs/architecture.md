@@ -239,9 +239,17 @@ codel daemon stop
   and `CODEL_NO_DAEMON` are excluded from the fingerprint. Keep trusted
   connector credentials out of these variables. Processes running as the
   same user share the local trust boundary.
+- The client serializes the request before connecting. Each connection
+  carries a four-byte big-endian length followed by up to 4 MiB of JSON.
+  The daemon processes a complete message immediately, even if the client
+  keeps its write side open. It monitors up to 64 incoming connections
+  together. An incomplete request times out after three seconds without
+  reaching an execution worker.
 - Eight workers process requests with up to 64 more queued. A full queue
-  returns `E_HOST_BUSY`. The client never automatically resubmits a sent
-  request after a transport failure. Live execution can write State.
+  returns `E_HOST_BUSY`. The client can retry a transient connection failure
+  before sending. After sending starts, it never resubmits a request on
+  a transport failure. Live execution can write State even when the client
+  loses the reply.
 
 #### Automatic reload
 

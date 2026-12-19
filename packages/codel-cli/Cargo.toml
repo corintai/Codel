@@ -20,7 +20,7 @@ regex.workspace = true
 codel = { workspace = true, features = ["runtime"] }
 tempfile = "3"
 rusqlite = { version = "0.32", features = ["bundled"] }
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "event"] }
 signal-hook-registry = "1"
 libc = "0.2"
 serde_json.workspace = true
