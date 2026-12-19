@@ -6,7 +6,7 @@ Policy authors and developers integrating decision results into an application.
 
 ## Feature Overview
 
-Start with one business decision. Identify what the [host](../README.md#running-codel-policies)
+Start with one business decision. Identify what the [host](architecture.md#codel-sdk)
 can verify, what the policy should decide and who will act on the result.
 The six terms below describe business requirements. They introduce no Codel
 keywords, resource types or automatic checks.

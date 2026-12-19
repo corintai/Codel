@@ -1,10 +1,12 @@
 # Codel 离线回测的五种设计
 
-以下为早期方案比较。后续实现和验收以 [v1 最终设计](design.md)为准。
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
+
+以下为早期方案比较。后续实现和验收以 [v1 最终设计](../../domains/backtesting/design.md)为准。
 
 **建议按 Coder 的方案交付首版独立记录回放，采用 Reviewer 的证据检查，连续模式再加入 Creator 的前序写入追踪。** 先以 Cognition 通过 CLI 接入为目标。若历史记录已经可用，可先按 Tasker 的过渡方案替换固定指标。等第二个宿主确实需要共享调度时，再采用 Architect 的独立库。
 
-五份文档是各角色基于[同一背景提案](design.md)给出的独立设计，已按仓库实现校订。下文的取舍是综合建议。现有命令是 [`codel diff --records`](../../../packages/codel-cli/README.md#compare-historical-records-offline)，`codel backtest` 和各项扩展都处于设计阶段。
+五份文档是各角色基于[同一背景提案](../../domains/backtesting/design.md)给出的独立设计，已按仓库实现校订。下文的取舍是综合建议。当时的命令是 [`codel diff --records`](../../cli/backtesting.md#compare-historical-records-offline)，`codel backtest` 和各项扩展都处于设计阶段。
 
 ## 五份方案各自解决什么问题
 
@@ -28,15 +30,15 @@
 
 先确认 Decision 的授权导出能否还原原始 Record，Cognition 能否解析两份策略目录。若齐备，采用 Tasker 的 T0，单独标识为 `diff-report-v0`，只展示真实执行计数。若手头只有业务事件表，跳过旧命令适配，先准备事件及时间正确的观测。两条路径都应停止返回固定业务比率。
 
-正式 v1 从首版就提供 [六份完整产物](design.md#result-files)。不采用 Tasker 在 T1 暂缓覆盖率的做法，避免同一版本的 `coverage.json` 出现两种含义。旧命令的 `--policy` 是基线，新命令的 `--policy` 是候选。必须用方向不对称的迁移用例测试适配器。
+正式 v1 从首版就提供 [六份完整产物](../../domains/backtesting/design.md#result-files)。不采用 Tasker 在 T1 暂缓覆盖率的做法，避免同一版本的 `coverage.json` 出现两种含义。旧命令的 `--policy` 是基线，新命令的 `--policy` 是候选。必须用方向不对称的迁移用例测试适配器。
 
 ### 缺证据之后还能算哪些请求
 
-独立模式只排除当笔。连续模式先采用[原提案的整侧阻断](design.md#state-and-ordering)，缺证据当笔为 `missing`，该侧后续为 `blocked`，另一侧继续。Reviewer 的四笔用例可将可比较数从 1 恢复到 2。引入按键阻断前，需要覆盖“读取 A、可能写 B、下一笔读取 B”的链式依赖，并在无法确定范围时退回整侧阻断。阻断策略会改变分母，应明确标识版本，不能静默切换。
+独立模式只排除当笔。连续模式先采用[原提案的整侧阻断](../../domains/backtesting/design.md#state-and-ordering)，缺证据当笔为 `missing`，该侧后续为 `blocked`，另一侧继续。Reviewer 的四笔用例可将可比较数从 1 恢复到 2。引入按键阻断前，需要覆盖“读取 A、可能写 B、下一笔读取 B”的链式依赖，并在无法确定范围时退回整侧阻断。阻断策略会改变分母，应明确标识版本，不能静默切换。
 
 ## 用同一组案例验收
 
-以下实测用的是本地 `codel-cli 0.1.2` 的 `explain`、`test --coverage` 和 [`diff --records`](../../../packages/codel-cli/README.md#compare-historical-records-offline)。最后一列是对拟议 `backtest` 的要求。
+以下实测用的是本地 `codel-cli 0.1.2` 的 `explain`、`test --coverage` 和 [`diff --records`](../../cli/backtesting.md#compare-historical-records-offline)。最后一列是对拟议 `backtest` 的要求。
 
 | 案例 | 现有命令的结果 | 新方案必须让 Agent 看见什么 |
 |---|---|---|

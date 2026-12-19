@@ -1,12 +1,14 @@
 # 在 Rust SDK 中实现逐笔回放，由 CLI 调度批次
 
-**Coder 独立提案** · [五案比较](comparison.md) · [共同设计背景](design.md)
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
+
+**Coder 独立提案** · [五案比较](comparison.md) · [共同设计背景](../../domains/backtesting/design.md)
 
 ## 设计判断
 
 回测最小的执行单元是一次带历史时间、Resource 证据和 State 上下文的策略求值。两个版本分别求值，再比较结果。批量调度、文件格式和统计都可以围绕这个单元构建。
 
-沿用[现有提案](design.md)的输入输出契约和产品分工，建议进一步收窄 Rust SDK 的职责。SDK 提供逐笔执行、证据匹配和 State 会话，CLI 负责批量调度、统计和发布。这样可以先保持 SDK 同步接口稳定，代价是其他宿主需要自行实现调度。
+沿用[现有提案](../../domains/backtesting/design.md)的输入输出契约和产品分工，建议进一步收窄 Rust SDK 的职责。SDK 提供逐笔执行、证据匹配和 State 会话，CLI 负责批量调度、统计和发布。这样可以先保持 SDK 同步接口稳定，代价是其他宿主需要自行实现调度。
 
 不修改 Codel 语法、spec 和线上 Engine 的求值规则。
 

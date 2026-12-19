@@ -46,7 +46,7 @@ the storage contract. Never infer a Redis key or SQL predicate from `id`.
   to the Feature ID or set `field` to a declared name. JSON members must be
   top-level. A scalar entry declares `value` and takes no `field`.
 - Keep connection settings and prefixes in bindings. Check one concrete
-  request against the [expected result](../../../docs/guides/policy-authoring.md#map-a-feature-to-a-stored-value).
+  request against the expected result.
 
 ## Choose a policy form
 
@@ -127,7 +127,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Pipeline selectors such as `service: catalog.stock` and `state: attempts`
   stay scalar.
 - Verify `from` on external Features and State and `to` on delivered Action intents against the host’s Catalog. Keep providers, transport
-  details and physical delivery endpoints in operator-managed [bindings](../../../packages/codel-runtime/README.md#binding-contract).
+  details and physical delivery endpoints in operator-managed bindings.
 - Call a [Service](../../../spec/0.1/service.md) directly with
   `service: catalog.stock` and step-level `params`. Its Catalog operation
   owns the signature. Omit Service declarations, imports and recovery settings.
@@ -251,8 +251,7 @@ Resolve schema references relative to the containing file. Normalize imports
 and grouped declarations before applying the individual resource schema.
 
 For repository scenarios, keep `input-schema.yaml`, the sample request
-and `expected.json` aligned. Follow the [fixture conventions](../../../docs/examples.md#checking-a-scenario)
-for payment, fraud ring and knowledge ingestion. Compare ordered reasons
+and `expected.json` aligned. Compare ordered reasons
 and visibility before public filtering, intents and all returned fields.
 Check `state_after` against committed test storage separately.
 Derive expectations independently of engine output. Compare changed and

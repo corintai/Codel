@@ -1,8 +1,10 @@
 # 从一笔决策差异追到前序写入
 
-**Creator 独立提案** · [五案比较](comparison.md) · [共同设计背景](design.md)
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
 
-当 Agent 找到一笔从批准变成拒绝的请求时，如何判断分歧最早出现在哪一笔？本方案在[现有提案](design.md)的六个文件中增加可选的定位信息，允许 Agent 先复验一小段历史，再验证完整数据集。
+**Creator 独立提案** · [五案比较](comparison.md) · [共同设计背景](../../domains/backtesting/design.md)
+
+当 Agent 找到一笔从批准变成拒绝的请求时，如何判断分歧最早出现在哪一笔？本方案在[现有提案](../../domains/backtesting/design.md)的六个文件中增加可选的定位信息，允许 Agent 先复验一小段历史，再验证完整数据集。
 
 ## 四笔请求中的两类问题
 

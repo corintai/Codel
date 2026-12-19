@@ -1,10 +1,12 @@
 # Codel 回测架构选型
 
-本文保留选型过程。实现和验收以 [v1 最终设计](design.md)及其[验收标准](design.md#acceptance-criteria)为准。
+> 历史提案。当前支持独立 Record、补充历史观测和独立 Event 回测。连续 State 尚未实现。运行命令见[回测指南](../../cli/backtesting.md)。
+
+本文保留选型过程。实现和验收以 [v1 最终设计](../../domains/backtesting/design.md)及其[验收标准](../../domains/backtesting/acceptance.md#acceptance-criteria)为准。
 
 **建议首版采用 Architect 的严格回放方案，结合 Reviewer 的流式处理和逐笔诊断。** 两案都将批量执行放进 Rust SDK，复用生产 Engine。真正影响回测结论的是两件事。候选多查了一项资源，允许用什么数据回答？如果缺失的响应可能改变 State，后续哪些请求仍然可信？
 
-本文记录 2026-12-17 的两份独立建议与综合取舍，保留[早期五案比较](comparison.md)供参考。当前已实现 [P1 独立 Record 回测](../../../packages/codel-cli/README.md#backtest-independent-records)，也可继续使用 [`diff --records`](../../../packages/codel-cli/README.md#compare-historical-records-offline) 查看抽样报告。事件回测和连续演算仍为设计提案。
+本文记录 2026-12-17 的两份独立建议与综合取舍，保留[早期五案比较](comparison.md)供参考。当时已实现 [P1 独立 Record 回测](../../cli/backtesting.md#backtest-independent-records)，也可继续使用 [`diff --records`](../../cli/backtesting.md#compare-historical-records-offline) 查看抽样报告。事件回测和连续演算仍为设计提案。
 
 ## 从生产记录到回测输入
 
@@ -16,9 +18,9 @@ Codel 生成 Record → Decision 归档、授权导出 → Cognition 去重、�
                     六份结果文件 → Cognition 核验、关联标签、分析和审批
 ```
 
-Codel 在一次求值中生成原始 Record，离线时负责执行和比较。Decision 负责部署、在线服务、持久化和实际提交确认。Cognition 管理策略生成、任务、指标与上线审批。离线进程无需连接另外两个服务。下文将两案的字段名统一到[回测提案的输入格式](design.md#dataset-contract)，不修改语言。
+Codel 在一次求值中生成原始 Record，离线时负责执行和比较。Decision 负责部署、在线服务、持久化和实际提交确认。Cognition 管理策略生成、任务、指标与上线审批。离线进程无需连接另外两个服务。下文将两案的字段名统一到[回测提案的输入格式](../../domains/backtesting/design.md#dataset-contract)，不修改语言。
 
-**评审后的取舍。** 首版沿用现有 Record，可附带 RuntimeRecord 中的运行时证据。严格回放成功只说明能复现这份记录，测试夹具也能通过。生产分析须[核对受保护的原始归档](design.md#importing-production-history)，按基线版本和生产引擎构建分组，分别披露提交回测前排除的请求和回测中不可比的请求。
+**评审后的取舍。** 首版沿用现有 Record，可附带 RuntimeRecord 中的运行时证据。严格回放成功只说明能复现这份记录，测试夹具也能通过。生产分析须[核对受保护的原始归档](../../domains/backtesting/design.md#importing-production-history)，按基线版本和生产引擎构建分组，分别披露提交回测前排除的请求和回测中不可比的请求。
 
 - **有完整记录时**，Decision 的 `crates/corint-decision-server/src/journal.rs` 仅在 `export_replay` 开启且消费者获准时导出私有 `input_evidence`。Cognition 在同一租户内按 `idempotency_key` 去重，发现同一身份的事件或证据冲突时停止导入。按基线 revision 分批，以 `event.request_id` 作为批内 ID。核对事件与 [Record](../../../packages/codel-engine/src/lib.rs) 的版本和结果。常规导出事件或业务响应不足以还原 Record。
 - **只有事件时**，Cognition 准备 `facts`、UTC 秒级 `as_of` 和有序观测。历史数据须注明来源和可用时间，拒绝晚于求值时点的证据。模拟响应显式标为 `mock`。标签单独保存。缺少真实历史时只能报告模拟结果，禁止把模拟值写回原始记录。
@@ -64,12 +66,12 @@ ArtifactSink ← Comparator + CoverageAccumulator ← Record
 | 候选新增调用 | 缺证据即不可比，单独准备模拟任务 | 事件任务可按侧查询受限的本地模拟源 | 首版只消费冻结观测。需要补充时由 Cognition 生成新事件集，另建运行，保留来源 |
 | 数据损坏或乱序 | 整批失败 | 可保留行级错误继续，支持快速失败 | 身份、顺序、格式不可靠时整批拒绝。策略输入校验和执行异常按侧保留 |
 | 连续模式缺证据 | 停止整批 | 默认记录错误继续，未明确如何隔离未知写入 | 阻断受影响一侧的后续请求，另一侧继续。存储故障或本地提交结果未知仍整批失败 |
-| 汇总和错误码 | 分列成功、缺证据和执行失败，使用少量退出码 | 将数据错误另计，细分预检、数据和门禁退出码 | 固定使用[提案的统计口径](design.md#counting-and-exclusions)。细因用结构化错误码，业务门禁归 Cognition |
+| 汇总和错误码 | 分列成功、缺证据和执行失败，使用少量退出码 | 将数据错误另计，细分预检、数据和门禁退出码 | 固定使用[提案的统计口径](../../domains/backtesting/design.md#counting-and-exclusions)。细因用结构化错误码，业务门禁归 Cognition |
 | 适用场景 | 已有完整生产记录，需要逐笔复核 | 候选频繁新增资源，需要迭代模拟 | 先验证记录可回放率，再按缺失调用的种类与频次决定是否需要本地模拟源 |
 
 ### 三个会改变数字的实现选择
 
-**重复调用可能让首个匹配产生误判。** 同一请求两次查询完全相同，分别返回 1 和 7。基线用第二次结果审批，候选只查一次。选择哪次响应可能直接改变审批结论。[最终设计](design.md#repeated-calls)保留旧命令的行为，新增回测在无法区分不同响应时记为 `missing`，记录冲突索引，排除该对。响应完全相同时可按序取最早一项。同版本严格回放可按原顺序消费全部响应。
+**重复调用可能让首个匹配产生误判。** 同一请求两次查询完全相同，分别返回 1 和 7。基线用第二次结果审批，候选只查一次。选择哪次响应可能直接改变审批结论。[最终设计](../../domains/backtesting/design.md#repeated-calls)保留旧命令的行为，新增回测在无法区分不同响应时记为 `missing`，记录冲突索引，排除该对。响应完全相同时可按序取最早一项。同版本严格回放可按原顺序消费全部响应。
 
 **证据缺口不能当作确定未写入。** 假设连续三笔请求的用户依次为甲、甲、乙，第 2 笔候选缺少响应，无法确定写入。方案 A 无完整报告。若方案 B 直接沿用旧值，后续可能读到错误状态。建议第 2 笔候选为 `missing`，第 3 笔候选为 `blocked`，`blocked_by` 指向第 2 笔。假设其余执行成功，基线有 3 个结果，只有 1 对可比。即使用户不同，也可能共享预算。能证明跨键读写互不影响后，才考虑[按键阻断](reviewer.md#连续演算时按键阻断)。
 
@@ -85,9 +87,9 @@ codel backtest --policy ./candidate --baseline ./baseline \
   --output ./results --progress jsonl
 ```
 
-注意[旧命令](../../../packages/codel-cli/README.md#compare-historical-records-offline)的 `--policy` 指基线，新命令指候选。接入测试要校验方向。用 Record 做严格比较时必须有基线。用 Event 可单跑候选，此时比较字段为 `null`，迁移为空。
+注意[旧命令](../../cli/backtesting.md#compare-historical-records-offline)的 `--policy` 指基线，新命令指候选。接入测试要校验方向。用 Record 做严格比较时必须有基线。用 Event 可单跑候选，此时比较字段为 `null`，迁移为空。
 
-沿用[六份结果文件](design.md#result-files)。每个 JSON 文件的根对象和每行 JSONL 带 `schema_version: 1`。`manifest.json` 记录五份数据文件的 SHA-256、构建版本、执行限制和各项输入的摘要，覆盖策略及导入、输入契约、数据集和初始状态。
+沿用[六份结果文件](../../domains/backtesting/design.md#result-files)。每个 JSON 文件的根对象和每行 JSONL 带 `schema_version: 1`。`manifest.json` 记录五份数据文件的 SHA-256、构建版本、执行限制和各项输入的摘要，覆盖策略及导入、输入契约、数据集和初始状态。
 
 1. `decisions.jsonl` 每个 ID 一行，按输入序号输出两侧结果、路径、命中、观测索引和字段差异。比较完整的 `outcome/actions/reasons/set`，包括 [Action 的顺序和全部参数](../../../spec/0.1/action.md#decision-outputs)。路径或命中变化单列。失败侧仍保留可验证的执行前缀。
 2. `errors.jsonl` 每个失败侧一条。双侧失败仍只排除一个请求。`summary.json` 按 `error → missing → blocked` 优先级互斥计数。`transitions.json` 仅计双侧成功，含对角线。校验 `total = comparable + error + missing + blocked` 和 `comparable = changed + unchanged = sum(pairs.count)`。

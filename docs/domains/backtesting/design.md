@@ -1,16 +1,15 @@
 # Offline policy backtesting
 
-**P1, P2-A and P2-B are implemented.** The Rust SDK and CLI use the same
-engine for all three modes. [Independent Records](../../../packages/codel-cli/README.md#backtest-independent-records)
+The Rust SDK and CLI support three independent workflows. [Independent Records](../../cli/backtesting.md#backtest-independent-records)
 verify the original decision. P2-A also lets the candidate use supplemental
-historical evidence. [Independent Events](../../../packages/codel-cli/README.md#backtest-independent-events)
+historical evidence. [Independent Events](../../cli/backtesting.md#backtest-independent-events)
 simulate one or two policies from frozen requests. All three modes publish
 six result files. P3 continuous State and host integrations remain planned.
 
 [Recording](#production-recording) · [Architecture](#execution-architecture) · [CLI](#agent-invocation) ·
 [Inputs](#dataset-contract) · [Repeated calls](#repeated-calls) · [Outputs](#result-files) ·
-[P2-A design](#p2-a-supplemented-records) · [P2-A tests](#p2-a-acceptance) ·
-[P2-B design](#p2-b-event-execution) · [P2-B tests](#p2-b-independent-events) · [Acceptance criteria](#acceptance-criteria)
+[P2-A design](#p2-a-supplemented-records) · [P2-A tests](acceptance.md#p2-a-acceptance) ·
+[P2-B design](#p2-b-event-execution) · [P2-B tests](acceptance.md#p2-b-independent-events) · [Acceptance criteria](acceptance.md#acceptance-criteria)
 
 ## Background
 
@@ -47,7 +46,7 @@ started from recorded history or inherited writes from earlier requests.
 | Corint Decision | Deploy and archive approved policy versions, serve online requests, persist Codel-generated Records with host metadata, confirm production effects and authorize exports. |
 
 Each product can use Codel independently. The backtest requires no running
-service. It adds no language syntax. Even a continuous run holds incoming
+service. It adds no language syntax. The simulation holds incoming
 requests and external observations fixed. It cannot predict how users or
 external systems would respond to different actions.
 
@@ -109,7 +108,7 @@ failures, protecting the full archive and reconciling pending writes without
 client retries are host integration requirements. Local P1 runs can proceed
 independently. Replay never retries a production write. A request's
 observations cover only the keys it touched and cannot replace a starting
-snapshot in [continuous mode](#state-and-ordering).
+snapshot in the [continuous simulation proposal](roadmap.md).
 
 ### Execution architecture
 
@@ -149,7 +148,7 @@ backtest::run(plan, rows, sink, progress, cancel) -> codel::Result<RunSummary>
 | CLI input adapter | Resolve policy directories, stream JSONL into private storage, validate and hash the exact inputs, then supply a rewindable sequence of typed rows. |
 | SDK plan | Pin a compiled candidate and optional baseline, their [compatibility findings](../../../packages/codel-sdk-rust/src/catalog.rs), limits, target inventories, mode and any starting State. Reject incompatible mode or snapshot inputs before evaluation. |
 | SDK runner | Schedule rows, maintain one session per side and pair results by input index. Check cancellation between rows and at offline call boundaries. |
-| SDK offline provider | Match frozen observations in order, except for explicit [Event snapshots](#matching-event-observations). Only a P2-A candidate can read a supplement. In continuous mode alone, route State reads and commits to that side's private store. Accept no live provider from the caller. |
+| SDK offline provider | Match frozen observations in order, except for explicit [Event snapshots](#matching-event-observations). Only a P2-A candidate can read a supplement. Accept no live provider from the caller. |
 | SDK comparator and reducers | Extract paths and Rule hits, classify each side, compare the pair and derive counts from the same rows sent to the sink. |
 | CLI output adapter | Implement the sink, encode files, translate signals and progress, verify counts and publish the run. Embedded callers can supply their own sink without using the filesystem protocol. |
 
@@ -188,7 +187,7 @@ codel backtest --policy ./candidate --baseline ./baseline \
 `--policy` always selects the policy under test. `--baseline` selects the
 reference. This differs from `diff --policy BASE --against CANDIDATE`.
 Use the existing CLI policy-directory and input-contract conventions.
-Resolve dataset, output, `--supplement` and `--initial-state` paths from the working
+Resolve dataset, output and `--supplement` paths from the working
 directory. Require a new output directory. Default to `independent` and
 no progress stream.
 
@@ -197,12 +196,10 @@ no progress stream.
 | P1 | `record` | `independent` | Required | Can the original decision be reproduced and the candidate evaluated from the same evidence? |
 | P2-A | `record` with `--supplement` | `independent` | Required | What changes when the candidate also reads historical data absent from this request's Record? |
 | P2-B | `event` | `independent` | Optional | What does each policy return for these facts and per-request observations? |
-| P3 | `event` | `continuous` | Optional | How do prior writes affect later decisions from an explicit starting State? |
 
-Require `--policy`, `--dataset` and `--output`. Reject other combinations,
-including `--initial-state` in independent mode. Never infer a baseline
+Require `--policy`, `--dataset` and `--output`. Reject unsupported combinations. Never infer a baseline
 from the first record, a deployed version or the working directory.
-Use `continuous` as the only name for ordered State simulation. Accept
+Accept
 no binding files or live catalog resolution. Event simulations carry
 their own observations.
 
@@ -279,7 +276,7 @@ Read the validated bytes throughout the run.
 
 ### Historical evidence and simulation
 
-For a record, require [strict replay](../../../packages/codel-engine/README.md#replaying-an-execution)
+For a record, require [strict replay](../../sdk/engine.md#replaying-an-execution)
 of the baseline before simulating the candidate. An `E_REPLAY` mismatch
 invalidates the run, as it does for historical diff. A recorded evaluation
 error that replays exactly is valid evidence of a failed request.
@@ -382,7 +379,7 @@ codel backtest --mode independent --dataset records.jsonl \
   --supplement ./supplement.jsonl --output ./results --progress jsonl
 ```
 
-The [SDK](../../../packages/codel-sdk-rust/README.md#supplemented-records)
+The [SDK](../../sdk/rust.md#supplemented-records)
 exposes `backtest::prepare_supplement` for preparation and
 `backtest::run_supplemented` for offline comparison. Each `SupplementedRow`
 pairs a P1 `Row` with ordered observations, empty for an absent ID.
@@ -415,7 +412,7 @@ Without `--supplement` the CLI takes the P1 path for Records.
    contract can fail with `E_INPUT_SCHEMA` before any read. Preserve the
    baseline and count a row error. Use P2-B for a separately reconstructed
    request. State and commit calls remain subject to [P1 matching](#state-and-ordering).
-   P3 covers evolving State.
+   Evolving State is planned for P3.
 
 The example below expands one JSONL line. At second 100000, T003 has
 `amount=15000`, `risk_score=60` and `device_id="D1"`. Both policies decline
@@ -685,52 +682,7 @@ Discard all staged or simulated effects at the request boundary. A new commit
 without matching evidence is incomparable. Evaluate rows concurrently within
 a bounded window and emit them in input order.
 
-**Continuous.** Require `--initial-state FILE` or `--initial-state empty`.
-The latter explicitly assumes all keys are absent. A file is a complete
-snapshot immediately before the first event, for example
-
-```json
-{"schema_version":1,"entries":[{"provider":"moderation_store","state":"strikes","key":"writer-7","value":1,"revision":"r1"}]}
-```
-
-Validate [typed keys and values](../../../spec/0.1/state.md#declaration),
-unique addresses and compatible State declarations across sides. Treat
-omitted keys as absent. Reject State observations in event rows in this
-mode. Seed one private store per policy from the snapshot with
-deterministic revisions. Scope addresses by side, provider, State ID and
-typed key. Require matching provider, key definition, key type and value
-type for shared State IDs. Check the snapshot against the union of the
-declarations. Route State calls exclusively to these stores. An explicit
-empty start is a cold-start assumption, never an inferred production snapshot.
-
-Require nondecreasing `as_of`. File order breaks ties. For a historical
-ordering claim, Cognition must establish that the snapshot and ordered
-stream cover the same keys and interval, including all intervening writes.
-Retain the host's ordering evidence. Export delivery order and timestamps
-alone cannot establish write order for concurrent requests. With gaps or
-unknown ordering, label the run as an assumed scenario.
-
-Process one request at a time per side because one request can touch
-several keys. The engine governs
-[commit and failure behavior](../../../spec/0.1/state.md#commit-and-retries).
-A private store verifies every baseline revision or absence in the
-commit batch before applying any write. Update values, revisions and the
-last writer index atomically. An explicit conflict applies zero writes.
-A successful commit advances only that side, even when the other side fails.
-A confirmed evaluation failure with no commit leaves the store unchanged.
-Never roll back a successful side to keep the pair aligned.
-
-If evidence is missing or ambiguous, discard that request's uncommitted
-writes. The intended write set may be unknown. Mark that side `missing`, then mark
-its remaining rows `blocked` with the first
-blocking ID. Apply this rule to the whole side, even for another user,
-because a request can read one key and write another. Continue the other
-side and preserve row alignment. Abort the run on an uncertain local
-commit or store failure. Discard stores on exit.
-To reproduce a continuous row, replay the prefix from the initial snapshot.
-
-The [four-request acceptance case](#p3-continuous-state) shows why resetting
-every independent request to an empty store would lose historical evidence.
+See [planned State simulation](roadmap.md) for possible cross-request behavior.
 
 ### Result files
 
@@ -796,21 +748,6 @@ top-level keys of `set` in sorted order. Set `observations_changed` when
 the ordered lists of consumed indices differ, including the [source of
 each index in P2-A](#p2-a-evidence-reporting). Path, hit, observation and
 State differences alone leave `changed` false.
-
-In continuous mode, include `state` per side. For example, this fragment
-shows a request that read a value written by the first input row.
-
-```json
-{"reads":[{"state":"strikes","writer_index":0}],"staged":["strikes"],"commit":"committed"}
-```
-
-Use `writer_index: null` for the initial snapshot or confirmed initial
-absence. Record store reads in call order, staged State IDs in step order
-and commit status as `committed`, `rejected` or `not_attempted`. For a
-comparable continuous pair, set `diff.writes_changed` by comparing committed
-address and value maps in memory, ignoring the side namespace and local
-revisions. Two empty maps are equal. Use null if definitions prevent alignment. Never
-export the raw keys or values in this diagnostic.
 
 Derive `path` from the ordered trace using the
 [SDK target IDs](../../../packages/codel-sdk-rust/src/coverage.rs) shared
@@ -1019,15 +956,13 @@ decides whether exclusions make a completed run unsuitable for analysis.
 
 The SDK owns execution and statistics. The CLI owns the versioned file
 protocol. Keep existing `replay`, `diff`, `test` and SDK behavior compatible.
-The [design comparison](implementation-options.md) records the alternatives.
-This document governs v1 where they differ.
+The [archived proposals](../../archive/backtesting/implementation-options.md) explain earlier alternatives.
 
 | Phase | Delivery boundary |
 |---|---|
 | P1 | Independent comparisons on existing Records, repeated-call checks, all six artifacts, progress, cancellation and atomic publication. |
 | P2-A | Independent Records with candidate-only supplemental reads, per-call provenance and bounded parallel execution. |
 | P2-B | Independent Events, optional input projection, ordered and snapshot matching, candidate-only and paired results. |
-| P3 | Continuous events, private transactional stores, prior-writer references and blocking after evidence loss. |
 
 Connect Cognition's `EvaluateStrategy.backtest` at the first phase that
 supports its inputs. If only business events exist, use P2-B. Resolve policy
@@ -1054,126 +989,14 @@ cargo test --locked -p codel-cli --bin codel backtest
 cargo test --locked -p codel-engine -p codel -p codel-cli
 ```
 
-### Acceptance criteria
-
-Each phase must pass the common checks, its own cases and all earlier
-cases. Test typed rows at the SDK boundary and run the CLI in fresh
-directories. Capture the build, input digests, exit status and published
-file hashes. Failure or cancellation must leave no new published directory.
-Decision must pass D1–D4 before its exports serve as verified history.
-Cognition must pass I1–I5 when adopting the command.
-
-### Common checks
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| C1 | Independently reduce N completed rows against the target inventory of each requested policy. | Exit 0. Exactly six files. Version 1 on every JSON file and JSONL row. IDs appear once in order at indices 0 through N−1. One diagnostic per unsuccessful side. All [counting identities](#counting-and-exclusions), coverage, hashes and row counts reconcile. |
-| C2 | Repeat on the same build. Stall the first row until the configured window fills. From P2-A compare one and multiple independent workers. | All five data hashes repeat. Admitted but unwritten rows never exceed the window. Each requested policy compiles once per side. |
-| C3 | Place valid bindings and Actions with output providers beside the policy. Instrument connector creation, network access, dispatch, recovery and production writes on success, failure and cancellation. | Zero attempts. No facts, raw State keys, observation values or secrets in progress or diagnostics. |
-| C4 | Try invalid mode combinations, duplicate IDs or JSON keys, malformed final lines and unsupported dataset versions. | Usage errors return 2 and `E_USAGE`. Dataset errors return 1 and `E_DATASET` with line numbers where applicable. No policy evaluation starts. |
-| C5 | Enable progress. Cancel before rename during each phase and separately after rename. Inject a write failure and try replacing an existing directory. | Progress counts fully written rows monotonically during evaluation. Early cancellation returns 130 and `E_CANCELLED`. Late cancellation preserves completion. Publication errors return 1 and `E_OUTPUT`. Existing bytes remain intact. |
-| C6 | Run the existing SDK replay, CLI history and coverage regression suites. | All pass, including legacy command direction, exit codes and the 100-sample limit of `diff --records`. |
-
-### P1 independent records
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| R0 | Record a request with a counting provider, tracing disabled and a State write. Serialize the Record, reload it and replay offline. Repeat with an evaluation error. | One evaluation per original request. The successful request issues exactly one commit. Both Records round-trip with identical revision, facts, time, limits, observations and result. Replay makes zero live calls. |
-| R1 | Compare a successful policy with itself using traced, untraced and legacy Records without a trace flag. Then alter a revision, swap observations with distinct calls, append an unused observation or change the recorded decision. | Clean cases have zero differences and identical paths and hits. Each alteration fails the run with exit 1 and `E_REPLAY`. An exactly reproduced evaluation error remains a row diagnostic. |
-| R2 | Record the [manual review fixture](../../../examples/test/fraud/transfer-verification/fixtures.json) without tracing. Wrap it in 101 distinct IDs. Change only [the candidate's review Action parameter](../../../examples/policies/fraud/pipelines/transfer-verification.yaml) to probability 0.90. | All 101 rows retain 0.82 and 0.90 with `fields=["actions"]`. Exactly 101 changes, zero outcome changes and 101 REVIEW → REVIEW pairs. Both sides consume the Model and Service replies. Counts agree with historical diff beyond its 100 samples. |
-| R3 | Compare baseline APPROVE to candidate DECLINE. Separately change only a path, then only `set.v` from 1 to 1.0. | One APPROVE → DECLINE transition. The path case leaves `changed=false`. The numeric case gives `changed=true` and `output_fields=["v"]`. |
-| R4 | Issue an unrecorded candidate call with a fallback, then process a clean row. Separately run one pair where both sides fail evaluation. | First run has one `missing` with `E_INCOMPARABLE`, baseline result and candidate prefix, then one comparable pair. Second run exits 0 with two diagnostics, one `error`, zero comparable pairs and empty transitions. |
-| R5 | Run the [two-score case](#repeated-calls) with tracing on and off. Repeat with a success and a timeout handled by a fallback for the same call. | Baseline remains visible. Candidate is `missing` with `E_INCOMPARABLE`, `ambiguous_observation` and indices `[0,1]`. Neither index is consumed. No candidate decision, coverage, diff or transition. A later independent row still runs. |
-| R6 | Compare the two-score policy with itself. Then use scores 7 and 7 and remove one call. Separately rename a step with a unique call. | Self-comparison consumes both positions in order. Equal replies permit the earliest match, index 0. The rename alone can change path diagnostics and leaves the pair comparable. |
-| R7 | Replay a fixture. In an untraced Record alter an unused fact or swap two unused responses to identical calls without changing the result. | Replay can still succeed. The run can report `strict_record` but makes no production-origin claim. The protected import check in D3 detects altered evidence. |
-
-### P2-A acceptance
-
-Require C1–C6, R0–R7 and all nine cases below. Test preparation separately
-from offline execution. Capture the frozen source fixture, generated
-supplement, original Record digest and all six result files on success.
-The [SDK cases](../../../packages/codel-sdk-rust/tests/backtest/supplement.rs)
-exercise the adapter, both cursors and bounded workers. The
-[CLI cases](../../../packages/codel-cli/tests/backtest/supplement.rs)
-cover the two-file contract, historical cutoffs, diagnostics and output hashes.
-Test names include the applicable case numbers.
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| P2A-1 | Run [T003](#p2-a-supplemented-records) with tracing on and off. Repeat without the supplement and with a tampered original decision. | With the supplement, exit 0 and one comparable APPROVE → DECLINE pair with exactly the [documented references](#p2-a-evidence-reporting). Baseline reads no supplement. Original bytes and digest stay unchanged. P1 gives candidate `missing/E_INCOMPARABLE`. Tampering fails the run with `E_REPLAY`. |
-| P2A-2 | Raise T003's score to 85. Separately reach an unsupplied read with a null guard, then process a valid row. Exercise an unchanged but previously skipped declaration and a derived Feature reading it twice. | At 85 both decline without consuming the extra reply. The gap gives `missing/unrecorded_call`, no candidate decision or transition and no effect on the next row. The derived case uses the engine cache, consumes one supplied dependency and reports `newly_reached`. |
-| P2A-3 | Mix Record reads A,B and a supplemental read-only Service X in parallel as A,X,B. Remove X. Try B,A and A,A against one recorded A plus an extra A. Repeat R5 on each sequence and offer a successful supplement for a recorded timeout, null or miss. | Mixed group consumes original indices 0,1 and supplement index 0 in member order. Missing X consumes neither sequence for the group. Reordering and exhaustion stay missing. R5 reports the correct file and indices without fallback. The original timeout, null or miss retains its policy semantics. |
-| P2A-4 | Prepare eight distinct accounts with only five visible at 100000. Include a same-second late correction. Try an unprovable snapshot, a future `available_at` and a mismatched call time. | The adapter supplies five and the candidate approves. Late data never enters the count. Unknown visibility produces missing evidence, preserving `E_AS_OF_UNAVAILABLE` when supplied. Invalid times fail preflight with `E_DATASET`, even on a skipped call. |
-| P2A-5 | Supply a mock with and without opt-in. With opt-in, skip it, consume it, then add historical evidence for the same call. | Default rejects the file with `E_DATASET`. All opted-in runs containing a mock are `synthetic_mixed`. Usage groups are respectively `none`, `mock`, `historical`. An ambiguous historical match cannot fall through to a mock. |
-| P2A-6 | Change only an existing read's argument, then its declaration. Offer the old response alone, then a matching supplement returning the same decision. Separately omit required `device_id` in a valid baseline Record. | Both changes require an exact new response. With it, `source_substituted=true`, `observations_changed=true`, `changed=false`. Missing input gives candidate `error/E_INPUT_SCHEMA` with the original decision visible. |
-| P2A-7 | Shuffle a sparse supplement. Try orphan and duplicate IDs, a facts override, a scalar Feature map, missing provenance, incorrect versions and prohibited CLI combinations. | Left join preserves all Record IDs and indices. Gaps matter only when reached. Invalid files give exit 1 and `E_DATASET` with file and line. Invalid combinations give exit 2 and `E_USAGE`. Neither evaluates a policy or publishes output. |
-| P2A-8 | Supply State, commit, Action or writable Service entries. Separately reach a new commit with no recorded match and run a candidate that exceeds a recorded evaluation limit. | Prohibited entries fail preflight. The new commit is `missing/E_INCOMPARABLE`. The limit remains enforced with the engine error. No dispatch or production writes. |
-| P2A-9 | Combine the score-85 case, T003 and two copies of T003 with distinct IDs. Give the copies a mock count of five and no evidence respectively. Repeat with multiple workers. Change only the skipped count. Rerun P1 without either flag. | Four rows, three comparable, one missing, one change. Usage totals are 2, 1, 1 for none, historical, mock. Repeats satisfy C2. Editing the unused value changes only the supplement input digest among input hashes and leaves the five data hashes stable. P1 retains its v1 fields and data hashes. |
-
-### P2-B independent events
-
-P2-B requires **34 passing cases** covering C1–C6, R0–R7, P2A-1–P2A-9
-and E1–E11. Exercise preparation against frozen fixtures, then disable
-the resolver and compare through the SDK and CLI. Check engine parity
-against direct evaluations using the same inputs, time, budget and
-logical responses. Include a mapped Service response and a freshness
-failure. Verify the exact Calls generated by the adapter and zero live
-dispatches.
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| E1 | Run the [two quotes](#dataset-contract) with the [premium](../../../examples/policies/risk/rules/term-premium.yaml) raised from 100 to 125. Repeat without a baseline. | Two comparable APPROVE → APPROVE pairs. Only q24 changes, from 650 to 675. q12 stays at 550. Candidate-only gives two successes, null comparison counts and empty transitions. Both runs are `historical_event`. |
-| E2 | Use the [parallel queries](../../../tests/policies/parallel-table/registry.yaml) with amount 10, time 1000, a credit timeout and monthly income 20000. Remove the timeout observation. Restore the timeout and make the second reply `E_AS_OF_UNAVAILABLE`. | Complete replies give REVIEW through fallback. The missing credit gives `missing/E_INCOMPARABLE`. The unavailable second reply gives `missing/E_AS_OF_UNAVAILABLE`. Both failures consume zero group indices and give no decision or coverage for that side. The next row runs. |
-| E3 | At time 1000 supply a skipped observation available at 1001, then a mismatched `call.as_of`. Prepare a count with a publication at 1000.800. Remove the visibility proof. | Both invalid files fail preflight with `E_DATASET`. The prepared count excludes the late row. Unproven visibility yields no fabricated reply. A reached gap is `missing`, a skipped gap has no effect. |
-| E4 | Exercise a veto, an evaluated miss, a repeated Rule match and a guarded skip. Fail input validation on the peer. | Only the successful side contributes coverage. A miss counts only as evaluated. A repeated match yields two hits in the row and one request in coverage. Skipped and unreached targets stay uncovered. The pair has no diff or transition. |
-| E5 | Give two identical parallel calls two different ordered replies, then add a third distinct reply. Also try a uniquely matched first member followed by an ambiguous second member at indices 1 and 2. | The first run consumes 0 and 1 in member order. The other runs report `missing/ambiguous_observation` with `candidate_indices` respectively `[0,1]` and `[1,2]` in both diagnostics. Neither failing group advances any cursor. |
-| E6 | Supply an unused mock without and with `--allow-mock`. Try Event plus `--supplement` or `--initial-state`, Record without baseline and plain P1 with `--workers` or `--allow-mock`. | Unauthorized mock gives exit 1 and `E_DATASET` with file and line. Authorized mock gives exit 0, `allow_mock=true` and `synthetic_mixed` with no index consumed. Invalid combinations give exit 2 and `E_USAGE`. Every preflight failure starts zero evaluations and publishes nothing. |
-| E7 | Supply `[baseline-only List, model.m from m, model.m from alternate]`. Baseline reads the List and `m`. Candidate reads only `alternate`. Return identical decisions. Remove the `alternate` response, then separately compare the same policy twice with an unused eligible entry. | First pair is comparable with indices `[0,1]` and `[2]` and correct source IDs. Both evidence flags are true and `changed=false`. Removing v2 leaves baseline visible and candidate missing. Self-comparison reports actual consumption only. |
-| E8 | Run candidate-only with a success, a schema error and an unrecorded read with fallback. Repeat with `--workers 1` and `--workers 4`. | Ordered statuses `ok,error,missing`. Two candidate diagnostics. `total=3`, `error=1`, `missing=1`, `blocked=0`. Verify all [single-policy fields](#counting-and-exclusions), concrete limits, candidate coverage and five identical data hashes. |
-| E9 | Process two events for one user at different times, each with its own initial State read and matching commit. Remove the second commit. Separately pass `x=1` to INTEGER and NUMBER contracts. | Each call uses its row time. Both evaluations see their supplied initial State. Missing commit excludes only the second row with `E_INCOMPARABLE`. No external write occurs. The two engines receive independently normalized `1` and `1.0` and the source Event remains unchanged. |
-| E10 | Run the [device example](#event-input-projection) in strict mode and with `--project-facts`. Repeat with nested extra fields, a missing required device ID and an invalid declared type. | Strict gives baseline `error/E_INPUT_SCHEMA` and candidate DECLINE. Projection gives APPROVE → DECLINE with `input_fields` of `["/amount"]` and `["/amount","/device_id"]`. Nested projection follows each schema. Missing and invalid required inputs still fail only the affected side. |
-| E11 | Read A,B and B,A from `[A,B]`, first as deterministic snapshots, then as ordered calls. Try conflicting snapshots for A, a second use of an exhausted position, a snapshot State read and both matching modes for one Call. | Snapshots yield `[0,1]` and `[1,0]`, `observations_changed=true` and `source_substituted=false`. Ordered reversal and exhaustion give `missing/unrecorded_call`. Conflicts give `missing/ambiguous_observation` with physical indices. Snapshot State and mixed modes for one Call fail preflight. |
-
-### P3 continuous State
-
-Use users A, B, A, A in file order at second 1000. Start empty.
-Increment a per-user integer by one. Return DECLINE at three or more,
-otherwise REVIEW. The baseline counts are 1, 1, 2, 3. Save those baseline
-Records for independent comparisons. For continuous runs use the same facts
-without State observations.
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| S1 | Lower only the candidate threshold to two. | Both modes have four comparable pairs. Only index 2 changes from REVIEW to DECLINE. Continuous writer indices are `[null,null,0,2]` per side and every `writes_changed` flag is false. |
-| S2 | Restore the threshold to three and change only the candidate increment to two. | Independent replay excludes all four pairs due to unmatched commit arguments. Continuous candidate counts are 2, 2, 4, 6. Only index 2 changes outcome, yet `writes_changed` is true from index 0. |
-| S3 | Omit evidence for an extra candidate call at index 1. | Baseline succeeds four times. Candidate statuses are `ok, missing, blocked, blocked`. Both blocked rows reference the ID at index 1, even across users. Exactly one pair enters transitions. |
-| S4 | Fail after staging a write, reject one revision in a two-key commit, then separately inject an uncertain local commit. | Confirmed failures leave all affected keys and writer indices unchanged. The peer retains its successful commit. An uncertain commit or store fault terminates the run with exit 1. |
-| S5 | Omit the initial state, supply duplicate addresses or incompatible types, include State observations, or decrease the last timestamp. | Missing initial-state option returns 2. Invalid data or incompatible snapshots fail before evaluation with exit 1. Replaying a valid prefix reproduces each row through its final index. |
-| S6 | Repeat S3 with an ambiguous candidate call after staging a write. | The write never commits. The candidate has one success, one `missing` with `ambiguous_observation` and two `blocked` rows. The baseline completes unchanged. |
-
-### Decision persistence
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| D1 | Persist a Codel Record, filter the client response, deploy a new revision and export the earlier request. | The exported Record equals the original, including numeric types and ordered errors or replies. Its revision resolves to the archived policy and strict replay succeeds without the live service. |
-| D2 | Interrupt after staging and separately after a successful State write before journal publication. Restart without a client retry. Exercise confirmed, rejected and unknown outcomes. | Reconciliation publishes a confirmed decision exactly once. No duplicate write or reevaluation. Rejected and unresolved proposals remain separate from completed decisions. The original Record is intact. |
-| D3 | Keep the event and its digest fixed. Change an unused provider response or a runtime attachment in the private export. Try importing a fixture as production. | Verification against the protected archive rejects altered evidence and untrusted origin before production analysis even if replay succeeds. Clean exports work with or without optional attachments. |
-| D4 | Deploy from a mutable directory, replace an import, then expire the acknowledged journal entry after archival. Include a failed evaluation in the selected interval. | The archived bundle still reproduces its revision and the original build is identifiable. The failure remains separately accounted for. Missing evidence is disclosed and never reconstructed from the current directory. |
-
-### Cognition integration
-
-| ID | Exercise | Required observation |
-|---|---|---|
-| I1 | Import the same authorized export twice, then supply conflicting evidence under the same identity. Separately mismatch the timestamp, revision or result. | One row survives identical redelivery. Each conflict fails import. A decision without replay evidence cannot enter a Record run. |
-| I2 | Run a valid child, stop a running child, then test nonzero exit, a missing or altered artifact, wrong input digest and an unsupported manifest version. | The valid result maps to the initiating evaluation. Stop reaches the process. Only verified completed output feeds metrics. Cancellation after publication preserves completion. |
-| I3 | Shuffle held-out labels, withhold required labels and supply a run with zero comparable pairs. | ID-based joins survive reordering. Reports disclose exclusions and denominators. Unavailable comparisons never become zero improvement or fixed business rates. |
-| I4 | Select 10 distinct requests across two builds of one revision. Six are eligible, one failed, one was rejected, one is pending and one lacks a Record. One submitted pair is ambiguous. Repeat with only completed exports available. | Separate runs by build. Report 10 selected, 4 excluded before submission, 6 submitted, 1 missing in Codel and 5 comparable. With incomplete population data, disclose unknown traffic coverage. |
-| I5 | Supply same-second events without trustworthy order or omit an intervening State write. | Continuous simulation uses the declared file order and the report discloses the assumption. It makes no claim to reproduce production State history. |
+See the [acceptance criteria](acceptance.md) for supported workflows.
+[Future checks](roadmap.md#future-acceptance-criteria) cover proposals.
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-19 | Separate runnable checks from proposed continuous simulation. |
 | 2026-12-18 | Require a compiled parallel read for Service snapshots and supplements. |
 | 2026-12-18 | Distinguish Model deployments by logical asset in the paired example. |
 | 2026-12-17 | Implement independent Event runs in the SDK and CLI. Link the frozen-input tests and document resolver positions. |

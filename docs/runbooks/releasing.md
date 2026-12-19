@@ -89,7 +89,7 @@ installation checks compare the files with the checkout byte for byte.
 | Distribution | How to locate the bundled files |
 |---|---|
 | CLI archive and main npm CLI package | `spec/` and `skills/codel-toolkit/` at the package root |
-| Standalone executable | [`codel spec --path` and `codel skill --path`](../../packages/codel-cli/README.md#offline-specification-and-agent-skill) |
+| Standalone executable | [`codel spec --path` and `codel skill --path`](../cli/README.md#offline-specification-and-agent-skill) |
 | Rust crate | `spec/` at the crate root and `codel::spec::FILES` in the library |
 | Python wheel | `importlib.resources.files("corint_codel").joinpath("spec")` |
 | TypeScript npm package | `require.resolve("@corint/codel/spec/versions.json")` |

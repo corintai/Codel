@@ -103,7 +103,7 @@ on the defining subscriber. For example, the
 service itself. Its Action and intent omit `params`. The receiver gets an
 empty parameter object and no transfer or account details.
 
-The [logical contract](../../../packages/codel-runtime/README.md#logical-contracts)
+The [logical contract](../../runtime/bindings.md#logical-contracts)
 for `open_manual_review` requires the transfer ID, operation name and fraud
 probability. The review queue uses the ID to find the transfer. The audit subscriber
 receives only `operation`. Every destination needs a contract, including a destination with
@@ -169,7 +169,7 @@ original provider configuration until all outstanding deliveries complete.
 
 ### Agent review delivery
 
-Run the [Agent review example](../../../docs/examples.md#kafka-webhook-and-sms-delivery)
+Run the [Agent review example](../../examples.md#kafka-webhook-and-sms-delivery)
 to follow two intents to three providers. The [policy](../../../examples/policies/agent-governance/pipelines/agent.yaml)
 evaluates the disclosure model once. At a score of 0.91 the selected row
 requests a review and a notification. The [bindings file](../../../examples/config/agent-governance/bindings.yaml)
@@ -246,7 +246,7 @@ settings from the [local runner](../../../examples/test/run.py) for the
 other routes. For delivery, set `CODEL_TRANSFER_KAFKA` to the broker address and `CODEL_TRANSFER_AUDIT`
 to the audit Webhook base URL. Provision the `risk.manual_review` and
 `risk.verify` topics and a private journal directory. The commands below
-contact live providers. See also the [Agent example](../../../docs/examples.md#dispatch-directly-with-codel)
+contact live providers. See also the [Agent example](../../examples.md#dispatch-directly-with-codel)
 for a standalone CLI deployment with an SMS gateway.
 
 ```sh

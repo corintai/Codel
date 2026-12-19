@@ -1,0 +1,162 @@
+# Backtest and compare policies
+
+Use `backtest` for a complete offline run or [`diff --records`](#compare-historical-records-offline) for a sampled report. Both commands accept historical Records. Only `backtest` accepts independent Events. Continuous State simulation is still planned.
+
+## Backtest independent Records
+
+Use `backtest` for a complete per-request comparison. Point `--baseline`
+at the original policy and `--policy` at the candidate. Each JSONL line
+requires `schema_version: 1`, `kind: "record"`, a unique nonblank string
+`id` and the complete original Codel `record`. Preserve numeric types.
+Split datasets by original policy revision.
+
+Run this example from a checkout with a freshly built CLI. It uses one
+fixture and compares the policy with itself. Expect one unchanged decision.
+
+```sh
+p=examples/policies/fraud
+data="$PWD/examples/test/fraud/transfer-verification"
+work=$(mktemp -d)
+target/debug/codel explain -p "$p" -f "$data/request.json" --fixture "$data/fixtures.json" \
+  --fixture-case "manual review" --record "$work/record.json" >/dev/null
+python3 - "$work/record.json" > "$work/records.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1]) as saved:
+    print(json.dumps(dict(schema_version=1, kind="record", id="tx-1", record=json.load(saved))))
+PY
+target/debug/codel backtest --policy "$p" --baseline "$p" \
+  --dataset "$work/records.jsonl" --mode independent \
+  --output "$work/results" --progress jsonl
+cat "$work/results/summary.json"
+```
+
+Use a new output directory under an existing parent. The command validates
+and spools the dataset privately, verifies each baseline by strict replay,
+then compares the candidate on that request's frozen inputs. It never
+loads bindings, dispatches Actions or writes production State. A missing
+call or ambiguous reply excludes the pair even if the policy handles a Service failure.
+Replay alone cannot prove that a Record came from production.
+
+On exit 0, read the manifest path from stdout. Verify the five file hashes
+in `manifest.json` and check `summary.json` for exclusions before using
+`decisions.jsonl`, `errors.jsonl`, `transitions.json` and `coverage.json`.
+Protect the files as sensitive data. Optional progress and failure events
+go to stderr. Exit 1 reports a run failure, 2 invalid arguments and 130
+cancellation. Failures before publication leave the destination untouched.
+See the [result contract](../domains/backtesting/design.md#result-files).
+
+### Supplement candidate reads
+
+If a new branch needs data absent from a Record, prepare a separate
+[version 1 supplement](../domains/backtesting/design.md#p2-a-supplemented-records)
+with the [SDK adapter](../sdk/rust.md#supplemented-records).
+Freeze the evidence first, then run the comparison offline.
+
+```sh
+codel backtest --baseline ./original --policy ./candidate \
+  --dataset ./records.jsonl --supplement ./supplement.jsonl \
+  --workers 4 --output ./results --progress jsonl
+```
+
+Match rows by exact request ID. A sparse file may omit IDs and use any
+row order. Keep observations within a row in call order. The original
+Record has priority, including observed failures. Only the candidate can
+consume extra read-only replies. A missing read excludes a pair only if
+execution reaches it. Never patch request facts, State or commits.
+
+Use `--workers` from 1 to 64 (default 1). Output follows Record order.
+Mocks require `--allow-mock`. Any supplied mock marks the entire run
+`synthetic_mixed`, even when unused. Inspect `summary.json` under
+`supplement_usage` for actual usage and `candidate.evidence_used` in
+`decisions.jsonl` for the ordered sources of each candidate decision.
+
+## Backtest independent Events
+
+Use an Event when you have the original request or a reconstruction of
+it. Supply one JSON object per line with a unique ID, Unix time in seconds,
+facts and frozen observations. Run this example from the workspace root
+with a fresh output path.
+
+```sh
+work=$(mktemp -d)
+printf '%s\n' '{"schema_version":1,"kind":"event","id":"q24","as_of":1767225600,"facts":{"operation":"credit.rate","grade":"B","term_months":24},"observations":[]}' > "$work/events.jsonl"
+target/debug/codel backtest --policy examples/policies/risk \
+  --dataset "$work/events.jsonl" --workers 4 --output "$work/results" --progress jsonl
+```
+
+Add `--baseline DIR` to simulate both policies on each request. Omit it
+for candidate decisions and coverage alone. Each side starts fresh at
+the row time. The default input check is strict. Use `--project-facts` to
+select each policy's declared fields before validation. Missing required
+fields still cause a per-side error.
+
+Prepare [frozen observations](../sdk/rust.md#independent-events)
+for external calls, State reads and commits. A reached gap gives `missing`.
+The runner never calls live providers or carries writes to another row.
+Mocks require `--allow-mock`. Inspect each side's `input_fields` and
+`evidence_used` in [the results](../domains/backtesting/design.md#p2-b-event-results).
+
+## Compare historical records offline
+
+```sh
+codel diff --policy ./baseline --against ./candidate --records ./history --report ./impact.json
+codel explain --policy ./baseline --facts request.json --as-of 1767225600 --fixture ./observations.json
+```
+
+Use a single Record, a nonempty JSON array or a directory of JSON files
+in filename order. Each baseline must pass strict replay. The candidate
+uses the original facts, time and limits. Each requested observation must
+match an unused recorded call in order, including its declaration and
+parameters. Unneeded observations may be skipped. A new or changed call
+is incomparable, even if it could otherwise fall back. Commits are matched
+as data. Neither operation contacts providers or persists State.
+
+Inspect `comparable`, `incomparable`, `missing` and `errors` before interpreting
+transitions. Only successful pairs contribute to distributions. The report
+includes reason and action counts, changed response fields and up to 100
+changed indices. A successful command can include incomparable rows. An
+invalid baseline stops the command. Protect reports like internal records.
+Use a new report path outside the history directory. The CLI refuses overwrites.
+
+For `execute` and `explain`, `--fixture` also accepts the JSON `observations` array
+from a trusted record. Supply its exact `--as-of` time. Paths for fixtures,
+records and reports are relative to the working directory. To detect shadowed
+numeric thresholds, use `lint`. It compares simple bounds on the same field
+and preserves strict versus inclusive endpoints.
+
+### Model verification and candidate checks
+
+```sh
+codel explain --policy baseline --bindings bindings.json --profile --record decision.json
+codel replay --policy baseline --record decision.json
+codel reverify --policy baseline --record decision.json --bindings bindings.json --atol 0.000001
+codel diff --policy baseline --against candidate --records history --target-bindings next.json --gate --report comparison.json
+```
+
+Use `--profile` only where sensitive operand values can be shown. The CLI
+prints condition details, timing and metrics separately from the saved record.
+Replay stays offline. Reverification requires the evidence from a runtime
+record and makes live predictions using recorded inputs. Both `--atol` and
+`--rtol` default to zero.
+
+For a historical diff, optionally add a top-level feedback object to each
+journal record. Keep the original record in the trusted journal.
+
+```json
+{"feedback":{"request_id":"purchase-17","expected_outcome":"REVIEW"}}
+```
+
+Use the original request ID from the journal. Each supplied ID must be unique across the run. The report separates
+unlabelled and incomparable records from directly comparable feedback.
+The compatibility section flags changes to the input schema and required
+resources for review. Use `--target-bindings` for actual candidate binding
+validation, including any HTTP activation cases. The comparison itself uses
+recorded observations. With `--gate`, errors, incomparable cases and changes
+from a correct to an incorrect labelled decision cause a nonzero exit. An
+unlabelled decision change alone does not fail the gate.
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-12-19 | Separate supported commands from historical proposals. |

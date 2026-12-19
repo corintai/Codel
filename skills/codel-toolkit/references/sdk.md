@@ -4,16 +4,15 @@
 
 Inspect the application's dependencies, lockfile, existing integration and
 tests. Check the binding's actual exports and supported Codel versions.
-The [SDK design](../../../docs/architecture.md#codel-sdk) describes intended
-operations. Check the relevant package before proposing executable code.
+Verify calls against the installed SDK before proposing executable code.
 
-| Application | Package reference | Integration check |
-|---|---|---|
-| Rust | [Rust SDK](../../../packages/codel-sdk-rust/README.md) | Use the public `codel` crate. Load a Registry with `Policy::load` or use `Policy::from_sources` for in-memory files. Keep compiler and engine internals behind the SDK. |
-| Java | [Java SDK](../../../packages/codel-sdk-java/README.md) | Preserve structured compilation diagnostics at the JVM boundary. |
-| Python | [Python SDK](../../../packages/codel-sdk-python/README.md) | Preserve absent optional inputs separately from explicit nulls. |
-| Go | [Go SDK](../../../packages/codel-sdk-go/README.md) | Compile with cgo and release policy handles with Close. |
-| TypeScript | [TypeScript SDK](../../../packages/codel-sdk-typescript/README.md) | Keep required outcomes distinct from optional response fields. |
+| Application | Integration check |
+|---|---|
+| Rust | Use the public `codel` crate. Load a Registry with `Policy::load` or use `Policy::from_sources` for in-memory files. Keep compiler and engine internals behind the SDK. |
+| Java | Preserve structured compilation diagnostics at the JVM boundary. |
+| Python | Preserve absent optional inputs separately from explicit nulls. |
+| Go | Compile with cgo and release policy handles with Close. |
+| TypeScript | Keep required outcomes distinct from optional response fields. |
 
 If a binding is planned or only a scaffold, describe the integration with
 verified contracts or clearly labeled pseudocode. Avoid invented installation
@@ -60,7 +59,7 @@ stops on the first error and preserves all preceding State commits. The evaluati
 error message starts with the zero-based request index, such as `batch[1]`. Wait for
 asynchronous calls before closing handles.
 
-For asynchronous host I/O use the [resumable SDK](../../../packages/codel-sdk-rust/README.md#host-driven-execution).
+For asynchronous host I/O use the resumable Rust SDK.
 Each continuation is single use. For explicit parallel reads dispatch the pending call plus `siblings()` and submit all replies via `resume_batch`. Preserve input order for batched replies
 and never dispatch an unreached branch. Treat a timed-out State commit
 as unknown until reconciled.

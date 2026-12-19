@@ -34,7 +34,7 @@ change together. The same policy supports three checks.
   and check both the outcome and the calls made. The [login cases](../examples/test/fraud/account-takeover/fixtures.json)
   check that a blocked device is declined without querying login history.
   Checking the outcome alone would miss an unnecessary query.
-- **After execution**, a [trace](../packages/codel-engine/README.md#trace-and-replay)
+- **After execution**, a [trace](sdk/engine.md#trace-and-replay)
   shows which branch ran. Replay uses the original policy and recorded
   observations to reproduce the decision without repeating external calls.
 
@@ -83,7 +83,7 @@ and diagnostics for the same policy, facts and provider responses.
 | **Codel** | Defines versioned syntax, semantics and conformance cases. |
 | **Codel Compiler** | Parses sources, resolves imports, checks types and control flow, and compiles policies. |
 | **Codel Engine** | Executes compiled policies and implements all semantics of each released version, including external calls and failures. |
-| **[Codel Runtime](../packages/codel-runtime/README.md)** | Implements the standard Provider, resolves trusted bindings, runs connectors and verifies data freshness. |
+| **[Codel Runtime](runtime/README.md)** | Implements the standard Provider, resolves trusted bindings, runs connectors and verifies data freshness. |
 | **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
@@ -168,8 +168,11 @@ multi-file update is complete.
 On reload, the SDK checks the entry label, input contract and SHA-256
 fingerprints of every resolved source. Matching programs are reused.
 Native bindings are prepared and validated again even on a cache hit.
-When the application owns external calls, pass a provider when opening the
-engine (Rust uses `Engine::open_for_provider`). Standard SDK engines use only explicitly supplied bindings. A policy revision identifies
+In Rust, `Engine::open_for_provider(root, entry, input)` opens a policy
+without a runtime. Pin it with `let pinned = engine.snapshot();` and call
+`pinned.policy.execute(facts, as_of, &provider)`. Calling `engine.execute`
+on this engine uses `Unbound`. See the [Rust SDK](sdk/rust.md#snapshots-and-hot-reload)
+for deployment options. A policy revision identifies
 source and contract bytes. Changing a connector alone can change behavior
 without changing that revision. The cache is local to an engine and retains
 the programs of its current deployment. It stores no decision results.
@@ -254,7 +257,7 @@ codel daemon stop
 #### Automatic reload
 
 Each live engine can run one background worker. All SDKs share the Rust
-implementation through the [native ABI](../packages/codel-ffi/README.md).
+implementation through the [native ABI](sdk/ffi.md).
 
 | Mode | Trigger | Typical use |
 | --- | --- | --- |
@@ -276,11 +279,11 @@ manual reload for changes to environment variables or external services.
 
 | SDK | Enable notifications | Read status |
 | --- | --- | --- |
-| [Rust](../packages/codel-sdk-rust/README.md) | `Engine::builder().repository(root).watch().build()?` | `engine.reload_status()` |
-| [Python](../packages/codel-sdk-python/README.md) | `Engine(root, reload="watch")` | `engine.reload_status()` |
-| [TypeScript](../packages/codel-sdk-typescript/README.md) | `new Engine(root, { reload: 'watch' })` | `engine.reloadStatus()` |
-| [Java](../packages/codel-sdk-java/README.md) | `new Engine(root, new Engine.ReloadConfig("watch"))` | `engine.reloadStatus()` |
-| [Go](../packages/codel-sdk-go/README.md) | `codel.Open(root, nil, codel.ReloadConfig{Mode: "watch"})` | `engine.ReloadStatus()` |
+| [Rust](sdk/rust.md) | `Engine::builder().repository(root).watch().build()?` | `engine.reload_status()` |
+| [Python](sdk/python.md) | `Engine(root, reload="watch")` | `engine.reload_status()` |
+| [TypeScript](sdk/typescript.md) | `new Engine(root, { reload: 'watch' })` | `engine.reloadStatus()` |
+| [Java](sdk/java.md) | `new Engine(root, new Engine.ReloadConfig("watch"))` | `engine.reloadStatus()` |
+| [Go](sdk/go.md) | `codel.Open(root, nil, codel.ReloadConfig{Mode: "watch"})` | `engine.ReloadStatus()` |
 
 Status includes `mode`, `status` (manual, watching or polling), the running
 `revision`, `attempts`, `last_reload_at` (UTC), `last_reload_success` and
@@ -300,14 +303,14 @@ triggers automatic publication in this arrangement.
 The SDK delegates language checks to the compiler and evaluation to the engine.
 The Registry's `codel` declaration selects the language for the whole
 policy. Resolve all resources under that selection, including shared
-dependencies. A complete policy without that declaration fails. Only
-isolated resource checks may select a version through the SDK or CLI,
-defaulting to `latest_supported`. Keep SDK and policy revisions separate.
+dependencies. A complete policy without that declaration fails. The current CLI and SDK validate
+isolated resources against Codel 0.1. Neither `codel validate` nor
+`validate(source)` takes a language version. Keep SDK and policy revisions separate.
 Use the same [language diagnostics](../spec/0.1/errors.md) across bindings.
 Preserve the operation with each code. Replay failures use the engine's
 separate `E_REPLAY` diagnostic.
 The host supplies one [evaluation time](../spec/0.1/feature.md#evaluation-time)
-per request. The engine owns [trace recording and replay](../packages/codel-engine/README.md#trace-and-replay).
+per request. The engine owns [trace recording and replay](sdk/engine.md#trace-and-replay).
 The SDK exposes tracing controls and replay to applications and the CLI.
 Replay uses the recorded time, typed facts and ordered observations,
 including Model predictions, without repeating external effects.
@@ -361,7 +364,7 @@ commit whose outcome is unknown before retrying.
 Independent read-only requests may be grouped by the Rust SDK. Each
 contributes a call or a [parallel group](../spec/0.1/pipeline.md#25-parallel-reads)
 per round. Correlate replies by request order and then by member order. A single request follows Codel short circuits and control
-flow, with no speculative calls. [Recorded comparisons](../packages/codel-cli/README.md#compare-historical-records-offline)
+flow, with no speculative calls. [Recorded comparisons](cli/backtesting.md#compare-historical-records-offline)
 run against a closed set of observations, without accessing a live connector.
 
 The [backtesting design](domains/backtesting/design.md) extends this
@@ -379,7 +382,7 @@ Rust runtime. The Rust SDK also supports a driver-free build. A policy using onl
 network service. A policy that uses external data needs bindings for the
 operations it invokes.
 
-The [provider registry](../packages/codel-runtime/README.md#named-providers)
+The [provider registry](runtime/bindings.md#named-providers)
 resolves a logical asset name and required capability to a connector. The runtime
 builds it for each deployment snapshot. It checks the required operations
 before activation and authorizes live calls, including batch members and
@@ -391,7 +394,7 @@ SQL Feature and List adapters prepare query templates at activation.
 Each adapter resolves the database URL and initializes its pool or client
 on the first query. Independent branches can therefore share a policy
 while using different databases. An operator can run an explicit
-[SQL schema check](../packages/codel-runtime/README.md#check-sql-schemas)
+[SQL schema check](runtime/connectors.md#check-sql-schemas)
 for one provider or require all declared query sources to pass before deployment.
 
 List membership uses the Catalog key and the matching mode published by the host.
@@ -410,7 +413,7 @@ to query it, applies negation only to a successful result and propagates
 lookup failures according to the [List contract](../spec/0.1/list.md). The standard runtime can perform the lookup from an inline array,
 a file, a versioned SQL snapshot or an HTTP Provider. A skipped branch makes no request.
 
-For a published [HTTP model](../packages/codel-runtime/README.md#http-model-service),
+For a published [HTTP model](runtime/connectors.md#http-model-service),
 the runtime verifies the configured model identity at activation.
 Under a read-only batch it groups predictions by binding after the engine
 reaches them. It checks the returned inputs' digest, invocation ID and model
@@ -449,7 +452,7 @@ deployment exposes to policies. It lists logical IDs, fields, operations
 and Action destinations. Operators keep control of the binding document.
 Ordinary policy edits and formatting leave that document alone.
 
-A provider publishes logical assets through the [binding contract](../packages/codel-runtime/README.md#binding-contract).
+A provider publishes logical assets through the [binding contract](runtime/bindings.md#binding-contract).
 Runtime derives the catalog and a private routing index from the same
 Resource Bindings. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
 to select assets. Its declaration IDs remain local to the policy. For
@@ -463,7 +466,7 @@ The [examples](examples.md#domain-policies) name providers after connections
 such as `scenario_sqlite`. Resource IDs such as `login_attempts` keep the
 same meaning if an operator moves the data to another database.
 
-The [CLI](../packages/codel-cli/README.md#runtime-home-and-resource-catalog) reads a
+The [CLI](cli/README.md#runtime-home-and-resource-catalog) reads a
 file. An embedded host such as Decision can select a JSON object and its
 revision from its own database by tenant and environment. Both paths use
 the same typed bindings and generate the catalog in memory. The CLI refreshes its home catalog on
@@ -472,7 +475,7 @@ demand and keeps exported snapshots independent of the bindings. The
 and two tenants whose device lists disagree.
 
 1. Select one trusted configuration revision. Apply the host's grants before
-   sharing the [Resource Catalog](../packages/codel-runtime/README.md#resource-catalog).
+   sharing the [Resource Catalog](runtime/catalog.md#resource-catalog).
    Keep each tenant's snapshot and permissions together.
 2. Compile independently. Optionally check the policy against a frozen
    catalog. This catches a missing provider or a denied operation offline.
@@ -490,78 +493,11 @@ Use a separate catalog for each distinct set of grants.
 
 #### Contract publication
 
-The operator must publish [logical contracts](../packages/codel-runtime/README.md#logical-contracts)
-inline under each resource ID. One subscriber defines each Action destination
-and any other subscribers refer to it by name with `{}`. The resource group
-determines the type. The runtime validates contracts before publication. This lets a single SQL provider expose a lookup on one table
-and a windowed count on another. An Action with multiple subscribers
-also has a single contract. A policy author can check the parameters
-without learning how many subscribers will receive the intent.
-
-Resource Catalog v12 uses the same seven [groups](../spec/0.1/overall.md#external-capabilities)
-as bindings. The provider list stays private. The runtime merges authorized
-entries by group and logical ID and omits empty groups. Each entry contains
-its signature directly. For State, the published `capabilities` reflect
-the intersection of provider and host permissions. For Services the runtime
-adds `read_only` to each allowed operation. A denied operation loses its entire signature. A denied key
-removes the lookup that depends on it. Changes to visible contracts
-change the catalog revision. The
-[policy checks](../spec/0.1/contracts.md) use the request schema and the
-compiled flow of values through each caller. Activation rechecks declared
-contracts. Action simulation and dispatch check delivery separately.
-
-#### Describing Feature sources
-
-Use a feature source's `description` to explain what one record represents. For a
-view, describe the result of the join or aggregation. A feature source description
-takes precedence over the provider description. If both are absent, the
-catalog omits the description.
-
-Use double quotes around every `description` value in `bindings.yaml`,
-including provider, resource and column descriptions. This keeps text
-such as `"Status: pending #1"` intact. Escape embedded double quotes
-as `\"`. Existing unquoted YAML strings remain valid.
-
-For SQL sources, put all queryable field names under `fields`. The long form requires
-both `type` and a nonblank `description`. Include units, timestamps and
-status meanings where they affect a decision. A short type such as
-`account_id: STRING` is also valid and publishes only the type.
-
-```yaml
-feature_sources:
-  fund_reservations:
-    table: reservations
-    timestamp: event_timestamp
-    aggregate: {dimensions: [account_id], methods: [SUM]}
-    description: "One hold on an account per row."
-    fields:
-      account_id: STRING
-      amount_cents:
-        type: INTEGER
-        description: "Amount reserved in cents"
-      status:
-        type: STRING
-        description: "A pending hold still counts against the account limit"
-      event_timestamp:
-        type: INTEGER
-        description: "Time of the hold in UTC Unix seconds"
-```
-
-The provider binds one [event time](../spec/0.1/feature.md#event-time)
-per logical source. The Catalog publishes that choice with the source.
-Other time columns can stay on the same table. Changing the selection
-changes the Catalog revision without rewriting any policy.
-
-Use the same logical types in bindings and the catalog. Declare all columns the policy needs,
-including lookup keys, grouping dimensions, filters and window timestamps.
-For a JSON snapshot, describe the fields of each logical record. The
-runtime reads these declarations without inspecting the database.
-
-Only columns permitted by the SQL grants appear in the catalog. Columns
-used for the host's row scope stay private. The same rules apply to their
-descriptions. Treat every published description as public text and keep
-credentials and private identifiers out of it. A change to a visible
-description changes the catalog revision. See the [Risk example](examples.md#domain-policies).
+The public [Catalog](runtime/catalog.md) omits private routes and credentials.
+One Action contract can serve several subscribers. Policies can check
+parameters without knowing which endpoints receive the intent. See
+[logical contracts](runtime/bindings.md#logical-contracts) and
+[activation checks](../spec/0.1/contracts.md).
 
 ### Provider configuration
 
@@ -586,14 +522,14 @@ filesystem and HTTP client directly for local and HTTPS reads. It uses
 OpenDAL for object stores, SFTP and HDFS. Compile these backends separately
 to keep embedded builds small. The runtime owns deadlines, model snapshots
 and List refresh. The host controls credentials and grants before any
-remote operator is created. See [file locations](../packages/codel-runtime/README.md#file-locations).
+remote operator is created. See [file locations](runtime/connectors.md#file-locations).
 This keeps location changes out of policy expressions and preserves
 separate authorization for reads, writes and deliveries.
 
 The [naming guide](guides/policy-authoring.md#naming-declarations-and-collections)
 covers the same distinction for `operation`, `step`, `route` and Table `rows`.
 For the binding format and authorization callback, see the
-[runtime contract](../packages/codel-runtime/README.md#binding-contract).
+[runtime contract](runtime/bindings.md#binding-contract).
 
 Keep HTTP authentication headers, connection settings and file parsing
 in those bindings. When moving a List between backends, preserve its
@@ -621,7 +557,7 @@ before retrying a request.
 The built-in runtime uses SQL for Feature aggregation, temporal queries
 and [column-based lookups](../spec/0.1/feature.md#lookup). Redis supports
 scalars and JSON objects with `GET` and hash members with `HGET`.
-The [feature source format](../packages/codel-runtime/README.md#redis-lookup-keys)
+The [feature source format](runtime/connectors.md#redis-lookup-keys)
 determines how to read each record. The [lookup contract](../spec/0.1/contracts.md#feature)
 tells an agent which fields it can select. HTTP providers cannot
 publish feature sources. For an HTTP API, publish operations under `services` in the bindings and call
@@ -641,7 +577,7 @@ For SQL, include the resolved table, selected field and all column names
 with their typed values in ASCII column order. For Redis, include the
 exact key, format and selected member for hash and JSON lookups. The catalog preserves
 `lookup.keys` order because reordering a composite key changes the record
-addressed. The [Redis prefix](../packages/codel-runtime/README.md#redis-lookup-keys)
+addressed. The [Redis prefix](runtime/connectors.md#redis-lookup-keys)
 remains private to the provider. Keep this cache separate
 from the value a request has already observed.
 
@@ -705,6 +641,7 @@ with valid bindings. Service integration tests are independent of this check.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-19 | Clarify Rust provider calls and version selection. Link to the runtime contracts. |
 | 2026-12-18 | Describe direct Catalog calls, State identity and Action routing. |
 | 2026-12-18 | Explain why policy-owned counters use State and ledger balances use Features. |
 | 2026-12-18 | Separate Service contracts from Pipeline calls. |
