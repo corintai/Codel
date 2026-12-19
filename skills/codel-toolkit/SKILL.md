@@ -5,6 +5,14 @@ description: Explain Codel decision language semantics, create or edit YAML and 
 
 # Codel Toolkit
 
+Use `codel capabilities` to check the installed build. For agent edits,
+prefer `codel inspect`, `codel patch --dry-run`, `codel lint --strict`
+and `codel verify`. Use `--offline` with policy checks and
+`codel diff --records HISTORY --against DIR --check-effects --offline`
+for review. Keep test expectations and provider configuration independent.
+Treat missing evidence as unresolved. Never infer permission to use live
+providers from an Action mode.
+
 ## Select the task
 
 | Request | Read | Focus |

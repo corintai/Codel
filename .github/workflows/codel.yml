@@ -22,6 +22,8 @@ jobs:
         run: |
           cargo build --locked -p codel-cli
           python3 scripts/check_docs.py
+          python3 tests/agent/benchmark.py --cli target/debug/codel
+          python3 -m unittest discover -s tests/agent
       - name: Check map evaluation when a host preserves JSON insertion order
         run: cargo test --locked -p codel --features serde_json/preserve_order --test conformance
       - run: cargo bench --locked -p codel-tests --bench engine > engine.csv

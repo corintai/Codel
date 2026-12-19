@@ -5,6 +5,8 @@
 Use when a task touches policy authoring, host responsibilities or example decisions.
 
 - skills/codel-toolkit/SKILL.md
+- [Agent contracts and offline verification](cli/agent-tools.md)
+- [Stable language rules](../spec/0.1/rules.md)
 - docs/getting-started.md
 - docs/domain-modeling.md
 - spec/0.1/overall.md

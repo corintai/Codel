@@ -40,6 +40,24 @@ This includes repeated direct reads and child calls. A skipped read causes
 no query. For example, `all: [feature.score != null, feature.score > 60]` observes
 one value. This request lifetime is independent of any provider cache.
 
+## Guarding nullable values
+
+A Feature's result type describes non-null values. Disabled Features,
+Lookup, Temporal and numeric field aggregates can return null. Enabled
+`COUNT` and `DISTINCT` always return integers. A formula can return null
+through an operand or a zero divisor. A dependency used only for ordering
+does not propagate null.
+
+Test the value before a use that requires a non-null operand. For example,
+`all: [feature.spent != null, feature.spent > 100]` skips the comparison
+on null. An earlier decision row that handles `feature.spent == null`
+also guards later rows. A positive row count does not prove a non-null
+`SUM`, since every matching row can have a null amount.
+
+An analyzer may report [`W_NULLABLE_FEATURE`](errors.md#authoring-warnings)
+when it cannot prove safety at a use. Analysis does not evaluate Features,
+choose an outcome or change how query failures propagate.
+
 ## Field selection
 
 Put identity, metadata, `dependencies` and `enabled` on the Feature.

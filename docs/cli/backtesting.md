@@ -1,6 +1,6 @@
 # Backtest and compare policies
 
-Use `backtest` for a complete offline run or [`diff --records`](#compare-historical-records-offline) for a sampled report. Both commands accept historical Records. Only `backtest` accepts independent Events. Continuous State simulation is still planned.
+Use `backtest` for a complete offline run or [`diff --records`](#compare-historical-records-offline) for a sampled report. Both commands accept historical Records. Use `backtest` for [independent Events](#backtest-independent-events) or [ordered State simulation](#backtest-continuous-events).
 
 ## Backtest independent Records
 
@@ -95,6 +95,40 @@ for external calls, State reads and commits. A reached gap gives `missing`.
 The runner never calls live providers or carries writes to another row.
 Mocks require `--allow-mock`. Inspect each side's `input_fields` and
 `evidence_used` in [the results](../domains/backtesting/design.md#p2-b-event-results).
+
+## Backtest continuous Events
+
+Use continuous mode to test how committed writes change later decisions.
+Supply Events in nondecreasing `as_of` order. Ties follow file order. Include
+frozen observations for external calls and omit all State reads and commits.
+The following run approves the first two requests and reviews the third.
+
+```sh
+work=$(mktemp -d)
+for id in 1 2 3; do
+  printf '%s\n' "{\"schema_version\":1,\"kind\":\"event\",\"id\":\"$id\",\"as_of\":1000,\"facts\":{\"operation\":\"case.review\",\"case_id\":\"A\",\"assigned\":true,\"severity\":\"normal\",\"age_hours\":1},\"observations\":[]}"
+done > "$work/events.jsonl"
+target/debug/codel backtest --policy tests/policies/case-review \
+  --dataset "$work/events.jsonl" --mode continuous --initial-state empty \
+  --output "$work/results"
+cat "$work/results/decisions.jsonl"
+```
+
+Use one worker. Add `--baseline DIR` to run two isolated histories. Replace
+`empty` with a [complete snapshot](../domains/backtesting/roadmap.md#continuous-simulation)
+to start with known values. Supply a frozen `--catalog FILE` when the policy
+omits State value types. It applies to both policies unless overridden by
+`--baseline-catalog FILE`. The manifest records the Catalog revision, initial
+state choice or snapshot hash, and the assumed file order. Both manifest
+and summary mark `history=assumed_scenario`. Check `denominator` and
+`excluded` in the summary before interpreting results. A paired denominator
+counts only rows where both sides returned decisions.
+
+Inspect each side's `state.reads`, `staged` and `commit` and the pair's
+`diff.writes_changed`. Missing or ambiguous evidence blocks later requests
+on that side. See `blocked_by` for the first gap. To reproduce a row, replay
+the prefix from the same initial state. A simulation alone cannot establish
+production write order.
 
 ## Compare historical records offline
 

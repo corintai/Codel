@@ -6,8 +6,13 @@ use codel_lang::{
 };
 
 // Inspect the original syntax before both spellings normalize to the same Feature.
-pub(super) fn legacy_expressions(source: &str, docs: &[V], out: &mut Vec<V>) {
-    for doc in docs {
+pub(super) fn legacy_expressions(
+    source: &str,
+    docs: &[V],
+    spans: &super::source::Spans,
+    out: &mut Vec<V>,
+) {
+    for (index, doc) in docs.iter().enumerate() {
         for (i, f) in items(&doc["feature"]).iter().enumerate() {
             if f["type"] == "EXPRESSION" {
                 let mut suggestion = f.clone();
@@ -17,6 +22,7 @@ pub(super) fn legacy_expressions(source: &str, docs: &[V], out: &mut Vec<V>) {
                 out.push(json!({
                     "code":"deprecated_expression_feature", "source":source, "field":format!("/feature/{i}"),
                     "message":"Explicit EXPRESSION declarations are deprecated. Remove type and method and keep expression.",
+                    "span":spans.get(index).and_then(|m|m.get(&format!("/feature/{i}/type"))),
                     "suggestion":suggestion
                 }));
             }
@@ -27,6 +33,7 @@ pub(super) fn legacy_expressions(source: &str, docs: &[V], out: &mut Vec<V>) {
 pub(super) fn collect(p: &Program) -> Vec<V> {
     let mut warnings = Vec::new();
     for ((kind, id), source) in &p.origins {
+        let start = warnings.len();
         match kind.as_str() {
             "registry" => {
                 for (i, row) in items(&p.registry).iter().enumerate() {
@@ -43,6 +50,24 @@ pub(super) fn collect(p: &Program) -> Vec<V> {
                 );
             }
             _ => {}
+        }
+        // Older style warnings use resource IDs in field. Preserve the
+        // public key while exposing the original source pointer and span.
+        let prefix = if kind == "registry" {
+            "/registry".to_owned()
+        } else {
+            format!("/{kind}/{id}")
+        };
+        for warning in &mut warnings[start..] {
+            let Some(path) = warning["field"]
+                .as_str()
+                .and_then(|s| s.strip_prefix(&prefix))
+            else {
+                continue;
+            };
+            let location = p.locate_source(codel_lang::err("", ""), kind, id, path);
+            warning["source_field"] = json!(location.field);
+            warning["span"] = json!(location.span);
         }
     }
     warnings

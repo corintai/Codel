@@ -182,7 +182,7 @@ impl ContractTypes {
         {
             return Ok(());
         }
-        verify(p, Some(self)).map_err(|mut e| {
+        verify(p, Some(self)).map(|_| ()).map_err(|mut e| {
             e.code = "E_BINDING".into();
             e
         })
@@ -200,6 +200,8 @@ struct Check<'a> {
     scored: bool,
     visited: Proof,
     anonymous: bool,
+    nulls: nullability::Analysis,
+    scopes: StepScopes,
 }
 impl Check<'_> {
     fn state_type<'a>(&'a self, id: &str, v: &'a V) -> &'a str {
@@ -238,6 +240,14 @@ impl Check<'_> {
         }
     }
     fn prove_status(&self, b: &mut Proof, step: &str, status: &V, equal: bool) {
+        if (status == "COMPLETED" && equal) || (status == "SKIPPED" && !equal) {
+            let prefix = format!("completed.{step}.#guard.");
+            let guards: Vec<_> = b
+                .iter()
+                .filter_map(|s| s.strip_prefix(&prefix).map(str::to_owned))
+                .collect();
+            b.extend(guards);
+        }
         let Some((kind, target)) = self.calls.get(step) else {
             return;
         };
@@ -285,6 +295,7 @@ impl Check<'_> {
         }
     }
     fn prove(&self, b: &mut Proof, e: &E, yes: bool) {
+        nullability::prove_divisor(e, yes, b);
         if immutable(e) && !matches!(e, E::Literal(_)) {
             let inverse = match e {
                 E::Unary(UnaryOperator::Not, inner) => inner.as_ref().clone(),
@@ -332,6 +343,9 @@ impl Check<'_> {
                     if let E::FieldAccess(a) = &**x {
                         let eq = yes == (*op == Op::Eq);
                         if let E::Literal(v) = &**y {
+                            if v.is_null() && !eq && a.len() == 2 && a[0] == "feature" {
+                                self.nulls.prove(b, &a[1]);
+                            }
                             if a.len() == 3 && a[0] == "results" && a[2] == "status" {
                                 self.prove_status(b, &a[1], v, eq);
                             }
@@ -787,17 +801,75 @@ impl Check<'_> {
             }
         })
     }
-    fn cond(&self, w: &V, b: &Proof) -> Result<()> {
+    fn check_nulls(&mut self, e: &E, b: &Proof, site: (&str, &str, &str)) {
+        if self.contracts.is_some() || self.nulls.nullable.is_empty() {
+            return;
+        }
+        match e {
+            E::FieldAccess(a) if a.len() == 2 && a[0] == "feature" => {
+                self.nulls.read(self.p.unwrap(), site, b, &a[1])
+            }
+            E::Unary(_, x) => self.check_nulls(x, b, site),
+            E::Call(_, args) => {
+                for x in args {
+                    self.check_nulls(x, b, site);
+                }
+            }
+            E::Binary(l, op, r) => {
+                if matches!(op, Op::Eq | Op::Ne)
+                    && matches!(
+                        (l.as_ref(), r.as_ref()),
+                        (E::FieldAccess(_), E::Literal(V::Null))
+                            | (E::Literal(V::Null), E::FieldAccess(_))
+                    )
+                {
+                    return;
+                }
+                self.check_nulls(l, b, site);
+                if matches!(op, Op::And | Op::Or) {
+                    let mut right = b.clone();
+                    self.prove(&mut right, l, *op == Op::And);
+                    self.check_nulls(r, &right, site);
+                } else {
+                    self.check_nulls(r, b, site);
+                }
+            }
+            _ => (),
+        }
+    }
+    fn checked_value(
+        &mut self,
+        x: &V,
+        b: &Proof,
+        kind: &str,
+        id: &str,
+        path: &str,
+    ) -> Result<String> {
+        let p = self.p.unwrap();
+        let ty = self
+            .value(x, b)
+            .map_err(|e| p.locate_source(e, kind, id, path))?;
+        if let Some(parts) = x.as_str().and_then(|key| p.templates.get(key)) {
+            for part in parts {
+                if let Part::Expr(key) = part {
+                    self.check_nulls(&p.expressions[key], b, (kind, id, path));
+                }
+            }
+        }
+        Ok(ty)
+    }
+    fn cond(&mut self, w: &V, b: &Proof, kind: &str, id: &str, path: &str) -> Result<()> {
         if let Some(s) = w.as_str() {
-            require(
-                &self.expression(&self.p.unwrap().expressions[s], b)?,
-                "BOOLEAN",
-            )?
+            let p = self.p.unwrap();
+            let expr = &p.expressions[s];
+            let locate = |e| p.locate_source(e, kind, id, path);
+            require(&self.expression(expr, b).map_err(locate)?, "BOOLEAN").map_err(locate)?;
+            self.check_nulls(expr, b, (kind, id, path));
         }
         for (k, xs) in pairs(w) {
             let mut env = b.clone();
-            for x in items(xs) {
-                self.cond(x, &env)?;
+            for (index, x) in items(xs).iter().enumerate() {
+                self.cond(x, &env, kind, id, &format!("{path}/{k}/{index}"))?;
                 self.refine(&mut env, x, k == "all")
             }
         }
@@ -878,20 +950,20 @@ impl Check<'_> {
                     Some(i) => {
                         let table = &p.resources["table"][id];
                         let path = if i == items(&table["rows"]).len() {
-                            format!("/table/default/{key}")
+                            format!("/default/{key}")
                         } else {
                             let j = items(&table["inputs"]).len()
                                 + items(&table["outputs"])
                                     .iter()
                                     .position(|name| name == key)
                                     .expect("declared table output");
-                            format!("/table/rows/{i}/{j}")
+                            format!("/rows/{i}/{j}")
                         };
                         ("table", path)
                     }
-                    None => return p.locate(e, "rule", id, &format!("/set/{key}")),
+                    None => return p.locate_source(e, "rule", id, &format!("/set/{key}")),
                 };
-                e.at(&p.origins[&(kind.into(), id.clone())], &path)
+                p.locate_source(e, kind, id, &path)
             };
             let t = self.value(val, &empty).map_err(locate)?;
             scalar(&t).map_err(locate)?;
@@ -922,20 +994,19 @@ impl Check<'_> {
         self.visited.insert(id.into());
         self.scope = "rule";
         let v = p.get("rule", id)?;
-        self.cond(&v["when"], b)
-            .map_err(|e| p.locate(e, "rule", id, "/when"))?;
+        self.cond(&v["when"], b, "rule", id, "/when")?;
         let mut matched = b.clone();
         self.refine(&mut matched, &v["when"], true);
         let mut writes = vec![];
         for (key, val) in pairs(&v["set"]) {
-            let locate = |e| p.locate(e, "rule", id, &format!("/set/{key}"));
-            let t = self.value(val, &matched).map_err(locate)?;
+            let locate = |e| p.locate_source(e, "rule", id, &format!("/set/{key}"));
+            let t = self.checked_value(val, &matched, "rule", id, &format!("/set/{key}"))?;
             scalar(&t).map_err(locate)?;
             writes.push((key, t))
         }
         for (key, t) in writes {
             self.writer(key, t)
-                .map_err(|e| p.locate(e, "rule", id, &format!("/set/{key}")))?;
+                .map_err(|e| p.locate_source(e, "rule", id, &format!("/set/{key}")))?;
             b.mappings.remove(key);
             b.retain(|x| !x.starts_with(&format!("{key}.")));
             if v["when"] == "true" {
@@ -951,13 +1022,34 @@ impl Check<'_> {
         self.scope = "rule";
         let p = self.p.unwrap();
         let mut exits: Option<Proof> = None;
-        for row in &p.table_rows[id] {
-            self.cond(&row["when"], b)?;
+        let table = &p.resources["table"][id];
+        for (i, row) in p.table_rows[id].iter().enumerate() {
+            let cells = items(&table["rows"][i]);
+            let mut tests = items(&row["when"]["all"]).iter();
+            let mut proof = b.clone();
+            for (j, cell) in cells.iter().take(items(&table["inputs"]).len()).enumerate() {
+                if cell == "*" {
+                    continue;
+                }
+                let test = tests.next().unwrap_or(&row["when"]);
+                self.cond(test, &proof, "table", id, &format!("/rows/{i}/{j}"))?;
+                self.refine(&mut proof, test, true);
+            }
             let mut hit = b.clone();
             self.refine(&mut hit, &row["when"], true);
             let mut writes = Vec::new();
             for (key, val) in pairs(&row["set"]) {
-                let t = self.value(val, &hit)?;
+                let path = if i == items(&table["rows"]).len() {
+                    format!("/default/{key}")
+                } else {
+                    let col = items(&table["inputs"]).len()
+                        + items(&table["outputs"])
+                            .iter()
+                            .position(|k| k == key)
+                            .expect("table output");
+                    format!("/rows/{i}/{col}")
+                };
+                let t = self.checked_value(val, &hit, "table", id, &path)?;
                 scalar(&t)?;
                 writes.push((key, t));
             }
@@ -1015,18 +1107,93 @@ impl Check<'_> {
         self.scope = "conclusion";
         self.scored = scored;
         let mut env = b.clone();
-        for row in items(&v["conclusion"]) {
-            self.cond(&row["when"], &env)?;
+        for (i, row) in items(&v["conclusion"]).iter().enumerate() {
+            self.cond(
+                &row["when"],
+                &env,
+                "ruleset",
+                id,
+                &format!("/conclusion/{i}/when"),
+            )?;
             self.refine(&mut env, &row["when"], false)
         }
         Ok(())
     }
+    // Each incoming proof already intersects the local control-flow edges.
+    // A shared Pipeline may be checked again under a different caller.
+    fn record_scope(&mut self, id: &str, step: &str, proof: &Proof) {
+        if self.contracts.is_some() {
+            return;
+        }
+        let mut visible = BTreeSet::new();
+        for entry in &proof.known {
+            let path = entry.strip_suffix(".#nonnull").unwrap_or(entry);
+            if path.contains('#') {
+                continue;
+            }
+            let Some((kind, key)) = path.split_once('.') else {
+                continue;
+            };
+            match kind {
+                "facts" => {
+                    visible.insert(path.to_owned());
+                }
+                "feature" | "service" | "model" if entry.ends_with(".#nonnull") => {
+                    visible.insert(path.to_owned());
+                }
+                "graph" if entry.ends_with(".#nonnull") => {
+                    if key.contains('.') {
+                        visible.insert(path.to_owned());
+                    } else {
+                        visible.insert(format!("{path}.complete"));
+                        if proof.contains(&format!("{path}.complete.#covered")) {
+                            visible.insert(format!("{path}.count"));
+                        }
+                    }
+                }
+                "vars"
+                    if entry.ends_with(".#nonnull")
+                        || self.vars.get(path).is_some_and(|t| t != "OBJECT") =>
+                {
+                    visible.insert(path.to_owned());
+                }
+                "state" if key.ends_with(".found") => {
+                    visible.insert(path.to_owned());
+                    if let Some(base) = path.strip_suffix(".found") {
+                        visible.insert(format!("{base}.value"));
+                    }
+                }
+                "results" if !key.contains('.') => {
+                    visible.insert(format!("{path}.status"));
+                    if proof.contains(&format!("completed.{key}")) {
+                        match self.calls.get(key).map(|(kind, _)| kind.as_str()) {
+                            Some("rule") => {
+                                visible.insert(format!("{path}.matched"));
+                            }
+                            Some("pipeline" | "table" | "ruleset") => {
+                                visible.insert(format!("{path}.signal"));
+                            }
+                            _ => (),
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        self.scopes
+            .entry(id.into())
+            .or_default()
+            .entry(step.into())
+            .and_modify(|prior| prior.retain(|path| visible.contains(path)))
+            .or_insert(visible);
+    }
+
     fn pipeline(&mut self, id: &str, b: &mut Proof) -> Result<()> {
         let p = self.p.unwrap();
         self.visited.insert(id.into());
         let v = p.get("pipeline", id)?;
         self.scope = "entry";
-        self.cond(&v["when"], b)?;
+        self.cond(&v["when"], b, "pipeline", id, "/when")?;
         self.refine(b, &v["when"], true);
         let plan = &p.steps[id];
         let rows = items(&v["step"]);
@@ -1038,9 +1205,10 @@ impl Check<'_> {
             let mut current = incoming
                 .remove(step_id)
                 .ok_or_else(|| graph("unreachable step"))?;
+            self.record_scope(id, step_id, &current);
             self.scope = "step";
             let guard = &s["when"];
-            self.cond(guard, &current)?;
+            self.cond(guard, &current, "pipeline", id, &format!("/step/{i}/when"))?;
             let mut env = current.clone();
             self.refine(&mut env, guard, true);
             let k = step_kind(s)?;
@@ -1051,8 +1219,14 @@ impl Check<'_> {
                     let (fallback, routes) = items(&s["route"])
                         .split_last()
                         .ok_or_else(|| bad("missing default route"))?;
-                    for route in routes {
-                        self.cond(&route["when"], &env)?;
+                    for (j, route) in routes.iter().enumerate() {
+                        self.cond(
+                            &route["when"],
+                            &env,
+                            "pipeline",
+                            id,
+                            &format!("/step/{i}/route/{j}/when"),
+                        )?;
                         let mut branch = env.clone();
                         self.refine(&mut branch, &route["when"], true);
                         merge(&mut incoming, text(&route["next"]), branch);
@@ -1072,7 +1246,12 @@ impl Check<'_> {
                     } else {
                         std::slice::from_ref(s)
                     };
-                    for s in calls {
+                    for (member, s) in calls.iter().enumerate() {
+                        let path = if k == "parallel" {
+                            format!("/step/{i}/parallel/{member}")
+                        } else {
+                            format!("/step/{i}")
+                        };
                         let kind = step_kind(s)?;
                         if kind == "graph"
                             && !matches!(
@@ -1090,9 +1269,12 @@ impl Check<'_> {
                         let signature = (service.to_owned(), operation.to_owned());
                         let expected = self.contracts.and_then(|c| c.params.get(&signature));
                         for (param, val) in pairs(&s["params"]) {
-                            let actual = self.value(val, &before)?;
+                            let field = format!("{path}/params/{param}");
+                            let locate = |e| p.locate_source(e, "pipeline", id, &field);
+                            let actual =
+                                self.checked_value(val, &before, "pipeline", id, &field)?;
                             if kind == "model" {
-                                scalar(&actual)?;
+                                scalar(&actual).map_err(locate)?;
                             }
                             if let Some(t) = expected.and_then(|m| m.get(param)) {
                                 let ty = if actual.starts_with("ARRAY:") {
@@ -1101,13 +1283,13 @@ impl Check<'_> {
                                     &actual
                                 };
                                 require(ty, t).map_err(|_| {
-                                    err(
+                                    locate(err(
                                         "E_BINDING",
                                         format!(
                                             "{}.{param} expects {t}, found {ty}",
                                             text(&s[kind])
                                         ),
-                                    )
+                                    ))
                                 })?;
                             }
                         }
@@ -1142,12 +1324,14 @@ impl Check<'_> {
                 "state" => {
                     let v = p.get(k, target)?;
                     self.fact(text(&v["key"]), &env, false)?;
+                    let path = format!("/step/{i}/value");
+                    let locate = |e| p.locate_source(e, "pipeline", id, &path);
+                    let actual = self.checked_value(&s["value"], &env, "pipeline", id, &path)?;
                     let t = self.state_type(target, v);
                     if s["operation"] == "INCREMENT" && !matches!(t, "INTEGER" | "?") {
-                        return Err(ty("INCREMENT requires INTEGER State"));
+                        return Err(locate(ty("INCREMENT requires INTEGER State")));
                     }
-                    let actual = self.value(&s["value"], &env)?;
-                    scalar(&actual)?;
+                    scalar(&actual).map_err(locate)?;
                     require(
                         &actual,
                         if s["operation"] == "INCREMENT" {
@@ -1155,7 +1339,8 @@ impl Check<'_> {
                         } else {
                             t
                         },
-                    )?;
+                    )
+                    .map_err(locate)?;
                     env.insert(format!("state.{target}.found"));
                 }
                 _ => {
@@ -1163,10 +1348,10 @@ impl Check<'_> {
                         "rule" => self.rule(target, &mut env).map_err(|e| e.via(id))?,
                         "table" => self
                             .table(target, &mut env)
-                            .map_err(|e| p.locate(e, k, target, "").via(id))?,
+                            .map_err(|e| p.locate_source(e, k, target, "").via(id))?,
                         "ruleset" => self
                             .ruleset(target, &mut env)
-                            .map_err(|e| p.locate(e, k, target, "").via(id))?,
+                            .map_err(|e| p.locate_source(e, k, target, "").via(id))?,
                         "pipeline" => {
                             conditional |= p.get(k, target)?.get("when").is_some();
                             let old = std::mem::take(&mut self.calls);
@@ -1183,7 +1368,7 @@ impl Check<'_> {
                             let mut child = env.clone();
                             child.retain(|s| !local(s) && !s.contains(".#writer."));
                             self.pipeline(target, &mut child)
-                                .map_err(|e| p.locate(e, k, target, "").via(id))?;
+                                .map_err(|e| p.locate_source(e, k, target, "").via(id))?;
                             env.retain(|s| local(s));
                             child.retain(|s| !local(s) && !s.contains(".#writer."));
                             env.extend(child.known);
@@ -1205,8 +1390,16 @@ impl Check<'_> {
                 }
             }
             if conditional {
-                let added = env.known.difference(&current.known).cloned().collect();
+                let added: BTreeSet<String> =
+                    env.known.difference(&current.known).cloned().collect();
                 intersect(&mut env, &current);
+                // A completed call proves its own guard, including Feature checks.
+                for key in added.iter().filter(|key| {
+                    (key.starts_with("feature.") && key.ends_with(".#nonnull"))
+                        || key.ends_with(".#nonzero")
+                }) {
+                    env.insert(format!("completed.{step_id}.#guard.{key}"));
+                }
                 // A child can still reject a reached call at its own entry guard.
                 if k != "pipeline" || p.get(k, target)?.get("when").is_none() {
                     if let Some(predicate) = guard_expr(p, guard) {
@@ -1231,18 +1424,28 @@ impl Check<'_> {
         *b = incoming.remove("end").ok_or_else(|| graph("missing end"))?;
         self.scope = "step";
         let mut env = b.clone();
-        for row in items(&v["decision"]) {
-            self.cond(&row["when"], &env)?;
+        for (i, row) in items(&v["decision"]).iter().enumerate() {
+            self.cond(
+                &row["when"],
+                &env,
+                "pipeline",
+                id,
+                &format!("/decision/{i}/when"),
+            )?;
             let mut selected = env.clone();
             self.refine(&mut selected, &row["when"], true);
-            for (_, x) in pairs(&row["results"]["set"]) {
-                scalar(&self.value(x, &selected)?)?
+            for (key, x) in pairs(&row["results"]["set"]) {
+                let path = format!("/decision/{i}/results/set/{key}");
+                scalar(&self.checked_value(x, &selected, "pipeline", id, &path)?)
+                    .map_err(|e| p.locate_source(e, "pipeline", id, &path))?;
             }
-            for intent in items(&row["results"]["actions"]) {
+            for (j, intent) in items(&row["results"]["actions"]).iter().enumerate() {
                 let decl = p.get("action", text(&intent["action"]))?;
                 for (key, x) in pairs(&intent["params"]) {
-                    let actual = self.value(x, &selected)?;
-                    scalar(&actual)?;
+                    let path = format!("/decision/{i}/results/actions/{j}/params/{key}");
+                    let locate = |e| p.locate_source(e, "pipeline", id, &path);
+                    let actual = self.checked_value(x, &selected, "pipeline", id, &path)?;
+                    scalar(&actual).map_err(locate)?;
                     let expected = self
                         .contracts
                         .and_then(|c| c.actions.get(text(&intent["to"])))
@@ -1250,7 +1453,7 @@ impl Check<'_> {
                         .map(String::as_str)
                         .or_else(|| decl["params"][key].as_str())
                         .unwrap_or("?");
-                    require(&actual, expected)?;
+                    require(&actual, expected).map_err(locate)?;
                 }
             }
             self.refine(&mut env, &row["when"], false)
@@ -1291,7 +1494,10 @@ fn dependency_depth<'a>(
     depths.insert(id, depth);
     Ok(depth)
 }
-pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
+pub(super) fn verify(
+    p: &Program,
+    contracts: Option<&ContractTypes>,
+) -> Result<(BTreeMap<String, String>, nullability::Analysis, StepScopes)> {
     let mut c = Check {
         contracts,
         p: Some(p),
@@ -1302,7 +1508,7 @@ pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
     let mut seen = Proof::new();
     c.anonymous = true;
     for id in p.dependencies.keys() {
-        let locate = |e| p.locate(e, "feature", id, "");
+        let locate = |e| p.locate_source(e, "feature", id, "");
         dependency_depth(p, id, &mut BTreeSet::new(), &mut depths).map_err(locate)?;
         c.feature_facts(id, &Proof::new(), &mut seen)
             .map_err(locate)?
@@ -1321,13 +1527,16 @@ pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
                     require(&ty, "NUMBER")?;
                     Ok(ty)
                 });
-            numeric.map_err(|e| p.locate(e, "feature", id, "/expression"))?
+            numeric.map_err(|e| p.locate_source(e, "feature", id, "/expression"))?
         } else {
             contracts
                 .and_then(|c| c.features.get(id))
                 .cloned()
                 .unwrap_or_else(|| aggregate_type(text(&v["method"]), "?").into())
         };
+        if contracts.is_none() {
+            c.nulls.infer(p, id, v);
+        }
         c.feature_types.insert(id.into(), ty);
     }
     c.anonymous = false;
@@ -1340,9 +1549,9 @@ pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
     c.declarations()?;
     let declared = c.vars.clone();
     let mut prior = Proof::new();
-    for row in items(&p.registry) {
+    for (i, row) in items(&p.registry).iter().enumerate() {
         c.scope = "registry";
-        c.cond(&row["when"], &prior)?;
+        c.cond(&row["when"], &prior, "registry", "", &format!("/{i}/when"))?;
         let mut b = prior.clone();
         c.refine(&mut b, &row["when"], true);
         c.refine(&mut prior, &row["when"], false);
@@ -1350,7 +1559,7 @@ pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
         c.calls.clear();
         c.vars.clone_from(&declared);
         c.pipeline(id, &mut b)
-            .map_err(|e| e.at(&p.origins[&("pipeline".into(), id.into())], "/pipeline"))?
+            .map_err(|e| p.locate_source(e, "pipeline", id, ""))?
     }
     for k in ["pipeline", "ruleset", "rule", "table"] {
         for (id, _) in p.all(k) {
@@ -1367,5 +1576,5 @@ pub fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok((c.feature_types, c.nulls, c.scopes))
 }

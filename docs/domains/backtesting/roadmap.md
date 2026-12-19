@@ -1,11 +1,12 @@
-# Planned backtesting capabilities
+# Continuous State and host integration checks
 
-These are proposals. The [current CLI](../../cli/backtesting.md) supports
-independent requests only. It cannot carry State between events.
+The [CLI](../../cli/backtesting.md#backtest-continuous-events) and Rust SDK
+support ordered Event simulation. [Host checks](#future-acceptance-criteria)
+describe further work for Decision and Cognition.
 
 ## Continuous simulation
 
-**Continuous.** Require `--initial-state FILE` or `--initial-state empty`.
+Use `--mode continuous` with `--initial-state FILE` or `--initial-state empty`.
 The latter explicitly assumes all keys are absent. A file is a complete
 snapshot immediately before the first event, for example
 
@@ -28,7 +29,9 @@ ordering claim, Cognition must establish that the snapshot and ordered
 stream cover the same keys and interval, including all intervening writes.
 Retain the host's ordering evidence. Export delivery order and timestamps
 alone cannot establish write order for concurrent requests. With gaps or
-unknown ordering, label the run as an assumed scenario.
+unknown ordering, retain the assumed scenario label. The current input
+format carries no write-order proof. The CLI and SDK always report
+`history=assumed_scenario`, including when a snapshot is supplied.
 
 Process one request at a time per side because one request can touch
 several keys. The engine governs
@@ -66,12 +69,16 @@ absence. Record store reads in call order, staged State IDs in step order
 and commit status as `committed`, `rejected` or `not_attempted`. For a
 comparable continuous pair, set `diff.writes_changed` by comparing committed
 address and value maps in memory, ignoring the side namespace and local
-revisions. Two empty maps are equal. Use null if definitions prevent alignment. Never
-export the raw keys or values in this diagnostic.
+revisions. Two empty maps are equal. Reject incompatible shared State
+definitions in preflight. Never export the raw keys or values in this diagnostic.
 
-## Future acceptance criteria
+## P3 continuous State
 
-### P3 continuous State
+In Rust, preflight unique IDs, call `InitialState::validate(&plan)` and
+`EventRow::validate_continuous(&plan, previous_as_of)` on each input, then
+call `backtest::run_continuous(plan, &initial, rows, sink, progress, cancelled)`.
+Use `InitialState::empty()` or `InitialState::from_json(bytes)?`. Keep sink
+output private until success. A failure invalidates the full run.
 
 Use users A, B, A, A in file order at second 1000. Start empty.
 Increment a per-user integer by one. Return DECLINE at three or more,
@@ -83,10 +90,12 @@ without State observations.
 |---|---|---|
 | S1 | Lower only the candidate threshold to two. | Both modes have four comparable pairs. Only index 2 changes from REVIEW to DECLINE. Continuous writer indices are `[null,null,0,2]` per side and every `writes_changed` flag is false. |
 | S2 | Restore the threshold to three and change only the candidate increment to two. | Independent replay excludes all four pairs due to unmatched commit arguments. Continuous candidate counts are 2, 2, 4, 6. Only index 2 changes outcome, yet `writes_changed` is true from index 0. |
-| S3 | Omit evidence for an extra candidate call at index 1. | Baseline succeeds four times. Candidate statuses are `ok, missing, blocked, blocked`. Both blocked rows reference the ID at index 1, even across users. Exactly one pair enters transitions. |
+| S3 | Omit evidence for an extra candidate call at index 1. | Baseline succeeds four times. Candidate statuses are `ok, missing, blocked, blocked`. Both blocked rows reference the ID at index 1, even across users. Exactly one pair enters transitions. The denominator is 1 and 3 rows are excluded. |
 | S4 | Fail after staging a write, reject one revision in a two-key commit, then separately inject an uncertain local commit. | Confirmed failures leave all affected keys and writer indices unchanged. The peer retains its successful commit. An uncertain commit or store fault terminates the run with exit 1. |
 | S5 | Omit the initial state, supply duplicate addresses or incompatible types, include State observations, or decrease the last timestamp. | Missing initial-state option returns 2. Invalid data or incompatible snapshots fail before evaluation with exit 1. Replaying a valid prefix reproduces each row through its final index. |
 | S6 | Repeat S3 with an ambiguous candidate call after staging a write. | The write never commits. The candidate has one success, one `missing` with `ambiguous_observation` and two `blocked` rows. The baseline completes unchanged. |
+
+## Future acceptance criteria
 
 ### Decision persistence
 
@@ -111,4 +120,4 @@ without State observations.
 
 | Date | Changes |
 | --- | --- |
-| 2026-12-19 | Isolate planned State simulation and host integration checks. |
+| 2026-12-19 | Document continuous State simulation and separate host integration checks. |

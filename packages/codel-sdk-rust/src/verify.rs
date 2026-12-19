@@ -1,0 +1,332 @@
+//! Bounded, offline verification. No runtime or provider handle is accepted.
+use crate::{err, Fixtures, Policy, Record, Result, Unbound, Value};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+fn invalid(message: impl Into<String>) -> crate::Error {
+    err("E_FIXTURE", message).stage("verify")
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suite {
+    schema_version: u32,
+    as_of: i64,
+    facts: BTreeMap<String, Value>,
+    #[serde(default)]
+    domains: BTreeMap<String, Domain>,
+    assertions: Vec<Assertion>,
+}
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Domain {
+    Values(Vec<Value>),
+    Boundary { boundary: i64 },
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Assertion {
+    id: String,
+    #[serde(default)]
+    unchanged: bool,
+    #[serde(default)]
+    no_new_calls: bool,
+    when: Option<Value>,
+    outcome: Option<String>,
+    #[serde(default)]
+    forbidden_outcomes: Vec<String>,
+    #[serde(default)]
+    forbidden_actions: Vec<String>,
+    #[serde(default)]
+    required_actions: Vec<String>,
+    #[serde(default)]
+    forbidden_calls: Vec<String>,
+    calls: Option<Vec<String>>,
+    allow_state_writes: Option<bool>,
+    set: Option<BTreeMap<String, Value>>,
+}
+
+fn guard(when: &Value, contract: &str) -> crate::Result<Policy> {
+    let doc = json!({"codel":crate::capabilities()["language"]["latest_supported"],"registry":[{"when":"true","pipeline":"guard"}],
+        "pipeline":{"id":"guard","decision":[{"when":when,"results":{"outcome":"APPROVE"}},
+        {"default":true,"results":{"outcome":"DECLINE"}}]}})
+    .to_string();
+    Policy::compile(&["guard.yaml"], contract, |_| Ok(doc.clone()))
+}
+fn call_id(call: &crate::Call) -> String {
+    if call.kind == "commit" {
+        "commit".to_string()
+    } else if call.kind == "service" {
+        format!(
+            "service.{}.{}",
+            call.id,
+            codel_lang::text(&call.args["operation"])
+        )
+    } else {
+        format!("{}.{}", call.kind, call.id)
+    }
+}
+impl Assertion {
+    fn validate(&self) -> Result<()> {
+        if self
+            .required_actions
+            .iter()
+            .chain(&self.forbidden_actions)
+            .chain(&self.forbidden_calls)
+            .chain(self.calls.iter().flatten())
+            .any(|s| s.trim().is_empty())
+        {
+            return Err(invalid("empty action or call identifier"));
+        }
+        if self.id.trim().is_empty()
+            || !self.unchanged
+                && !self.no_new_calls
+                && self.outcome.is_none()
+                && self.forbidden_outcomes.is_empty()
+                && self.forbidden_actions.is_empty()
+                && self.required_actions.is_empty()
+                && self.forbidden_calls.is_empty()
+                && self.calls.is_none()
+                && self.allow_state_writes != Some(false)
+                && self.set.as_ref().is_none_or(BTreeMap::is_empty)
+        {
+            return Err(invalid("empty assertion"));
+        }
+        if self
+            .outcome
+            .iter()
+            .chain(&self.forbidden_outcomes)
+            .any(|v| {
+                !matches!(
+                    v.as_str(),
+                    "APPROVE" | "DECLINE" | "PASS" | "REVIEW" | "HOLD"
+                )
+            })
+        {
+            return Err(invalid("unknown outcome"));
+        }
+        Ok(())
+    }
+    fn failure(&self, out: &Value, record: &Record) -> Option<&'static str> {
+        if self.outcome.as_ref().is_some_and(|v| out["outcome"] != *v)
+            || self.forbidden_outcomes.iter().any(|v| out["outcome"] == *v)
+        {
+            return Some("outcome");
+        }
+        let has = |id: &String| {
+            codel_lang::items(&out["actions"])
+                .iter()
+                .any(|a| a["action"] == *id)
+        };
+        if self.forbidden_actions.iter().any(has) || !self.required_actions.iter().all(has) {
+            return Some("actions");
+        }
+        let calls: Vec<_> = record
+            .observations
+            .iter()
+            .map(|o| call_id(&o.call))
+            .collect();
+        if self
+            .calls
+            .as_ref()
+            .is_some_and(|expected| expected != &calls)
+            || calls.iter().any(|x| self.forbidden_calls.contains(x))
+        {
+            return Some("calls");
+        }
+        if self.allow_state_writes == Some(false) && calls.iter().any(|x| x == "commit") {
+            return Some("state");
+        }
+        if self
+            .set
+            .as_ref()
+            .is_some_and(|m| m.iter().any(|(key, val)| out["set"].get(key) != Some(val)))
+        {
+            return Some("set");
+        }
+        None
+    }
+}
+
+#[derive(Default)]
+struct Counts {
+    hit: BTreeMap<String, usize>,
+    calls: BTreeMap<String, usize>,
+    errors: Vec<Value>,
+    witnesses: Vec<Value>,
+    missing: usize,
+    violations: usize,
+    changed: usize,
+    comparable: usize,
+}
+fn call_counts(rec: &Record) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for obs in &rec.observations {
+        *counts.entry(call_id(&obs.call)).or_default() += 1;
+    }
+    counts
+}
+impl Policy {
+    /// Evaluate a v1 finite-domain suite over this policy and already pinned candidates.
+    /// Read the report's passed flag. Malformed suites produce an error, while violations
+    /// and missing evidence return a non-passing report for inspection.
+    pub fn verify_domain(
+        &self,
+        candidates: &[Policy],
+        bytes: &[u8],
+        fixture_bytes: Option<&[u8]>,
+    ) -> Result<Value> {
+        let suite: Suite = crate::strict_json(bytes).map_err(|e| invalid(e.to_string()))?;
+        if suite.schema_version != 1 || suite.assertions.is_empty() || candidates.len() > 32 {
+            return Err(invalid(
+                "require v1, nonempty assertions and at most 32 candidates",
+            ));
+        }
+        let contract = self.input_contract().to_string();
+        let mut seen = BTreeSet::new();
+        let mut guards = Vec::new();
+        for a in &suite.assertions {
+            a.validate()?;
+            if !seen.insert(&a.id) {
+                return Err(invalid("duplicate assertion ID"));
+            }
+            if candidates.is_empty() && (a.unchanged || a.no_new_calls) {
+                return Err(invalid("comparison requires a candidate"));
+            }
+            guards.push(a.when.as_ref().map(|w| guard(w, &contract)).transpose()?);
+        }
+        let mut size = 1;
+        let mut domains = vec![];
+        for (k, domain) in suite.domains {
+            let values = match domain {
+                Domain::Values(v) => v,
+                Domain::Boundary { boundary: n }
+                    if n.unsigned_abs() < codel_lang::MAX_INT as u64 =>
+                {
+                    vec![json!(n - 1), json!(n), json!(n + 1)]
+                }
+                _ => return Err(invalid("boundary exceeds exact INTEGER range")),
+            };
+            if values.is_empty() || values.len() > 10000 / size {
+                return Err(invalid("require 1 to 10000 combinations"));
+            }
+            size *= values.len();
+            domains.push((k, values));
+        }
+
+        let fixture = fixture_bytes.map(Fixtures::parse).transpose()?;
+        let policies: Vec<_> = std::iter::once(self).chain(candidates).collect();
+        let mut stats: Vec<_> = policies
+            .iter()
+            .map(|_| Counts {
+                hit: suite.assertions.iter().map(|a| (a.id.clone(), 0)).collect(),
+                ..Counts::default()
+            })
+            .collect();
+        for index in 0..size {
+            let mut facts = json!(suite.facts);
+            let mut pos = index;
+            let mut variation = json!({});
+            for (k, v) in &domains {
+                facts[k] = v[pos % v.len()].clone();
+                variation[k] = facts[k].clone();
+                pos /= v.len();
+            }
+            let evaluate = |p: &Policy| match &fixture {
+                Some(f) => f.record(p, facts.clone(), Some(suite.as_of), None),
+                None => Ok(p.record(facts.clone(), suite.as_of, &Unbound)),
+            };
+            let baseline = evaluate(self);
+            let old = baseline.as_ref().ok().filter(|r| r.result.is_ok());
+            let old_calls = old.map(call_counts).unwrap_or_default();
+            let mut applies = None;
+            for (i, (p, s)) in policies.iter().zip(&mut stats).enumerate() {
+                let candidate;
+                let result = if i == 0 {
+                    &baseline
+                } else {
+                    candidate = evaluate(p);
+                    &candidate
+                };
+                let checked = result
+                    .as_ref()
+                    .and_then(|r| r.result.as_ref().map(|out| (r, out)));
+                let (record, out) = match checked {
+                    Ok(v) => v,
+                    Err(e) => {
+                        s.missing += 1;
+                        if s.errors.len() < 16 {
+                            s.errors.push(json!({"index":index,"code":e.code}));
+                        }
+                        continue;
+                    }
+                };
+                let calls = call_counts(record);
+                for (k, n) in &calls {
+                    *s.calls.entry(k.clone()).or_default() += n;
+                }
+                let Some(old) = old else { continue };
+                s.comparable += 1;
+                let changed = i > 0
+                    && (old.result != record.result
+                        || !self.changed_effects(p, old, record).is_empty());
+                if changed {
+                    s.changed += 1;
+                }
+                let added = calls
+                    .iter()
+                    .any(|(key, count)| *count > old_calls.get(key).copied().unwrap_or(0));
+                if applies.is_none() {
+                    let mut active = Vec::new();
+                    for (a, g) in suite.assertions.iter().zip(&guards) {
+                        if let Some(g) = g {
+                            if g.execute(facts.clone(), suite.as_of, &Unbound)?["outcome"]
+                                != "APPROVE"
+                            {
+                                continue;
+                            }
+                        }
+                        active.push(a);
+                    }
+                    applies = Some(active);
+                }
+                for a in applies.iter().flatten() {
+                    *s.hit.get_mut(&a.id).expect("registered assertion") += 1;
+                    let failure = if a.unchanged && changed {
+                        Some("changed")
+                    } else if a.no_new_calls && added {
+                        Some("new_calls")
+                    } else {
+                        a.failure(out, record)
+                    };
+                    if let Some(field) = failure {
+                        s.violations += 1;
+                        if s.witnesses.len() < 16 {
+                            s.witnesses.push(json!({"assertion":a.id,"field":field,"index":index,"variation":variation}));
+                        }
+                    }
+                }
+            }
+        }
+        let mut passed = true;
+        let mut reports = Vec::new();
+        for (p, s) in policies.iter().zip(stats) {
+            let status = if s.violations > 0 {
+                "counterexample"
+            } else if s.comparable < size || s.hit.values().any(|&n| n == 0) {
+                "insufficient_evidence"
+            } else {
+                "passed_declared_domain"
+            };
+            passed &= status == "passed_declared_domain";
+            reports.push(json!({"identity":p.identity(),"status":status,"coverage":s.hit,"violations":s.violations,
+                "counterexamples":s.witnesses,"failed_requests":s.missing,"errors":s.errors,"comparable":s.comparable,
+                "changed":s.changed,"calls":s.calls,"compatibility":self.compatibility(p)}));
+        }
+        use sha2::{Digest, Sha256};
+        let digest = |b: &[u8]| format!("{:x}", Sha256::digest(b));
+        Ok(
+            json!({"schema_version":1,"mode":"offline","as_of":suite.as_of,"suite_sha256":digest(bytes),
+            "fixture_sha256":fixture_bytes.map(digest),"passed":passed,"cases_per_policy":size,"reports":reports}),
+        )
+    }
+}

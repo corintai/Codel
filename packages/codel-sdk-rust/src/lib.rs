@@ -1,8 +1,13 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
 pub mod backtest;
+mod evidence;
+pub use evidence::capabilities;
+mod inspect;
+pub use inspect::UsageIndex;
 mod catalog;
 pub mod coverage;
 mod fixtures;
+mod verify;
 pub use fixtures::Fixtures;
 mod engine;
 /// Offline language specification bundled with this SDK release.
@@ -26,7 +31,7 @@ pub use codel_engine::{
     BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
     Progress, Provider, Record, StaticList, Unbound,
 };
-pub use codel_lang::{err, Error, FeatureQuery, Result, V as Value};
+pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
 pub use engine::{
     CompilationCache, Engine, EngineBuilder, ReloadConfig, ReloadError, ReloadMode, ReloadStatus,
@@ -739,7 +744,15 @@ impl Policy {
 /// Compare a trusted, unfiltered entry decision with an example fixture.
 /// State assertions are supplied separately from the committed test store.
 pub fn compare(actual: &Value, expected: &Value, state: &Value) -> Vec<String> {
-    let mut diff = vec![];
+    let mut diff: Vec<String> = codel_lang::pairs(expected)
+        .filter(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "outcome" | "reasons" | "actions" | "set" | "state_after"
+            )
+        })
+        .map(|(key, _)| format!("unknown expected field /{key}"))
+        .collect();
     if actual["outcome"] != expected["outcome"] || !expected["outcome"].is_string() {
         diff.push("outcome".into())
     }

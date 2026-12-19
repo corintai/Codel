@@ -14,12 +14,18 @@ use std::{
         process::CommandExt,
     },
     process::{Command, Stdio},
-    sync::{mpsc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        mpsc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
 
+mod client;
 mod wire;
+use client::exchange;
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 const WORKERS: usize = 8;
 const IDLE: Duration = Duration::from_secs(900);
@@ -51,7 +57,7 @@ fn socket(home: Option<PathBuf>) -> io::Result<PathBuf> {
     let binary = env::current_exe()?.metadata()?;
     let mut hash = Sha256::new();
     hash.update(format!(
-        "v2:{}:{}:{}:{}",
+        "v3:{}:{}:{}:{}",
         binary.dev(),
         binary.ino(),
         binary.mtime(),
@@ -89,31 +95,6 @@ fn socket(home: Option<PathBuf>) -> io::Result<PathBuf> {
     Ok(dir.join(format!("{}.sock", &key[..32])))
 }
 
-fn connect(path: &Path) -> io::Result<Option<UnixStream>> {
-    // A transient connect failure is safe to retry only before sending data.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match UnixStream::connect(path) {
-            Ok(stream) => return Ok(Some(stream)),
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-                return Ok(None)
-            }
-            Err(e)
-                if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock)
-                    && Instant::now() < deadline =>
-            {
-                thread::sleep(Duration::from_millis(10))
-            }
-            Err(e) => {
-                return Err(io::Error::new(
-                    e.kind(),
-                    format!("connecting to CLI daemon: {e}"),
-                ))
-            }
-        }
-    }
-}
-
 fn lock_file(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .write(true)
@@ -122,69 +103,6 @@ fn lock_file(path: &Path) -> io::Result<fs::File> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
-}
-
-fn start(path: &Path, home: Option<PathBuf>) -> io::Result<UnixStream> {
-    // Concurrent first calls elect a single starter before spawning.
-    let starter = lock_file(&path.with_file_name("startup.lock"))?;
-    starter.lock()?;
-    if let Some(stream) = connect(path)? {
-        return Ok(stream);
-    }
-    let mut cmd = Command::new(env::current_exe()?);
-    if let Some(home) = home {
-        cmd.arg("--home").arg(std::path::absolute(home)?);
-    }
-    let mut child = cmd
-        .args(["daemon", "serve"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        if let Some(stream) = connect(path)? {
-            return Ok(stream);
-        }
-        if child.try_wait()?.is_some() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    Err(io::Error::other(
-        "daemon startup failed, use --no-daemon to run locally",
-    ))
-}
-
-fn exchange(home: Option<PathBuf>, message: Request, auto_start: bool) -> io::Result<Reply> {
-    let request = wire::encode(&message)?;
-    let path = socket(home.clone())?;
-    let mut stream = match connect(&path)? {
-        Some(stream) => stream,
-        None if auto_start => start(&path, home)?,
-        None if matches!(message, Request::Status | Request::Stop) => {
-            return Ok(Reply::from_result(Ok(json!({"running":false}))));
-        }
-        None => return Err(io::Error::other("daemon is not running")),
-    };
-    // Never retry after sending: a failed read cannot tell us whether the
-    // requested evaluation already made a state change.
-    stream
-        .write_all(&request)
-        .map_err(|e| io::Error::new(e.kind(), format!("sending CLI daemon request: {e}")))?;
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .map_err(|e| reply_error(e.kind(), e))?;
-    serde_json::from_slice(&response).map_err(|e| reply_error(ErrorKind::InvalidData, e))
-}
-
-fn reply_error(kind: ErrorKind, error: impl std::fmt::Display) -> io::Error {
-    io::Error::new(
-        kind,
-        format!("failed to read CLI daemon reply (execution outcome unknown): {error}"),
-    )
 }
 
 pub fn request(home: Option<PathBuf>) -> Reply {
@@ -212,10 +130,80 @@ pub fn control(action: Action, home: Option<PathBuf>) -> Reply {
         .unwrap_or_else(|e| Reply::from_result(Err(e.into())))
 }
 
-fn send(mut stream: UnixStream, result: Report) {
-    let reply = Reply::from_result(result);
-    if let Ok(bytes) = serde_json::to_vec(&reply) {
-        let _ = stream.write_all(&bytes);
+#[derive(Default)]
+struct Stats {
+    queued: AtomicUsize,
+    active: AtomicUsize,
+    completed: AtomicUsize,
+    errors: AtomicUsize,
+    rejected: AtomicUsize,
+    expired: AtomicUsize,
+    reply_failures: AtomicUsize,
+}
+
+impl Stats {
+    fn status(&self, cache: &Cache) -> Report {
+        let mut status = cache.status(false)?;
+        status["workers"] = json!(WORKERS);
+        status["queue_capacity"] = json!(QUEUE);
+        status["active"] = json!(self.active.load(Relaxed));
+        status["queued"] = json!(self.queued.load(Relaxed));
+        status["completed"] = json!(self.completed.load(Relaxed));
+        status["errors"] = json!(self.errors.load(Relaxed));
+        status["rejected"] = json!(self.rejected.load(Relaxed));
+        status["expired"] = json!(self.expired.load(Relaxed));
+        status["reply_failures"] = json!(self.reply_failures.load(Relaxed));
+        Ok(status)
+    }
+    fn send(&self, stream: &UnixStream, result: Report, budget: Duration) {
+        let reply = Reply::from_result(result);
+        let send = || -> io::Result<()> {
+            stream.set_nonblocking(true)?;
+            client::write(
+                stream,
+                &serde_json::to_vec(&reply)?,
+                Instant::now() + budget,
+            )
+        };
+        if send().is_err() {
+            self.reply_failures.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+struct Job {
+    stream: UnixStream,
+    request: Request,
+    queued_at: Instant,
+}
+
+impl Job {
+    fn run(self, cache: &Cache, stats: &Stats) {
+        stats.queued.fetch_sub(1, Relaxed);
+        stats.active.fetch_add(1, Relaxed);
+        let result = if self.queued_at.elapsed() >= TIMEOUT {
+            stats.expired.fetch_add(1, Relaxed);
+            Err(codel::err(
+                "E_TIMEOUT",
+                "daemon queue deadline exceeded before execution",
+            )
+            .into())
+        } else {
+            match self.request {
+                Request::Reload => cache.status(true),
+                Request::Run { cwd, args } => match Cli::try_parse_from(args) {
+                    Ok(cli) => cache.run(cli, &cwd),
+                    Err(e) => Err(e.into()),
+                },
+                _ => unreachable!("control message on worker queue"),
+            }
+        };
+        if result.is_err() {
+            stats.errors.fetch_add(1, Relaxed);
+        }
+        stats.completed.fetch_add(1, Relaxed);
+        stats.send(&self.stream, result, Duration::from_secs(30));
+        stats.active.fetch_sub(1, Relaxed);
     }
 }
 
@@ -232,7 +220,8 @@ fn serve(home: Option<PathBuf>) -> Report {
     }
     let listener = UnixListener::bind(&path)?;
     let cache = Cache::default();
-    let (jobs, queue) = mpsc::sync_channel::<(UnixStream, Cli, PathBuf)>(QUEUE);
+    let stats = Stats::default();
+    let (jobs, queue) = mpsc::sync_channel::<Job>(QUEUE);
     let queue = Mutex::new(queue);
     let (shutdown, stop) = mpsc::channel::<()>();
     let mut stopping = None;
@@ -248,11 +237,11 @@ fn serve(home: Option<PathBuf>) -> Report {
         for _ in 0..WORKERS {
             scope.spawn(|| loop {
                 let job = queue.lock().unwrap().recv();
-                let Ok((stream, cli, cwd)) = job else { break };
-                send(stream, cache.run(cli, &cwd));
+                let Ok(job) = job else { break };
+                job.run(cache, &stats);
             });
         }
-        let result = accept(&listener, cache, &jobs, &mut stopping);
+        let result = accept(&listener, cache, &jobs, &mut stopping, &stats);
         drop(listener);
         drop(jobs);
         drop(shutdown);
@@ -263,7 +252,11 @@ fn serve(home: Option<PathBuf>) -> Report {
     drop(owner);
     result?;
     if let Some(stream) = stopping {
-        send(stream, Ok(json!({"running":false})));
+        stats.send(
+            &stream,
+            Ok(json!({"running":false})),
+            Duration::from_secs(1),
+        );
     }
     Ok(json!({"running":false}))
 }
@@ -271,34 +264,43 @@ fn serve(home: Option<PathBuf>) -> Report {
 fn accept(
     listener: &UnixListener,
     cache: &Cache,
-    jobs: &mpsc::SyncSender<(UnixStream, Cli, PathBuf)>,
+    jobs: &mpsc::SyncSender<Job>,
     stopping: &mut Option<UnixStream>,
+    stats: &Stats,
 ) -> io::Result<()> {
     let mut inbox = wire::Inbox::new(listener)?;
     while let Some((stream, request)) = inbox.next()? {
+        let short = Duration::from_millis(100);
         match request {
-            Err(e) => send(stream, Err(e.into())),
+            Err(e) => {
+                if e.kind() == ErrorKind::TimedOut {
+                    stats.expired.fetch_add(1, Relaxed);
+                }
+                stats.send(&stream, Err(e.into()), short);
+            }
             Ok(Request::Stop) => {
                 *stopping = Some(stream);
                 break;
             }
-            Ok(Request::Status) => send(stream, cache.status(false)),
-            Ok(Request::Reload) => send(stream, cache.status(true)),
-            Ok(Request::Run { cwd, args }) => match Cli::try_parse_from(args) {
-                Err(e) => send(stream, Err(e.into())),
-                Ok(cli) => {
-                    if let Err(err) = jobs.try_send((stream, cli, cwd)) {
-                        let (stream, _, _) = match err {
-                            mpsc::TrySendError::Full(job)
-                            | mpsc::TrySendError::Disconnected(job) => job,
-                        };
-                        send(
-                            stream,
-                            Err(codel::err("E_HOST_BUSY", "daemon queue full").into()),
-                        );
-                    }
+            Ok(Request::Status) => stats.send(&stream, stats.status(cache), short),
+            Ok(request) => {
+                stats.queued.fetch_add(1, Relaxed);
+                if let Err(err) = jobs.try_send(Job {
+                    stream,
+                    request,
+                    queued_at: Instant::now(),
+                }) {
+                    stats.queued.fetch_sub(1, Relaxed);
+                    stats.rejected.fetch_add(1, Relaxed);
+                    let (mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) =
+                        err;
+                    stats.send(
+                        &job.stream,
+                        Err(codel::err("E_HOST_BUSY", "daemon queue full").into()),
+                        short,
+                    );
                 }
-            },
+            }
         }
     }
     Ok(())
@@ -307,6 +309,63 @@ fn accept(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_queued_jobs_expire_before_dispatch() {
+        let cache = Cache::default();
+        let stats = Stats::default();
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        stats.queued.fetch_add(1, Relaxed);
+        Job {
+            stream,
+            request: Request::Reload,
+            queued_at: Instant::now() - TIMEOUT,
+        }
+        .run(&cache, &stats);
+        let reply: Reply = serde_json::from_reader(&mut peer).unwrap();
+        assert!(!reply.ok);
+        assert_eq!(reply.value["code"], "E_TIMEOUT");
+        let status = stats.status(&cache).unwrap();
+        assert_eq!(status["expired"], 1);
+        assert_eq!(status["completed"], 1);
+        assert_eq!(status["errors"], 1);
+        assert_eq!(status["active"], 0);
+        assert_eq!(status["queued"], 0);
+    }
+
+    #[test]
+    fn full_queue_rejects_work_but_serves_status() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("test.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (jobs, _waiting) = mpsc::sync_channel::<Job>(0);
+        let stats = Stats::default();
+        let cache = Cache::default();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut stop = None;
+                accept(&listener, &cache, &jobs, &mut stop, &stats).unwrap();
+                stats.send(
+                    &stop.unwrap(),
+                    Ok(json!({"running":false})),
+                    Duration::from_secs(1),
+                );
+            });
+            let request = |request| {
+                let mut peer = UnixStream::connect(&path).unwrap();
+                peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                peer.write_all(&wire::encode(&request).unwrap()).unwrap();
+                serde_json::from_reader::<_, Reply>(peer).unwrap()
+            };
+            let rejected = request(Request::Reload);
+            let status = request(Request::Status);
+            let stop = request(Request::Stop);
+            assert!(stop.ok);
+            assert_eq!(rejected.value["code"], "E_HOST_BUSY");
+            assert_eq!(status.value["rejected"], 1);
+            assert_eq!(status.value["queued"], 0);
+        });
+    }
 
     #[test]
     fn lost_reply_does_not_resubmit_a_run() {

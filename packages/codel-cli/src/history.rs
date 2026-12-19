@@ -7,15 +7,17 @@ pub fn simulate(
     time: &super::RequestTime,
     path: &Path,
     case: Option<&str>,
+    identity: &mut Value,
 ) -> Result<Record, Box<dyn std::error::Error>> {
-    let bytes = fs::read(path)?;
+    let bytes = super::input_bytes(path, identity, "fixture_sha256")?;
+    identity["fixture_case"] = json!(case);
     if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{') {
         return Ok(codel::Fixtures::parse(&bytes)?.record(policy, facts, time.cutoff, case)?);
     }
     if case.is_some() {
         return Err("--fixture-case requires a synthetic fixture suite".into());
     }
-    let tape: Vec<codel::Observation> = serde_json::from_slice(&bytes)?;
+    let tape: Vec<codel::Observation> = codel::strict_json(&bytes)?;
     Ok(policy.simulate(facts, time.as_of, Default::default(), &tape, true)?)
 }
 type Counts = BTreeMap<String, usize>;
@@ -49,6 +51,9 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
     let mut total = 0usize;
     let mut comparable = 0;
     let mut changed = 0;
+    let mut effect_cases = 0;
+    let mut effects = Counts::new();
+    let mut effect_samples = Vec::new();
     let mut samples = vec![];
     let mut before = Counts::new();
     let mut after = Counts::new();
@@ -60,7 +65,7 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
     let mut actions = [Counts::new(), Counts::new()];
     let mut output_fields = Counts::new();
     for file in paths {
-        let raw: Value = serde_json::from_slice(&fs::read(&file)?)?;
+        let raw: Value = codel::strict_json(&fs::read(&file)?)?;
         let rows = match raw {
             Value::Array(xs) => xs,
             x => vec![x],
@@ -94,6 +99,16 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
                 Err(e) => return Err(format!("baseline record {index}: {e}").into()),
                 Ok(record) => record,
             };
+            let delta = base.changed_effects(candidate, &rec, &actual);
+            if !delta.is_empty() {
+                effect_cases += 1;
+                for field in &delta {
+                    count(&mut effects, field);
+                }
+                if effect_samples.len() < 100 {
+                    effect_samples.push(json!({"index":index,"fields":delta}));
+                }
+            }
             let (old, new) = match (rec.result, actual.result) {
                 (Err(e), _) => {
                     count(&mut errors, &format!("baseline:{}", e.code));
@@ -154,8 +169,9 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
         return Err("empty history".into());
     }
     Ok(
-        json!({"baseline":base.revision(),"candidate":candidate.revision(),"cases":total,
+        json!({"schema_version":1,"baseline":base.revision(),"candidate":candidate.revision(),"cases":total,
         "compatibility":base.compatibility(candidate),
+        "effects":{"changed":effect_cases,"fields":effects,"samples":effect_samples,"physical_delivery":"unverified"},
         "feedback":{"received":labels.len(),"comparable":labelled,"agreed_before":agreed_before,
         "agreed_after":agreed_after,"improved":improved,"regressed":regressed},
         "comparable":comparable,"incomparable":total-comparable,"changed":changed,"unchanged":comparable-changed,

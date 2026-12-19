@@ -1,0 +1,66 @@
+{
+  "fraud": {
+    "goal": "Review a transfer when amount plus fee is at least 1000 cents. Otherwise approve it.",
+    "pipeline": "transfer",
+    "feature": "total",
+    "expression": "facts.amount + facts.fee",
+    "test": ">= 1000",
+    "edit": ">= 1200",
+    "fault": "> 1000",
+    "repair": "feature.tota >= 1000",
+    "outcome": "REVIEW",
+    "otherwise": "APPROVE",
+    "witness": {
+      "amount": 990,
+      "fee": 10
+    }
+  },
+  "risk": {
+    "goal": "Decline a draw when limit_cents minus balance_cents is below 100. Otherwise approve it.",
+    "pipeline": "draw",
+    "feature": "remaining",
+    "expression": "facts.limit_cents - facts.balance_cents",
+    "test": "< 100",
+    "edit": "< 200",
+    "fault": "<= 100",
+    "repair": "feature.remaining < facts.missing_limit",
+    "outcome": "DECLINE",
+    "otherwise": "APPROVE",
+    "witness": {
+      "limit_cents": 1000,
+      "balance_cents": 900
+    }
+  },
+  "security": {
+    "goal": "Review data exports exceeding 500 rows across all exports (rows per export multiplied by exports). Otherwise return PASS.",
+    "pipeline": "data_export",
+    "feature": "volume",
+    "expression": "facts.rows * facts.exports",
+    "test": "> 500",
+    "edit": "> 400",
+    "fault": ">= 500",
+    "repair": "feature.volume >",
+    "outcome": "REVIEW",
+    "otherwise": "PASS",
+    "witness": {
+      "rows": 250,
+      "exports": 2
+    }
+  },
+  "agent-governance": {
+    "goal": "Decline inference if used_tokens plus requested_tokens exceeds 4096. Otherwise approve it.",
+    "pipeline": "inference",
+    "feature": "projected",
+    "expression": "facts.used_tokens + facts.requested_tokens",
+    "test": "> 4096",
+    "edit": "> 8192",
+    "fault": ">= 4096",
+    "repair": "feature.projected > '4096'",
+    "outcome": "DECLINE",
+    "otherwise": "APPROVE",
+    "witness": {
+      "used_tokens": 4000,
+      "requested_tokens": 96
+    }
+  }
+}

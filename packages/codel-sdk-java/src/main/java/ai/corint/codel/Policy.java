@@ -94,6 +94,13 @@ public class Policy implements AutoCloseable {
     public static Policy withDocument(Path root, JsonObject bindings) {
         return new Policy(null, Map.of("op", "compile", "root", root.toString(), "bindings", bindings));
     }
+    public static JsonObject capabilities() {
+        return request(Map.of("op", "capabilities"), null).getAsJsonObject();
+    }
+    public JsonObject inspect() { return operation("inspect").getAsJsonObject(); }
+    public JsonObject inspect(String resource) {
+        return request(Map.of("op", "inspect", "handle", handle, "resource", resource), null).getAsJsonObject();
+    }
     public JsonObject catalog() { return operation("catalog").getAsJsonObject(); }
     public static Policy withBindings(Path root, Path bindings, String entry, String input) {
         return new Policy(null, Map.of("op", "compile", "root", root.toString(),

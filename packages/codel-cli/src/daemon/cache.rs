@@ -122,7 +122,14 @@ impl Cache {
         let mut policies = Vec::new();
         let mut failure = None;
         for (key, slot) in entries {
-            let mut state = slot.lock().unwrap();
+            let mut state = if reload {
+                slot.lock().unwrap()
+            } else if let Ok(state) = slot.try_lock() {
+                state
+            } else {
+                policies.push(json!({"policy":key.root, "entry":key.entry, "input":key.input, "refreshing":true}));
+                continue;
+            };
             if reload {
                 if let Err(err) = state.pin(&key, true) {
                     // A broken policy must not prevent other roots from refreshing.
@@ -157,22 +164,33 @@ impl Cache {
             resolve(home);
         }
         match &mut cli.command {
-            Command::Compile { catalog, .. } => catalog.iter_mut().for_each(resolve),
+            Command::Compile { catalog, .. } | Command::Lint { catalog, .. } => {
+                catalog.iter_mut().for_each(resolve)
+            }
             Command::Test {
                 fixture, catalog, ..
             } => fixture.iter_mut().chain(catalog).for_each(resolve),
             Command::Execute {
-                fixture, bindings, ..
-            } => fixture.iter_mut().chain(bindings).for_each(resolve),
+                fixture,
+                bindings,
+                catalog,
+                ..
+            } => fixture
+                .iter_mut()
+                .chain(bindings)
+                .chain(catalog)
+                .for_each(resolve),
             Command::Explain {
                 fixture,
                 bindings,
                 record,
+                catalog,
                 ..
             } => fixture
                 .iter_mut()
                 .chain(bindings)
                 .chain(record)
+                .chain(catalog)
                 .for_each(resolve),
             Command::Replay { record, .. } => resolve(record),
             _ => {}
@@ -183,6 +201,12 @@ impl Cache {
             .ok_or("command unavailable in daemon")?;
         resolve(&mut args.source.root);
         args.prepared = Some(self.pin(args)?);
-        crate::run_local(cli.command, cli.home, cli.with_revision)
+        crate::run_local(
+            cli.command,
+            cli.home,
+            cli.with_revision,
+            cli.evidence,
+            cli.offline,
+        )
     }
 }

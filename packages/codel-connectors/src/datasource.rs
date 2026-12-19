@@ -1,7 +1,9 @@
 mod access;
 pub use access::SqlAccess;
 mod dialect;
+mod scans;
 mod schema;
+pub use scans::EvaluationScans;
 mod sql;
 use super::*;
 use codel_engine::Call;
@@ -510,11 +512,24 @@ impl Config {
 
 /// Created by the host for a single diagnostic request. No process-wide log.
 #[derive(Default)]
-pub struct QueryTrace(Mutex<Vec<V>>);
+pub struct QueryTrace {
+    entries: Mutex<Vec<V>>,
+    physical: std::sync::atomic::AtomicUsize,
+    reused: std::sync::atomic::AtomicUsize,
+}
 
 impl QueryTrace {
+    /// Count logical reads served without a second physical query.
+    pub fn reused_scans(&self) -> usize {
+        self.reused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Count SQL attempts, including errors and entries beyond the trace cap.
+    pub fn physical_queries(&self) -> usize {
+        self.physical.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// At most 64 physical queries. Parameter redaction is independent of reuse.
     pub fn entries(&self) -> Vec<V> {
-        self.0
+        self.entries
             .lock()
             .map(|entries| entries.clone())
             .unwrap_or_default()
@@ -540,6 +555,7 @@ enum Database {
     ClickHouse(reqwest::Client, reqwest::Url),
 }
 pub struct Source {
+    identity: Arc<()>,
     config: Config,
     lists: Mutex<BTreeMap<String, ListSnapshot>>,
     db: tokio::sync::OnceCell<Database>,
@@ -701,6 +717,7 @@ impl Source {
             prepared_only: false,
             db,
             config,
+            identity: Arc::new(()),
             hits: Default::default(),
             misses: Default::default(),
             cache: Mutex::default(),
@@ -801,6 +818,17 @@ impl Source {
         started: std::time::SystemTime,
         trace: Option<&QueryTrace>,
     ) -> Result<V> {
+        self.read_scoped(c, strict, started, trace, None).await
+    }
+
+    pub async fn read_scoped(
+        &self,
+        c: &Call,
+        strict: bool,
+        started: std::time::SystemTime,
+        trace: Option<&QueryTrace>,
+        scans: Option<&EvaluationScans>,
+    ) -> Result<V> {
         let prepared = self.prepared(c, strict)?;
         let m = &prepared.mapping;
         if m.current {
@@ -841,7 +869,7 @@ impl Source {
         }
         let result = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, &prepared, trace),
+            self.fetch(c, &prepared, trace, scans),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "provider timeout"))??;
@@ -887,7 +915,7 @@ impl Source {
         }
         let rows = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, prepared, trace),
+            self.fetch(c, prepared, trace, None),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "list timeout"))??;
@@ -909,7 +937,13 @@ impl Source {
         }
         Ok(V::Bool(hit))
     }
-    async fn fetch(&self, c: &Call, prepared: &Prepared, trace: Option<&QueryTrace>) -> Result<V> {
+    async fn fetch(
+        &self,
+        c: &Call,
+        prepared: &Prepared,
+        trace: Option<&QueryTrace>,
+        scans: Option<&EvaluationScans>,
+    ) -> Result<V> {
         let m = &prepared.mapping;
         let strict = prepared.strict;
         if let Some(Database::Redis(client)) = self.db.get() {
@@ -931,6 +965,15 @@ impl Source {
         }
         let template = prepared.template.as_ref().ok_or_else(invalid)?;
         let (sql, values) = template.bind(c)?;
+        // The caller has already checked this logical call's permissions,
+        // prepared declaration, admission and clock. Freshness proofs need a fresh read.
+        let slot = scans
+            .filter(|_| {
+                !strict && c.kind == "feature" && (template.reduce.is_some() || m.events.is_none())
+            })
+            .and_then(|s| s.slot(self, c, sql, &values));
+        let reused = slot.as_ref().and_then(|s| s.read(trace));
+        let trace = trace.filter(|_| reused.is_none());
         let parameters = trace.map(|_| {
             values
                 .iter()
@@ -945,7 +988,11 @@ impl Source {
                 })
                 .collect::<Vec<_>>()
         });
-        let start = trace.map(|_| Instant::now());
+        let start = trace.map(|t| {
+            t.physical
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Instant::now()
+        });
         let decoded = if let Some(ty) = template.reduce {
             let method = template.aggregate.as_deref().ok_or_else(invalid)?;
             let input = if ty == sql::Type::Integer {
@@ -953,20 +1000,20 @@ impl Source {
             } else {
                 "NUMBER"
             };
-            let mut reducer = codel_engine::NumericAggregate::new(
+            let reducer = codel_engine::NumericAggregate::new(
                 method,
                 Some(input),
                 c.declaration["percentile"].as_u64().unwrap_or(50),
             )?;
             let visibility = m.events.as_ref().is_some_and(|e| e.available_at.is_some());
-            self.query_each(sql, values, |row| {
-                if visibility && row.get(1).is_none_or(V::is_null) {
-                    return Err(history());
-                }
-                reducer.push(row.first().ok_or_else(invalid)?)
-            })
-            .await
-            .and_then(|()| Ok(json!({"aggregate":method,"value":reducer.finish()?})))
+            self.reduce(sql, values, visibility, reducer, slot, reused)
+                .await
+                .map(|value| json!({"aggregate":method,"value":value}))
+        } else if let Some(data) = reused {
+            let scans::Scan::Snapshot(rows) = data.as_ref() else {
+                return Err(invalid());
+            };
+            self.snapshot(c, m, strict, rows)
         } else {
             self.query(sql, values).await.and_then(|mut rows| {
                 if let Some(method) = &template.aggregate {
@@ -982,13 +1029,17 @@ impl Source {
                     }
                     Ok(V::Array(rows.into_iter().flatten().collect()))
                 } else {
-                    self.snapshot(c, m, strict, rows)
+                    let result = self.snapshot(c, m, strict, &rows)?;
+                    if let Some(slot) = slot {
+                        slot.snapshot(&rows);
+                    }
+                    Ok(result)
                 }
             })
         };
         let elapsed = start.map(|t| t.elapsed().as_micros());
         if let (Some(trace), Some(parameters)) = (trace, parameters) {
-            if let Ok(mut items) = trace.0.lock() {
+            if let Ok(mut items) = trace.entries.lock() {
                 if items.len() < 64 {
                     let mut entry = json!({"resource":c.id,"provider":c.binding,"driver":self.config.driver,
                         "sql":sql,"parameters":parameters,"duration_us":elapsed,
@@ -1004,7 +1055,7 @@ impl Source {
         }
         decoded
     }
-    fn snapshot(&self, c: &Call, m: &Mapping, strict: bool, rows: Rows) -> Result<V> {
+    fn snapshot(&self, c: &Call, m: &Mapping, strict: bool, rows: &Rows) -> Result<V> {
         let columns = 1
             + usize::from(m.visible_at.is_some())
             + 2 * usize::from(strict)

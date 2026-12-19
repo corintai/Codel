@@ -104,6 +104,10 @@ class Policy:
     def execute(self, facts, as_of):
         return _invoke("execute", self.provider, handle=self._handle, facts=facts, as_of=as_of)
 
+    def inspect(self, resource=None):
+        """Return static policy references, warnings and revision, without evaluating."""
+        return _invoke("inspect", handle=self._handle, resource=resource)
+
     def catalog(self):
         """Return logical metadata for the active managed runtime."""
         return _invoke("catalog", handle=self._handle)
@@ -224,3 +228,8 @@ class Engine(Policy):
         pinned = Policy.__new__(Policy)
         pinned._attach(_invoke("snapshot", handle=self._handle), self.provider)
         return pinned
+
+
+def capabilities():
+    """Return the loaded native library's language and tool contract."""
+    return _invoke("capabilities")

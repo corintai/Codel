@@ -86,7 +86,10 @@ impl Reply {
             Err(error) => {
                 let value = match error.downcast_ref::<codel::Error>() {
                     Some(diagnostic) => json!(diagnostic),
-                    None => json!({"error": error.to_string()}),
+                    None => error
+                        .downcast_ref::<super::Rejected>()
+                        .map(|r| r.0.clone())
+                        .unwrap_or_else(|| json!({"error": error.to_string()})),
                 };
                 Self { ok: false, value }
             }

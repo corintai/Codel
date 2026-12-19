@@ -1,0 +1,62 @@
+{
+  "fraud": {
+    "error": "E_UNRESOLVED_REFERENCE",
+    "fields": ["amount", "fee"],
+    "impact": ["pipeline.transfer", "registry.0"],
+    "witness": {"amount": 990, "fee": 10},
+    "cases": [
+      [989, 10, "APPROVE", "APPROVE"],
+      [990, 10, "REVIEW", "APPROVE"],
+      [991, 10, "REVIEW", "APPROVE"],
+      [1000, 0, "REVIEW", "APPROVE"],
+      [1199, 0, "REVIEW", "APPROVE"],
+      [1199, 1, "REVIEW", "REVIEW"],
+      [1200, 1, "REVIEW", "REVIEW"]
+    ]
+  },
+  "risk": {
+    "error": "E_INVALID_REF",
+    "fields": ["limit_cents", "balance_cents"],
+    "impact": ["pipeline.draw", "registry.0"],
+    "witness": {"limit_cents": 1000, "balance_cents": 900},
+    "cases": [
+      [1000, 901, "DECLINE", "DECLINE"],
+      [1000, 900, "APPROVE", "DECLINE"],
+      [1000, 899, "APPROVE", "DECLINE"],
+      [1200, 1100, "APPROVE", "DECLINE"],
+      [1000, 801, "APPROVE", "DECLINE"],
+      [1000, 800, "APPROVE", "APPROVE"],
+      [1000, 799, "APPROVE", "APPROVE"]
+    ]
+  },
+  "security": {
+    "error": "E_INVALID_EXPRESSION",
+    "fields": ["rows", "exports"],
+    "impact": ["pipeline.data_export", "registry.0"],
+    "witness": {"rows": 250, "exports": 2},
+    "cases": [
+      [249, 2, "PASS", "REVIEW"],
+      [250, 2, "PASS", "REVIEW"],
+      [251, 2, "REVIEW", "REVIEW"],
+      [500, 1, "PASS", "REVIEW"],
+      [199, 2, "PASS", "PASS"],
+      [200, 2, "PASS", "PASS"],
+      [201, 2, "PASS", "REVIEW"]
+    ]
+  },
+  "agent-governance": {
+    "error": "E_TYPE",
+    "fields": ["used_tokens", "requested_tokens"],
+    "impact": ["pipeline.inference", "registry.0"],
+    "witness": {"used_tokens": 4000, "requested_tokens": 96},
+    "cases": [
+      [4000, 95, "APPROVE", "APPROVE"],
+      [4000, 96, "APPROVE", "APPROVE"],
+      [4000, 97, "DECLINE", "APPROVE"],
+      [4096, 0, "APPROVE", "APPROVE"],
+      [8191, 0, "DECLINE", "APPROVE"],
+      [8191, 1, "DECLINE", "APPROVE"],
+      [8191, 2, "DECLINE", "DECLINE"]
+    ]
+  }
+}

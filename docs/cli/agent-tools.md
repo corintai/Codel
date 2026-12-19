@@ -1,0 +1,137 @@
+# Agent tools
+
+Start with `codel capabilities` for the build, language manifest, enabled
+runtime, Catalog format, commands and schemas. Use `codel spec rules R005`,
+`codel spec feature` or `codel spec errors E_TYPE` for language details.
+`codel schema NAME` prints a self-contained Draft 7 schema for
+`expected`, `fixture`, `patch`, `verify`, `evidence` or `verification-report`. Semantic checks follow decoding.
+
+## Offline workflow
+
+Run these commands from a policy directory. Supply an exported Catalog
+where contracts depend on providers. The host supplies expectations and
+keeps them outside the candidate's write permissions.
+
+```sh
+codel lint --offline --strict --catalog snapshot.json
+codel test --offline --catalog snapshot.json --fixture fixtures.json --evidence
+codel execute --offline --catalog snapshot.json --fixture fixtures.json --evidence
+codel explain --offline --catalog snapshot.json --fixture fixtures.json --record row.json
+codel diff --offline --against ../candidate --records row.json --check-effects
+```
+
+`--offline` bypasses the daemon, home Bindings and automatic Catalog
+refresh. It rejects live binding arguments and dispatch. Calls require
+fixture evidence or run unbound. Explicit report and record files can
+still be written. Ordinary RETURN_ONLY execution can call providers and
+commit State. Keep Records, source definitions, counterexample inputs and
+diagnostic details within the authorized workspace.
+
+`--evidence` wraps a cacheable command result with protocol, engine and
+language versions, source revision, input schema digest, mode, offline
+flag and Catalog revision. File digests cover the exact bytes read for
+facts, expectations, fixtures and replay inputs when present. A null
+Catalog revision leaves provider contracts unverified. Evaluations also report Unix seconds. Test suites report times
+in case order. Use the original Record for replay.
+
+Raw JSON rejects duplicate keys recursively. Fixture `check_args` matches
+every occurrence by default. Append `#2` to a call ID to check just the
+second occurrence within each case. Both checks apply when present. A key
+must be exercised somewhere in the suite. Object checks compare named
+arguments, other values compare exactly. `state_after` checks the listed
+committed State values. Arrays of requests require corresponding expected
+decisions.
+
+Use `lint --strict` to fail on warnings. `diff --gate` checks comparability
+and feedback regressions. `--check-effects` additionally rejects decision
+changes, changed observations or declared destinations and compatibility
+review flags. The report separates observed differences from static
+requirements. Physical delivery remains unverified. Save the report with
+`--report` before reviewing an intentional change.
+
+## Query and preview
+
+```sh
+codel inspect
+codel inspect feature.used_tokens --catalog snapshot.json
+codel references feature.used_tokens
+codel impact feature.used_tokens
+codel catalog diff old.json new.json
+codel catalog impact --before old.json --after new.json --gate
+codel fmt --file registry.yaml --dry-run
+codel patch --dry-run edits.json
+codel verify-changes --against ../candidate --allow-file registry.yaml --allow-resource pipeline.review
+codel migrate --dry-run --from-release v0.1.1 --to 0.1
+```
+
+Pipeline `step_scopes` list additional facts known before each step's
+guard on every incoming path. Read required facts and globally available
+resources from their declarations. References are direct uses. Impact
+follows possible consumers transitively.
+Catalog fields use `asset.SOURCE.fields.FIELD`. Field and timestamp changes
+can require review even if both snapshots type-check. A static path does
+not establish that a request traversed it.
+
+For the starter policy, replace REVISION with the current compile revision.
+
+```json
+{"revision":"REVISION","edits":[{"file":"registry.yaml","before":"amount >= 100","after":"amount >= 101"}]}
+```
+
+Each edit matches once, in order, within resolved source or the input
+schema. Optional `sha256` checks the original file bytes. Preview compiles
+in memory. Repeat allow flags to limit paths and normalized resources.
+The comparison checks resolved sources and protects the standard root
+request, expected, fixtures, Bindings and Catalog files. The host must
+also review the full repository diff and publish atomically.
+
+Migration is diagnostic only. Supply the originating release when known.
+A historical 0.1 label alone cannot identify its source dialect. Review
+the first incompatible declaration and rerun after repair. Explicit
+EXPRESSION selectors have a mechanical removal suggestion.
+
+## Bounded verification
+
+`codel verify --suite suite.json --candidate ../candidate` runs the baseline
+first, then up to 32 candidates. An optional `--fixture` supplies baseline
+replies. Named cases, calls and expectations in that file belong to
+`test`. Use the suite's assertions for this run.
+
+```json
+{
+  "schema_version": 1,
+  "as_of": 1740000000,
+  "facts": {},
+  "domains": {"amount": {"boundary": 100}},
+  "assertions": [
+    {"id":"review","when":"facts.amount >= 100","outcome":"REVIEW","allow_state_writes":false},
+    {"id":"small","when":"facts.amount < 100","outcome":"APPROVE","calls":[]}
+  ]
+}
+```
+
+Use explicit arrays or integer boundaries (previous, exact and next).
+Domains replace top-level facts. The Cartesian product is limited to
+10,000 cases. Guards use Codel conditions over request facts. Inspect
+per-assertion coverage, call counts, witness variations and failed requests.
+With candidates, use `"unchanged":true` to protect the decisions and effects
+outside an allowed range, or `"no_new_calls":true` to cap each call ID at
+its baseline count per request. Each pair uses the same fixture replies. A pass
+applies only to the declared domain. A violation or insufficient evidence
+returns a nonzero exit with a JSON report on stderr. For ordered events and
+State see [backtesting](backtesting.md).
+
+## Local protocols
+
+Launch `codel mcp -p DIR` or `codel lsp -p DIR` with an optional
+`--catalog FILE`. Both use stdio and a fixed policy root. Neither tool
+accepts provider configuration, dispatches Actions or writes policy files.
+
+[MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+uses newline-delimited JSON-RPC. Initialize and list tools. The available
+tools are `codel_capabilities`, `codel_lint`, `codel_inspect` and
+`codel_catalog`. Inspection omits the full definition. Grant access only
+to trusted policy authors. [LSP](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
+uses Content-Length framing, full-document changes and UTF-16 positions.
+Open the policy entry or its dependencies. Navigation requires a compiled
+policy and an unambiguous identifier.

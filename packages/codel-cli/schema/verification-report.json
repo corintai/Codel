@@ -1,0 +1,179 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel verification-report v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "mode": {
+      "const": "offline"
+    },
+    "as_of": {
+      "type": "integer"
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "suite_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "fixture_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "cases_per_policy": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "engine_version": {
+                "type": "string"
+              },
+              "language_version": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "input_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "schema_version",
+              "engine_version",
+              "language_version",
+              "revision",
+              "input_sha256"
+            ]
+          },
+          "status": {
+            "enum": [
+              "passed_declared_domain",
+              "counterexample",
+              "insufficient_evidence"
+            ]
+          },
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calls": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "coverage": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "failed_requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "violations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "counterexamples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "assertion": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "variation": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "assertion",
+                "field",
+                "index",
+                "variation"
+              ]
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "code": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "code"
+              ]
+            }
+          },
+          "compatibility": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "identity",
+          "status",
+          "changed",
+          "comparable",
+          "calls",
+          "coverage",
+          "failed_requests",
+          "violations",
+          "counterexamples",
+          "errors",
+          "compatibility"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "mode",
+    "as_of",
+    "passed",
+    "suite_sha256",
+    "fixture_sha256",
+    "cases_per_policy",
+    "reports"
+  ]
+}

@@ -2,6 +2,7 @@
 mod check;
 mod feature;
 mod flow;
+mod nullability;
 pub use flow::ContractTypes;
 mod quoting;
 mod source;
@@ -60,11 +61,12 @@ pub struct Graph {
     pub imports: BTreeMap<String, V>,
     pub files: BTreeMap<String, String>,
 }
+type Loaded = (String, Vec<V>, source::Spans);
 impl Graph {
     fn visit(
         &mut self,
         label_: &str,
-        load: &mut impl FnMut(&str) -> Result<(String, Vec<V>)>,
+        load: &mut impl FnMut(&str) -> Result<Loaded>,
         chain: &mut Vec<String>,
         bytes: &mut usize,
     ) -> Result<()> {
@@ -92,17 +94,19 @@ impl Graph {
             }
             return Ok(());
         }
-        let (src, docs) = load(label_).map_err(|e| e.at(label_, ""))?;
+        let (src, docs, spans) = load(label_).map_err(|e| e.at(label_, ""))?;
         *bytes += src.len();
         if *bytes > 16 << 20 || self.files.len() >= 512 {
             return Err(err("E_IMPORT_LIMIT", "source set exceeds limits").stage("resolve"));
         }
-        let docs = source::validate_documents(docs, &mut self.expansion).map_err(|mut e| {
-            e.source = label_.into();
-            e
-        })?;
+        let docs =
+            source::validate_documents(docs, &mut self.expansion, &spans).map_err(|mut e| {
+                e.source = label_.into();
+                e
+            })?;
         let p = &mut self.program;
-        for d in &docs {
+        p.source_maps.insert(label_.into(), spans.into());
+        for (doc, d) in docs.iter().enumerate() {
             for (key, raw) in pairs(d) {
                 if matches!(key.as_str(), "import" | "codel") {
                     continue;
@@ -115,6 +119,8 @@ impl Graph {
                         return Err(err("E_DUPLICATE_ID", "multiple Registries").stage("resolve"));
                     }
                     p.registry = raw.clone();
+                    p.language = text(&d["codel"]).to_owned();
+                    p.documents.insert(("registry".into(), String::new()), doc);
                     p.origins
                         .insert(("registry".into(), "".into()), label_.into());
                     continue;
@@ -126,6 +132,7 @@ impl Graph {
                     .unwrap_or_else(|| std::slice::from_ref(raw));
                 for (index, obj) in coll.iter().enumerate() {
                     let id = text(&obj["id"]);
+                    p.documents.insert((kind.into(), id.into()), doc);
                     if raw.is_array() && kind != "feature" {
                         self.expansion.record_item(kind, id, index);
                     }
@@ -217,9 +224,10 @@ pub fn resolve(entries: &[&str], mut load: impl FnMut(&str) -> Result<String>) -
     let mut notes = Vec::new();
     let mut read_docs = |path: &str| {
         let src = load(path)?;
-        let docs = source::decode_at(&src, path, Some(&mut notes))?;
-        warnings::legacy_expressions(path, &docs, &mut notes);
-        Ok((src, docs))
+        let mut spans = vec![];
+        let docs = source::decode_at(&src, path, Some(&mut notes), Some(&mut spans))?;
+        warnings::legacy_expressions(path, &docs, &spans, &mut notes);
+        Ok((src, docs, spans))
     };
     for &path in entries {
         if !label(path) {
@@ -228,13 +236,16 @@ pub fn resolve(entries: &[&str], mut load: impl FnMut(&str) -> Result<String>) -
         if roots.contains_key(path) {
             return Err(err("E_DUPLICATE_SOURCE", path).stage("resolve"));
         }
-        let (src, docs) = read_docs(path).map_err(|e: Error| e.at(path, ""))?;
+        let (src, docs, spans) = read_docs(path).map_err(|e: Error| e.at(path, ""))?;
         root_bytes += src.len();
         if root_bytes > 16 << 20 {
             return Err(err("E_IMPORT_LIMIT", "source set exceeds limits").stage("resolve"));
         }
-        source::check_versions(&docs).map_err(|e| e.at(path, ""))?;
-        roots.insert(path, (src, docs));
+        source::check_versions(&docs, &spans).map_err(|mut e| {
+            e.source = path.into();
+            e
+        })?;
+        roots.insert(path, (src, docs, spans));
     }
     let mut cached = |path: &str| roots.remove(path).map_or_else(|| read_docs(path), Ok);
     let mut bytes = 0;
@@ -278,6 +289,7 @@ pub fn compile_with_dependencies(
             e.source = "input-schema".into();
             e
         })?;
+    g.program.input_digest = source_digest(contract);
     g.program.revision = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(entries, &g.files, contract)).unwrap())

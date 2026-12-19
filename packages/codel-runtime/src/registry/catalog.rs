@@ -192,6 +192,7 @@ fn supports(data: &V, cap: Capability) -> bool {
 }
 
 impl ResourceCatalog {
+    pub const SCHEMA_VERSION: u32 = VERSION;
     fn fingerprint(&self) -> String {
         let bytes = serde_json::to_vec(&(VERSION, &self.groups)).expect("serializable catalog");
         format!("{:x}", Sha256::digest(bytes))
@@ -200,7 +201,7 @@ impl ResourceCatalog {
         &self.revision
     }
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
-        let data: V = serde_json::from_slice(bytes).map_err(|_| invalid_catalog())?;
+        let data: V = codel_lang::strict_json(bytes).map_err(|_| invalid_catalog())?;
         Self::try_from(data)
     }
     fn find(&self, id: &str, cap: Capability) -> Result<&V> {

@@ -18,6 +18,7 @@
 
 ## Maintain Codel
 
+- [Agent tooling plan](agent-plan.md) · [CLI contracts](cli/agent-tools.md) · [Agent benchmark](runbooks/agent-benchmark.md)
 - [Architecture](architecture.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
 - [Tests and benchmarks](runbooks/testing.md) · [Release procedure](runbooks/releasing.md)
 

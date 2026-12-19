@@ -28,6 +28,7 @@ pipeline:
           - feature.weekly_tokens != null
           - feature.request_count > 0
           - feature.usage_days != null
+          - feature.used_tokens != null
       next: load
 
     - id: load

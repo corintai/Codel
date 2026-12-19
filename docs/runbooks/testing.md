@@ -51,6 +51,33 @@ four numeric records and checks the full decision, including the maximum
 exact integer. The suite also checks overlapping calls, the failing batch
 index and a lost commit acknowledgement without a second write.
 
+### Feature reads and daemon limits
+
+```sh
+cargo test --locked -p codel-runtime --lib sqlite_
+cargo test --locked -p codel-engine --lib percentile_tests
+cargo test --locked -p codel-cli --bin codel --test daemon
+```
+
+The SQLite cases compare logical observations and replay with
+`QueryTrace::physical_queries()` and `reused_scans()`. SUM and AVG over
+one identical projection and window produce two observations from one
+query. A skipped branch reads nothing. A different SQL window or 4,097
+samples requires a second query. Members reading the same JSON snapshot
+apply their own filters and windows.
+
+Reuse requires the same request, source, cutoff, SQL and bound values.
+It covers up to four scans, each with at most 4,096 numeric samples or
+64 KiB of snapshot text. Service calls and commits clear the scans.
+Native SQL reductions and strict freshness checks run separately.
+
+On Unix, check `codel daemon status` for active and queued work, worker
+and queue limits, completed jobs, errors, rejections and reply failures.
+`expired` counts incomplete frames and jobs that expire in the queue.
+The client has a 60-second deadline including up to five seconds to connect
+or start a daemon. Losing a reply leaves the execution outcome unknown.
+Check for committed State before retrying.
+
 ### File bindings
 
 The binding suite builds the native library with `remote-files`. Its

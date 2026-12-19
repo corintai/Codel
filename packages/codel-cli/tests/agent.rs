@@ -1,0 +1,520 @@
+use serde_json::{json, Value};
+use std::{fs, path::Path, process::Command};
+fn cli(root: &Path, args: &[&str], ok: bool) -> Value {
+    let out = Command::new(env!("CARGO_BIN_EXE_codel"))
+        .current_dir(root)
+        .args(["--no-daemon", "--home", "home"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(ok, out.status.success(), "{args:?} {out:?}");
+    serde_json::from_slice(if ok { &out.stdout } else { &out.stderr }).unwrap()
+}
+fn demo() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    for f in [
+        "registry.yaml",
+        "input-schema.yaml",
+        "request.json",
+        "expected.json",
+    ] {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../demo")
+                .join(f),
+            tmp.path().join(f),
+        )
+        .unwrap();
+    }
+    tmp
+}
+#[test]
+fn duplicate_keys_and_unchecked_assertions_are_errors() {
+    let d = demo();
+    let p = d.path();
+    for raw in [
+        r#"{"amount":10,"amount":100}"#,
+        r#"{"amount":100,"amount":10}"#,
+        r#"{"amount":{"a":1,"\u0061":2}}"#,
+    ] {
+        fs::write(p.join("dup.json"), raw).unwrap();
+        assert_eq!(
+            cli(p, &["execute", "-f", "dup.json"], false)["code"],
+            "E_INPUT_SCHEMA"
+        );
+    }
+    fs::write(
+        p.join("expected.json"),
+        r#"{"outcome":"REVIEW","state_afetr":{"counter":1}}"#,
+    )
+    .unwrap();
+    assert!(cli(p, &["test"], false).to_string().contains("state_afetr"));
+    fs::write(p.join("expected.json"), r#"{"outcome":"REVIEW"}"#).unwrap();
+    fs::write(
+        p.join("fixtures.json"),
+        json!({"as_of":1,"calls":[],"responses":{},"check_args":{"lookup.missing":{"key":{}}}})
+            .to_string(),
+    )
+    .unwrap();
+    assert!(cli(p, &["test"], false)
+        .to_string()
+        .contains("lookup.missing"));
+}
+
+#[test]
+fn finite_domains_return_counterexamples_or_insufficient_evidence() {
+    let d = demo();
+    let p = d.path();
+    let check = |outcome: &str, guard: &str, ok: bool| {
+        let contract = json!({"schema_version":1,"as_of":123,"facts":{},"domains":{"amount":{"boundary":100}},
+            "assertions":[{"id":"threshold","when":guard,"outcome":outcome,"allow_state_writes":false}]});
+        fs::write(p.join("suite.json"), contract.to_string()).unwrap();
+        cli(
+            p,
+            &["verify", "--suite", "suite.json", "--candidate", "."],
+            ok,
+        )
+    };
+    let report = check("REVIEW", "facts.amount >= 100", true);
+    assert_eq!(report["reports"][1]["coverage"]["threshold"], 2);
+    assert_eq!(report["cases_per_policy"], 3);
+    let r = check("APPROVE", "facts.amount >= 100", false);
+    assert_eq!(
+        r["reports"][0]["counterexamples"][0]["variation"]["amount"],
+        100
+    );
+    assert_eq!(
+        check("APPROVE", "facts.amount > 200", false)["reports"][0]["status"],
+        "insufficient_evidence"
+    );
+}
+#[test]
+fn edits_are_scoped_and_preview_only() {
+    let d = demo();
+    let p = d.path();
+    let before = cli(p, &["compile"], true);
+    let patch = |revision: &str, path: &str, ok| {
+        let f = json!({"revision":revision,"edits":[{"file":path,"before":"amount >= 100","after":"amount >= 101"}]});
+        fs::write(p.join("changes.json"), f.to_string()).unwrap();
+        cli(p, &["patch", "--dry-run", "changes.json"], ok)
+    };
+    let rev = before["revision"].as_str().unwrap();
+    let preview = patch(rev, "registry.yaml", true);
+    assert_eq!(preview["changed_resources"], json!(["pipeline.review"]));
+    assert_eq!(preview["possible_consumers"], json!(["registry.0"]));
+    patch("stale", "registry.yaml", false);
+    patch(rev, "../registry.yaml", false);
+    assert_eq!(before, cli(p, &["compile"], true));
+    let c = demo();
+    let src = fs::read_to_string(p.join("registry.yaml")).unwrap();
+    fs::write(
+        c.path().join("registry.yaml"),
+        src.replace(">= 100", ">= 101"),
+    )
+    .unwrap();
+    let dir = c.path().to_str().unwrap();
+    cli(
+        p,
+        &[
+            "verify-changes",
+            "--against",
+            dir,
+            "--allow-file",
+            "unrelated.yaml",
+        ],
+        false,
+    );
+    let result = cli(
+        p,
+        &[
+            "verify-changes",
+            "--against",
+            dir,
+            "--allow-resource",
+            "pipeline.review",
+        ],
+        true,
+    );
+    assert_eq!(result["changed_files"], json!(["registry.yaml"]));
+}
+#[test]
+fn query_and_cross_command_evidence() {
+    let d = demo();
+    let p = d.path();
+    let cap = cli(p, &["capabilities"], true);
+    assert!(cap["commands"]["inspect"].is_object());
+    assert_eq!(cap["catalog_version"], 12);
+    let inspect = cli(p, &["inspect", "pipeline.review"], true);
+    assert_eq!(inspect["node"]["source"], "registry.yaml");
+    assert_eq!(inspect["impact"], json!(["registry.0"]));
+    assert!(inspect["node"]["span"]["line"].is_number());
+    let r = cli(p, &["execute", "--as-of", "45", "--evidence"], true);
+    assert_eq!(r["revision"], inspect["revision"]);
+    assert_eq!(r["as_of"], 45);
+    assert_eq!(r["result"]["outcome"], "REVIEW");
+    let a = cli(p, &["migrate", "--dry-run"], true);
+    assert_eq!(a["target"], "0.1");
+    cli(p, &["migrate", "--to", "0.2", "--dry-run"], false);
+}
+fn make_policy(path: &Path, target: &str) {
+    let s = fs::read_to_string(path.join("registry.yaml")).unwrap();
+    let row = format!("outcome: REVIEW\n        actions: [{{action: AUDIT{target}}}]");
+    fs::write(
+        path.join("registry.yaml"),
+        s.replace("outcome: REVIEW", &row),
+    )
+    .unwrap();
+}
+#[test]
+fn effects_gate_rejects_lost_delivery_even_when_outcome_is_unchanged() {
+    let b = demo();
+    let c = demo();
+    let p = b.path();
+    make_policy(b.path(), ", to: notify");
+    make_policy(c.path(), "");
+    cli(p, &["explain", "--record", "row.json"], true);
+    let args = [
+        "diff",
+        "--against",
+        c.path().to_str().unwrap(),
+        "--records",
+        "row.json",
+        "--gate",
+    ];
+    let r = cli(p, &args, true);
+    assert_eq!(r["changed"], 0);
+    assert_eq!(r["effects"]["fields"]["destinations"], 1);
+    let mut strict = args.to_vec();
+    strict.push("--check-effects");
+    cli(p, &strict, false);
+}
+#[test]
+fn offline_catalog_and_group_impact() {
+    let t = demo();
+    let p = t.path();
+    let ex = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let args = |name: &str| ex.join(name).to_str().unwrap().to_string();
+    let root = args("policies/agent-governance");
+    let bindings = args("config/agent-governance/bindings.yaml");
+    let f = args("test/agent-governance/inference/request.json");
+    let fixture = args("test/agent-governance/inference/fixtures.json");
+    cli(p, &["catalog", "refresh", "--bindings", &bindings], true);
+    fs::copy(p.join("home/catalog.json"), p.join("old.json")).unwrap();
+    let mut suite: Value = serde_json::from_slice(&fs::read(fixture).unwrap()).unwrap();
+    suite.as_object_mut().unwrap().remove("timestamps");
+    fs::write(p.join("test.json"), suite.to_string()).unwrap();
+    let common = [
+        "-p",
+        &root,
+        "--catalog",
+        "old.json",
+        "-f",
+        &f,
+        "--fixture",
+        "test.json",
+        "--fixture-case",
+        "reduce the request to the unused budget",
+        "--evidence",
+    ];
+    let mut execute = vec!["execute"];
+    execute.extend(common);
+    let mut explain = vec!["explain"];
+    explain.extend(common);
+    let out = cli(p, &execute, true);
+    let rec = cli(p, &explain, true);
+    assert_eq!(out["result"]["actions"][0]["params"]["max_tokens"], 1000);
+    assert_eq!(out["catalog_revision"], rec["catalog_revision"]);
+    assert_eq!(out["facts_sha256"], rec["facts_sha256"]);
+    assert_eq!(out["fixture_sha256"], rec["fixture_sha256"]);
+    assert_eq!(out["fixture_sha256"].as_str().unwrap().len(), 64);
+    let expected = args("test/agent-governance/inference/expected.json");
+    let tested = cli(
+        p,
+        &[
+            "test",
+            "--offline",
+            "--catalog",
+            "old.json",
+            "-p",
+            &root,
+            "-f",
+            &f,
+            "--expected",
+            &expected,
+            "--fixture",
+            "test.json",
+            "--evidence",
+        ],
+        true,
+    );
+    assert_eq!(tested["fixture_sha256"], out["fixture_sha256"]);
+    assert_eq!(tested["catalog_revision"], out["catalog_revision"]);
+    suite["timestamps"] = json!({"inference_usage":"untrusted_time"});
+    fs::write(p.join("test.json"), suite.to_string()).unwrap();
+    assert_eq!(cli(p, &execute, false)["code"], "E_BINDING");
+    assert_eq!(out["result"], rec["result"]["result"]["Ok"]);
+    let node = cli(
+        p,
+        &[
+            "inspect",
+            "-p",
+            &root,
+            "feature.used_tokens",
+            "--catalog",
+            "old.json",
+        ],
+        true,
+    );
+    assert_eq!(node["node"]["timestamp"], "occurred_at");
+    assert!(node["impact"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("pipeline.inference")));
+    let s = fs::read_to_string(bindings).unwrap().replacen(
+        "timestamp: occurred_at",
+        "timestamp: posted_at",
+        1,
+    );
+    fs::write(p.join("next.yaml"), s).unwrap();
+    cli(p, &["catalog", "refresh", "--bindings", "next.yaml"], true);
+    let diff = cli(
+        p,
+        &[
+            "catalog",
+            "impact",
+            "--before",
+            "old.json",
+            "--after",
+            "home/catalog.json",
+            "-p",
+            &root,
+            "--gate",
+        ],
+        false,
+    );
+    assert!(diff["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["classification"] == "behavior_change"));
+}
+
+fn exchange(root: &Path, protocol: &str, requests: Vec<Value>) -> Vec<Value> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codel"))
+        .current_dir(root)
+        .args(["--no-daemon", protocol])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    for mut req in requests {
+        req["jsonrpc"] = json!("2.0");
+        let body = req.to_string();
+        if protocol == "lsp" {
+            write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap()
+        } else {
+            writeln!(stdin, "{body}").unwrap()
+        }
+    }
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut data = std::str::from_utf8(&out.stdout).unwrap();
+    if protocol == "mcp" {
+        return data
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+    }
+    let mut frames = Vec::new();
+    while !data.is_empty() {
+        let (header, body) = data.split_once("\r\n\r\n").unwrap();
+        let len = header
+            .strip_prefix("Content-Length: ")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        frames.push(serde_json::from_str(&body[..len]).unwrap());
+        data = &body[len..];
+    }
+    frames
+}
+#[test]
+fn mcp_exposes_only_read_only_tools() {
+    let tmp = demo();
+    let out = exchange(
+        tmp.path(),
+        "mcp",
+        vec![
+            json!({"id":0,"method":"tools/list"}),
+            json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+            json!({"method":"notifications/initialized"}),
+            json!({"id":2,"method":"tools/list"}),
+            json!({"id":3,"method":"tools/call","params":{"name":"codel_inspect","arguments":{"resource":"pipeline.review"}}}),
+            json!({"id":4,"method":"tools/call","params":{"name":"codel_lint","arguments":{"path":"../other"}}}),
+            json!({"id":5,"method":"tools/call","params":{"name":"codel_execute"}}),
+        ],
+    );
+    assert_eq!(out.len(), 6);
+    assert_eq!(out[0]["error"]["code"], -32002);
+    assert_eq!(out[1]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(out[2]["result"]["tools"].as_array().unwrap().len(), 4);
+    assert!(out[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("pipeline.review"));
+    assert_eq!(out[4]["result"]["isError"], true);
+    assert!(out[5]["error"].is_object());
+}
+#[test]
+fn lsp_compiles_unsaved_buffers_and_clears_diagnostics() {
+    let tmp = demo();
+    let path = tmp.path().join("registry.yaml").canonicalize().unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let original = fs::read_to_string(&path).unwrap();
+    let doc = json!({"uri":uri});
+    let pos = json!({"textDocument":doc,"position":{"line":3,"character":15}});
+    let out = exchange(
+        tmp.path(),
+        "lsp",
+        vec![
+            json!({"id":1,"method":"initialize"}),
+            json!({"method":"initialized"}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":"codel: '8.0'\n# 🧪"}}}),
+            json!({"method":"textDocument/didChange","params":{"textDocument":doc,"contentChanges":[{"text":original}]}}),
+            json!({"id":2,"method":"textDocument/definition","params":pos}),
+            json!({"id":3,"method":"textDocument/completion","params":pos}),
+            json!({"id":4,"method":"textDocument/hover","params":pos}),
+            json!({"id":5,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ],
+    );
+    assert_eq!(out[1]["params"]["diagnostics"][0]["severity"], 1, "{out:?}");
+    assert_eq!(out[2]["params"]["diagnostics"], json!([]));
+    assert_eq!(out[3]["result"]["uri"], uri);
+    assert_eq!(out[3]["result"]["range"]["start"]["line"], 8);
+    assert!(out[4]["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["label"] == "facts.amount"));
+    assert!(out[5]["result"]["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .contains("pipeline.review"));
+    assert_eq!(out[6]["result"], Value::Null);
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn frozen_inputs_and_scoped_edits_fail_closed() {
+    let a = demo();
+    let b = demo();
+    let p = a.path();
+    fs::write(b.path().join("expected.json"), r#"{"outcome":"APPROVE"}"#).unwrap();
+    let report = cli(
+        p,
+        &[
+            "verify-changes",
+            "--against",
+            b.path().to_str().unwrap(),
+            "--allow-file",
+            "expected.json",
+        ],
+        false,
+    );
+    assert_eq!(report["protected_changes"], json!(["expected.json"]));
+    let revision = cli(p, &["compile"], true)["revision"].clone();
+    let patch = json!({"revision":revision,"edits":[{"file":"registry.yaml","before":"100","after":"101","sha256":"deadbeef"}]});
+    fs::write(p.join("patch.json"), patch.to_string()).unwrap();
+    assert!(cli(p, &["patch", "--dry-run", "patch.json"], false)
+        .to_string()
+        .contains("digest"));
+    fs::create_dir(p.join("home")).unwrap();
+    fs::write(p.join("home/bindings.yaml"), "invalid").unwrap();
+    let r = cli(
+        p,
+        &["execute", "--offline", "--evidence", "--as-of", "123"],
+        true,
+    );
+    assert_eq!(r["offline"], true);
+    assert_eq!(r["mode"], "unbound");
+    assert_eq!(
+        cli(
+            p,
+            &["execute", "--offline", "--bindings", "home/bindings.yaml"],
+            false
+        )["code"],
+        "E_USAGE"
+    );
+    for name in ["fixture", "expected", "patch", "verify"] {
+        let schema = cli(p, &["schema", name], true);
+        assert_eq!(schema["additionalProperties"], false);
+    }
+}
+#[test]
+fn occurrence_checks_are_independent_and_must_be_reached() {
+    let d = demo();
+    let p = d.path();
+    let src = fs::read_to_string(p.join("registry.yaml")).unwrap();
+    fs::write(
+        p.join("registry.yaml"),
+        src.replace(
+            "facts.amount >= 100",
+            r#"{all: ['"a" in list.items', '"b" in list.items']}"#,
+        ),
+    )
+    .unwrap();
+    let check = |key: &str, ok| {
+        let data = json!({"as_of":1,"responses":{"list.items":true},"calls":["list.items","list.items"],"check_args":{(key):"b"}});
+        fs::write(p.join("fixtures.json"), data.to_string()).unwrap();
+        cli(p, &["test", "--offline"], ok)
+    };
+    check("list.items#2", true);
+    check("list.items#1", false);
+    check("list.items#3", false);
+}
+
+#[test]
+fn restrict_candidate_changes_to_an_allowed_interval() {
+    let base = demo();
+    let candidate = demo();
+    let policy = candidate.path().join("registry.yaml");
+    let source = fs::read_to_string(&policy).unwrap();
+    fs::write(&policy, source.replace(">= 100", ">= 101")).unwrap();
+    let check = |when: &str, ok| {
+        let suite = json!({"schema_version":1,"facts":{},"as_of":100,"domains":{"amount":{"boundary":100}},
+            "assertions":[{"id":"outside","when":when,"unchanged":true},{"id":"budget","no_new_calls":true}]});
+        fs::write(base.path().join("suite.json"), suite.to_string()).unwrap();
+        cli(
+            base.path(),
+            &[
+                "verify",
+                "--suite",
+                "suite.json",
+                "--candidate",
+                candidate.path().to_str().unwrap(),
+            ],
+            ok,
+        )
+    };
+    let report = check("facts.amount != 100", true);
+    assert_eq!(report["reports"][1]["changed"], 1);
+    assert_eq!(report["reports"][1]["coverage"]["outside"], 2);
+    let denied = check("true", false);
+    assert_eq!(
+        denied["reports"][1]["counterexamples"][0]["variation"]["amount"],
+        100
+    );
+    fs::write(
+        &policy,
+        source.replace("facts.amount >= 100", r#"'"a" in list.items'"#),
+    )
+    .unwrap();
+    let missing = check("true", false);
+    assert_eq!(missing["reports"][1]["status"], "insufficient_evidence");
+    assert_eq!(missing["reports"][1]["comparable"], 0);
+}

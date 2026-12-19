@@ -1,0 +1,190 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel verify v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "as_of": {
+      "type": "integer"
+    },
+    "facts": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "domains": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {},
+            "minItems": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "boundary": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "boundary"
+            ]
+          }
+        ]
+      }
+    },
+    "assertions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "when": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "APPROVE",
+              "DECLINE",
+              "PASS",
+              "REVIEW",
+              "HOLD"
+            ]
+          },
+          "forbidden_outcomes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "APPROVE",
+                "DECLINE",
+                "PASS",
+                "REVIEW",
+                "HOLD"
+              ]
+            },
+            "minItems": 0
+          },
+          "forbidden_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "required_actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "forbidden_calls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "allow_state_writes": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "no_new_calls": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "outcome"
+            ]
+          },
+          {
+            "required": [
+              "forbidden_outcomes"
+            ]
+          },
+          {
+            "required": [
+              "forbidden_actions"
+            ]
+          },
+          {
+            "required": [
+              "required_actions"
+            ]
+          },
+          {
+            "required": [
+              "forbidden_calls"
+            ]
+          },
+          {
+            "required": [
+              "calls"
+            ]
+          },
+          {
+            "required": [
+              "allow_state_writes"
+            ]
+          },
+          {
+            "required": [
+              "set"
+            ]
+          },
+          {
+            "required": [
+              "unchanged"
+            ]
+          },
+          {
+            "required": [
+              "no_new_calls"
+            ]
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "as_of",
+    "facts",
+    "assertions"
+  ]
+}

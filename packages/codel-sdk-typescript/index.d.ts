@@ -3,6 +3,7 @@ export type Data = { [key: string]: Json }
 export type Provider = (call: Data, signal?: AbortSignal) => Json | Promise<Json>
 export class CodelError extends Error { readonly diagnostic: Data }
 export class StateConflict extends Error {}
+export function capabilities(): Data
 export function validate(source: string): number
 export function checkSqlSchema(bindings: string | Data, provider?: string): {
   checked: string[], unverified: string[]
@@ -24,6 +25,7 @@ export class CodelRecord {
 export class Policy {
   constructor(root: string, provider?: Provider, entry?: string, input?: string)
   static withBindings(root: string, bindings: string | Data, entry?: string, input?: string): Policy
+  inspect(resource?: string): Data
   catalog(): Data
   readonly revision: string
   provider?: Provider

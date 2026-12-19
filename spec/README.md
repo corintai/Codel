@@ -10,13 +10,17 @@ declares the language once. All other resources inherit it through the
 |---|---|
 | `versions[version].status` | `released` identifies a supported specification. `draft` identifies a proposal under review. |
 | `latest_supported` | The latest supported version. It must refer to a `released` entry, or be `null` when no release is supported. |
+| `retired` | Previously published language IDs reserved permanently. Never use one for a new language revision. Retired IDs have no supported directory. |
 | `unlisted_status` | `deprecated`. Any version absent from `versions` is unsupported, even if a directory remains. |
 
-A change in version status leaves policy filenames and directory names unchanged.
+Language 0.2 was published before the current 0.1. A Registry declaring
+`"0.2"` requires migration, including resource and input contracts.
+Reject it with [`E_INVALID_VERSION`](0.1/errors.md#source-and-compilation).
+Do not retry it under another language or change only its declaration.
 
 ## Codel 0.1
 
-[Specification](0.1/overall.md) · [Acceptance cases](0.1/overall.md#acceptance-cases)
+[Specification](0.1/overall.md) · [Rule index](0.1/rules.md) · [Acceptance cases](0.1/overall.md#acceptance-cases)
 
 The [minimal policy](0.1/overall.md#minimal-policy) illustrates a single
 source file and a separate input schema. For references across source

@@ -1,7 +1,7 @@
 //! Codel 0.1 expression tree, compiled data and diagnostics.
 use serde::{Deserialize, Serialize};
 pub use serde_json::{json, Value as V};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 pub mod expression;
 pub use expression::*;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -10,10 +10,39 @@ pub struct Error {
     pub operation: String,
     pub code: String,
     pub message: String,
+    #[serde(flatten)]
+    pub location: Box<Location>,
+}
+
+/// Original YAML document and half-open character range. Lines and columns start at 1.
+#[derive(Debug, Copy, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SourceSpan {
+    pub document: usize,
+    pub line: usize,
+    pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Location {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub span: Option<SourceSpan>,
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub source: String,
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub field: String,
+}
+impl std::ops::Deref for Error {
+    type Target = Location;
+    fn deref(&self) -> &Location {
+        &self.location
+    }
+}
+impl std::ops::DerefMut for Error {
+    fn deref_mut(&mut self) -> &mut Location {
+        &mut self.location
+    }
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -30,8 +59,7 @@ pub fn err(code: &str, msg: impl Into<String>) -> Error {
         operation: "compile".into(),
         code: code.into(),
         message: msg.into(),
-        source: String::new(),
-        field: String::new(),
+        location: Box::default(),
     }
 }
 impl Error {
@@ -167,8 +195,20 @@ impl RowPredicate {
     }
 }
 
+pub type StepScopes = BTreeMap<String, BTreeMap<String, BTreeSet<String>>>;
+
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    /// Document numbers are zero-based indices in the original YAML stream.
+    pub documents: BTreeMap<(String, String), usize>,
+    pub source_maps: BTreeMap<String, std::sync::Arc<Vec<BTreeMap<String, SourceSpan>>>>,
+    /// Additional paths proven available before each step guard on every
+    /// incoming call path. Required input fields remain in the input schema.
+    pub step_scopes: StepScopes,
+    pub nullable_features: BTreeSet<String>,
+    pub feature_types: BTreeMap<String, String>,
+    pub language: String,
+    pub input_digest: String,
     /// Non-blocking authoring diagnostics, separate from executable predicates.
     pub warnings: Vec<V>,
     /// Logical bindings from a resolved Catalog, independent of policy declarations.
@@ -192,6 +232,36 @@ pub struct Program {
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {
+    /// Look up a raw source path relative to a declaration, including grouped Features.
+    pub fn source_span(&self, kind: &str, id: &str, suffix: &str) -> Option<&SourceSpan> {
+        let key = (kind.to_owned(), id.to_owned());
+        let source = self.origins.get(&key)?;
+        let map = self
+            .source_maps
+            .get(source)?
+            .get(*self.documents.get(&key)?)?;
+        let root = self
+            .source_paths
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| format!("/{kind}"));
+        map.get(&format!("{root}{suffix}")).or_else(|| {
+            if suffix.is_empty() {
+                map.get(&format!("{root}/id"))
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn locate_source(&self, error: Error, kind: &str, id: &str, suffix: &str) -> Error {
+        if !error.source.is_empty() {
+            return error;
+        }
+        let mut e = self.locate(error, kind, id, suffix);
+        e.span = self.source_span(kind, id, suffix).copied();
+        e
+    }
     pub fn locate(&self, error: Error, kind: &str, id: &str, suffix: &str) -> Error {
         let key = (kind.to_owned(), id.to_owned());
         let Some(source) = self.origins.get(&key) else {
@@ -320,3 +390,6 @@ pub fn window_seconds(s: &str) -> Result<i64> {
         .filter(|x| *x > 0)
         .ok_or_else(|| err("E_INVALID_STRUCTURE", "invalid time window"))
 }
+
+mod strict_json;
+pub use strict_json::{check_unique_json, strict_json};

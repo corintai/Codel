@@ -97,6 +97,19 @@ fn concurrent_agent_calls_start_one_daemon_and_share_compilation() {
     });
     let state = t.status();
     assert_eq!(state["running"], true);
+    assert!(state["workers"].as_u64().unwrap() > 0);
+    assert!(state["queue_capacity"].as_u64().unwrap() > 0);
+    for counter in [
+        "queued",
+        "active",
+        "errors",
+        "expired",
+        "rejected",
+        "reply_failures",
+    ] {
+        assert_eq!(state[counter], 0, "{counter}: {state}");
+    }
+    assert_eq!(state["completed"], 12);
     assert_eq!(state["policies"][0]["hits"], 11);
     assert_eq!(state["policies"][0]["reloads"], 0);
     assert_eq!(state["pid"], t.run(&["daemon", "start"])["pid"]);

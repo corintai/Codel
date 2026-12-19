@@ -5,6 +5,10 @@ use std::io::Write;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Classify changes between two published snapshots.
+    Diff(super::catalog_diff::Options),
+    /// Follow changed contracts through the specified policy.
+    Impact(super::catalog_diff::Impact),
     /// Create an empty runtime home without replacing any operator files.
     Init,
     /// Check declared SQL tables and columns against live databases without publishing a Resource Catalog.
@@ -115,6 +119,11 @@ pub fn for_policy(root: Option<PathBuf>, path: &Path) -> CatalogResult {
 }
 
 pub fn run(command: Command, root: Option<PathBuf>) -> Report {
+    match command {
+        Command::Diff(o) => return super::catalog_diff::diff(o),
+        Command::Impact(o) => return super::catalog_diff::impact(o),
+        _ => (),
+    }
     if let Command::Check { bindings, provider } = command {
         let config = match bindings {
             Some(source) => Bindings::from_file(&source)?,

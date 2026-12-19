@@ -12,7 +12,7 @@ mod registry;
 mod routing;
 mod state;
 pub use codel_connectors::{config_env_key, resolve_config_value, QueryTrace};
-use codel_connectors::{files, invalid, stale, Endpoint, Request, Source};
+use codel_connectors::{files, invalid, stale, Endpoint, EvaluationScans, Request, Source};
 use codel_engine::{BatchReader, Call, Provider, StaticList};
 use codel_lang::{err, json, Error, Program, Result, V};
 pub use freshness::Proofs;
@@ -219,7 +219,7 @@ impl RuntimeConfig {
         if data.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Err(invalid());
         }
-        serde_json::from_slice::<registry::Bindings>(data)
+        codel_lang::strict_json::<registry::Bindings>(data)
             .map_err(|e| {
                 err(
                     "E_BINDING",
@@ -248,6 +248,32 @@ struct Evaluation<'a> {
     until: Instant,
     proofs: Option<&'a Proofs>,
     trace: Option<&'a QueryTrace>,
+}
+
+// A host may reuse the same clock/trace provider for multiple decisions.
+// Only begin_request owns scans, including on nested batch providers.
+struct BoundEvaluation<'a> {
+    runtime: &'a Runtime,
+    context: Evaluation<'a>,
+    scans: Option<EvaluationScans>,
+}
+impl Provider for BoundEvaluation<'_> {
+    fn call(&self, c: &Call) -> Result<V> {
+        if matches!(c.kind.as_str(), "service" | "commit") {
+            if let Some(scans) = &self.scans {
+                scans.clear();
+            }
+        }
+        self.runtime
+            .dispatch(c, None, false, self.context, self.scans.as_ref())
+    }
+    fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
+        Some(Box::new(BoundEvaluation {
+            runtime: self.runtime,
+            context: self.context,
+            scans: Some(EvaluationScans::default()),
+        }))
+    }
 }
 
 impl Runtime {
@@ -550,7 +576,7 @@ impl Runtime {
             proofs,
             trace: None,
         };
-        self.dispatch(c, transaction, status, evaluation)
+        self.dispatch(c, transaction, status, evaluation, None)
     }
     /// Hosts may capture the live request clock before admission or journaling.
     pub fn evaluation<'a>(
@@ -574,7 +600,11 @@ impl Runtime {
             proofs,
             trace,
         };
-        move |c: &Call| self.dispatch(c, None, false, evaluation)
+        BoundEvaluation {
+            runtime: self,
+            context: evaluation,
+            scans: None,
+        }
     }
     /// Only group calls that have already been reached by the engine. Rows can
     /// take different branches and their positions must survive every round.
@@ -614,7 +644,7 @@ impl Runtime {
                         ["parallel"]
                         == true)
             {
-                results[i] = self.dispatch(c, None, false, evaluation);
+                results[i] = self.dispatch(c, None, false, evaluation, None);
             }
         }
         for (name, indices) in groups {
@@ -641,6 +671,7 @@ impl Runtime {
         transaction: Option<&str>,
         status: bool,
         evaluation: Evaluation<'_>,
+        scans: Option<&EvaluationScans>,
     ) -> Result<V> {
         let Evaluation {
             start,
@@ -791,7 +822,8 @@ impl Runtime {
         }
         let response = if matches!(route, Route::Sql | Route::Redis) {
             let source = self.sources.get(name).ok_or_else(invalid)?;
-            wait(until, source.read(c, strict, start, trace)).map(|v| v.to_string().into_bytes())
+            wait(until, source.read_scoped(c, strict, start, trace, scans))
+                .map(|v| v.to_string().into_bytes())
         } else {
             let endpoints = &cfg.providers;
             let ep = endpoints.get(name).ok_or_else(|| {
@@ -910,11 +942,16 @@ impl Provider for Runtime {
         Some(Box::new(move |calls| self.read_round(calls, start, until)))
     }
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
-        Some(Box::new(self.evaluation(
-            SystemTime::now(),
-            Instant::now() + Duration::from_secs(30),
-            None,
-        )))
+        Some(Box::new(BoundEvaluation {
+            runtime: self,
+            context: Evaluation {
+                start: SystemTime::now(),
+                until: Instant::now() + Duration::from_secs(30),
+                proofs: None,
+                trace: None,
+            },
+            scans: Some(EvaluationScans::default()),
+        }))
     }
     fn call(&self, c: &Call) -> Result<V> {
         self.invoke(

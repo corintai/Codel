@@ -1,0 +1,14 @@
+codel: "0.1"
+registry: [{pipeline: quote, when: "true"}]
+---
+pipeline:
+  id: quote
+  name: "Replay numeric and Unicode values"
+  decision:
+    - default: true
+      results:
+        outcome: APPROVE
+        set:
+          half: ${facts.amount / 2}
+          label: ${facts.label}
+          limit: 9007199254740991

@@ -5,6 +5,10 @@ import asyncio
 from pathlib import Path
 import corint_codel as codel
 
+assert codel.capabilities()["catalog_version"] == 12
+with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy") as inspected:
+    assert "registry.0" in inspected.inspect("pipeline.screen")["impact"]
+
 if root := os.getenv("CODEL_RELOAD"):
     source = Path(root, "registry.cdl")
     original = source.read_text()

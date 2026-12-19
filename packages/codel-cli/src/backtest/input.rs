@@ -1,10 +1,10 @@
 use super::Context;
 use codel::{
-    backtest::{EventPlan, EventRow, Source, Supplement},
-    err, Policy, Record, Result, Value,
+    backtest::{EventPlan, EventRow, InitialState, Source, Supplement},
+    err, Policy, Record, ResourceCatalog, Result, Value,
 };
 use rusqlite::Connection;
-use serde::{de, Deserialize};
+use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -15,9 +15,37 @@ use std::{
     path::Path,
 };
 
+pub(super) fn catalog(path: &Path) -> Result<ResourceCatalog> {
+    let bytes = std::fs::read(path)
+        .map_err(|_| err("E_BINDING", "unreadable Catalog").stage("validate"))?;
+    ResourceCatalog::from_json(&bytes)
+}
+
+pub(super) fn snapshot(path: &Path) -> Result<(InitialState, Value)> {
+    if path == Path::new("empty") {
+        return Ok((InitialState::empty(), json!({"kind":"empty"})));
+    }
+    let invalid = || {
+        err("E_DATASET", "invalid initial State snapshot")
+            .stage("validate")
+            .at(&path.to_string_lossy(), "")
+    };
+    let bytes = std::fs::read(path).map_err(|_| invalid())?;
+    let snapshot = InitialState::from_json(&bytes).map_err(|_| invalid())?;
+    Ok((
+        snapshot,
+        json!({"kind":"snapshot","sha256":format!("{:x}",Sha256::digest(&bytes))}),
+    ))
+}
+
 /// Hash exactly the bytes supplied to the compiler. No second filesystem
 /// traversal or discovery of bindings, even for provider-bound actions.
-pub(super) fn compile(root: &Path, entry: Option<&str>, input: &str) -> Result<(Policy, Value)> {
+pub(super) fn compile(
+    root: &Path,
+    entry: Option<&str>,
+    input: &str,
+    catalog: Option<&ResourceCatalog>,
+) -> Result<(Policy, Value)> {
     let entry = match entry {
         Some(e) => e,
         None => Policy::repository_entry(root)?,
@@ -39,8 +67,12 @@ pub(super) fn compile(root: &Path, entry: Option<&str>, input: &str) -> Result<(
             .insert(path.to_owned(), format!("{:x}", Sha256::digest(&source)));
         Ok(source)
     })?;
-    let identity = json!({"revision":policy.revision(),"entry":entry,"language_version":language.into_inner(),
+    let mut identity = json!({"revision":policy.revision(),"entry":entry,"language_version":language.into_inner(),
         "sources":files.into_inner(),"input":input,"input_sha256":format!("{:x}",Sha256::digest(schema))});
+    if let Some(catalog) = catalog {
+        identity["catalog_revision"] = json!(catalog.revision());
+        return Ok((policy.with_catalog(catalog)?, identity));
+    }
     Ok((policy, identity))
 }
 
@@ -51,53 +83,6 @@ pub(super) struct Envelope {
     kind: String,
     pub id: String,
     pub record: Record,
-}
-
-// serde_json::Value normally accepts duplicate object keys, including inside
-// arbitrary facts, call arguments and decision outputs. Check before decoding.
-struct Unique;
-impl<'de> Deserialize<'de> for Unique {
-    fn deserialize<D: de::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        d.deserialize_any(Unique)
-    }
-}
-impl<'de> de::Visitor<'de> for Unique {
-    type Value = Self;
-    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("JSON with unique keys")
-    }
-    fn visit_unit<E>(self) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_bool<E>(self, _: bool) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_f64<E>(self, _: f64) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_i64<E>(self, _: i64) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_u64<E>(self, _: u64) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_str<E>(self, _: &str) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Self, A::Error> {
-        while seq.next_element::<Unique>()?.is_some() {}
-        Ok(self)
-    }
-    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self, A::Error> {
-        let mut keys = std::collections::BTreeSet::new();
-        while let Some(key) = map.next_key::<String>()? {
-            if !keys.insert(key) {
-                return Err(de::Error::custom("duplicate key"));
-            }
-            map.next_value::<Unique>()?;
-        }
-        Ok(self)
-    }
 }
 
 #[derive(Deserialize)]
@@ -152,7 +137,7 @@ fn scan(
             break;
         }
         hash.update(&buf);
-        serde_json::from_slice::<Unique>(&buf).map_err(|_| bad())?;
+        codel_lang::check_unique_json(&buf).map_err(|_| bad())?;
         visit(&buf).map_err(|e| if e.code == "E_DATASET" { bad() } else { e })?;
         count += 1;
         if count % 1024 == 0 {
@@ -204,6 +189,7 @@ pub(super) fn validate(
     let invalid = || err("E_DATASET", "invalid row").stage("validate");
     let mut events = None;
     let mut event_mock = false;
+    let mut previous = None;
     let (count, digest) = {
         let mut insert = tx
             .prepare("INSERT INTO rows(id,line,as_of) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")
@@ -221,7 +207,8 @@ pub(super) fn validate(
             let illegal = if is_event {
                 options.supplement.is_some()
             } else {
-                plan.baseline.is_none()
+                options.initial_state.is_some()
+                    || plan.baseline.is_none()
                     || options.project_facts
                     || (options.supplement.is_none()
                         && (options.allow_mock || options.workers.is_some()))
@@ -233,7 +220,12 @@ pub(super) fn validate(
             }
             let (id, as_of) = if is_event {
                 let row = decode_event(raw)?;
-                row.validate(plan)?;
+                if options.initial_state.is_some() {
+                    row.validate_continuous(plan, previous)?;
+                    previous = Some(row.as_of);
+                } else {
+                    row.validate(plan)?;
+                }
                 event_mock |= row.observations.iter().any(|o| o.source == Source::Mock);
                 (row.id, row.as_of)
             } else {

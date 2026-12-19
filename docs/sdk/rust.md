@@ -295,6 +295,14 @@ receives `&EventResult` in input order. Publish only on success.
 The [CLI example](../cli/backtesting.md#backtest-independent-events)
 shows the versioned file envelope.
 
+## Continuous Events
+
+For ordered State simulation, set `EventPlan.workers` to one. Choose an
+explicit `InitialState`, omit State observations and call
+`backtest::run_continuous`. Follow the [preflight and isolation rules](../domains/backtesting/roadmap.md#p3-continuous-state).
+The [CLI example](../cli/backtesting.md#backtest-continuous-events)
+shows how the first two decisions affect the third.
+
 ## Snapshots and hot reload
 
 These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)

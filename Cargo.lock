@@ -542,6 +542,7 @@ dependencies = [
  "sha2 0.10.9",
  "signal-hook-registry",
  "tempfile",
+ "url",
  "yaml-rust2",
 ]
 

@@ -166,7 +166,7 @@ Shared paths count once toward file and byte limits.
 | Missing cross-file import declaration | `E_IMPORT_REQUIRED` |
 | Missing or wrong-kind resource target in source or normalized policy | `E_UNRESOLVED_REFERENCE` |
 
-Dependency failures and cycles identify the import chain. After normalization, resource
-errors retain the original source label and a field pointer into the normalized document.
-A source line/column is reported only when available. Normalization does not invent one.
+Dependency failures and cycles identify the import chain. When a source
+location is known, retain its [original document and field](errors.md) after
+normalization. Do not invent a location for generated fields.
 Errors stop resolution. The resolver must never retry with a different language version.

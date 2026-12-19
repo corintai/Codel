@@ -1,4 +1,4 @@
-const { Policy, Engine, checkSqlSchema } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
+const { Policy, Engine, checkSqlSchema, capabilities } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
 {
   const bindings = require('./devices.json')
@@ -6,6 +6,8 @@ const assert = require('node:assert/strict')
     const p = cls.withBindings('packages/codel-sdk-python/examples/runtime-home/policy', bindings)
     try {
       assert.equal(p.execute({ device: 'device-7' }, 0).outcome, 'REVIEW')
+      assert.equal(capabilities().catalog_version, 12)
+      assert.ok(p.inspect('pipeline.screen').impact.includes('registry.0'))
       const catalog = p.catalog()
       assert.equal(catalog.schema_version, 12)
       assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)

@@ -154,6 +154,20 @@ func CompileWithDocument(root string, bindings map[string]any) (*Policy, error) 
 	return compile(map[string]any{"op": "compile", "root": root, "bindings": bindings}, nil)
 }
 
+// Capabilities describes the native library loaded by this binding.
+func Capabilities() (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "capabilities"}, nil)
+}
+
+// Inspect resolves a qualified ID or lists resources for an empty ID.
+func (p *runner) Inspect(resource string) (json.RawMessage, error) {
+	req := map[string]any{"op": "inspect", "handle": p.handle}
+	if resource != "" {
+		req["resource"] = resource
+	}
+	return invoke(req, nil)
+}
+
 // Catalog returns the active managed runtime's logical resource snapshot.
 func (p *runner) Catalog() (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "catalog", "handle": p.handle}, nil)

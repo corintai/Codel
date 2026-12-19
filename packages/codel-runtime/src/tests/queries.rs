@@ -669,3 +669,139 @@ fn prepared_sql_resolves_on_first_read_and_reuses_the_pool() {
     db.execute("UPDATE attempts SET amount = 0", []).unwrap();
     assert_eq!(run().unwrap()["set"]["value"], 0);
 }
+
+fn grouped(rt: &Runtime, window: &str) -> Program {
+    let doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+feature_group:
+  - id: history
+    from: attempts
+    source:
+      where: {all: [uid == facts.uid, status == facts.status]}
+    feature:
+      - id: total
+        aggregate: {method: SUM, field: amount, window: 1m}
+      - id: average
+        aggregate: {method: AVG, field: amount, window: WINDOW}
+pipeline:
+  id: p
+  decision:
+    - when: facts.uid == "skip"
+      results: {outcome: REVIEW}
+    - when: facts.uid == "y"
+      results: {outcome: HOLD, set: {a: "${feature.total}"}}
+    - default: true
+      results: {outcome: PASS, set: {a: "${feature.total}", b: "${feature.average}"}}
+"#
+    .replace("WINDOW", window);
+    let input = "name: demo\nfields: {uid: {type: STRING, required: true}, status: {type: STRING, required: true}}";
+    let p = codel_compiler::compile(&["registry.yaml"], input, |_| Ok(doc.clone())).unwrap();
+    rt.check(
+        &p,
+        &BTreeMap::from([
+            (("feature".into(), "total".into()), false),
+            (("feature".into(), "average".into()), false),
+        ]),
+    )
+    .unwrap();
+    p
+}
+
+#[test]
+fn sqlite_lazy_scans_are_bounded_and_request_local() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("events.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(DDL).unwrap();
+    std::env::set_var("CODEL_SQLITE_LAZY", format!("sqlite://{}", path.display()));
+    let rt = runtime("sqlite", "main", "CODEL_SQLITE_LAZY", false);
+    let p = grouped(&rt, "1m");
+    let trace = QueryTrace::default();
+    let provider = rt.evaluation_with_trace(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(30),
+        None,
+        Some(&trace),
+    );
+    let run = |p: &Program, uid: &str, count: usize| {
+        let rec = codel_engine::execute(
+            p,
+            &provider,
+            json!({"uid":uid,"status":"failed"}),
+            120,
+            true,
+        );
+        assert_eq!(rec.observations.len(), count);
+        assert_eq!(codel_engine::replay(p, &rec).unwrap(), rec);
+        rec.result.unwrap()["set"].clone()
+    };
+    assert_eq!(run(&p, "skip", 0), V::Null);
+    assert!(trace.entries().is_empty());
+    assert_eq!(run(&p, "y", 1), json!({"a":99}));
+    assert_eq!(trace.physical_queries(), 1);
+    assert_eq!(trace.reused_scans(), 0);
+    assert_eq!(run(&p, "x", 2), json!({"a":11,"b":11.0/3.0}));
+    assert_eq!(trace.physical_queries(), 2);
+    assert_eq!(trace.reused_scans(), 1);
+    db.execute(
+        "UPDATE attempts SET amount=2 WHERE uid='x' AND occurred=60",
+        [],
+    )
+    .unwrap();
+    assert_eq!(run(&p, "x", 2), json!({"a":12,"b":4.0}));
+    assert_eq!(trace.physical_queries(), 3);
+    assert_eq!(trace.reused_scans(), 2);
+    assert_eq!(
+        run(&grouped(&rt, "2m"), "x", 2),
+        json!({"a":12,"b":111.0/4.0})
+    );
+    assert_eq!(trace.physical_queries(), 5);
+    db.execute_batch(
+        "WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<4097)
+         INSERT INTO attempts SELECT 'a','many',60,'failed',1 FROM x;",
+    )
+    .unwrap();
+    assert_eq!(run(&p, "many", 2), json!({"a":4097,"b":1.0}));
+    assert_eq!(trace.physical_queries(), 7);
+    assert_eq!(trace.reused_scans(), 2);
+}
+
+#[test]
+fn sqlite_snapshot_shared_without_merging_logical_filters() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("events.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(r#"CREATE TABLE attempts(uid TEXT, records TEXT, visible INTEGER);
+        INSERT INTO attempts VALUES ('x','[{"uid":"x","occurred":59,"status":"failed","amount":99},{"uid":"x","occurred":60,"status":"failed","amount":1}]',119);"#).unwrap();
+    std::env::set_var(
+        "CODEL_SQLITE_SNAPSHOT_LAZY",
+        format!("sqlite://{}", path.display()),
+    );
+    let rt = configured(
+        dir.path(),
+        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_SQLITE_SNAPSHOT_LAZY}",
+        "feature_sources":{"attempts":{"field":"records","visible_at":"visible","timestamp":"occurred",
+            "fields":{"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
+            "aggregate":{"dimensions":["uid"],"methods":["SUM","AVG"]}}}}]}),
+    );
+    let p = grouped(&rt, "2m");
+    let trace = QueryTrace::default();
+    let provider = rt.evaluation_with_trace(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(30),
+        None,
+        Some(&trace),
+    );
+    let rec = codel_engine::execute(
+        &p,
+        &provider,
+        json!({"uid":"x","status":"failed"}),
+        120,
+        true,
+    );
+    assert_eq!(rec.result.as_ref().unwrap()["set"], json!({"a":1,"b":50.0}));
+    assert_eq!(rec.observations.len(), 2);
+    assert_eq!(trace.physical_queries(), 1);
+    assert_eq!(trace.reused_scans(), 1);
+    assert_eq!(codel_engine::replay(&p, &rec).unwrap(), rec);
+}

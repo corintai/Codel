@@ -127,6 +127,25 @@
       "expected": {"outcome": "HOLD"}
     },
     {
+      "name": "hold when usage rows exist but every token amount is null",
+      "facts": {"requested_tokens": 4000},
+      "responses": {
+        "lookup.weekly_tokens": {"found": true, "value": 7000},
+        "feature.request_count": [
+          {"subject": "assistant", "tokens": null, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+        ],
+        "feature.used_tokens": [
+          {"subject": "assistant", "tokens": null, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+        ]
+      },
+      "calls": [
+        "list.suspended_tenants", "list.text_models", "service.compute_pool.health",
+        "service.compute_pool.capacity", "lookup.weekly_tokens", "feature.request_count",
+        "feature.usage_days", "feature.used_tokens"
+      ],
+      "expected": {"outcome": "HOLD"}
+    },
+    {
       "name": "a usage history timeout stops the request",
       "facts": {"requested_tokens": 4000},
       "responses": {

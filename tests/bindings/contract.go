@@ -96,6 +96,13 @@ func main() {
 		check(err)
 		live, err := codel.OpenWithDocument(root, document)
 		check(err)
+		info, err := codel.Capabilities()
+		check(err)
+		node, err := fixed.Inspect("pipeline.screen")
+		check(err)
+		if !strings.Contains(string(info), `"catalog_version":12`) || !strings.Contains(string(node), "registry.0") {
+			panic("missing agent contract")
+		}
 		catalog, err := live.Catalog()
 		check(err)
 		decision, err := fixed.Execute(map[string]string{"device": "device-7"}, 0)
@@ -103,7 +110,7 @@ func main() {
 		var snapshot struct {
 			Version int `json:"schema_version"`
 			Lists   map[string]struct {
-				MatchType  string `json:"match_type"`
+				MatchType string `json:"match_type"`
 			} `json:"lists"`
 		}
 		check(json.Unmarshal(catalog, &snapshot))

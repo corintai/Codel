@@ -1,0 +1,354 @@
+//! Offline candidate analysis. Patches operate on an immutable, explicitly scoped source set.
+use super::*;
+use codel::ResourceCatalog;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+const SCHEMAS: &[(&str, &str)] = &[
+    ("evidence", include_str!("../schema/evidence.json")),
+    (
+        "verification-report",
+        include_str!("../schema/verification-report.json"),
+    ),
+    ("expected", include_str!("../schema/expected.json")),
+    ("fixture", include_str!("../schema/fixture.json")),
+    ("patch", include_str!("../schema/patch.json")),
+    ("verify", include_str!("../schema/verify.json")),
+];
+pub fn schema(name: &str) -> Report {
+    let (_, raw) = SCHEMAS
+        .iter()
+        .find(|(k, _)| *k == name)
+        .ok_or("unknown tool schema")?;
+    Ok(serde_json::from_str(raw)?)
+}
+
+pub fn capabilities() -> Value {
+    let mut info = codel::capabilities();
+    let mut app = Cli::command();
+    app.build();
+    let commands: BTreeMap<_, _> = app
+        .get_subcommands()
+        .filter(|cmd| !cmd.is_hide_set())
+        .map(|cmd| {
+            let flags: Vec<_> = cmd.get_arguments().filter_map(|a| a.get_long()).collect();
+            (
+                cmd.get_name(),
+                json!({"flags":flags,"description":cmd.get_about().map(ToString::to_string)}),
+            )
+        })
+        .collect();
+    info["tool_schemas"] = json!(SCHEMAS.iter().map(|(k, _)| k).collect::<Vec<_>>());
+    info["commands"] = json!(commands);
+    info["offline"] = json!([
+        "execute",
+        "explain",
+        "diff",
+        "replay",
+        "mcp",
+        "lsp",
+        "schema",
+        "capabilities",
+        "validate",
+        "resolve",
+        "compile",
+        "test",
+        "lint",
+        "inspect",
+        "impact",
+        "references",
+        "verify",
+        "verify-changes",
+        "patch",
+        "backtest",
+        "migrate"
+    ]);
+    info["offline_flag"] = json!("--offline");
+    info["effects"] = json!({"execute":"may call providers, commit State and dispatch when enabled","explain":"may call providers and commit State","recover-actions":"live","execute_with_fixture":"offline","explain_with_fixture":"offline"});
+    info
+}
+
+#[derive(Args)]
+pub struct Query {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Qualified ID such as feature.used_tokens or asset.inference_usage.
+    #[arg(long)]
+    resource: Option<String>,
+    /// Exported snapshot. Never loads a live provider.
+    #[arg(long)]
+    catalog: Option<PathBuf>,
+    #[arg(conflicts_with = "resource")]
+    id: Option<String>,
+}
+pub fn query(q: Query, kind: &str) -> Report {
+    let key = q.resource.or(q.id);
+    if kind != "inspect" && key.is_none() {
+        return Err("specify a qualified resource".into());
+    }
+    let mut p = q.policy.load()?;
+    let snapshot = q
+        .catalog
+        .as_ref()
+        .map(|f| -> Result<_, Box<dyn std::error::Error>> {
+            Ok(ResourceCatalog::from_json(&fs::read(f)?)?)
+        })
+        .transpose()?;
+    if let Some(c) = &snapshot {
+        p = p.with_catalog(c)?;
+    }
+    let mut result = p.inspect(key.as_deref())?;
+    if kind != "inspect" {
+        result["node"].as_object_mut().unwrap().remove("definition");
+    }
+    if kind == "references" {
+        result.as_object_mut().unwrap().remove("impact");
+    }
+    if let Some(c) = snapshot {
+        result["catalog_revision"] = json!(c.revision());
+    }
+    Ok(result)
+}
+
+#[derive(Args)]
+pub struct Patch {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Preview only. No file is ever written.
+    #[arg(long, required = true)]
+    dry_run: bool,
+    /// JSON with revision and edits containing file, before and after.
+    edits: PathBuf,
+    #[arg(long)]
+    catalog: Option<PathBuf>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edits {
+    revision: String,
+    edits: Vec<Edit>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    file: String,
+    before: String,
+    after: String,
+    sha256: Option<String>,
+}
+
+fn sources(p: &PolicyArgs) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
+    let root = &p.source.root;
+    let mut files = codel::resolve_for_format(root, p.source.entry_in(root)?)?;
+    files.insert(p.input.clone(), codel::read_source(root, &p.input)?);
+    Ok(files)
+}
+fn compile(p: &PolicyArgs, s: &BTreeMap<String, String>) -> codel::Result<Policy> {
+    Policy::from_sources(&[p.source.entry_in(&p.source.root)?], &s[&p.input], s)
+}
+fn delta(base: &Policy, other: &Policy) -> Value {
+    let old = base.usage_index();
+    let new = other.usage_index();
+    let mut impact = BTreeSet::new();
+    let mut changes = Vec::new();
+    for id in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
+        let (kind, name) = id.split_once('.').unwrap();
+        let different = if kind == "registry" {
+            let i = name.parse::<usize>().unwrap();
+            base.registry().get(i) != other.registry().get(i)
+        } else {
+            base.definition(kind, name) != other.definition(kind, name)
+        };
+        if different {
+            changes.push(id);
+            impact.extend(old.impact(id));
+            impact.extend(new.impact(id));
+        }
+    }
+    json!({"schema_version":1,"baseline":base.identity(),"candidate":other.identity(),"changed_resources":changes,
+      "possible_consumers":impact,"compatibility":base.compatibility(other),"warnings":other.warnings(),"behavior":"unverified"})
+}
+pub fn patch(args: Patch) -> Report {
+    let edits: Edits = codel::strict_json(&fs::read(&args.edits)?)?;
+    let mut files = sources(&args.policy)?;
+    let before = compile(&args.policy, &files)?;
+    if before.revision() != edits.revision {
+        return Err("stale policy revision".into());
+    }
+    if edits.edits.is_empty() {
+        return Err("empty patch".into());
+    }
+    use sha2::{Digest, Sha256};
+    for e in &edits.edits {
+        if let Some(hash) = &e.sha256 {
+            let file = files.get(&e.file).ok_or("edit outside resolved policy")?;
+            if *hash != format!("{:x}", Sha256::digest(file.as_bytes())) {
+                return Err("stale file digest".into());
+            }
+        }
+    }
+    let mut touched = BTreeSet::new();
+    for edit in edits.edits {
+        let source = files
+            .get_mut(&edit.file)
+            .ok_or("edit outside resolved policy")?;
+        if edit.before.is_empty()
+            || source.matches(&edit.before).count() != 1
+            || edit.before == edit.after
+        {
+            return Err("edit must uniquely match and change existing text".into());
+        }
+        *source = source.replacen(&edit.before, &edit.after, 1);
+        touched.insert(edit.file);
+    }
+    let next = compile(&args.policy, &files)?;
+    if before.revision() == next.revision() {
+        return Err("patch leaves revision unchanged".into());
+    }
+    let mut report = delta(&before, &next);
+    if let Some(file) = args.catalog {
+        let c = ResourceCatalog::from_json(&fs::read(file)?)?;
+        next.check_catalog(&c)?;
+        report["catalog_revision"] = json!(c.revision());
+    }
+    report["changed_files"] = json!(touched);
+    report["dry_run"] = json!(true);
+    Ok(report)
+}
+#[derive(Args)]
+pub struct Compare {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Candidate directory.
+    #[arg(long)]
+    against: PathBuf,
+    /// Restrict source changes to these paths, one per flag.
+    #[arg(long)]
+    allow_file: Vec<String>,
+    /// Restrict changed normalized resources.
+    #[arg(long)]
+    allow_resource: Vec<String>,
+}
+pub fn changes(args: Compare) -> Report {
+    let mut p = args.policy;
+    let mut protected = BTreeSet::new();
+    for path in [
+        "expected.json",
+        "fixtures.json",
+        "request.json",
+        "bindings.yaml",
+        "bindings.yml",
+        "bindings.json",
+        "catalog.yaml",
+        "catalog.yml",
+        "catalog.json",
+    ] {
+        let digest = |dir: &Path| -> std::io::Result<Option<[u8; 32]>> {
+            use sha2::{Digest, Sha256};
+            let f = dir.join(path);
+            match f.symlink_metadata() {
+                Ok(m) if m.is_file() => {
+                    let mut hash = Sha256::new();
+                    std::io::copy(&mut fs::File::open(f)?, &mut hash)?;
+                    Ok(Some(hash.finalize().into()))
+                }
+                Ok(_) => Err(std::io::Error::other(
+                    "expected a regular file for protected input",
+                )),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            }
+        };
+        if digest(&p.source.root)? != digest(&args.against)? {
+            protected.insert(path);
+        }
+    }
+    let before = sources(&p)?;
+    let base = compile(&p, &before)?;
+    p.source.root = args.against;
+    let after = sources(&p)?;
+    let candidate = compile(&p, &after)?;
+    let mut report = delta(&base, &candidate);
+    let changed: BTreeSet<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|n| before.get(*n) != after.get(*n))
+        .collect();
+    report["changed_files"] = json!(changed);
+    report["protected_changes"] = json!(protected);
+    let mut unexpected: Vec<_> = protected.iter().map(|s| json!(s)).collect();
+    for (field, allow) in [
+        ("changed_files", args.allow_file),
+        ("changed_resources", args.allow_resource),
+    ] {
+        if !allow.is_empty() {
+            for v in codel_lang::items(&report[field]) {
+                if !allow.iter().any(|a| v == a) {
+                    unexpected.push(v.clone())
+                }
+            }
+        }
+    }
+    if !unexpected.is_empty() {
+        report["unexpected"] = json!(unexpected);
+        return Err(Rejected(report).into());
+    }
+    Ok(report)
+}
+
+#[derive(Args)]
+pub struct Migration {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Validate and report only.
+    #[arg(long, required = true)]
+    dry_run: bool,
+    /// Originating product release, when known. Never inferred from the language label.
+    #[arg(long)]
+    from_release: Option<String>,
+    /// Target language must be supported by this binary.
+    #[arg(long)]
+    to: Option<String>,
+}
+pub fn migrate(args: Migration) -> Report {
+    let mut result = json!({"dry_run":true,"schema_version":1});
+    let target = &codel::capabilities()["language"]["latest_supported"];
+    if args.to.as_deref().is_some_and(|v| v != target) {
+        return Err("unsupported migration target".into());
+    }
+    result["target"] = target.clone();
+    result["from_release"] = json!(args.from_release);
+    match args.policy.load() {
+        Ok(p) => {
+            result["revision"] = json!(p.revision());
+            result["diagnostics"] = json!(p.warnings());
+            let status = if p.warnings().is_empty() {
+                "compatible"
+            } else if p
+                .warnings()
+                .iter()
+                .all(|w| w["code"] == "deprecated_expression_feature")
+            {
+                result["hint"] = json!(
+                    "Keep id and expression. Remove the deprecated type and method selectors."
+                );
+                "mechanical"
+            } else {
+                "review_warnings"
+            };
+            result["status"] = json!(status);
+            Ok(result)
+        }
+        Err(e) => {
+            result["status"] = json!("requires_review");
+            let hint=match e.code.as_str(){
+                "E_INVALID_VERSION"=>"Check the originating release. Historical language 0.2 cannot be relabelled as 0.1.",
+                _ if e.field.contains("actions")=>"Replace string intents with {action: ID}. Review each delivery destination.",
+                _=>"Check singular declarations, step and route lists, move external resources to Catalog, review null branches and Bindings event time."
+            };
+            result["diagnostic"] = json!(e);
+            result["hint"] = json!(hint);
+            Err(Rejected(result).into())
+        }
+    }
+}
