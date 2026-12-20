@@ -37,7 +37,10 @@ def diagnostics(text):
                   or re.match(r"(?:FAIL|ERROR): (test_\w+) ", line))
         location = re.search(r"(?:panicked at |--> )?((?:packages|scripts|tests|examples)/[\w./-]+\.(?:rs|py)):(\d+)", line)
         error = re.match(r"^(?:error\[(E\d+)\]|([A-Za-z]+(?:Error|Exception))):", line)
-        if failed:
+        spawn = re.match(r"^cannot spawn upgrade fixture: Os \{ code: ([0-9]{1,5}), kind: ([A-Za-z]+),", line)
+        if spawn:
+            lines.append(f"Upgrade fixture spawn failed: {spawn[2]} (OS error {spawn[1]})")
+        elif failed:
             lines.append(f"Failed test {failed[1]}")
         elif location:
             lines.append(f"{location[1]} line {location[2]}")

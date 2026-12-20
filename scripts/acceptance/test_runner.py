@@ -157,10 +157,12 @@ class AcceptanceTests(unittest.TestCase):
         row = dict(name="workspace", status="failed", log="workspace.log",
                    command=["python", "-c", "print('secret')"])
         (self.out / row["log"]).write_text(
-            "test sample::bad ... FAILED\npostgres://name:secret@host\nValueError: secret\n")
+            "test sample::bad ... FAILED\npostgres://name:secret@host\nValueError: secret\n"
+            'cannot spawn upgrade fixture: Os { code: 26, kind: ExecutableFileBusy, message: "secret" }\n')
         shareable_log(self.out, row)
         log = (self.out / row["log"]).read_text()
         self.assertIn("sample::bad", log)
+        self.assertIn("ExecutableFileBusy (OS error 26)", log)
         self.assertNotIn("secret", log)
         self.assertNotIn("secret", json.dumps(row))
         ok = dict(name="core", status="passed", log="core.log")
