@@ -35,17 +35,31 @@ fn notify_inner() -> io::Result<()> {
     Ok(())
 }
 
-fn cached(dir: &Path, mut request: Command) -> io::Result<Option<Release>> {
-    let cache = dir.join("latest.json");
+fn cached(dir: &Path, request: Command) -> io::Result<Option<Release>> {
     fs::create_dir_all(dir)?;
     let guard = fs::File::options()
         .create(true)
         .truncate(false)
         .write(true)
         .open(dir.join("check.lock"))?;
-    if guard.try_lock().is_err() {
-        return Ok(None);
+    cached_with_guard(dir, request, guard)
+}
+
+fn cached_with_guard(dir: &Path, request: Command, guard: fs::File) -> io::Result<Option<Release>> {
+    match guard.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(fs::TryLockError::Error(error)) => return Err(error),
     }
+    let result = read_or_refresh(dir, request);
+    // A concurrent fork can retain a duplicate until exec. Closing just
+    // this descriptor would keep later checks locked out in the meantime.
+    guard.unlock()?;
+    result
+}
+
+fn read_or_refresh(dir: &Path, mut request: Command) -> io::Result<Option<Release>> {
+    let cache = dir.join("latest.json");
     if let Ok(meta) = cache.symlink_metadata() {
         if !meta.is_file() {
             return Ok(None);
@@ -98,6 +112,33 @@ mod tests {
         assert!(!opted_in(Some("true"), None));
         assert!(opted_in(Some("1"), None));
         assert!(!opted_in(Some("1"), Some("1")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn duplicate_descriptor_does_not_extend_cache_lock_on_failure_or_hit() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let missing = || Command::new(dir.join("missing-curl"));
+        let open = || {
+            fs::File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.join("check.lock"))
+                .unwrap()
+        };
+        let guard = open();
+        let inherited = guard.try_clone().unwrap();
+        assert!(cached_with_guard(dir, missing(), guard).is_err());
+        let guard = open();
+        let second = guard.try_clone().unwrap();
+        fs::write(dir.join("latest.json"), codel::VERSION_JSON).unwrap();
+        assert!(cached_with_guard(dir, missing(), guard).unwrap().is_some());
+        let exclusive = open();
+        exclusive.try_lock().unwrap();
+        assert!(cached(dir, missing()).unwrap().is_none());
+        drop((inherited, second));
     }
 
     #[test]
