@@ -823,3 +823,40 @@ fn imported_rule_diagnostics_keep_the_definition_and_caller() {
         }
     }
 }
+
+#[test]
+fn temporal_selects_earliest_matching_instant_and_replays() {
+    let p = metric(TEMPORAL).unwrap();
+    let rows = json!([{"id":1,"event_timestamp":1767225540},{"id":2,"event_timestamp":1},
+                     {"id":1,"event_timestamp":1767225420}]);
+    assert_eq!(measure(&p, Ok(rows)).unwrap(), 3);
+    assert_eq!(
+        measure(&p, Ok(json!([{"id":1,"event_timestamp":1767225661}]))).unwrap(),
+        -1
+    );
+}
+
+#[test]
+fn expression_feature_source_omits_internal_selectors() {
+    let p = compile(&(BASE.to_owned() + "feature: [{id: total, expression: 'facts.n * 2'}]\n"))
+        .unwrap();
+    assert!(p
+        .warnings()
+        .iter()
+        .all(|w| w["code"] != "deprecated_expression_feature"));
+    let fields = p.feature_catalog(None);
+    assert_eq!(fields["total"]["definition"]["type"], "EXPRESSION");
+    assert_eq!(fields["total"]["definition"]["method"], "EXPRESSION");
+    assert_eq!(
+        p.feature_values(&["total"], json!({"n":3}), 0, &Unbound)
+            .unwrap()["total"],
+        6
+    );
+}
+
+#[test]
+fn method_alone_is_not_a_legacy_expression_declaration() {
+    let src = "feature: [{id: total, method: EXPRESSION, expression: 'facts.n * 2'}]";
+    assert!(validate(src).is_err());
+    assert!(compile(&(BASE.to_owned() + src)).is_err());
+}

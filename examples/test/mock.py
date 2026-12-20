@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from contextlib import closing
 import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +11,7 @@ from urllib.parse import urlsplit
 
 def seed(directory):
     # Relative timestamps keep the one-hour window stable even after a long idle period.
-    with sqlite3.connect(directory / "scenario.sqlite") as db:
+    with closing(sqlite3.connect(directory / "scenario.sqlite")) as db, db:
         db.executescript("""
         CREATE VIEW IF NOT EXISTS payroll_deposits AS
           WITH pay(age_days, income_cents) AS (VALUES (120,500000), (60,600000), (10,700000))

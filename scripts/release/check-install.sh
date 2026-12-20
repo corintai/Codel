@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 unset CODEL_LIBRARY PYTHONPATH NODE_PATH CODEL_TAPES CODEL_VERIFY_TAPES
 version=$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')
 python3 -m venv "$work/env"
@@ -18,6 +20,17 @@ else
   tar -xzf "$dest"/codel-cli-"$version"-*.tar.gz -C "$work"
   cli=("$work"/codel-cli-*/codel)
   python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
+  python3 - "${cli[0]}" <<'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+for path in sorted(Path("packages/codel-cli/schema").glob("*.json")):
+    actual = json.loads(subprocess.check_output([sys.argv[1], "schema", path.stem]))
+    if actual != json.loads(path.read_text()):
+        raise SystemExit(f"Packaged CLI schema differs from {path}")
+PYTHON
   "${cli[0]}" init --policy "$work/demo"
   "${cli[0]}" test --policy "$work/demo"
   for example in risk/risk-pricing fraud/identity-fraud agent-governance/tool-call security/data-export fraud/payment; do

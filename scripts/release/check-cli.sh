@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 version=$(node -p 'require("./version.json").version')
 platform=$(node -p 'process.platform + "-" + process.arch')
 options=(--global --prefix "$work" --ignore-scripts --no-audit --no-fund --include=optional)

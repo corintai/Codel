@@ -1,0 +1,104 @@
+# Explore a Codel decision
+
+## Audience
+
+For anyone trying the [example policies](../examples.md) from a checkout.
+Use Bash, Python 3.11+ and stable Rust with Cargo. The first build may
+need network access to download dependencies.
+
+## Feature Overview
+
+[Quickstart](../../quickstart.sh) runs the CLI against synthetic requests.
+Explore credit risk, fraud prevention, data security or agent governance.
+The English menus show what each scenario checks and which Pipeline runs.
+
+## Steps
+
+1. From the repository root, run `./quickstart.sh`. Press Enter twice for
+   **Credit Risk → Loan underwriting**. The CLI builds on first use.
+2. Compare the cases. At 40% debt to income, the application gets
+   `APPROVE`. At 40.01% it gets `REVIEW`.
+3. Press Enter for **Low debt burden**. Press `e`, select `installment`
+   and enter `4000`. With existing payments of 2000 and income of 10000,
+   debt reaches 60%. The decision changes from `APPROVE` to `DECLINE`
+   with reason `DEBT_BURDEN`.
+4. Press `t` for the trace and observations or `p` for the original
+   [Pipeline YAML](../../examples/policies/risk/pipelines/underwrite.yaml).
+   Use `0` to go back and `q` to quit.
+
+Choose `a` in a domain to run its scenarios or `5` on the main menu
+to run all available scenarios. Pick a single scenario to edit its cases.
+
+## Inputs and Outputs
+
+Enter JSON values, including double quotes for strings. Edits stay in
+memory. Each rerun restores the preceding requests in a fresh State store.
+Try **Agent Governance → Invocation quota** and change the third request's
+`subject` to `"other"` to try a new task.
+
+Each case shows the actual outcome alongside the expected outcome.
+Details include returned fields, reasons and requested Actions when present.
+The CLI uses a temporary home, SQLite and local Service and Model responses.
+It never delivers Actions. Source YAML and sample values retain their
+original language.
+
+## Test database bindings
+
+For scenarios marked `[SQL]`, choose `d` for disposable Docker containers,
+`c` for your own test servers or `s` to skip. The default is skip.
+Local cases need no configuration. Actions are never dispatched.
+Docker mode needs the Docker daemon. PostgreSQL and RisingWave cases
+also need `psql` on the host. Docker runs the MySQL client in its container.
+
+With `c`, only missing URLs for the selected scenarios are requested.
+Input is hidden and lasts for the current selection. Use a test account
+that can create and drop databases. Use a URL with a database name and
+no query parameters. Percent-encode special characters in credentials.
+Use disposable test servers only. The fixture clients do not support
+custom TLS profiles or client certificates. If your server requires
+them, use Docker instead. Keep production credentials out of the tour.
+
+| Scenario | Binding | Client | URL format |
+|---|---|---|---|
+| Credit bureau lookup | `CORINT_SCENARIO_MYSQL_URL` | `mysql` | `mysql://user:password@host:3306/database` |
+| Card testing detection | `CORINT_SCENARIO_POSTGRES_URL` | `psql` | `postgres://user:password@host:5432/database` |
+| Payment location | `CORINT_SCENARIO_RISINGWAVE_URL` | `psql` | `postgres://user:password@host:4566/database` |
+
+The runner connects to the supplied database to create a separate
+`codel_test_…` database. It seeds only that new database and removes it
+after the run, including on errors, Ctrl-C and SIGTERM. If cleanup fails,
+inspect the reported database name. A forced kill or server outage can
+prevent cleanup. When creation is unconfirmed, the runner reports the
+name and leaves it for ownership verification. Never remove a database
+solely because its name starts with `codel_test_`.
+
+Before seeding, the runner checks the declared URLs and paths with
+[`catalog check --plan`](../cli/README.md#check-sql-schemas-on-demand)
+and checks each external asset against the pipelines that use it.
+
+Use `./quickstart.sh --configured` to select this mode up front.
+For `./quickstart.sh --all --configured`, set all three variables first.
+Batch runs report missing names and exit without prompting.
+
+## FAQ
+
+**How do I run without prompts?** Use `./quickstart.sh --all` for 104 local
+cases. The summary lists 8 skipped cases across three database scenarios.
+A baseline mismatch or execution error returns a nonzero exit code.
+
+**How do I run database scenarios with Docker?** Start Docker and install `psql`.
+Use `./quickstart.sh --docker` for the menu or `./quickstart.sh --all --docker`
+for all 112 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL and
+RisingWave containers as needed and removes them on exit. It ignores
+existing scenario database URLs.
+
+**Can I reuse a build?** Pass `--cli ./target/debug/codel` for a CLI
+built from the same checkout. Relative paths start in your original working
+directory. A bare command name is looked up on `PATH`. For contributor checks, see the
+[testing runbook](../runbooks/testing.md).
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-12-20 | Document the tour, database configuration and automatic cleanup. |

@@ -1,10 +1,10 @@
 """Exercise the same compiled Codel queries on disposable SQL databases."""
+from contextlib import ExitStack
 import os
 from pathlib import Path
 from secrets import token_hex
 import subprocess
 import sys
-import time
 
 ENGINES = {
     "postgres": ("postgres:18-alpine", 5432, "public"),
@@ -14,48 +14,46 @@ ENGINES = {
 }
 
 
-def docker(*args):
-    return subprocess.check_output(["docker", *args], text=True).strip()
+from example_databases import container, handle_termination, wait_for_service
 
 
 def run(driver):
     image, port, schema = ENGINES[driver]
     password = token_hex(16)
     settings = {
-        "postgres": ["-e", "POSTGRES_PASSWORD=" + password],
-        "mysql": ["-e", "MYSQL_DATABASE=events", "-e", "MYSQL_ROOT_PASSWORD=" + password],
-        "clickhouse": ["-e", "CLICKHOUSE_PASSWORD=" + password],
-        "risingwave": ["-e", "ENABLE_TELEMETRY=false"],
+        "postgres": {"POSTGRES_PASSWORD": password},
+        "mysql": {"MYSQL_DATABASE": "events", "MYSQL_ROOT_PASSWORD": password},
+        "clickhouse": {"CLICKHOUSE_PASSWORD": password},
+        "risingwave": {"ENABLE_TELEMETRY": "false"},
     }
-    cid = docker("run", "--rm", "-d", "-p", f"127.0.0.1::{port}", *settings[driver], image)
-    try:
-        host = docker("port", cid, str(port)).splitlines()[0]
+    with ExitStack() as stack:
+        cid, host = container(stack, image, port, settings[driver])
+        client_env = dict(os.environ)
         ddl = Path(__file__).with_suffix(".sql").read_text()
+        # RisingWave accepts an unconstrained DECIMAL only.
+        fixed = "DECIMAL" if driver == "risingwave" else "DECIMAL(22,3)"
+        ddl = ddl.replace("fixed_price REAL", f"fixed_price {fixed}")
         if driver == "clickhouse":
             ddl = ddl[ddl.index("INSERT INTO"):]
             ddl = ("CREATE TABLE attempts(region String, uid String, occurred Int64, "
-                   "status Nullable(String), amount Nullable(Int64)) ENGINE=Memory;\n") + ddl
+                   "status Nullable(String), amount Nullable(Int64), price Nullable(Float64), fixed_price Nullable(Decimal(22,3))) ENGINE=Memory;\n") + ddl
             url = f"http://default:{password}@{host}"
-            command = ["docker", "exec", "-i", cid, "clickhouse-client",
-                       "--password", password, "--multiquery"]
+            command = ["docker", "exec", "-i", cid, "clickhouse-client", "--multiquery"]
         elif driver == "mysql":
             url = f"mysql://root:{password}@{host}/events"
-            command = ["docker", "exec", "-i", cid, "mysql", "--protocol=tcp",
-                       "-h127.0.0.1", "-uroot", "-p" + password, "events"]
+            command = ["docker", "exec", "-i", cid, "sh", "-c",
+                       'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=tcp -h127.0.0.1 -uroot events']
         else:
             url = (f"postgres://postgres:{password}@{host}/postgres" if driver == "postgres"
                    else f"postgres://root@{host}/dev")
-            command = ["psql", "-Xq", "-v", "ON_ERROR_STOP=1", url]
+            from scenario_databases import client, POSTGRES, RISINGWAVE
+            command, settings = client(POSTGRES if driver == "postgres" else RISINGWAVE, url)
+            client_env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+            client_env.update(settings)
             if driver == "risingwave":
                 ddl += "\nFLUSH;\n"
-        for _ in range(90):
-            if not subprocess.run(command, input="SELECT 1;", text=True,
-                                  capture_output=True, timeout=10).returncode:
-                break
-            time.sleep(1)
-        else:
-            raise TimeoutError(driver)
-        result = subprocess.run(command, input=ddl, text=True, capture_output=True)
+        wait_for_service(driver, command, 90, env=client_env, input="SELECT 1;", text=True)
+        result = subprocess.run(command, env=client_env, input=ddl, text=True, capture_output=True)
         if result.returncode:
             raise RuntimeError(result.stderr.replace(password, "***"))
         print("Testing", driver, flush=True)
@@ -63,10 +61,9 @@ def run(driver):
                         "external_prepared_aggregates", "--", "--ignored"],
                        env=dict(os.environ, CODEL_TEST_DRIVER=driver, CODEL_TEST_SCHEMA=schema,
                                 CODEL_TEST_DATABASE=url), check=True)
-    finally:
-        docker("stop", "-t", "3", cid)
 
 
 if __name__ == "__main__":
-    for database in sys.argv[1:] or ENGINES:
-        run(database)
+    with handle_termination():
+        for database in sys.argv[1:] or ENGINES:
+            run(database)

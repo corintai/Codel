@@ -18,6 +18,8 @@ esac
 name="codel-cli-$version-$os-$arch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 dest=${CODEL_DIST:-dist}
 mkdir -p "$work/$name" "$dest"
 cp "$cli" version.json LICENSE packages/codel-cli/README.md "$work/$name/"

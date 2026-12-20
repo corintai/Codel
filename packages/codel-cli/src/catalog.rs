@@ -19,6 +19,9 @@ pub enum Command {
         /// Require this SQL provider and ignore other connections.
         #[arg(long)]
         provider: Option<String>,
+        /// List SQL and HTTP endpoint variable names without resolving or connecting.
+        #[arg(long, requires = "bindings", conflicts_with = "provider")]
+        plan: bool,
     },
     /// Derive a Resource Catalog from trusted configuration, without opening any connectors.
     Refresh {
@@ -118,13 +121,59 @@ pub fn for_policy(root: Option<PathBuf>, path: &Path) -> CatalogResult {
     Ok(ResourceCatalog::from_json(&fs::read(path)?)?)
 }
 
+// This is local operator information only. Never put it in the published Catalog.
+fn endpoint_plan(source: &Path) -> Report {
+    let bytes = fs::read(source)?;
+    let value = match source.extension().and_then(|x| x.to_str()) {
+        Some("yaml" | "yml") => Bindings::decode_yaml(&bytes)?,
+        _ => serde_json::from_slice(&bytes).map_err(|_| "invalid bindings JSON")?,
+    };
+    Bindings::from_value(&value)?;
+    let mut endpoints = Vec::new();
+    for p in value["provider"].as_array().into_iter().flatten() {
+        if !matches!(p["type"].as_str(), Some("sql" | "http")) {
+            continue;
+        }
+        let field = if p.get("url").is_some() {
+            "url"
+        } else {
+            "path"
+        };
+        let variable = p[field]
+            .as_str()
+            .map(codel::config_env_key)
+            .transpose()?
+            .flatten();
+        let sources: std::collections::BTreeSet<_> = ["feature_sources", "lists", "state_stores"]
+            .into_iter()
+            .filter_map(|key| p[key].as_object())
+            .flat_map(|entries| entries.keys())
+            .collect();
+        endpoints.push(json!({
+            "id": p["id"], "type": p["type"], "driver": p["driver"], "field": field,
+            "variable": variable, "sources": sources, "delivery_only": p.get("destinations").is_some()
+                && ["services", "models", "feature_sources", "state_stores", "lists", "graphs"]
+                    .iter().all(|key| p.get(key).is_none()),
+        }));
+    }
+    Ok(json!({"endpoints": endpoints}))
+}
+
 pub fn run(command: Command, root: Option<PathBuf>) -> Report {
     match command {
         Command::Diff(o) => return super::catalog_diff::diff(o),
         Command::Impact(o) => return super::catalog_diff::impact(o),
         _ => (),
     }
-    if let Command::Check { bindings, provider } = command {
+    if let Command::Check {
+        bindings,
+        provider,
+        plan,
+    } = command
+    {
+        if plan {
+            return endpoint_plan(bindings.as_deref().ok_or("--plan requires --bindings")?);
+        }
         let config = match bindings {
             Some(source) => Bindings::from_file(&source)?,
             None => RuntimeHome::resolve(root)?.bindings()?,

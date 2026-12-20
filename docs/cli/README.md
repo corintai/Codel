@@ -245,6 +245,18 @@ cache keys, runtime reuse, limits and automatic shutdown.
 
 ## Check SQL schemas on demand
 
+To inspect SQL and HTTP endpoint declarations locally, run
+
+```sh
+codel catalog check --plan --bindings examples/config/fraud/bindings.yaml
+```
+
+The plan reports provider IDs, endpoint fields, variable names, logical
+Feature sources, Lists, State stores and whether a provider only delivers Actions. A literal
+endpoint has a null variable. The plan never resolves variables, prints
+endpoint values, contacts providers or publishes a Catalog. It requires
+an explicit file and cannot be combined with `--provider`.
+
 Run `catalog check` against trusted Resource Bindings when configuring a deployment.
 The CLI and SDK start without this probe. Refresh, compilation and fixture
 tests remain offline.
@@ -433,4 +445,5 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-20 | Explain how to inspect endpoint declarations offline. |
 | 2026-12-19 | Consolidate installation, authoring and runtime commands. |

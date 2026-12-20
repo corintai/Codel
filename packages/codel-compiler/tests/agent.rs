@@ -60,6 +60,7 @@ fn count_does_not_prove_sum_or_its_dependents_non_null() {
     let notes = diagnostics(&p);
     assert_eq!(notes.len(), 1, "{notes:?}");
     let note = notes[0];
+    assert_eq!(note["code"], "W_NULLABLE_FEATURE");
     assert_eq!(note["feature"], "half");
     assert_eq!(note["causes"][0]["id"], "spent");
     assert_eq!(note["field"], "/pipeline/decision/0/when/all/1");

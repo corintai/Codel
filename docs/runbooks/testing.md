@@ -1,4 +1,123 @@
-# Codel scenario tests
+# Codel tests and benchmarks
+
+To explore a decision or change an input, use the [interactive quickstart](../guides/quickstart.md).
+Use the suites below to verify changes and collect test reports.
+
+## Choose a suite
+
+Run [the test entry point](../../scripts/test.sh) with Bash, Python 3.11+
+and stable Rust. Run `./scripts/test.sh` in a terminal. Press Enter to
+start Quick Test immediately, or select a number from the menu.
+
+| Option | What it runs |
+|---|---|
+| 1. Quick Test | `fast` |
+| 2. Business Scenarios | `scenario` for selected groups, a domain or all domains |
+| 3. Core Validation | `full` |
+| 4. Integration Tests | `integration` |
+| 5. Advanced Tests | `consistency`, `matrix`, `fuzz`, `agent`, `stress`, `bench` or `release` |
+| 6. Run All Tests | `all`, with explicit confirmation |
+
+Select business groups by comma-separated numbers. Use `*` for all groups
+or domains, `0` to go back and `q` to quit. At the command preview, press
+`p` to print the plan and exit. The estimate uses the median of up to five
+recent successful local runs for the same selection and platform.
+
+Interactive runs check prerequisites before starting. If a tool is missing,
+press `r` to recheck after installing it. After a failed run, press `r` to
+retry failed and blocked checks along with any reports that depend on them.
+Each check runs its entire command. Earlier results stay in `attempt-N/`
+under the report directory. Source changes require a new run.
+
+Supply a mode for CI or redirected input. An explicit mode bypasses the
+menu. Add `--list` to inspect the commands without running them.
+The default report directory is a fresh directory under `dist/acceptance/`.
+Use `--output PATH` to select a new or empty directory.
+
+```sh
+./scripts/test.sh fast
+./scripts/test.sh scenario --domain risk --group underwrite --group pricing
+./scripts/test.sh full
+./scripts/test.sh integration --list
+```
+
+| Mode | Scope |
+|---|---|
+| `fast` | Scenario tests with SQLite, Python tooling tests, version and static mapping checks |
+| `scenario` | [Business cases](#business-cases) for all domains or selected groups |
+| `full` | Push and PR checks including formatting, Clippy, SDK without runtime, all workspace features, JSON insertion order, docs, Quickstart, reference tasks and [observed semantic coverage](semantic-coverage.md) |
+| `integration` | Four SDKs, real databases, all business cases, State contention, HTTP and local models, files, Kafka, RabbitMQ and delivery recovery |
+| `consistency` | SQLite, PostgreSQL, MySQL, ClickHouse and RisingWave against raw rows and expected results for all nine aggregates |
+| `matrix` | Check [rule mappings](semantic-coverage.md) for drift without claiming test execution |
+| `fuzz` | Deterministic language properties, expression and JSON mutation, YAML corruption and replay |
+| `agent` | [Reference tasks and negative controls](agent-benchmark.md), without model calls |
+| `stress` | Isolated daemon, concurrent requests, atomic policy replacement and in-flight restarts |
+| `bench` | Engine and host benchmarks plus Python and Node timings |
+| `release` | Build, install and test local packages on the current platform without publishing |
+| `all` | Full, integration (including consistency), stress, bench and release. The workspace includes the fuzz cases. |
+
+## Prerequisites
+
+Install rustfmt and Clippy for `full`. Integration needs Docker, `psql`, Go 1.23,
+Node 22, JDK 17 and Maven. Run the npm setup below for integration or bench.
+Use a virtual environment for model workers. Python isolated mode ignores
+user site packages. Install OpenMP if the native libraries require it.
+
+```sh
+npm ci --prefix packages/codel-sdk-typescript
+python3 -m venv dist/model-env
+dist/model-env/bin/python -m pip install numpy lightgbm xgboost
+export CODEL_MODEL_PYTHON="$PWD/dist/model-env/bin/python"
+./scripts/test.sh integration
+```
+
+Use temporary databases only. The integration runner creates and removes
+its own containers. For the optional live SFTP and HDFS probes, follow
+[File bindings](#file-bindings) and pass `--require-live-files` to make both
+mandatory. Release checks need npm, pip and Python venv support, plus
+auditwheel and patchelf on Linux. The [acceptance workflow](../../.github/workflows/acceptance.yml)
+runs the integration and stress suites daily. Manual runs also rehearse
+packages on macOS and Linux, each on ARM64 and x64.
+
+## Verification
+
+Inspect `report.md` or `report.json` and the individual logs. A failure or a
+blocked prerequisite exits nonzero. An unconfigured optional file backend
+is marked `skipped`. A blocked or required missing check is `not_covered`.
+The report records the commands, fuzz seed and case count. A source
+fingerprint covers tracked files and new nonignored files outside the
+report directory. Changes between the initial and final snapshots fail the run.
+A failed workspace still produces a matrix of observed and missing tests.
+CI includes filtered failure diagnostics and omits raw process logs.
+
+Counts refer to checks in the selected mode. The workspace's ignored
+external SQL test runs separately for each server in `consistency` and
+`integration`. Keep local logs private. They can contain fixture locations.
+
+```sh
+CODEL_FUZZ_SEED=42 CODEL_FUZZ_CASES=2000 ./scripts/test.sh fuzz
+./scripts/test.sh stress --rounds 30 --concurrency 16 --restart-every 1
+./scripts/test.sh stress --seconds 28800 --restart-every 0
+./scripts/test.sh bench --output dist/baseline
+./scripts/test.sh bench --baseline dist/baseline/performance.json
+```
+
+Stress defaults to six rounds of eight clients with a restart every second
+round. Use zero for a single daemon. Review `stress.json` for RSS, threads,
+file descriptors and client latency. Latency includes process startup and
+the deliberate 150 ms delay during handoff. Each daemon gets a fresh
+baseline after its first completed workload. Three consecutive increases
+in descriptors or threads fail the check. Growth above `--max-fd-growth`
+(default 8) or `--max-thread-growth` (default 4) also fails. Allow at least
+four rounds between restarts to observe sustained growth.
+
+The engine benchmark compares medians from three runs. Compare results on an
+idle, unchanged host. Add `--tolerance-percent N` only when a regression
+budget has been set. The comparison checks the host, compiler and workload.
+Keep historical reports from multiple commits to track changes.
+
+## Scenario tests
+
 
 Run from the repository root. The test package uses the public Rust SDK, a
 bundled SQLite library and synthetic data. No database server, API token or
@@ -23,7 +142,7 @@ cargo build --locked -p codel-cli
 python3 scripts/check_docs.py
 ```
 
-The check uses Git's file list. Stage new Markdown files first. It resolves
+The check includes tracked and unignored Markdown files. It resolves
 local links, checks the exported spec and toolkit in isolation, compares
 command options with CLI help, and builds Catalogs from complete Bindings
 examples. It also compares the risk snapshot with a fresh export.
@@ -94,13 +213,36 @@ and XGBoost available.
 
 ## Business cases
 
+Run `./scripts/test.sh scenario` for all 112 cases. This is equivalent to
+`./scripts/test.sh scenario --docker`. Limit the run with
+`--domain risk`, `fraud`, `security` or `agent-governance`. Repeat `--group`
+with the pipeline IDs shown in parentheses in the menu. The original
+scenario titles are also accepted for existing scripts. Groups run in file
+order to preserve shared counters. Groups marked `SQL` use disposable Docker containers by default.
+Only selected providers start. Fraud database tests also need `psql`.
+Local groups require neither.
+
+To use your own test servers, press `c` at the command preview. The menu
+prompts for missing [test database bindings](../guides/quickstart.md#test-database-bindings)
+with hidden input. The runner creates a separate database, loads the
+fixtures and removes the database on exit. For automation, supply the
+variables in the environment and use `./scripts/test.sh scenario --configured`.
+The runner checks client tools and unsupported PostgreSQL TLS settings
+before prompting. Missing variables stop automation before the build.
+
 The [four domain policies](../examples.md#domain-policies) share a
 [runner](../../examples/test/run.py) with the binding tests. From the repository
 root, run `python3 -B examples/test/run.py test` for the 104 local cases. SQLite supplies Feature data.
 The loopback HTTP server handles Service and Model calls.
 Run `python3 -B tests/runtime/example_databases.py` with Docker and `psql`
-to include the other eight cases. The [database setup](../../tests/runtime/example_databases.py)
-creates temporary instances and removes them on exit.
+to include the other eight cases. The [database setup](../../examples/test/scenario_databases.py)
+creates temporary instances and removes them on exit. The test runner
+forwards cancellation to the active process group, waits for the job to
+clean up and stops any remaining processes in that group. A second
+interrupt during cleanup does not terminate it early. A forced kill or
+unreachable server may leave resources. Check the reported ID and
+ownership before manual cleanup. If a test and cleanup both fail,
+look for both errors in the job log.
 
 [The matrix runner](../../tests/matrix.rs) loads the policy and input contract from
 [examples](../../examples/). It runs the original request, then applies each
@@ -236,4 +378,5 @@ cargo bench --locked -p codel-tests --bench engine
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-20 | Add the interactive menu, scenario selection, test modes, coverage evidence, packaging and stability checks. |
 | 2026-12-19 | Collect test commands and the versioned benchmark results. |

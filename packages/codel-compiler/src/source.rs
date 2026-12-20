@@ -601,3 +601,31 @@ pub(super) fn input_with_warnings(src: &str, warnings: Option<&mut Vec<V>>) -> R
 pub fn normalized(v: &V) -> Result<()> {
     check("language", v)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expression_selector_belongs_to_normalized_schema() {
+        let source = json!({"feature":[{"id":"total","expression":"facts.n * 2"}]});
+        check("authoring", &source).unwrap();
+        assert!(normalized(&source).is_err());
+        let expanded = validate(&source.to_string()).unwrap();
+        normalized(&expanded[0]).unwrap();
+        assert_eq!(expanded[0]["feature"][0]["type"], "EXPRESSION");
+        assert_eq!(expanded[0]["feature"][0]["method"], "EXPRESSION");
+    }
+
+    #[test]
+    fn temporal_time_override_is_invalid_in_both_schemas() {
+        let mut source = json!({"feature":[{"id":"elapsed","from":"events",
+            "temporal":{"where":"id == 1","method":"TIME_SINCE","unit":"MINUTES"}}]});
+        let mut resolved = validate(&source.to_string()).unwrap();
+        normalized(&resolved[0]).unwrap();
+        source["feature"][0]["temporal"]["on"] = json!("created_at");
+        resolved[0]["feature"][0]["on"] = json!("created_at");
+        assert!(check("authoring", &source).is_err());
+        assert!(normalized(&resolved[0]).is_err());
+    }
+}

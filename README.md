@@ -12,6 +12,24 @@ Run it from the command line or embed it in your application.
 
 [Documentation](docs/README.md) · [Examples](docs/examples.md) · [Specification](spec/README.md) · [Performance](docs/runbooks/testing.md#performance)
 
+## Try Codel in your terminal
+
+With Bash, Python 3.11+ and stable Rust installed, run the
+[interactive quickstart](docs/guides/quickstart.md).
+
+```sh
+git clone https://github.com/corintai/Codel.git
+cd Codel
+./quickstart.sh
+```
+
+Press Enter twice to explore loan underwriting. Compare decisions, inspect
+the policy and change a payment to see when approval turns into review.
+The script builds the CLI on first use. Local scenarios need no Docker.
+[SQL scenarios](docs/guides/quickstart.md#test-database-bindings) create
+and clean up their own data. Run `./quickstart.sh --all --docker` for all
+112 cases with Docker and `psql`, or use `--configured` with test servers.
+
 ## Install the CLI
 
 On macOS or Linux (glibc), install with Homebrew or npm, or [download a verified release](docs/cli/README.md#download-a-release).

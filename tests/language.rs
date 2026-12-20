@@ -342,3 +342,113 @@ fn legacy_boolean_operators_suggest_one_ordered_condition_tree() {
     assert_eq!(operand.warnings()[0]["code"], "prefer_any");
     assert!(operand.warnings()[0].get("suggestion").is_none());
 }
+
+// An independent i128 oracle covers both sides of the exact integer limit.
+// Keep generation deterministic so the same failure can be replayed in CI.
+#[test]
+fn integer_arithmetic_matches_wide_oracle_and_replay() {
+    const LIMIT: i64 = (1 << 53) - 1;
+    let bounds = [-LIMIT, -LIMIT + 1, -3, -1, 0, 1, 2, LIMIT - 1, LIMIT];
+    let schema = "name: sample\nfields:\n  n: {type: INTEGER, required: true}\n  m: {type: INTEGER, required: true}";
+    for op in ['+', '-', '*', '%'] {
+        let text = source("true").replace(
+            "outcome: APPROVE",
+            &format!(r#"outcome: APPROVE, set: {{v: "${{facts.n {op} facts.m}}"}}"#),
+        );
+        let policy = Policy::compile(&["registry.yaml"], schema, |_| Ok(text.clone())).unwrap();
+        for n in bounds {
+            for m in bounds {
+                let facts = json!({"n":n,"m":m});
+                let result = run(&policy, facts.clone(), &Unbound).result;
+                assert_eq!(policy.execute(facts, AS_OF, &Unbound), result);
+                let (a, b) = (i128::from(n), i128::from(m));
+                let expected = match op {
+                    '+' => Some(a + b),
+                    '-' => Some(a - b),
+                    '*' => Some(a * b),
+                    '%' => a.checked_rem(b),
+                    _ => unreachable!(),
+                };
+                match expected {
+                    None => assert_eq!(result.unwrap_err().code, "E_DIVISION_BY_ZERO"),
+                    Some(v) if v.abs() > i128::from(LIMIT) => {
+                        assert_eq!(result.unwrap_err().code, "E_NUMBER_OVERFLOW");
+                    }
+                    Some(v) => {
+                        assert_eq!(result.unwrap()["set"]["v"], json!(v as i64), "{n} {op} {m}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fuzz_expression_and_json_inputs_are_deterministic() {
+    let mut seed = std::env::var("CODEL_FUZZ_SEED").map_or(12345_u32, |s| s.parse().unwrap());
+    let cases = std::env::var("CODEL_FUZZ_CASES").map_or(256_usize, |s| s.parse().unwrap());
+    assert!(cases > 0);
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed as usize
+    };
+    let tokens = [
+        "(",
+        ")",
+        " && ",
+        " || ",
+        "?",
+        "!",
+        "null",
+        "facts.n",
+        " - ",
+        " + ",
+        "0",
+        " / ",
+        "1",
+        ">",
+        "1e+",
+        "雪",
+        "\0",
+        " ",
+        "\n",
+        "'x'",
+        "9007199254740992",
+        "[",
+        "]",
+    ];
+    for i in 0..cases {
+        let mut expr = String::from("facts.n > 0");
+        for _ in 0..(1 + next() % 8) {
+            let pos = next() % (expr.chars().count() + 1);
+            let index = expr.char_indices().nth(pos).map_or(expr.len(), |v| v.0);
+            expr.insert_str(index, tokens[next() % tokens.len()]);
+        }
+        let document = source(&expr);
+        match (compile(&document), compile(&document)) {
+            (Err(a), Err(b)) => assert_eq!(a, b, "case {i}: {expr:?}"),
+            (Ok(a), Ok(b)) => {
+                let facts = json!({"n":(next() % 17) as i64 - 8});
+                assert_eq!(
+                    a.execute(facts.clone(), AS_OF, &Unbound),
+                    run(&b, facts, &Unbound).result,
+                    "case {i}: {expr:?}"
+                );
+            }
+            _ => panic!("inconsistent compilation, case {i}: {expr:?}"),
+        }
+
+        let mut bytes = serde_json::to_vec(&json!({"n":i,"expr":expr})).unwrap();
+        let at = next() % bytes.len();
+        bytes[at] = (next() >> 16) as u8;
+        // The strict reader also rejects duplicate object keys. Every accepted
+        // value must round-trip even if the mutated text is not canonical.
+        if let Ok(value) = codel::strict_json::<serde_json::Value>(&bytes) {
+            let wire = serde_json::to_vec(&value).unwrap();
+            assert_eq!(
+                codel::strict_json::<serde_json::Value>(&wire).unwrap(),
+                value
+            );
+        }
+    }
+}

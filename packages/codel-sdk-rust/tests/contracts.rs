@@ -1428,3 +1428,37 @@ fn source_calls_replay_with_a_compatible_catalog_without_relaxing_identity() {
             .is_err());
     }
 }
+
+#[test]
+fn dotted_list_names_keep_case_and_binding_during_replay() {
+    let policy = value("", "facts.subject in list.fraud.emails");
+    let bindings = |name: &str| {
+        Bindings::from_value(&json!({"provider":[{
+            "id":"memory","type":"memory","entries":["a@example.org"],
+            "lists":{(name):{"description":"Emails","key":{"type":"STRING","description":"Email"},"match_type":"EXACT"}}
+        }]})).unwrap()
+    };
+    for wrong in ["emails", "fraud", "Fraud.emails", "fraud.Emails"] {
+        assert_eq!(
+            policy
+                .check_catalog(&bindings(wrong).catalog())
+                .unwrap_err()
+                .code,
+            "E_BINDING"
+        );
+    }
+    let source = bindings("fraud.emails");
+    let bound = policy.with_catalog(&source.catalog()).unwrap();
+    let rt = Runtime::from_bindings(source, Path::new(".")).unwrap();
+    let saved = policy
+        .record_runtime(json!({"subject":"a@example.org","n":0}), 120, &rt)
+        .record;
+    let call = &saved.observations[0].call;
+    assert_eq!(call.id, "fraud.emails");
+    assert_eq!(call.binding, "fraud.emails");
+    assert_eq!(saved.result.as_ref().unwrap()["set"]["v"], true);
+    assert_eq!(bound.replay(&saved).unwrap(), saved);
+    let mut changed = saved;
+    changed.observations[0].call.binding = "fraud.Emails".into();
+    assert_eq!(bound.replay(&changed).unwrap_err().code, "E_REPLAY");
+}

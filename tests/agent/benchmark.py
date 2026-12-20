@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
@@ -229,7 +230,7 @@ def score(cli, root, kind, spec, expected, initial, reference, submitted, unexpe
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", type=Path, default=HERE.parents[1] / "target/debug/codel")
+    parser.add_argument("--cli", type=Path, default=Path(os.getenv("CARGO_TARGET_DIR", HERE.parents[1] / "target")) / "debug/codel")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prepare", type=Path)
     mode.add_argument("--submissions", type=Path)

@@ -227,50 +227,46 @@ impl Expected {
         let upper = actual.trim().to_ascii_uppercase();
         let mut ty = upper.as_str();
         if dialect == Dialect::ClickHouse {
-            while let Some(inner) = ty
-                .strip_prefix("NULLABLE(")
-                .or_else(|| ty.strip_prefix("LOWCARDINALITY("))
-                .and_then(|s| s.strip_suffix(')'))
-            {
-                ty = inner;
-            }
+            let Ok(inner) = clickhouse_type(ty) else {
+                return false;
+            };
+            ty = inner;
         }
         let base = ty.split(['(', ' ']).next().unwrap_or_default();
-        let kind =
-            match dialect {
-                Dialect::Sqlite => match base {
-                    "BOOL" | "BOOLEAN" => Boolean,
-                    _ if ty.contains("INT") => Integer,
-                    _ if ["CHAR", "CLOB", "TEXT"].iter().any(|s| ty.contains(s)) => Text,
-                    "REAL" | "DOUBLE" | "FLOAT" | "NUMERIC" | "DECIMAL" => Number,
-                    _ => return false,
-                },
-                Dialect::Postgres | Dialect::RisingWave => match ty {
-                    "INT2" | "INT4" | "INT8" => Integer,
-                    "FLOAT4" | "FLOAT8" | "NUMERIC" => Number,
-                    "VARCHAR" | "TEXT" | "BPCHAR" => Text,
-                    "BOOL" => Boolean,
-                    "JSON" | "JSONB" => return matches!(self, Self::Json),
-                    _ => return false,
-                },
-                Dialect::MySql => match base {
-                    "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" => Integer,
-                    "FLOAT" | "DOUBLE" | "DECIMAL" => Number,
-                    "VARCHAR" | "TEXT" | "CHAR" | "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" => Text,
-                    "BOOLEAN" => Boolean,
-                    "JSON" => return matches!(self, Self::Json),
-                    _ => return false,
-                },
-                Dialect::ClickHouse => match base {
-                    "INT8" | "INT16" | "INT32" | "INT64" | "UINT8" | "UINT16" | "UINT32"
-                    | "UINT64" => Integer,
-                    "FLOAT32" | "FLOAT64" | "DECIMAL" | "DECIMAL32" | "DECIMAL64"
-                    | "DECIMAL128" => Number,
-                    "STRING" | "FIXEDSTRING" => Text,
-                    "BOOL" => Boolean,
-                    _ => return false,
-                },
-            };
+        let kind = match dialect {
+            Dialect::Sqlite => match base {
+                "BOOL" | "BOOLEAN" => Boolean,
+                _ if ty.contains("INT") => Integer,
+                _ if ["CHAR", "CLOB", "TEXT"].iter().any(|s| ty.contains(s)) => Text,
+                "REAL" | "DOUBLE" | "FLOAT" | "NUMERIC" | "DECIMAL" => Number,
+                _ => return false,
+            },
+            Dialect::Postgres | Dialect::RisingWave => match ty {
+                "INT2" | "INT4" | "INT8" => Integer,
+                "FLOAT4" | "FLOAT8" | "NUMERIC" => Number,
+                "VARCHAR" | "TEXT" | "BPCHAR" => Text,
+                "BOOL" => Boolean,
+                "JSON" | "JSONB" => return matches!(self, Self::Json),
+                _ => return false,
+            },
+            Dialect::MySql => match base {
+                "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" => Integer,
+                "FLOAT" | "DOUBLE" | "DECIMAL" => Number,
+                "VARCHAR" | "TEXT" | "CHAR" | "LONGTEXT" | "MEDIUMTEXT" | "TINYTEXT" => Text,
+                "BOOLEAN" => Boolean,
+                "JSON" => return matches!(self, Self::Json),
+                _ => return false,
+            },
+            Dialect::ClickHouse => match base {
+                "INT8" | "INT16" | "INT32" | "INT64" | "UINT8" | "UINT16" | "UINT32" | "UINT64" => {
+                    Integer
+                }
+                "FLOAT32" | "FLOAT64" | "DECIMAL" => Number,
+                "STRING" | "FIXEDSTRING" => Text,
+                "BOOL" => Boolean,
+                _ => return false,
+            },
+        };
         match self {
             Self::Scalar(Number) => kind.numeric(),
             Self::Scalar(Boolean) if dialect == Dialect::Sqlite => {
