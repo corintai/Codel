@@ -64,7 +64,20 @@ pipeline:
                    json=True, visible_at="at", cache_ttl=60)))
     binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(events=rule))))
     facts = {"user_id": "alice"}
+    def check_inspection(policy, timestamp):
+        for feature in ("payments", "age"):
+            report = policy.inspect("feature." + feature)
+            assert report["catalog_revision"] == policy.catalog()["revision"]
+            assert report["node"]["timestamp"] == timestamp
+            assert f"asset.events.fields.{timestamp}" in report["node"]["dependencies"]
+            assert report["live_bindings_verified"] is False
+
+    with Policy(folder) as unbound:
+        report = unbound.inspect("feature.payments")
+        assert "timestamp" not in report["node"] and "catalog_revision" not in report
     with sqlite3.connect(folder / "data.sqlite") as db, Policy(folder, bindings=binding) as policy:
+        # Static inspection works before any SQL tables exist.
+        check_inspection(policy, "occurred")
         db.executescript("""CREATE TABLE events(user_id TEXT, records TEXT, at INT, wm INT, rev TEXT);
         CREATE TABLE lists(members TEXT, at INT);
         INSERT INTO lists VALUES ('["test-"]',118);""")
@@ -92,6 +105,8 @@ pipeline:
         cfg["feature_sources"]["events"]["timestamp"] = "event_timestamp"
         binding.write_text(json.dumps(dict(provider=[dict(cfg, id="data")], freshness=dict(events=rule))))
         with Policy(folder, bindings=binding) as switched:
+            check_inspection(switched, "event_timestamp")
+            check_inspection(policy, "occurred")
             assert switched.execute(facts, 120) == {"outcome": "PASS", "set": {"minutes": 0}}
         # The previous List answer must not be reused at another cutoff.
         try:

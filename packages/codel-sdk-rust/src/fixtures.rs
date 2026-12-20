@@ -35,7 +35,7 @@ struct Case {
     error: Option<String>,
 }
 
-fn key(call: &Call) -> String {
+pub(super) fn key(call: &Call) -> String {
     match call.kind.as_str() {
         "service" => format!(
             "service.{}.{}",
@@ -54,7 +54,8 @@ fn invalid(message: impl Into<String>) -> Error {
 impl Fixtures {
     /// Read a fixture suite, validating names and mutually exclusive expectations.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let data: Self = serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
+        let data: Self =
+            codel_lang::strict_json_rows(bytes, "cases").map_err(|e| invalid(e.to_string()))?;
         let mut names = BTreeSet::new();
         for case in &data.cases {
             if case.name.trim().is_empty()
@@ -115,27 +116,41 @@ impl Fixtures {
             if let Some(code) = response["error"].as_str() {
                 return Err(err(code, "simulated provider failure"));
             }
-            if call.kind == "feature" && response.is_array() {
-                let timestamp = match (
-                    policy.0.source_timestamps.get(&call.binding),
-                    self.timestamps.get(&call.binding),
-                ) {
-                    (Some(a), Some(b)) if a != b => {
-                        return Err(err("E_BINDING", "fixture timestamp differs from Catalog"))
-                    }
-                    (Some(t), _) | (None, Some(t)) => t,
-                    (None, None) => {
-                        return Err(err(
+            if call.kind == "feature" {
+                let catalog = policy.0.source_timestamps.get(&call.binding);
+                let fixture = self.timestamps.get(&call.binding);
+                if matches!((catalog, fixture), (Some(a), Some(b)) if a != b) {
+                    return Err(err("E_BINDING", "fixture timestamp differs from Catalog"));
+                }
+                if fixture.is_some_and(|field| field.trim().is_empty()) {
+                    return Err(err("E_BINDING", "empty fixture timestamp"));
+                }
+                if response.is_array() {
+                    let timestamp = catalog.or(fixture).ok_or_else(|| {
+                        err(
                             "E_BINDING",
                             format!("missing timestamp for {}", call.binding),
-                        ))
+                        )
+                    })?;
+                    let mut snapshot = serde_json::json!({"timestamp":timestamp, "rows":response});
+                    if let Some(input) = policy.0.feature_inputs.get(&call.id) {
+                        snapshot["input_type"] = Value::String(input.clone());
                     }
-                };
-                let mut snapshot = serde_json::json!({"timestamp":timestamp, "rows":response});
-                if let Some(input) = policy.0.feature_inputs.get(&call.id) {
-                    snapshot["input_type"] = Value::String(input.clone());
+                    return Ok(snapshot);
                 }
-                return Ok(snapshot);
+                // A provider-shaped reply can already carry its own evidence.
+                // Preserve it and attach only an explicitly supplied fixture tag.
+                if response.get("aggregate").is_some() || response.get("rows").is_some() {
+                    if let Some(timestamp) = response.get("timestamp") {
+                        if catalog.or(fixture).is_some_and(|field| timestamp != field) {
+                            return Err(err("E_BINDING", "response timestamp differs from source"));
+                        }
+                    } else if let Some(field) = fixture {
+                        let mut tagged = response.clone();
+                        tagged["timestamp"] = Value::String(field.clone());
+                        return Ok(tagged);
+                    }
+                }
             }
             // Without a Catalog a fixture may supply the matching mode along with its snapshot.
             if call.kind == "list" {
@@ -181,6 +196,7 @@ impl Fixtures {
         expected: &Value,
         as_of: Option<i64>,
     ) -> Result<Vec<Record>> {
+        let mut unchecked: BTreeSet<_> = self.check_args.keys().collect();
         let mut records = Vec::new();
         for case in std::iter::once(None).chain(self.cases.iter().map(Some)) {
             let name = case.map_or("baseline", |c| c.name.as_str());
@@ -195,14 +211,22 @@ impl Fixtures {
                 )));
             }
             let mut state = serde_json::json!({});
+            let mut occurrences = BTreeMap::<&str, usize>::new();
             for (id, obs) in actual.iter().zip(&rec.observations) {
-                if let Some(fields) = self.check_args.get(id) {
+                let ordinal = occurrences.entry(id).or_default();
+                *ordinal += 1;
+                let nth = format!("{id}#{ordinal}");
+                for key in [id, &nth] {
+                    let Some(fields) = self.check_args.get(key) else {
+                        continue;
+                    };
+                    unchecked.remove(key);
                     if !fields.is_object() && *fields != obs.call.args {
-                        return Err(invalid(format!("{name}: unexpected arguments for {id}")));
+                        return Err(invalid(format!("{name}: unexpected arguments for {key}")));
                     }
                     for (field, value) in codel_lang::pairs(fields) {
                         if obs.call.args.get(field) != Some(value) {
-                            return Err(invalid(format!("{name}: unexpected {id}.{field}")));
+                            return Err(invalid(format!("{name}: unexpected {key}.{field}")));
                         }
                     }
                 }
@@ -238,6 +262,9 @@ impl Fixtures {
                 }
             }
             records.push(rec);
+        }
+        if let Some(id) = unchecked.first() {
+            return Err(invalid(format!("unused assertion /check_args/{id}")));
         }
         Ok(records)
     }

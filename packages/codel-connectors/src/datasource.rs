@@ -1,7 +1,9 @@
 mod access;
 pub use access::SqlAccess;
 mod dialect;
+mod scans;
 mod schema;
+pub use scans::EvaluationScans;
 mod sql;
 use super::*;
 use codel_engine::Call;
@@ -510,11 +512,24 @@ impl Config {
 
 /// Created by the host for a single diagnostic request. No process-wide log.
 #[derive(Default)]
-pub struct QueryTrace(Mutex<Vec<V>>);
+pub struct QueryTrace {
+    entries: Mutex<Vec<V>>,
+    physical: std::sync::atomic::AtomicUsize,
+    reused: std::sync::atomic::AtomicUsize,
+}
 
 impl QueryTrace {
+    /// Count logical reads served without a second physical query.
+    pub fn reused_scans(&self) -> usize {
+        self.reused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Count SQL attempts, including errors and entries beyond the trace cap.
+    pub fn physical_queries(&self) -> usize {
+        self.physical.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// At most 64 physical queries. Parameter redaction is independent of reuse.
     pub fn entries(&self) -> Vec<V> {
-        self.0
+        self.entries
             .lock()
             .map(|entries| entries.clone())
             .unwrap_or_default()
@@ -540,6 +555,7 @@ enum Database {
     ClickHouse(reqwest::Client, reqwest::Url),
 }
 pub struct Source {
+    identity: Arc<()>,
     config: Config,
     lists: Mutex<BTreeMap<String, ListSnapshot>>,
     db: tokio::sync::OnceCell<Database>,
@@ -701,6 +717,7 @@ impl Source {
             prepared_only: false,
             db,
             config,
+            identity: Arc::new(()),
             hits: Default::default(),
             misses: Default::default(),
             cache: Mutex::default(),
@@ -801,6 +818,17 @@ impl Source {
         started: std::time::SystemTime,
         trace: Option<&QueryTrace>,
     ) -> Result<V> {
+        self.read_scoped(c, strict, started, trace, None).await
+    }
+
+    pub async fn read_scoped(
+        &self,
+        c: &Call,
+        strict: bool,
+        started: std::time::SystemTime,
+        trace: Option<&QueryTrace>,
+        scans: Option<&EvaluationScans>,
+    ) -> Result<V> {
         let prepared = self.prepared(c, strict)?;
         let m = &prepared.mapping;
         if m.current {
@@ -841,7 +869,7 @@ impl Source {
         }
         let result = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, &prepared, trace),
+            self.fetch(c, &prepared, trace, scans),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "provider timeout"))??;
@@ -887,7 +915,7 @@ impl Source {
         }
         let rows = tokio::time::timeout(
             Duration::from_millis(self.config.timeout_ms),
-            self.fetch(c, prepared, trace),
+            self.fetch(c, prepared, trace, None),
         )
         .await
         .map_err(|_| err("E_TIMEOUT", "list timeout"))??;
@@ -909,7 +937,13 @@ impl Source {
         }
         Ok(V::Bool(hit))
     }
-    async fn fetch(&self, c: &Call, prepared: &Prepared, trace: Option<&QueryTrace>) -> Result<V> {
+    async fn fetch(
+        &self,
+        c: &Call,
+        prepared: &Prepared,
+        trace: Option<&QueryTrace>,
+        scans: Option<&EvaluationScans>,
+    ) -> Result<V> {
         let m = &prepared.mapping;
         let strict = prepared.strict;
         if let Some(Database::Redis(client)) = self.db.get() {
@@ -931,6 +965,15 @@ impl Source {
         }
         let template = prepared.template.as_ref().ok_or_else(invalid)?;
         let (sql, values) = template.bind(c)?;
+        // The caller has already checked this logical call's permissions,
+        // prepared declaration, admission and clock. Freshness proofs need a fresh read.
+        let slot = scans
+            .filter(|_| {
+                !strict && c.kind == "feature" && (template.reduce.is_some() || m.events.is_none())
+            })
+            .and_then(|s| s.slot(self, c, sql, &values));
+        let reused = slot.as_ref().and_then(|s| s.read(trace));
+        let trace = trace.filter(|_| reused.is_none());
         let parameters = trace.map(|_| {
             values
                 .iter()
@@ -945,7 +988,11 @@ impl Source {
                 })
                 .collect::<Vec<_>>()
         });
-        let start = trace.map(|_| Instant::now());
+        let start = trace.map(|t| {
+            t.physical
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Instant::now()
+        });
         let decoded = if let Some(ty) = template.reduce {
             let method = template.aggregate.as_deref().ok_or_else(invalid)?;
             let input = if ty == sql::Type::Integer {
@@ -953,20 +1000,20 @@ impl Source {
             } else {
                 "NUMBER"
             };
-            let mut reducer = codel_engine::NumericAggregate::new(
+            let reducer = codel_engine::NumericAggregate::new(
                 method,
                 Some(input),
                 c.declaration["percentile"].as_u64().unwrap_or(50),
             )?;
             let visibility = m.events.as_ref().is_some_and(|e| e.available_at.is_some());
-            self.query_each(sql, values, |row| {
-                if visibility && row.get(1).is_none_or(V::is_null) {
-                    return Err(history());
-                }
-                reducer.push(row.first().ok_or_else(invalid)?)
-            })
-            .await
-            .and_then(|()| Ok(json!({"aggregate":method,"value":reducer.finish()?})))
+            self.reduce(sql, values, visibility, reducer, slot, reused)
+                .await
+                .map(|value| json!({"aggregate":method,"value":value}))
+        } else if let Some(data) = reused {
+            let scans::Scan::Snapshot(rows) = data.as_ref() else {
+                return Err(invalid());
+            };
+            self.snapshot(c, m, strict, rows)
         } else {
             self.query(sql, values).await.and_then(|mut rows| {
                 if let Some(method) = &template.aggregate {
@@ -982,13 +1029,17 @@ impl Source {
                     }
                     Ok(V::Array(rows.into_iter().flatten().collect()))
                 } else {
-                    self.snapshot(c, m, strict, rows)
+                    let result = self.snapshot(c, m, strict, &rows)?;
+                    if let Some(slot) = slot {
+                        slot.snapshot(&rows);
+                    }
+                    Ok(result)
                 }
             })
         };
         let elapsed = start.map(|t| t.elapsed().as_micros());
         if let (Some(trace), Some(parameters)) = (trace, parameters) {
-            if let Ok(mut items) = trace.0.lock() {
+            if let Ok(mut items) = trace.entries.lock() {
                 if items.len() < 64 {
                     let mut entry = json!({"resource":c.id,"provider":c.binding,"driver":self.config.driver,
                         "sql":sql,"parameters":parameters,"duration_us":elapsed,
@@ -1004,7 +1055,7 @@ impl Source {
         }
         decoded
     }
-    fn snapshot(&self, c: &Call, m: &Mapping, strict: bool, rows: Rows) -> Result<V> {
+    fn snapshot(&self, c: &Call, m: &Mapping, strict: bool, rows: &Rows) -> Result<V> {
         let columns = 1
             + usize::from(m.visible_at.is_some())
             + 2 * usize::from(strict)
@@ -1128,7 +1179,9 @@ impl Source {
             Database::ClickHouse(client, base) => {
                 let mut url = base.clone();
                 url.query_pairs_mut()
-                    .append_pair("output_format_json_quote_64bit_integers", "0");
+                    .append_pair("output_format_json_quote_64bit_integers", "0")
+                    .append_pair("output_format_json_quote_denormals", "1")
+                    .append_pair("output_format_json_quote_decimals", "1");
                 for (i, v) in values.iter().enumerate() {
                     let s = match v {
                         V::String(s) => s
@@ -1142,7 +1195,7 @@ impl Source {
                 }
                 let res = client
                     .post(url)
-                    .body(format!("{sql} FORMAT JSONCompactEachRow"))
+                    .body(format!("{sql} FORMAT JSONCompactEachRowWithNamesAndTypes"))
                     .send()
                     .await
                     .map_err(|_| unavailable())?;
@@ -1150,14 +1203,102 @@ impl Source {
                     return Err(unavailable());
                 }
                 let data = super::http::body(res).await?;
-                for row in serde_json::Deserializer::from_slice(&data).into_iter::<Vec<V>>() {
-                    receive(row.map_err(|_| invalid())?)?;
-                }
-                Ok(())
+                clickhouse_rows(&data, receive)
             }
         }
     }
 }
+// Use a single type parser for metadata checks and wire decoding.
+fn clickhouse_type(ty: &str) -> Result<&str> {
+    let mut t = ty.trim();
+    while let Some(inner) = t
+        .strip_prefix("NULLABLE(")
+        .or_else(|| t.strip_prefix("LOWCARDINALITY("))
+    {
+        t = inner.strip_suffix(')').ok_or_else(invalid)?.trim();
+    }
+    if !t.starts_with("DECIMAL") {
+        return Ok(t);
+    }
+    let (base, args) = t
+        .strip_suffix(')')
+        .and_then(|v| v.split_once('('))
+        .ok_or_else(invalid)?;
+    let parse = |s: &str| s.trim().parse::<u8>().map_err(|_| invalid());
+    let (precision, scale) = match base {
+        "DECIMAL" => {
+            let (p, s) = args.split_once(',').ok_or_else(invalid)?;
+            (parse(p)?, parse(s)?)
+        }
+        "DECIMAL32" => (9, parse(args)?),
+        "DECIMAL64" => (18, parse(args)?),
+        "DECIMAL128" => (38, parse(args)?),
+        "DECIMAL256" => (76, parse(args)?),
+        _ => return Err(invalid()),
+    };
+    if !(1..=76).contains(&precision) || scale > precision {
+        return Err(invalid());
+    }
+    Ok("DECIMAL")
+}
+
+fn decimal_number(text: &str) -> Result<V> {
+    // Parse the complete decimal once, including digits beyond the integer range.
+    let n = text.parse::<f64>().map_err(|_| invalid())?;
+    if n == 0.0 && text.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+        return Err(invalid());
+    }
+    number(n)
+}
+
+// ClickHouse prints whole floats such as 1e16 as JSON integer tokens.
+// Decode using column types to preserve NUMBER without widening INTEGER.
+// Request quoted nonfinite floats so they cannot become SQL nulls.
+fn clickhouse_rows(data: &[u8], mut receive: impl FnMut(Vec<V>) -> Result<()>) -> Result<()> {
+    let mut rows = serde_json::Deserializer::from_slice(data).into_iter::<Vec<V>>();
+    let mut header = || rows.next().ok_or_else(invalid)?.map_err(|_| invalid());
+    let names = header()?;
+    let types = header()?;
+    if names.len() != types.len() {
+        return Err(invalid());
+    }
+    let types = types
+        .iter()
+        .map(|v| {
+            let upper = v.as_str().ok_or_else(invalid)?.to_ascii_uppercase();
+            clickhouse_type(&upper).map(str::to_owned)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for row in rows {
+        let mut row = row.map_err(|_| invalid())?;
+        if row.len() != types.len() {
+            return Err(invalid());
+        }
+        for (v, ty) in row.iter_mut().zip(&types) {
+            if v.is_null() {
+                continue;
+            }
+            *v = match ty.as_str() {
+                "DECIMAL" => match v.as_str() {
+                    Some(s) => decimal_number(s)?,
+                    None => number(v.as_f64().ok_or_else(invalid)?)?,
+                },
+                "FLOAT64" => number(v.as_f64().ok_or_else(invalid)?)?,
+                "FLOAT32" => number(v.as_f64().ok_or_else(invalid)? as f32 as f64)?,
+                "INT8" | "INT16" | "INT32" | "INT64" => {
+                    codel_lang::integer(v.as_i64().ok_or_else(invalid)? as i128)?
+                }
+                "UINT8" | "UINT16" | "UINT32" | "UINT64" => {
+                    codel_lang::integer(v.as_u64().ok_or_else(invalid)? as i128)?
+                }
+                _ => continue,
+            };
+        }
+        receive(row)?;
+    }
+    Ok(())
+}
+
 fn decode(value: V, as_json: bool) -> Result<V> {
     if let (true, V::String(s)) = (as_json, &value) {
         return serde_json::from_str(s).map_err(|_| invalid());
@@ -1176,11 +1317,16 @@ fn number(n: f64) -> Result<V> {
 }
 fn decimal(n: sqlx::types::BigDecimal) -> Result<V> {
     use num_traits::ToPrimitive;
+    // Preserve exact, safe integer lookups. Larger whole decimals are NUMBER.
     if n.is_integer() {
-        codel_lang::integer(n.to_i128().ok_or_else(invalid)?)
-    } else {
-        number(n.to_f64().ok_or_else(invalid)?)
+        if let Some(i) = n
+            .to_i64()
+            .filter(|i| i.unsigned_abs() <= codel_lang::MAX_INT as u64)
+        {
+            return Ok(json!(i));
+        }
     }
+    decimal_number(&n.to_string())
 }
 fn pg(row: &sqlx::postgres::PgRow, i: usize) -> Result<V> {
     use sqlx::types::{
@@ -1248,6 +1394,72 @@ fn mysql(row: &sqlx::mysql::MySqlRow, i: usize) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clickhouse_decodes_integer_tokens_by_column_type() {
+        let mut rows = Vec::new();
+        clickhouse_rows(
+            br#"["x","y","z"]
+            ["Nullable(Float64)","Float32","Int64"]
+            [10000000000000000, 4, 4]
+            [null, 0.1, -7]"#,
+            |v| {
+                rows.push(v);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            json!(rows),
+            json!([[1e16, 4.0, 4], [null, 0.1_f32 as f64, -7]])
+        );
+        for (ty, cell) in [
+            ("Int64", "9007199254740992"),
+            ("UInt64", "18446744073709551615"),
+            ("Int64", "1.5"),
+            ("Float64", r#""nan""#),
+        ] {
+            let data = format!(r#"["x"] ["{ty}"] [{cell}]"#);
+            assert!(clickhouse_rows(data.as_bytes(), |_| panic!("unexpected row")).is_err());
+        }
+        for data in ["", r#"["x"]"#, r#"["x"] []"#, r#"["x"] ["Int64"] [1,2]"#] {
+            assert!(clickhouse_rows(data.as_bytes(), |_| panic!("unexpected row")).is_err());
+        }
+    }
+
+    #[test]
+    fn decimals_preserve_number_type_and_round_once() {
+        let mut rows = Vec::new();
+        clickhouse_rows(
+            br#"["a","b","c","d"]
+        ["LowCardinality(Nullable(Decimal(18, 1)))","Decimal32(3)","Decimal128(2)","Decimal256(5)"]
+        [10000000000000000,4,"12.34",null]
+        ["10000000000000000.0","4.000",12.34,"0.12500"]"#,
+            |row| {
+                rows.push(row);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            json!(rows),
+            json!([[1e16, 4.0, 12.34, null], [1e16, 4.0, 12.34, 0.125]])
+        );
+        for (ty, cell) in [
+            ("Decimal(2,3)", "4"),
+            ("Decimal(77,0)", "0"),
+            ("Decimal64(2)", r#""nan""#),
+            ("Decimal32(3)", r#""1e400""#),
+        ] {
+            let data = format!(r#"["x"] ["{ty}"] [{cell}]"#);
+            assert_eq!(
+                clickhouse_rows(data.as_bytes(), |_| panic!())
+                    .unwrap_err()
+                    .code,
+                "E_BINDING"
+            );
+        }
+    }
 
     fn missing_url(driver: &str) -> Config {
         serde_json::from_value(json!({

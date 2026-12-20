@@ -16,19 +16,23 @@ pub(crate) fn ty(msg: &str) -> Error {
 pub fn link(g: &Graph) -> Result<()> {
     let p = &g.program;
     for ((kind, id), f) in &p.origins {
-        let get = |k: &str, x: &str| {
+        let get = |k: &str, x: &str, path: &str| {
             g.reference(f, k, x)
-                .map_err(|e| e.at(f, g.expansion.path(kind, id, &format!("/{kind}/{id}"))))
+                .map_err(|e| p.locate_source(e.stage("resolve"), kind, id, path))
         };
         match kind.as_str() {
             "registry" => {
-                for row in items(&p.registry) {
-                    get("pipeline", text(&row["pipeline"]))?;
+                for (i, row) in items(&p.registry).iter().enumerate() {
+                    get(
+                        "pipeline",
+                        text(&row["pipeline"]),
+                        &format!("/{i}/pipeline"),
+                    )?;
                 }
             }
             "ruleset" => {
-                for name in items(&p.get(kind, id)?["rules"]) {
-                    get("rule", text(name))?;
+                for (i, name) in items(&p.get(kind, id)?["rules"]).iter().enumerate() {
+                    get("rule", text(name), &format!("/rules/{i}"))?;
                 }
             }
             "pipeline" => {
@@ -50,9 +54,11 @@ pub fn link(g: &Graph) -> Result<()> {
                             }
                             continue;
                         }
-                        let decl = g
-                            .reference(f, "action", action)
-                            .map_err(|e| e.at(f, &path))?;
+                        let decl = get(
+                            "action",
+                            action,
+                            &format!("/decision/{i}/results/actions/{j}/action"),
+                        )?;
                         if pairs(&decl["params"]).count() != pairs(&intent["params"]).count()
                             || pairs(&decl["params"])
                                 .any(|(k, _)| intent["params"].get(k).is_none())
@@ -64,10 +70,10 @@ pub fn link(g: &Graph) -> Result<()> {
                         }
                     }
                 }
-                for s in items(&p.get(kind, id)?["step"]) {
+                for (i, s) in items(&p.get(kind, id)?["step"]).iter().enumerate() {
                     let k = step_kind(s)?;
                     if !matches!(k, "parallel" | "service" | "model" | "graph" | "router") {
-                        let target = get(k, text(&s[k]))?;
+                        let target = get(k, text(&s[k]), &format!("/step/{i}/{k}"))?;
                         if k == "pipeline"
                             && items(&target["decision"])
                                 .iter()
@@ -80,8 +86,8 @@ pub fn link(g: &Graph) -> Result<()> {
                 }
             }
             "feature" => {
-                for dep in items(&p.get(kind, id)?["dependencies"]) {
-                    get("feature", text(dep))?;
+                for (i, dep) in items(&p.get(kind, id)?["dependencies"]).iter().enumerate() {
+                    get("feature", text(dep), &format!("/dependencies/{i}"))?;
                 }
             }
             _ => (),
@@ -278,13 +284,20 @@ impl Code {
         self.expr.insert(s.into(), ast);
         Ok(())
     }
-    fn condition(&mut self, g: &Graph, f: &str, v: &V) -> Result<()> {
+    fn condition(
+        &mut self,
+        g: &Graph,
+        f: &str,
+        v: &V,
+        (kind, id, path): (&str, &str, &str),
+    ) -> Result<()> {
         if let Some(s) = v.as_str() {
-            self.expr(g, f, s)?
+            self.expr(g, f, s)
+                .map_err(|e| g.program.locate_source(e, kind, id, path))?
         } else {
-            for (_, xs) in pairs(v) {
-                for x in items(xs) {
-                    self.condition(g, f, x)?
+            for (k, xs) in pairs(v) {
+                for (i, x) in items(xs).iter().enumerate() {
+                    self.condition(g, f, x, (kind, id, &format!("{path}/{k}/{i}")))?
                 }
             }
         }
@@ -305,15 +318,24 @@ impl Code {
         }
         Ok(())
     }
-    fn object(&mut self, g: &Graph, f: &str, x: &V) -> Result<()> {
-        self.condition(g, f, &x["when"])?;
+    fn object(
+        &mut self,
+        g: &Graph,
+        f: &str,
+        x: &V,
+        (kind, id, path): (&str, &str, &str),
+    ) -> Result<()> {
+        let locate = |e: Error, p: &str| g.program.locate_source(e, kind, id, p);
+        self.condition(g, f, &x["when"], (kind, id, &format!("{path}/when")))?;
         for key in ["set", "params"] {
-            for (_, v) in pairs(&x[key]) {
-                self.value(g, f, v)?
+            for (name, v) in pairs(&x[key]) {
+                self.value(g, f, v)
+                    .map_err(|e| locate(e, &format!("{path}/{key}/{name}")))?
             }
         }
         if let Some(v) = x.get("value") {
-            self.value(g, f, v)?
+            self.value(g, f, v)
+                .map_err(|e| locate(e, &format!("{path}/value")))?
         }
         for key in ["decision", "conclusion", "route"] {
             let rows = items(&x[key]);
@@ -321,25 +343,31 @@ impl Code {
                 if (row["default"] == true) != (i + 1 == rows.len()) {
                     return Err(bad("require one final default"));
                 }
-                self.condition(g, f, &row["when"])?;
+                let row_path = format!("{path}/{key}/{i}");
+                self.condition(g, f, &row["when"], (kind, id, &format!("{row_path}/when")))?;
                 let mut codes = BTreeSet::new();
                 for r in items(&row["results"]["reasons"]) {
                     if !codes.insert(text(&r["code"])) {
                         return Err(bad("duplicate reason code"));
                     }
                 }
-                for intent in items(&row["results"]["actions"]) {
-                    for (_, v) in pairs(&intent["params"]) {
-                        self.value(g, f, v)?
+                for (j, intent) in items(&row["results"]["actions"]).iter().enumerate() {
+                    for (name, v) in pairs(&intent["params"]) {
+                        self.value(g, f, v).map_err(|e| {
+                            locate(e, &format!("{row_path}/results/actions/{j}/params/{name}"))
+                        })?
                     }
                 }
-                for (_, v) in pairs(&row["results"]["set"]) {
-                    self.value(g, f, v)?
+                for (name, v) in pairs(&row["results"]["set"]) {
+                    self.value(g, f, v)
+                        .map_err(|e| locate(e, &format!("{row_path}/results/set/{name}")))?
                 }
             }
         }
-        for step in items(&x["step"]).iter().chain(items(&x["parallel"])) {
-            self.object(g, f, step)?
+        for key in ["step", "parallel"] {
+            for (i, step) in items(&x[key]).iter().enumerate() {
+                self.object(g, f, step, (kind, id, &format!("{path}/{key}/{i}")))?
+            }
         }
         Ok(())
     }
@@ -374,8 +402,8 @@ impl Code {
                 if cell == "*" {
                     continue;
                 }
-                let path = format!("/table/rows/{i}/{j}");
-                let locate = |e: Error| e.at(f, &path);
+                let path = format!("/rows/{i}/{j}");
+                let locate = |e| g.program.locate_source(e, "table", id, &path);
                 let test = format!("{} {}", text(col), text(cell));
                 let ast = ExpressionParser::parse(&test).map_err(locate)?;
                 let valid = match &ast {
@@ -393,9 +421,9 @@ impl Code {
                     _ => false,
                 };
                 if !valid {
-                    return Err(
-                        bad("expected a table comparison with a scalar literal").at(f, &path)
-                    );
+                    return Err(locate(bad(
+                        "expected a table comparison with a scalar literal",
+                    )));
                 }
                 self.collect(g, f, &ast, None).map_err(locate)?;
                 self.expr.insert(test.clone(), ast);
@@ -409,7 +437,14 @@ impl Code {
             };
             for (j, (name, value)) in outputs.iter().zip(values).enumerate() {
                 self.table_output(g, f, &mut out, text(name), value)
-                    .map_err(|e| e.at(f, &format!("/table/rows/{i}/{}", inputs.len() + j)))?;
+                    .map_err(|e| {
+                        g.program.locate_source(
+                            e,
+                            "table",
+                            id,
+                            &format!("/rows/{i}/{}", inputs.len() + j),
+                        )
+                    })?;
             }
             out.sort_all_objects();
             compiled.push(out);
@@ -417,7 +452,10 @@ impl Code {
         let mut fallback = json!({"default":true});
         for (key, value) in pairs(&v["default"]) {
             self.table_output(g, f, &mut fallback, key, value)
-                .map_err(|e| e.at(f, &format!("/table/default/{key}")))?;
+                .map_err(|e| {
+                    g.program
+                        .locate_source(e, "table", id, &format!("/default/{key}"))
+                })?;
         }
         fallback.sort_all_objects();
         compiled.push(fallback);
@@ -427,16 +465,8 @@ impl Code {
     fn resource(&mut self, g: &Graph, f: &str, k: &str, id: &str, v: &V) -> Result<()> {
         match k {
             "table" => self.table(g, f, id, v)?,
-            "rule" => {
-                self.condition(g, f, &v["when"])
-                    .map_err(|e| g.program.locate(e, k, id, "/when"))?;
-                for (key, value) in pairs(&v["set"]) {
-                    self.value(g, f, value)
-                        .map_err(|e| g.program.locate(e, k, id, &format!("/set/{key}")))?;
-                }
-            }
-            "pipeline" | "ruleset" => {
-                self.object(g, f, v)?;
+            "rule" | "pipeline" | "ruleset" => {
+                self.object(g, f, v, (k, id, ""))?;
                 if k == "pipeline" {
                     self.steps.insert(id.to_owned(), steps(v)?);
                     expansion(&g.program, id, 1, &mut 0)?
@@ -448,8 +478,9 @@ impl Code {
                     .map(|v| text(v).to_string())
                     .collect();
                 if let Some(s) = v["expression"].as_str() {
-                    let ast = ExpressionParser::parse(s)?;
-                    self.collect(g, f, &ast, Some(&mut deps))?;
+                    let locate = |e| g.program.locate_source(e, k, id, "/expression");
+                    let ast = ExpressionParser::parse(s).map_err(locate)?;
+                    self.collect(g, f, &ast, Some(&mut deps)).map_err(locate)?;
                     self.expr.insert(s.into(), ast);
                 }
                 let mut seen = BTreeSet::new();
@@ -517,7 +548,10 @@ impl Code {
                             dimension: text(&v["dimension"]).into(),
                             window_seconds: window,
                             method: text(&v["method"]).into(),
-                            field: v["field"].as_str().map(str::to_owned),
+                            field: v["field"]
+                                .as_str()
+                                .filter(|_| v["method"] != "COUNT")
+                                .map(str::to_owned),
                             predicates,
                         }
                         .into(),
@@ -541,10 +575,8 @@ pub fn compile(g: &mut Graph) -> Result<()> {
         resource.sort_all_objects();
     }
     let mut c = Code::default();
-    let registry = &g.program.origins[&("registry".into(), String::new())];
     for (i, row) in items(&g.program.registry).iter().enumerate() {
-        c.condition(g, "", &row["when"])
-            .map_err(|e| e.at(registry, &format!("/registry/{i}/when")))?;
+        c.condition(g, "", &row["when"], ("registry", "", &format!("/{i}/when")))?;
     }
     for ((k, id), f) in &g.program.origins {
         if k != "registry" {
@@ -622,5 +654,10 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     p.templates = c.tpl;
     p.patterns = c.patterns;
     p.dependencies = c.deps;
-    super::flow::verify(p, None)
+    let (types, nulls, scopes) = super::flow::verify(p, None)?;
+    p.step_scopes = scopes;
+    p.feature_types = types;
+    p.nullable_features = nulls.nullable;
+    p.warnings.extend(nulls.warnings);
+    Ok(())
 }

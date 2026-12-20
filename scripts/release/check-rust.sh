@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 version=$(python3 -c 'import json; print(json.load(open("version.json"))["version"])')
 mkdir "$work/src"
 cat > "$work/Cargo.toml" <<EOF
@@ -43,4 +45,4 @@ fn main() {
     }
 }
 RS
-cargo run --manifest-path "$work/Cargo.toml" --target-dir "$PWD/target/sdk-consumer"
+cargo run --manifest-path "$work/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-$PWD/target}/sdk-consumer"

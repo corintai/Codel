@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel evidence v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "engine_version": {
+      "type": "string"
+    },
+    "language_version": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string"
+    },
+    "input_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "mode": {
+      "enum": [
+        "compile",
+        "test",
+        "fixture",
+        "unbound",
+        "execute",
+        "replay",
+        "lint"
+      ]
+    },
+    "offline": {
+      "type": "boolean"
+    },
+    "catalog_revision": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "result": {},
+    "facts_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "record_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "fixture_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "expected_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "fixture_case": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "as_of": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "engine_version",
+    "language_version",
+    "revision",
+    "input_sha256",
+    "mode",
+    "offline",
+    "catalog_revision",
+    "result"
+  ]
+}

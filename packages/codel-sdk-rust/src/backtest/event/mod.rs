@@ -1,5 +1,8 @@
-//! Independent simulations over frozen event data. Only the preparation
+//! Simulations over frozen event data. Only the preparation
 //! adapter may consult a resolver. Evaluation sees immutable observations.
+mod continuous;
+pub use continuous::{run_continuous, Commit, InitialState, StateRead, StateReport};
+use continuous::{Store, Transaction};
 mod evidence;
 mod matcher;
 mod prepare;
@@ -90,12 +93,16 @@ pub struct EventSide {
     pub result: Side,
     pub input_fields: Vec<String>,
     pub evidence_used: Vec<EventEvidence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<StateReport>,
 }
 #[derive(Debug, Serialize)]
 pub struct EventDiff {
     #[serde(flatten)]
     pub decision: Diff,
     pub source_substituted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writes_changed: Option<bool>,
 }
 #[derive(Debug, Serialize)]
 pub struct EventResult {
@@ -154,9 +161,37 @@ fn evaluate_side(
     row: &EventRow,
     positions: &evidence::Positions<'_>,
     cancelled: &impl Fn() -> bool,
-) -> Result<EventSide> {
+    index: usize,
+    mut store: Option<&mut Store>,
+) -> Result<(EventSide, Transaction)> {
     check(cancelled)?;
     let (facts, input_fields) = input(policy, &row.facts, plan.input_mode);
+    let mut tx = Transaction::default();
+    if let Some(blocker) = store.as_deref().and_then(|s| s.blocked.as_ref()) {
+        let result = Side {
+            status: Status::Blocked,
+            diagnostic: Some(super::Diagnostic {
+                code: "E_BLOCKED".into(),
+                stage: "simulate",
+                reason: Some("blocked_by_missing_state"),
+                blocked_by: Some(blocker.clone()),
+                kind: String::new(),
+                resource_id: String::new(),
+                candidate_indices: vec![],
+                index_source: None,
+            }),
+            ..Side::from_trace(&[], vec![])
+        };
+        return Ok((
+            EventSide {
+                result,
+                input_fields: vec![],
+                evidence_used: vec![],
+                state: Some(StateReport::default()),
+            },
+            tx,
+        ));
+    }
     let mut cursor = matcher::Cursor::default();
     let mut gap = None;
     let run = codel_engine::evaluate_event(
@@ -167,6 +202,13 @@ fn evaluate_side(
         true,
         |calls| {
             check(cancelled)?;
+            if let Some(state) = store.as_deref_mut() {
+                if let [call] = calls {
+                    if matches!(call.kind.as_str(), "state" | "commit") {
+                        return Ok(vec![state.answer(index, &mut tx, call)?]);
+                    }
+                }
+            }
             cursor
                 .resolve(&row.observations, positions, calls)
                 .map_err(|d| {
@@ -188,15 +230,127 @@ fn evaluate_side(
             }
         })
         .collect();
+    if store.is_some() {
+        let trace = match &run {
+            Ok(record) => &record.trace,
+            Err((_, trace)) => trace,
+        };
+        tx.report.staged = trace
+            .iter()
+            .filter(|e| e["event"] == "staged")
+            .filter_map(|e| e["data"].as_str().map(str::to_owned))
+            .collect();
+    }
     let result = match run {
         Ok(record) => Side::complete(record, cursor.used),
         Err((error, trace)) => Side::failure(trace, cursor.used, gap.ok_or(*error)?),
     };
-    Ok(EventSide {
-        result,
-        input_fields,
-        evidence_used,
+    let state = if let Some(store) = store {
+        if result.status == Status::Missing {
+            store.blocked = Some(row.id.clone());
+        }
+        Some(std::mem::take(&mut tx.report))
+    } else {
+        None
+    };
+    Ok((
+        EventSide {
+            result,
+            input_fields,
+            evidence_used,
+            state,
+        },
+        tx,
+    ))
+}
+
+fn evaluate_row(
+    plan: &EventPlan<'_>,
+    index: usize,
+    row: EventRow,
+    stores: Option<&mut (Option<Store>, Store)>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<EventResult> {
+    let positions = row.index(plan)?;
+    let (left, right) = match stores {
+        Some((b, c)) => (b.as_mut(), Some(c)),
+        None => (None, None),
+    };
+    let baseline = plan
+        .baseline
+        .map(|p| evaluate_side(plan, p, &row, &positions, cancelled, index, left))
+        .transpose()?;
+    let (candidate, tx) = evaluate_side(
+        plan,
+        plan.candidate,
+        &row,
+        &positions,
+        cancelled,
+        index,
+        right,
+    )?;
+    let (status, diff) = if let Some((base, other)) = &baseline {
+        let (status, diff) = compare_sides(&base.result, &candidate.result);
+        (
+            status,
+            diff.map(|decision| EventDiff {
+                source_substituted: evidence::substituted(
+                    &row.observations,
+                    &base.result.observations_used,
+                    &candidate.result.observations_used,
+                ),
+                writes_changed: candidate.state.as_ref().map(|_| other.writes != tx.writes),
+                decision,
+            }),
+        )
+    } else {
+        (
+            match candidate.result.status {
+                Status::Ok => "ok",
+                Status::Error => "error",
+                Status::Missing => "missing",
+                Status::Blocked => "blocked",
+            },
+            None,
+        )
+    };
+    Ok(EventResult {
+        schema_version: SCHEMA_VERSION,
+        index,
+        id: row.id,
+        as_of: row.as_of,
+        status,
+        baseline: baseline.map(|(b, _)| b),
+        candidate,
+        diff,
     })
+}
+
+impl Stats {
+    fn add_event(&mut self, result: &EventResult) {
+        if let Some(base) = &result.baseline {
+            self.add_pair(
+                &base.result,
+                &result.candidate.result,
+                result.status,
+                result.diff.as_ref().map(|d| &d.decision),
+            );
+        } else {
+            self.add_single(&result.candidate.result);
+        }
+    }
+    fn finish_events(self, plan: &EventPlan<'_>, count: usize) -> RunSummary {
+        match plan.baseline {
+            Some(baseline) => self.finish(
+                Plan {
+                    baseline,
+                    candidate: plan.candidate,
+                },
+                count,
+            ),
+            None => self.finish_single(plan.candidate, count),
+        }
+    }
 }
 
 /// Supply preflighted rows with unique IDs. As with Record runs, the caller
@@ -212,72 +366,14 @@ pub fn run_events(
     let count = workers::ordered(
         plan.workers,
         rows,
-        |index, row| {
-            let positions = row.index(&plan)?;
-            let baseline = plan
-                .baseline
-                .map(|policy| evaluate_side(&plan, policy, &row, &positions, &cancelled))
-                .transpose()?;
-            let candidate = evaluate_side(&plan, plan.candidate, &row, &positions, &cancelled)?;
-            let (status, diff) = if let Some(base) = &baseline {
-                let (status, diff) = compare_sides(&base.result, &candidate.result);
-                (
-                    status,
-                    diff.map(|decision| EventDiff {
-                        source_substituted: evidence::substituted(
-                            &row.observations,
-                            &base.result.observations_used,
-                            &candidate.result.observations_used,
-                        ),
-                        decision,
-                    }),
-                )
-            } else {
-                (
-                    match candidate.result.status {
-                        Status::Ok => "ok",
-                        Status::Error => "error",
-                        Status::Missing => "missing",
-                    },
-                    None,
-                )
-            };
-            Ok(EventResult {
-                schema_version: SCHEMA_VERSION,
-                index,
-                id: row.id,
-                as_of: row.as_of,
-                status,
-                baseline,
-                candidate,
-                diff,
-            })
-        },
+        |index, row| evaluate_row(&plan, index, row, None, &cancelled),
         |result| {
             sink(result)?;
-            if let Some(base) = &result.baseline {
-                stats.add_pair(
-                    &base.result,
-                    &result.candidate.result,
-                    result.status,
-                    result.diff.as_ref().map(|d| &d.decision),
-                );
-            } else {
-                stats.add_single(&result.candidate.result);
-            }
+            stats.add_event(result);
             progress(result.index + 1);
             Ok(())
         },
         &cancelled,
     )?;
-    Ok(match plan.baseline {
-        Some(baseline) => stats.finish(
-            Plan {
-                baseline,
-                candidate: plan.candidate,
-            },
-            count,
-        ),
-        None => stats.finish_single(plan.candidate, count),
-    })
+    Ok(stats.finish_events(&plan, count))
 }

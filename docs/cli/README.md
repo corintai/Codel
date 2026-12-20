@@ -1,6 +1,6 @@
 # Codel CLI
 
-[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md)
+[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Agent tools](agent-tools.md)
 
 ## Installation
 
@@ -230,12 +230,32 @@ codel daemon stop
 codel execute -p demo --no-daemon
 ```
 
+The 60-second deadline includes startup and reply. Startup has a five-second
+budget, including time spent waiting for a stopping daemon to finish its
+requests. A handoff timeout means the client has not sent the request.
+A timeout after sending leaves the outcome unknown. State may still commit. The
+client never resends a sent request. Inspect `daemon status` for worker
+and queue capacity, active and queued requests, completions, errors,
+rejections, expirations and failed replies.
+
 Use `codel daemon start` to start it explicitly. Set `CODEL_NO_DAEMON=1`
 to keep a script in single-process mode. See the
 [local CLI daemon](../architecture.md#local-cli-daemon) for
 cache keys, runtime reuse, limits and automatic shutdown.
 
 ## Check SQL schemas on demand
+
+To inspect SQL and HTTP endpoint declarations locally, run
+
+```sh
+codel catalog check --plan --bindings examples/config/fraud/bindings.yaml
+```
+
+The plan reports provider IDs, endpoint fields, variable names, logical
+Feature sources, Lists, State stores and whether a provider only delivers Actions. A literal
+endpoint has a null variable. The plan never resolves variables, prints
+endpoint values, contacts providers or publishes a Catalog. It requires
+an explicit file and cannot be combined with `--provider`.
 
 Run `catalog check` against trusted Resource Bindings when configuring a deployment.
 The CLI and SDK start without this probe. Refresh, compilation and fixture
@@ -404,7 +424,8 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
   Review the source path, field and suggested replacement before applying a fix.
 - `lint` includes compiler warnings and reports unreferenced Rules and simple unreachable
   rows such as a repeated condition or a row after a literal true guard.
-  Warnings are advisory. More complex Boolean implications can go undetected.
+  Warnings are advisory by default. Use `lint --strict` to fail on them.
+  More complex Boolean implications can go undetected.
 - `test` accepts a single request and expectation or two nonempty, aligned
   JSON arrays. `--coverage` counts evaluated Rules, executed steps and
   selected Registry, router, conclusion and decision rows across all cases.
@@ -413,8 +434,9 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
   request object or an array of objects in the baseline root. A change
   to any decision field counts, even with an unchanged outcome. The report
   includes aggregate transitions and the first 100 changed indices and
-  field names. Evaluation failures stop the command. Use the SDK and
-  controlled providers for comparisons involving external calls.
+  field names. Evaluation failures stop the command in request mode.
+  Use [Record comparisons](agent-tools.md#offline-workflow) for external
+  calls and effect checks.
 - `bench` runs one warmup and reports P50, P95 and P99 in nanoseconds for
   repeated executions of a single request. Compilation, input cloning and
   result comparison are outside the timer. Use a release binary.
@@ -423,4 +445,5 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-20 | Explain how to inspect endpoint declarations offline. |
 | 2026-12-19 | Consolidate installation, authoring and runtime commands. |

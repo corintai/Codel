@@ -1,0 +1,74 @@
+name: Codel integration and package rehearsal
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: python3 -m pip install auditwheel patchelf
+      - run: ./scripts/test.sh release --output dist/acceptance
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-${{ matrix.os }}
+          path: |
+            dist/acceptance/report.*
+            dist/acceptance/*.diagnostic.txt
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix packages/codel-sdk-typescript
+      - run: python3 -m pip install numpy lightgbm xgboost
+      - run: ./scripts/test.sh integration --output dist/acceptance
+      - if: always()
+        run: ./scripts/test.sh stress --rounds 12 --restart-every 6 --output dist/stress
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration
+          path: |
+            dist/acceptance/report.*
+            dist/acceptance/*.diagnostic.txt
+            dist/stress/report.*
+            dist/stress/*.diagnostic.txt
+            dist/stress/stress.json

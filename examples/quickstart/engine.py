@@ -1,0 +1,71 @@
+"""Run the example policies in a private Codel home, without dispatching Actions."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from examples.test.run import ROOT, policy_command, providers
+from examples.test.scenario_databases import databases
+
+
+def invoke(cmd, env):
+    response = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    if response.returncode:
+        raise RuntimeError(response.stderr.strip() or response.stdout.strip() or "Codel execution failed.")
+    return json.loads(response.stdout)
+
+
+def source(cli, domain, env, group):
+    root = ROOT / "policies" / domain
+    symbol = "pipeline." + group["pipeline"]
+    metadata = invoke([cli, "inspect", "--policy", root, "--offline", symbol], env)
+    return root / metadata["node"]["source"]
+
+
+def build():
+    print("Preparing the Codel CLI. The first build may take a few minutes...", flush=True)
+    build = subprocess.run(["cargo", "build", "--locked", "--quiet", "-p", "codel-cli",
+                            "--message-format=json-render-diagnostics"],
+                           check=True, stdout=subprocess.PIPE, text=True)
+    for line in build.stdout.splitlines():
+        artifact = json.loads(line)
+        if artifact.get("executable") and artifact["target"]["name"] == "codel":
+            return Path(artifact["executable"])
+    raise RuntimeError("Cargo did not return a path for the Codel CLI.")
+
+
+@contextmanager
+def session(keys, configured):
+    with TemporaryDirectory(prefix="codel-tour-") as tmp, providers(Path(tmp)) as env:
+        for key in list(env):
+            if key.startswith(("CODEL_", "CORINT_SCENARIO_")) and key not in (
+                "CORINT_SCENARIO_DB", "CORINT_SCENARIO_QUOTA", "CORINT_SCENARIO_CHECKS"
+            ):
+                del env[key]
+        env.update(CODEL_HOME=tmp, CODEL_NO_DAEMON="1")
+        if keys:
+            target = "Docker containers" if configured is None else "isolated test databases"
+            print(f"Preparing synthetic data in {target}...", flush=True)
+        with databases(keys, configured) as urls:
+            yield {**env, **urls}
+        if keys:
+            print("Removed temporary databases.")
+
+
+def explain(cli, domain, env, requests):
+    # Replay the prefix into a fresh store on edits, including any State commits.
+    with TemporaryDirectory(dir=env["CODEL_HOME"]) as work:
+        facts = Path(work) / "request.json"
+        cmd = policy_command(cli, "explain", domain) + ["--facts", str(facts), "--no-daemon"]
+        local = dict(env, CORINT_SCENARIO_QUOTA=str(Path(work) / "quota.sqlite"))
+        return [evaluate(cmd, facts, local, request) for request in requests]
+
+
+def evaluate(cmd, facts, env, request):
+    facts.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
+    record = invoke(cmd, env)
+    if "Ok" not in record["result"]:
+        raise RuntimeError(json.dumps(record["result"]))
+    return record

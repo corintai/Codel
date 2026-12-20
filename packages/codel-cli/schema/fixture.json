@@ -1,0 +1,169 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel fixture v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "as_of": {
+      "type": "integer"
+    },
+    "timestamps": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "responses": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "calls": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "check_args": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "as_of": {
+            "type": "integer"
+          },
+          "facts": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "responses": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "expected": {
+            "$ref": "#/definitions/expected"
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name",
+          "calls"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "expected"
+            ]
+          },
+          {
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "as_of",
+    "responses",
+    "calls"
+  ],
+  "definitions": {
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "enum": [
+            "APPROVE",
+            "DECLINE",
+            "PASS",
+            "REVIEW",
+            "HOLD"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]*$"
+              },
+              "visibility": {
+                "enum": [
+                  "PUBLIC",
+                  "INTERNAL"
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "visibility"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string",
+                "minLength": 1
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "minItems": 0
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "state_after": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Check listed committed writes. An empty object asserts that no writes were committed."
+        }
+      },
+      "required": [
+        "outcome"
+      ]
+    }
+  }
+}

@@ -113,6 +113,7 @@ class Policy {
     else this.provider = provider
   }
   get revision() { return this._revision }
+  inspect(resource) { return request({ op: 'inspect', handle: this.handle, resource }) }
   catalog() { return request({ op: 'catalog', handle: this.handle }) }
   static withBindings(root, bindings, entry, input) {
     return new this(root, undefined, entry, input, bindings)
@@ -200,4 +201,4 @@ class Engine extends Policy {
 function checkSqlSchema(bindings, provider) {
   return request({ op: 'check_sql_schema', bindings, provider_id: provider })
 }
-module.exports = { Engine, Policy, CodelRecord, CodelError, StateConflict, checkSqlSchema, validate: source => request({ op: 'validate', source }) }
+module.exports = { capabilities: () => request({ op: 'capabilities' }), Engine, Policy, CodelRecord, CodelError, StateConflict, checkSqlSchema, validate: source => request({ op: 'validate', source }) }

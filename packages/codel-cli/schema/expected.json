@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel expected v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "outcome": {
+      "enum": [
+        "APPROVE",
+        "DECLINE",
+        "PASS",
+        "REVIEW",
+        "HOLD"
+      ]
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "visibility": {
+            "enum": [
+              "PUBLIC",
+              "INTERNAL"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "visibility"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "minItems": 0
+    },
+    "set": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "state_after": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Check listed committed writes. An empty object asserts that no writes were committed."
+    }
+  },
+  "required": [
+    "outcome"
+  ]
+}

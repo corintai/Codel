@@ -1,6 +1,6 @@
 # Backtest and compare policies
 
-Use `backtest` for a complete offline run or [`diff --records`](#compare-historical-records-offline) for a sampled report. Both commands accept historical Records. Only `backtest` accepts independent Events. Continuous State simulation is still planned.
+Use `backtest` for a complete offline run or [`diff --records`](#compare-historical-records-offline) for a sampled report. Both commands accept historical Records. Use `backtest` for [independent Events](#backtest-independent-events) or [ordered State simulation](#backtest-continuous-events).
 
 ## Backtest independent Records
 
@@ -8,7 +8,18 @@ Use `backtest` for a complete per-request comparison. Point `--baseline`
 at the original policy and `--policy` at the candidate. Each JSONL line
 requires `schema_version: 1`, `kind: "record"`, a unique nonblank string
 `id` and the complete original Codel `record`. Preserve numeric types.
-Split datasets by original policy revision.
+Split datasets by original policy revision and recorded Catalog revision.
+Use `--catalog FILE` for both policies or supply `--baseline-catalog FILE`
+to replay the original snapshot against a different candidate Catalog.
+If the resolved calls change, the candidate needs matching observations
+even when both policies have identical source. Changing a Feature
+source's timestamp or projected input type requires evidence for the
+new query. A description-only change can reuse the original observation.
+Keep [query metadata](../sdk/rust.md) intact when exporting Events and
+supplements, including failed queries. When the two Catalogs disagree
+on List matching, Model outputs or State value type, include the resolved
+declaration for each observation. Ambiguous source declarations fail
+validation with `E_DATASET`.
 
 Run this example from a checkout with a freshly built CLI. It uses one
 fixture and compares the policy with itself. Expect one unchanged decision.
@@ -96,6 +107,40 @@ The runner never calls live providers or carries writes to another row.
 Mocks require `--allow-mock`. Inspect each side's `input_fields` and
 `evidence_used` in [the results](../domains/backtesting/design.md#p2-b-event-results).
 
+## Backtest continuous Events
+
+Use continuous mode to test how committed writes change later decisions.
+Supply Events in nondecreasing `as_of` order. Ties follow file order. Include
+frozen observations for external calls and omit all State reads and commits.
+The following run approves the first two requests and reviews the third.
+
+```sh
+work=$(mktemp -d)
+for id in 1 2 3; do
+  printf '%s\n' "{\"schema_version\":1,\"kind\":\"event\",\"id\":\"$id\",\"as_of\":1000,\"facts\":{\"operation\":\"case.review\",\"case_id\":\"A\",\"assigned\":true,\"severity\":\"normal\",\"age_hours\":1},\"observations\":[]}"
+done > "$work/events.jsonl"
+target/debug/codel backtest --policy tests/policies/case-review \
+  --dataset "$work/events.jsonl" --mode continuous --initial-state empty \
+  --output "$work/results"
+cat "$work/results/decisions.jsonl"
+```
+
+Use one worker. Add `--baseline DIR` to run two isolated histories. Replace
+`empty` with a [complete snapshot](../domains/backtesting/roadmap.md#continuous-simulation)
+to start with known values. Supply a frozen `--catalog FILE` when the policy
+omits State value types. It applies to both policies unless overridden by
+`--baseline-catalog FILE`. The manifest records the Catalog revision, initial
+state choice or snapshot hash, and the assumed file order. Both manifest
+and summary mark `history=assumed_scenario`. Check `denominator` and
+`excluded` in the summary before interpreting results. A paired denominator
+counts only rows where both sides returned decisions.
+
+Inspect each side's `state.reads`, `staged` and `commit` and the pair's
+`diff.writes_changed`. Missing or ambiguous evidence blocks later requests
+on that side. See `blocked_by` for the first gap. To reproduce a row, replay
+the prefix from the same initial state. A simulation alone cannot establish
+production write order.
+
 ## Compare historical records offline
 
 ```sh
@@ -110,6 +155,12 @@ match an unused recorded call in order, including its declaration and
 parameters. Unneeded observations may be skipped. A new or changed call
 is incomparable, even if it could otherwise fall back. Commits are matched
 as data. Neither operation contacts providers or persists State.
+
+For a Record with `catalog_revision`, supply the original snapshot with
+`--catalog FILE` to `replay` and `diff --records`. Group records by revision.
+Missing or mismatched snapshots prevent replay. Older records without
+this field still require exact call and result matches. Supply the original
+snapshot if it was used to resolve those declarations.
 
 Inspect `comparable`, `incomparable`, `missing` and `errors` before interpreting
 transitions. Only successful pairs contribute to distributions. The report

@@ -494,6 +494,35 @@ fn state_routes_must_resolve_to_one_store_before_any_mutation() {
         .contains("not attempted"));
     assert!(!dir.path().join("left.db").exists());
     assert!(!dir.path().join("right.db").exists());
+
+    // R007 also specifies the error visible to a policy's caller.
+    let policy = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+state:
+  - {id: a, from: a, key: facts.uid, value_type: INTEGER}
+  - {id: b, from: b, key: facts.uid, value_type: INTEGER}
+pipeline:
+  id: p
+  step:
+    - {id: first, state: a, operation: INCREMENT, value: 1, next: second}
+    - {id: second, state: b, operation: INCREMENT, value: 1, next: end}
+  decision: [{default: true, results: {outcome: PASS}}]
+"#;
+    let program = codel_compiler::compile(
+        &["registry.yaml"],
+        "name: demo\nfields: {uid: {type: INTEGER, required: true}}",
+        |_| Ok(policy.to_owned()),
+    )
+    .unwrap();
+    let record = codel_engine::execute(&program, &rt, json!({"uid":1}), 120, true);
+    let error = record.result.as_ref().unwrap_err();
+    assert_eq!(error.code, "E_STATE_COMMIT");
+    assert!(error.message.contains("not attempted"));
+    assert_eq!(codel_engine::replay(&program, &record).unwrap(), record);
+    for id in ["a", "b"] {
+        let read = call("state", id, json!(1), V::Null);
+        assert_eq!(rt.call(&read).unwrap()["found"], false);
+    }
 }
 
 #[test]

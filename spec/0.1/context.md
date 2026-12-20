@@ -9,6 +9,11 @@ if explicitly declared. No global field such as `event_type` or `operation`
 is required. All calls see the same input. Reading it performs no lookup.
 A Pipeline never redeclares inputs.
 
+When accepting raw JSON, reject repeated object keys at any depth with
+`E_INPUT_SCHEMA` before constructing the facts map. Compare decoded keys,
+so `{"a":1,"\u0061":2}` is invalid. Hosts that pass a materialized map
+must check uniqueness while decoding the original request.
+
 For example, a request `{"action":"document.read"}` exposes `facts.action`
 when the schema declares that field. A Registry may also route every valid
 request to one Pipeline with `when: "true"`.

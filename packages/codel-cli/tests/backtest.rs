@@ -530,3 +530,110 @@ mod supplement;
 
 #[path = "backtest/events.rs"]
 mod events;
+
+#[test]
+fn sqlite_pushdown_records_the_window_contract_for_offline_comparison() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let db = root.join("events.sqlite");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE events(uid TEXT, occurred INTEGER, posted INTEGER, amount INTEGER);
+         INSERT INTO events VALUES ('u',unixepoch()-5,unixepoch()+86400,17);",
+        )
+        .unwrap();
+    fs::write(root.join("registry.yaml"), r#"codel: "0.1"
+registry: [{when: "true", pipeline: check}]
+feature: [{id: total, from: events, aggregate: {method: SUM, field: amount, where: uid == facts.uid, window: 1h}}]
+pipeline:
+  id: check
+  decision:
+    - when: feature.total == null
+      results: {outcome: PASS}
+    - default: true
+      results: {outcome: REVIEW}
+"#).unwrap();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: t\nfields: {uid: {type: STRING, required: true}}",
+    )
+    .unwrap();
+    fs::write(root.join("request.json"), r#"{"uid":"u"}"#).unwrap();
+    let cli = |args: &[&str]| {
+        let r = Command::new(env!("CARGO_BIN_EXE_codel"))
+            .current_dir(root)
+            .env("CODEL_HOME", root.join("home"))
+            .env("TEST_SQLITE_DB", format!("sqlite://{}", db.display()))
+            .arg("--no-daemon")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            r.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+        serde_json::from_slice::<Value>(&r.stdout).unwrap()
+    };
+    for (timestamp, outcome) in [("occurred", "REVIEW"), ("posted", "PASS")] {
+        let binding = json!({"provider":[{"id":"db","type":"sql","driver":"sqlite","default_schema":"main","url":"${TEST_SQLITE_DB}",
+            "feature_sources":{"events":{
+                "fields":{"uid":"STRING","occurred":"INTEGER","posted":"INTEGER","amount":"INTEGER"},
+                "timestamp":timestamp,"aggregate":{"dimensions":["uid"],"methods":["SUM"]}
+            }}
+        }]});
+        fs::write(root.join("bindings.json"), binding.to_string()).unwrap();
+        let catalog = format!("{timestamp}.json");
+        cli(&["catalog", "refresh", "--bindings", "bindings.json"]);
+        cli(&["catalog", "export", "--output", &catalog]);
+        let record = cli(&[
+            "explain",
+            "--bindings",
+            "bindings.json",
+            "--record",
+            "record.json",
+        ]);
+        let pushed = &record["observations"][0]["response"]["Ok"];
+        assert_eq!(pushed["aggregate"], "SUM");
+        assert_eq!(pushed["timestamp"], timestamp);
+        assert_eq!(pushed["input_type"], "INTEGER");
+        let replay = cli(&[
+            "replay",
+            "--offline",
+            "--catalog",
+            &catalog,
+            "--record",
+            "record.json",
+        ]);
+        assert_eq!(replay["outcome"], outcome);
+        if timestamp == "occurred" {
+            fs::write(
+                root.join("input"),
+                json!({"id":"a","kind":"record","schema_version":1,"record":record}).to_string(),
+            )
+            .unwrap();
+        }
+    }
+    fs::remove_file(&db).unwrap();
+    cli(&[
+        "backtest",
+        "--offline",
+        "--baseline",
+        ".",
+        "-p",
+        ".",
+        "--baseline-catalog",
+        "occurred.json",
+        "--catalog",
+        "posted.json",
+        "--dataset",
+        "input",
+        "--output",
+        "out",
+    ]);
+    let row = read(&root.join("out/decisions.jsonl"));
+    assert_eq!(row["baseline"]["decision"]["outcome"], "REVIEW");
+    assert_eq!(row["candidate"]["status"], "missing");
+    assert!(row["diff"].is_null());
+}

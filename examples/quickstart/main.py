@@ -1,0 +1,184 @@
+"""Explore Codel decisions using the repository's synthetic examples."""
+import argparse
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+
+from examples.test.run import ROOT, DOMAINS, groups, matches, check_bindings
+from examples.test.scenario_databases import configuration, required, handle_termination, check_tools, prerequisites
+from .engine import build, explain, session, source
+from .menu import choose, explore, numbered, show, summary
+
+
+TITLES = {"risk": "Credit Risk", "fraud": "Fraud Prevention", "security": "Data Security",
+          "agent-governance": "Agent Governance"}
+
+
+def select(suites):
+    domains = numbered(suites)
+    while True:
+        print("\nWelcome to Codel\nExplore a decision, inspect the policy or change the input.\n")
+        for key, domain in domains.items():
+            print(f"  {key}. {TITLES[domain]} ({len(suites[domain])} scenarios)")
+        print("  5. Run All Scenarios\n  0. Exit")
+        key = choose("Choose a domain", [*domains, "5", "0"], "1")
+        if key == "0":
+            return
+        if key == "5":
+            yield suites, False
+            continue
+        domain = domains[key]
+        options = numbered(suites[domain])
+        while True:
+            print(f"\n{TITLES[domain]}")
+            for number, group in options.items():
+                suffix = " [SQL]" if group.get("requires_env") else ""
+                print(f'  {number:>2}. {group["title_en"]}{suffix}')
+            key = choose("Scenario  ·  A Run domain  ·  0 Back  ·  Q Quit", [*options, "a", "0"], "1")
+            if key == "0":
+                break
+            if key == "a":
+                yield {domain: suites[domain]}, False
+            else:
+                yield {domain: [options[key]]}, True
+
+
+def setup(selection, args):
+    keys = required(g for items in selection.values() for g in items)
+    if not keys:
+        return False, None
+    if args.docker:
+        check_tools(keys, False)
+        return True, None
+    if args.configured:
+        check_tools(keys, True)
+        return True, configuration(keys, interactive=not args.all)
+    if not args.all and sys.stdin.isatty():
+        print("SQL bindings for this selection: " + ", ".join(keys))
+        print("Test data will be generated and removed automatically.")
+        if "psql" in prerequisites(keys, False):
+            print("PostgreSQL and RisingWave scenarios require psql, including in Docker mode.")
+        mode = choose("D Disposable Docker  ·  C Configure test servers  ·  S Skip SQL", ["d", "c", "s"], "s")
+        if mode != "s":
+            check_tools(keys, mode == "c")
+        if mode == "c":
+            return True, configuration(keys, interactive=True)
+        return mode == "d", None
+    return False, None
+
+
+def run(cli, selection, external, configured, interactive):
+    passed = failed = skipped = 0
+    quit_requested = False
+    for domain, items in selection.items():
+        active = []
+        for group in items:
+            if group.get("requires_env") and not external:
+                count = len(group["examples"])
+                print(f'Skipping {group["title_en"]} ({count} cases). Run ./quickstart.sh --docker or --configured to include it.')
+                skipped += count
+            else:
+                active.append(group)
+        if not active:
+            continue
+        with session(required(active), configured) as env:
+            for group in active:
+                path = source(cli, domain, env, group)
+                print(f'\n{TITLES[domain]} / {group["title_en"]}\n{group["hint_en"]}')
+                print(f"Policy: {path.relative_to(ROOT.parent)}", flush=True)
+                cases = group["examples"]
+                records = explain(cli, domain, env, [case["request"] for case in cases])
+                for index, (case, record) in enumerate(zip(cases, records, strict=True), 1):
+                    print(f"  {index}. {summary(case, record)}")
+                    if matches(record["result"]["Ok"], case["expected"]):
+                        passed += 1
+                    else:
+                        failed += 1
+                        show("Mismatch. Expected", case["expected"])
+                        show("Received", record["result"]["Ok"])
+                if interactive:
+                    try:
+                        explore(cli, domain, env, group, records, path)
+                    except EOFError:
+                        quit_requested = True
+                        break
+        if quit_requested:
+            break
+    print(f"\n{passed} passed, {failed} failed, {skipped} skipped")
+    return failed, quit_requested
+
+
+def resolve_cli(value):
+    if not value:
+        return None
+    base = Path(os.environ.get("CODEL_CALLER_PWD", Path.cwd()))
+    if os.sep in value:
+        return (base / value).resolve()
+    search = os.pathsep.join(str(base / path) for path in os.get_exec_path())
+    binary = shutil.which(value, path=search)
+    if not binary:
+        raise ValueError(f"Cannot find {value} on PATH.")
+    return Path(binary).resolve()
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="./quickstart.sh", description=__doc__)
+    parser.add_argument("--all", action="store_true", help="run all available scenarios without prompts")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--configured", action="store_true", help="create temporary databases on configured test servers")
+    mode.add_argument("--docker", "--external", action="store_true", help="include disposable SQL databases (Docker and psql)")
+    parser.add_argument("--cli", help="use a compatible Codel binary instead of building from source")
+    args = parser.parse_args()
+    if sys.version_info < (3, 11):
+        parser.error("Python 3.11 or newer is required.")
+    suites = {domain: groups(domain) for domain in DOMAINS}
+    print("Synthetic data only. Actions are displayed and never sent.")
+    if not args.docker and not args.configured:
+        print("Scenarios marked [SQL] can use Docker or a configured test server.")
+    status = 0
+    try:
+        cli = resolve_cli(args.cli)
+        for selection, interactive in ([(suites, False)] if args.all else select(suites)):
+            try:
+                external, configured = setup(selection, args)
+            except (ValueError, RuntimeError) as error:
+                if args.all or not sys.stdin.isatty():
+                    raise
+                print(error)
+                continue
+            with handle_termination():
+                active = [domain for domain, items in selection.items()
+                          if external or any(not g.get("requires_env") for g in items)]
+                if active and cli is None:
+                    cli = build()
+                for domain in active:
+                    check_bindings(cli, domain)
+                failed, quit_requested = run(cli, selection, external, configured, interactive)
+                if failed:
+                    status = 1
+                if quit_requested:
+                    break
+    except EOFError:
+        print("\nGoodbye.")
+    except KeyboardInterrupt:
+        print("\nCancelled.")
+        return 130
+    except subprocess.TimeoutExpired as error:
+        print(f"{error.cmd[0]} timed out. Check the database or Docker service.", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as error:
+        print(f"{error.cmd[0]} failed (exit {error.returncode}). See docs/guides/quickstart.md.", file=sys.stderr)
+        return 1
+    except FileNotFoundError as error:
+        print(f"Cannot find {error.filename}. Check the prerequisites in docs/guides/quickstart.md.", file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"Quickstart failed: {error}", file=sys.stderr)
+        return 1
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -158,22 +158,32 @@ fn step_selector_is_unique_and_end_is_reserved() {
     );
 }
 
+fn run_ruleset(doc: &str) -> Result<Value> {
+    compile(doc, CONTRACT).unwrap().execute(
+        json!({"type":"credit_application","credit_score":720}),
+        0,
+        &Unbound,
+    )
+}
+
 #[test]
-fn simultaneous_assignments_local_score_overflow_and_veto() {
-    let run = |doc: &str| {
-        compile(doc, CONTRACT).unwrap().execute(
-            json!({"type":"credit_application","credit_score":720}),
-            0,
-            &Unbound,
-        )
-    };
-    assert_eq!(run(DOC).unwrap()["set"], json!({"old":1,"new":2}));
+fn simultaneous_assignments_and_local_score() {
+    assert_eq!(run_ruleset(DOC).unwrap()["outcome"], "APPROVE");
+    assert_eq!(run_ruleset(DOC).unwrap()["set"], json!({"old":1,"new":2}));
+}
+
+#[test]
+fn ruleset_rejects_score_overflow() {
     assert_eq!(
-        run(&DOC.replace("score: 20", "score: 2147483647"))
+        run_ruleset(&DOC.replace("score: 20", "score: 2147483647"))
             .unwrap_err()
             .code,
         "E_SCORE_OVERFLOW"
     );
+}
+
+#[test]
+fn ruleset_veto_short_circuits_later_rules() {
     let veto = DOC
         .lines()
         .filter(|l| !l.contains("conclusion:"))
@@ -186,7 +196,7 @@ fn simultaneous_assignments_local_score_overflow_and_veto() {
     let veto = veto
         .replace("vars.old: ${vars.limit}", "vars.old: 1")
         .replace("old: ${vars.old}", "old: 1");
-    assert_eq!(run(&veto).unwrap()["outcome"], "DECLINE");
+    assert_eq!(run_ruleset(&veto).unwrap()["outcome"], "DECLINE");
 }
 #[test]
 fn missing_imports_and_cycles_stop_before_execution() {

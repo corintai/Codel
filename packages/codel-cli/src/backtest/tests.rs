@@ -26,6 +26,9 @@ fn fixture(root: &Path) -> Options {
         workers: None,
         output: root.join("result"),
         mode: "independent".into(),
+        initial_state: None,
+        catalog: None,
+        baseline_catalog: None,
         progress: Some("jsonl".into()),
     }
 }

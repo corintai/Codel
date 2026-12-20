@@ -12,6 +12,9 @@ public class Contract {
              Engine live = Engine.withDocument(policyRoot, doc)) {
             var request = new JsonObject();
             request.addProperty("device", "device-7");
+            if (Policy.capabilities().get("catalog_version").getAsInt() != 12 ||
+                    !fixed.inspect("pipeline.screen").getAsJsonArray("impact").contains(new JsonPrimitive("registry.0")))
+                throw new AssertionError("policy inspection");
             if (!fixed.catalog().equals(live.catalog()) ||
                     !"REVIEW".equals(live.execute(request, 0).get("outcome").getAsString()))
                 throw new AssertionError("in-memory bindings");

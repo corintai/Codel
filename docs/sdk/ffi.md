@@ -10,6 +10,31 @@ Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
 
+## Agent capabilities
+
+| Interface | Discover | Query compiled policy |
+|---|---|---|
+| CLI | `codel capabilities` | `codel inspect [KIND.ID]` |
+| Rust | `codel::capabilities()` | `Policy::inspect`, `Policy::usage_index` |
+| C ABI | `{"op":"capabilities"}` | `{"op":"inspect","handle":1,"resource":"pipeline.review"}` |
+| Python and TypeScript | `capabilities()` | `policy.inspect(resource)` |
+| Java | `Policy.capabilities()` | `policy.inspect(resource)` |
+| Go | `Capabilities()` | `policy.Inspect(resource)` |
+
+Use the actual handle. Omit the resource to list identifiers (empty
+string in Go). These calls use the compiled snapshot. With managed Bindings,
+`inspect` resolves types, event time and field dependencies against the same
+snapshot's Catalog and returns its `catalog_revision`. Inspection is static
+and does not query providers. The engine
+manifest describes this build. The CLI also lists its own commands.
+Use the [CLI](../cli/agent-tools.md) for patch previews, finite suites
+and editor protocols. Rust exposes `Policy::verify_domain`, backtest and observation comparison
+APIs directly. Host map constructors may silently collapse duplicate
+keys. Check uniqueness before passing objects. Raw ABI requests and
+provider callback JSON reject duplicates recursively.
+
+## Bundled resources
+
 The request `{"op":"spec"}` needs no handle or provider. Its `ok` object
 maps paths relative to `spec/` to the UTF-8 content bundled with the library.
 

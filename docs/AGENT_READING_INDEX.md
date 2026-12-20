@@ -5,6 +5,9 @@
 Use when a task touches policy authoring, host responsibilities or example decisions.
 
 - skills/codel-toolkit/SKILL.md
+- [Agent contracts and offline verification](cli/agent-tools.md)
+- [Stable language rules](../spec/0.1/rules.md)
+- [Interactive quickstart](guides/quickstart.md)
 - docs/getting-started.md
 - docs/domain-modeling.md
 - spec/0.1/overall.md
@@ -40,6 +43,7 @@ Add when the task involves historical comparisons, offline backtesting or State 
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-20 | Link the guide to exploring examples. |
 | 2026-12-19 | Point agents to the current reference guides. |
 | 2026-12-18 | Update the Resource Catalog authoring link. |
 | 2026-12-18 | Link required external contracts and policy generation. |

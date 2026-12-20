@@ -1,4 +1,5 @@
 """Run the native SDK against disposable SQL and Redis containers."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,9 @@ from tempfile import TemporaryDirectory
 import time
 
 from corint_codel import CodelError, Policy
+
+
+from example_databases import container, handle_termination
 
 
 def docker(*args, **kwargs):
@@ -20,15 +24,14 @@ def run(driver):
     port = 3306 if mysql else 8123
     schema = "velocity" if mysql else "default"
     image = "mysql:8.4" if mysql else "clickhouse/clickhouse-server:25.8-alpine"
-    env = (["-e", "MYSQL_DATABASE=velocity", "-e", "MYSQL_ROOT_PASSWORD=" + password]
-           if mysql else ["-e", "CLICKHOUSE_PASSWORD=" + password])
-    cid = docker("run", "--rm", "-d", "-p", f"127.0.0.1::{port}", *env, image)
-    try:
-        host = docker("port", cid, str(port)).splitlines()[0]
+    env = ({"MYSQL_DATABASE": "velocity", "MYSQL_ROOT_PASSWORD": password}
+           if mysql else {"CLICKHOUSE_PASSWORD": password})
+    with ExitStack() as stack:
+        cid, host = container(stack, image, port, env)
         user = "mysql://root" if mysql else "http://default"
         os.environ["VELOCITY_DB"] = f"{user}:{password}@{host}/" + (schema if mysql else "")
-        client = (["mysql", "-uroot", "-p" + password, schema] if mysql else
-                  ["clickhouse-client", "--password", password, "--multiquery"])
+        client = (["sh", "-c", 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot velocity'] if mysql else
+                  ["clickhouse-client", "--multiquery"])
 
         def sql(statement):
             return docker("exec", "-i", cid, *client, input=statement, stderr=subprocess.DEVNULL)
@@ -73,14 +76,11 @@ def run(driver):
                     except CodelError as e:
                         assert e.diagnostic["code"] == code, e
         print(driver, "direct lookup, typed parameters, history and freshness passed")
-    finally:
-        docker("stop", "-t", "3", cid)
 
 
 def redis_lookup():
-    cid = docker("run", "--rm", "-d", "-p", "127.0.0.1::6379", "redis:7-alpine")
-    try:
-        host = docker("port", cid, "6379").splitlines()[0]
+    with ExitStack() as stack:
+        cid, host = container(stack, "redis:7-alpine", 6379, {})
         os.environ["CODEL_REDIS_URL"] = "redis://" + host
 
         def redis(*args):
@@ -135,11 +135,10 @@ def redis_lookup():
                 except CodelError as error:
                     assert error.diagnostic["code"] == "E_BINDING", error
         print("Redis scalar, Hash, JSON, missing values and invalid components passed")
-    finally:
-        docker("stop", "-t", "3", cid)
 
 
 if __name__ == "__main__":
-    redis_lookup()
-    for database in ("mysql", "clickhouse"):
-        run(database)
+    with handle_termination():
+        redis_lookup()
+        for database in ("mysql", "clickhouse"):
+            run(database)

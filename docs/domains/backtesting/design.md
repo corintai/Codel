@@ -1,10 +1,11 @@
 # Offline policy backtesting
 
-The Rust SDK and CLI support three independent workflows. [Independent Records](../../cli/backtesting.md#backtest-independent-records)
+[Independent Records](../../cli/backtesting.md#backtest-independent-records)
 verify the original decision. P2-A also lets the candidate use supplemental
 historical evidence. [Independent Events](../../cli/backtesting.md#backtest-independent-events)
-simulate one or two policies from frozen requests. All three modes publish
-six result files. P3 continuous State and host integrations remain planned.
+simulate one or two policies from frozen requests. [Continuous Events](../../cli/backtesting.md#backtest-continuous-events)
+carry each policy's committed State forward. All four workflows publish
+six result files.
 
 [Recording](#production-recording) · [Architecture](#execution-architecture) · [CLI](#agent-invocation) ·
 [Inputs](#dataset-contract) · [Repeated calls](#repeated-calls) · [Outputs](#result-files) ·
@@ -108,7 +109,7 @@ failures, protecting the full archive and reconciling pending writes without
 client retries are host integration requirements. Local P1 runs can proceed
 independently. Replay never retries a production write. A request's
 observations cover only the keys it touched and cannot replace a starting
-snapshot in the [continuous simulation proposal](roadmap.md).
+snapshot in the [continuous simulation](roadmap.md).
 
 ### Execution architecture
 
@@ -196,12 +197,14 @@ no progress stream.
 | P1 | `record` | `independent` | Required | Can the original decision be reproduced and the candidate evaluated from the same evidence? |
 | P2-A | `record` with `--supplement` | `independent` | Required | What changes when the candidate also reads historical data absent from this request's Record? |
 | P2-B | `event` | `independent` | Optional | What does each policy return for these facts and per-request observations? |
+| P3 | `event` with `--initial-state FILE` or `empty` | `continuous` | Optional | How do earlier State writes change later decisions? |
 
 Require `--policy`, `--dataset` and `--output`. Reject unsupported combinations. Never infer a baseline
 from the first record, a deployed version or the working directory.
-Accept
-no binding files or live catalog resolution. Event simulations carry
-their own observations.
+The CLI never resolves live bindings. Supply a frozen `--catalog FILE`
+for offline type resolution. It covers both sides unless a separate
+`--baseline-catalog FILE` is provided. Each supplied Catalog revision
+appears in the corresponding manifest identity.
 
 The CLI checks the following independent-mode options after identifying
 the dataset kind.
@@ -412,7 +415,7 @@ Without `--supplement` the CLI takes the P1 path for Records.
    contract can fail with `E_INPUT_SCHEMA` before any read. Preserve the
    baseline and count a row error. Use P2-B for a separately reconstructed
    request. State and commit calls remain subject to [P1 matching](#state-and-ordering).
-   Evolving State is planned for P3.
+   Use [continuous Events](roadmap.md#continuous-simulation) for evolving State.
 
 The example below expands one JSONL line. At second 100000, T003 has
 `amount=15000`, `risk_score=60` and `device_id="D1"`. Both policies decline
@@ -682,7 +685,9 @@ Discard all staged or simulated effects at the request boundary. A new commit
 without matching evidence is incomparable. Evaluate rows concurrently within
 a bounded window and emit them in input order.
 
-See [planned State simulation](roadmap.md) for possible cross-request behavior.
+**Continuous.** Use Event options with one worker, an explicit initial
+state and no State observations. See [ordered simulation](roadmap.md#continuous-simulation)
+for snapshot validation, isolation, commit rules and missing evidence.
 
 ### Result files
 
@@ -826,14 +831,18 @@ example, changing `model.m` from `from: m` to `from: alternate` sets both flags.
 two distinct unchanged snapshots sets only `observations_changed`.
 Neither flag by itself changes the decision or proves a business cause.
 
-The Event manifest pins `dataset_kind=event`, `mode=independent`,
+The Event manifest pins `dataset_kind=event`, `mode` (`independent` or `continuous`),
 `input_mode` (`strict` or `project`), `allow_mock`, the actual
 `max_evaluations` and `max_provider_calls` in `limits`, and the revision
 and input-contract digest of each supplied policy. Use the SDK defaults
 unless limits are explicitly pinned in the plan. Apply the
 [evidence tiers](#reproducibility-and-process-lifecycle) to all supplied
 observations. Cognition reports actual mock consumption, substitutions
-and exclusions separately when interpreting results.
+and exclusions separately when interpreting results. Continuous manifests
+include `history=assumed_scenario`, `ordering=assumed_file_order` and
+`initial_state` with `kind=empty`
+or `kind=snapshot` and `sha256`. See [State reporting](roadmap.md#state-reporting)
+for per-row effects.
 
 ### Counting and exclusions
 
@@ -852,6 +861,11 @@ excluded [before submission](#importing-production-history). Use the same
 inclusive `incomparable` count as historical diff. Ambiguity can reduce the
 number of comparable pairs relative to that command. Side diagnostic counts
 may exceed the number of excluded requests.
+
+Continuous summaries repeat `history=assumed_scenario`. The `denominator`
+counts comparable pairs, or successful decisions for a single policy.
+`excluded` counts each other row once, even when both sides failed.
+A denominator of zero means no comparison is available.
 
 ```text
 total = comparable + incomparable
@@ -905,7 +919,8 @@ of actual consumption in [P2-A](#p2-a-evidence-reporting) and [P2-B](#p2-b-event
 |---|---|
 | Replayed Records only | `strict_record` |
 | Replayed Records with a historical supplement, even if unused | `supplemented_record` |
-| Events without mocks | `historical_event` |
+| Independent Events without mocks | `historical_event` |
+| Continuous Events without mocks | `continuous_scenario` |
 | Any supplied mock, even if unused | `synthetic_mixed` |
 
 Consumers must reject unknown tiers before analysis. A [fixture-generated Record](../../../packages/codel-sdk-rust/src/fixtures.rs)
@@ -963,6 +978,7 @@ The [archived proposals](../../archive/backtesting/implementation-options.md) ex
 | P1 | Independent comparisons on existing Records, repeated-call checks, all six artifacts, progress, cancellation and atomic publication. |
 | P2-A | Independent Records with candidate-only supplemental reads, per-call provenance and bounded parallel execution. |
 | P2-B | Independent Events, optional input projection, ordered and snapshot matching, candidate-only and paired results. |
+| P3 | Continuous Events with private State, atomic commits and ordered provenance. |
 
 Connect Cognition's `EvaluateStrategy.backtest` at the first phase that
 supports its inputs. If only business events exist, use P2-B. Resolve policy
@@ -989,7 +1005,7 @@ cargo test --locked -p codel-cli --bin codel backtest
 cargo test --locked -p codel-engine -p codel -p codel-cli
 ```
 
-See the [acceptance criteria](acceptance.md) for supported workflows.
+See the [acceptance criteria](acceptance.md) and [P3 cases](roadmap.md#p3-continuous-state) for supported workflows.
 [Future checks](roadmap.md#future-acceptance-criteria) cover proposals.
 
 ## Revision History

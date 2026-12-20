@@ -100,7 +100,7 @@ def check(cli, tmp):
     links(readme, bundle)
 
     counts = dict(documents=0, commands=0, bindings=0)
-    files = subprocess.check_output(["git", "ls-files", "-z", "*.md"], cwd=ROOT)
+    files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md"], cwd=ROOT)
     for name in files.decode().strip("\0").split("\0"):
         path = ROOT / name
         links(path, ROOT)

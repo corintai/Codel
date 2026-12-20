@@ -62,11 +62,11 @@ fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
                 "scope": {"region":"a"},
                 "feature_sources": {
                     "attempts": {
-                        "fields": {"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
+                        "fields": {"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER","price":"NUMBER","fixed_price":"NUMBER"},
                         "timestamp": "occurred",
                         "aggregate": {
                             "dimensions": ["uid"],
-                            "methods": ["COUNT","DISTINCT","SUM","AVG","MIN","MAX","STDDEV"]
+                            "methods": ["COUNT","DISTINCT","SUM","AVG","MIN","MAX","STDDEV","MEDIAN","PERCENTILE"]
                         }
                     }
                 }
@@ -88,7 +88,125 @@ fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
     Runtime::from_bindings(bindings, Path::new(".")).unwrap()
 }
 
+// The seed is shared with every SQL driver. SQLite reads only the scoped
+// raw rows here. The row provider applies predicates, window and reduction.
+fn raw_rows() -> Vec<V> {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(DDL).unwrap();
+    let mut query = db
+        .prepare("SELECT uid, occurred, status, amount, price, fixed_price FROM attempts WHERE region='a'")
+        .unwrap();
+    query
+        .query_map([], |r| {
+            Ok(json!({
+                "uid": r.get::<_, String>(0)?,
+                "occurred": r.get::<_, i64>(1)?,
+                "status": r.get::<_, Option<String>>(2)?,
+                "amount": r.get::<_, Option<i64>>(3)?,
+                "price": r.get::<_, Option<f64>>(4)?,
+                "fixed_price": r.get::<_, Option<f64>>(5)?
+            }))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn compare_reductions(rt: &Runtime) {
+    let rows = raw_rows();
+    let sql = rt.evaluation(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(30),
+        None,
+    );
+    // The window [60,120) contains x's [1, 5, 5, null] and
+    // [1.25, 2.75, 2.75, null]. Check explicit answers as both paths
+    // share the same reducer. JSON equality distinguishes 4 and 4.0.
+    for (method, int, number) in [
+        ("COUNT", json!(4), json!(4)),
+        ("DISTINCT", json!(2), json!(2)),
+        ("MIN", json!(1), json!(1.25)),
+        ("MAX", json!(5), json!(2.75)),
+        ("SUM", json!(11), json!(6.75)),
+        ("AVG", json!(11.0 / 3.0), json!(2.25)),
+        (
+            "STDDEV",
+            json!((32.0_f64 / 9.0).sqrt()),
+            json!(0.5_f64.sqrt()),
+        ),
+        ("MEDIAN", json!(5.0), json!(2.75)),
+        ("PERCENTILE", json!(3.0), json!(2.0)),
+    ] {
+        for (field, ty, expected) in [
+            ("amount", "INTEGER", int),
+            ("price", "NUMBER", number.clone()),
+            ("fixed_price", "NUMBER", number),
+        ] {
+            let clause = if method == "PERCENTILE" {
+                format!("{field}\n      percentile: 25")
+            } else {
+                field.to_owned()
+            };
+            let p = program(method, &clause, "status == facts.status");
+            check(rt, &p).unwrap();
+            let provider =
+                |_: &Call| Ok(json!({"timestamp":"occurred","input_type":ty,"rows":rows}));
+            let run = |uid: &str, expected: V| {
+                let facts = json!({"uid":uid,"status":"failed"});
+                let context = format!("{method}({field}) for {uid}");
+                let record = codel_engine::execute(&p, &sql, facts.clone(), 120, true);
+                let local = codel_engine::execute(&p, &provider, facts, 120, true);
+                assert_eq!(record.result, local.result, "{context}");
+                let decision = record
+                    .result
+                    .as_ref()
+                    .unwrap_or_else(|e| panic!("{context}: {e}"));
+                assert_eq!(decision["set"]["value"], expected, "{context}");
+                assert_eq!(
+                    decision["outcome"],
+                    if expected.is_null() { "REVIEW" } else { "PASS" },
+                    "{context}"
+                );
+                let reply = record.observations[0].response.as_ref().unwrap();
+                assert_eq!(reply["timestamp"], "occurred", "{context}");
+                if method != "COUNT" {
+                    assert_eq!(reply["input_type"], ty, "{context}");
+                }
+                assert_eq!(
+                    codel_engine::replay(&p, &record).unwrap(),
+                    record,
+                    "{context}"
+                );
+            };
+            run("x", expected);
+            let empty = if matches!(method, "COUNT" | "DISTINCT") {
+                json!(0)
+            } else {
+                V::Null
+            };
+            run("empty", empty.clone());
+            run("missing", if method == "COUNT" { json!(1) } else { empty });
+            if field != "amount" {
+                run(
+                    "y",
+                    match method {
+                        "COUNT" | "DISTINCT" => json!(1),
+                        "STDDEV" => json!(0.0),
+                        _ => json!(4.0),
+                    },
+                );
+                if method == "SUM" {
+                    run("decimal", json!(12.34));
+                    run("cancel", json!(1.0));
+                    run("permuted", json!(1.0));
+                }
+            }
+        }
+    }
+}
+
 fn exercise(rt: &Runtime, show: bool) {
+    compare_reductions(rt);
     let trace = QueryTrace::default();
     let request = rt.evaluation_with_trace(
         std::time::UNIX_EPOCH + Duration::from_secs(120),
@@ -117,10 +235,14 @@ fn exercise(rt: &Runtime, show: bool) {
                 want,
                 "{method}"
             );
-            assert_eq!(
-                rec.observations[0].response.as_ref().unwrap()["aggregate"],
-                method
-            );
+            let pushed = rec.observations[0].response.as_ref().unwrap();
+            assert_eq!(pushed["aggregate"], method);
+            assert_eq!(pushed["timestamp"], "occurred");
+            if method == "COUNT" {
+                assert!(pushed.get("input_type").is_none());
+            } else {
+                assert_eq!(pushed["input_type"], "INTEGER");
+            }
             assert_eq!(codel_engine::replay(&p, &rec).unwrap(), rec);
         }
         programs.push(p);
@@ -397,6 +519,9 @@ fn binding_selects_both_sql_bounds_on_one_table() {
                 true,
             );
             assert_eq!(rec.result.as_ref().unwrap()["set"]["value"], want);
+            let reply = rec.observations[0].response.as_ref().unwrap();
+            assert_eq!(reply["timestamp"], field);
+            assert!(reply.get("input_type").is_none());
             assert_eq!(codel_engine::replay(p, &rec).unwrap(), rec);
         }
     }
@@ -668,4 +793,140 @@ fn prepared_sql_resolves_on_first_read_and_reuses_the_pool() {
     assert_eq!(first.unwrap()["set"]["value"], 11);
     db.execute("UPDATE attempts SET amount = 0", []).unwrap();
     assert_eq!(run().unwrap()["set"]["value"], 0);
+}
+
+fn grouped(rt: &Runtime, window: &str) -> Program {
+    let doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: p}]
+feature_group:
+  - id: history
+    from: attempts
+    source:
+      where: {all: [uid == facts.uid, status == facts.status]}
+    feature:
+      - id: total
+        aggregate: {method: SUM, field: amount, window: 1m}
+      - id: average
+        aggregate: {method: AVG, field: amount, window: WINDOW}
+pipeline:
+  id: p
+  decision:
+    - when: facts.uid == "skip"
+      results: {outcome: REVIEW}
+    - when: facts.uid == "y"
+      results: {outcome: HOLD, set: {a: "${feature.total}"}}
+    - default: true
+      results: {outcome: PASS, set: {a: "${feature.total}", b: "${feature.average}"}}
+"#
+    .replace("WINDOW", window);
+    let input = "name: demo\nfields: {uid: {type: STRING, required: true}, status: {type: STRING, required: true}}";
+    let p = codel_compiler::compile(&["registry.yaml"], input, |_| Ok(doc.clone())).unwrap();
+    rt.check(
+        &p,
+        &BTreeMap::from([
+            (("feature".into(), "total".into()), false),
+            (("feature".into(), "average".into()), false),
+        ]),
+    )
+    .unwrap();
+    p
+}
+
+#[test]
+fn sqlite_lazy_scans_are_bounded_and_request_local() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("events.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(DDL).unwrap();
+    std::env::set_var("CODEL_SQLITE_LAZY", format!("sqlite://{}", path.display()));
+    let rt = runtime("sqlite", "main", "CODEL_SQLITE_LAZY", false);
+    let p = grouped(&rt, "1m");
+    let trace = QueryTrace::default();
+    let provider = rt.evaluation_with_trace(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(30),
+        None,
+        Some(&trace),
+    );
+    let run = |p: &Program, uid: &str, count: usize| {
+        let rec = codel_engine::execute(
+            p,
+            &provider,
+            json!({"uid":uid,"status":"failed"}),
+            120,
+            true,
+        );
+        assert_eq!(rec.observations.len(), count);
+        assert_eq!(codel_engine::replay(p, &rec).unwrap(), rec);
+        rec.result.unwrap()["set"].clone()
+    };
+    assert_eq!(run(&p, "skip", 0), V::Null);
+    assert!(trace.entries().is_empty());
+    assert_eq!(run(&p, "y", 1), json!({"a":99}));
+    assert_eq!(trace.physical_queries(), 1);
+    assert_eq!(trace.reused_scans(), 0);
+    assert_eq!(run(&p, "x", 2), json!({"a":11,"b":11.0/3.0}));
+    assert_eq!(trace.physical_queries(), 2);
+    assert_eq!(trace.reused_scans(), 1);
+    db.execute(
+        "UPDATE attempts SET amount=2 WHERE uid='x' AND occurred=60",
+        [],
+    )
+    .unwrap();
+    assert_eq!(run(&p, "x", 2), json!({"a":12,"b":4.0}));
+    assert_eq!(trace.physical_queries(), 3);
+    assert_eq!(trace.reused_scans(), 2);
+    assert_eq!(
+        run(&grouped(&rt, "2m"), "x", 2),
+        json!({"a":12,"b":111.0/4.0})
+    );
+    assert_eq!(trace.physical_queries(), 5);
+    db.execute_batch(
+        "WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<4097)
+         INSERT INTO attempts SELECT 'a','many',60,'failed',1,NULL,NULL FROM x;",
+    )
+    .unwrap();
+    assert_eq!(run(&p, "many", 2), json!({"a":4097,"b":1.0}));
+    assert_eq!(trace.physical_queries(), 7);
+    assert_eq!(trace.reused_scans(), 2);
+}
+
+#[test]
+fn sqlite_snapshot_shared_without_merging_logical_filters() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("events.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(r#"CREATE TABLE attempts(uid TEXT, records TEXT, visible INTEGER);
+        INSERT INTO attempts VALUES ('x','[{"uid":"x","occurred":59,"status":"failed","amount":99},{"uid":"x","occurred":60,"status":"failed","amount":1}]',119);"#).unwrap();
+    std::env::set_var(
+        "CODEL_SQLITE_SNAPSHOT_LAZY",
+        format!("sqlite://{}", path.display()),
+    );
+    let rt = configured(
+        dir.path(),
+        json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_SQLITE_SNAPSHOT_LAZY}",
+        "feature_sources":{"attempts":{"field":"records","visible_at":"visible","timestamp":"occurred",
+            "fields":{"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
+            "aggregate":{"dimensions":["uid"],"methods":["SUM","AVG"]}}}}]}),
+    );
+    let p = grouped(&rt, "2m");
+    let trace = QueryTrace::default();
+    let provider = rt.evaluation_with_trace(
+        std::time::UNIX_EPOCH + Duration::from_secs(120),
+        Instant::now() + Duration::from_secs(30),
+        None,
+        Some(&trace),
+    );
+    let rec = codel_engine::execute(
+        &p,
+        &provider,
+        json!({"uid":"x","status":"failed"}),
+        120,
+        true,
+    );
+    assert_eq!(rec.result.as_ref().unwrap()["set"], json!({"a":1,"b":50.0}));
+    assert_eq!(rec.observations.len(), 2);
+    assert_eq!(trace.physical_queries(), 1);
+    assert_eq!(trace.reused_scans(), 1);
+    assert_eq!(codel_engine::replay(&p, &rec).unwrap(), rec);
 }

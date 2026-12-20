@@ -152,16 +152,20 @@ impl<'a> NumericAggregate<'a> {
                 BigRational::new_raw(self.squares * &n - &self.sum * &self.sum, (&n * &n) << 2148)
             }
             "MEDIAN" | "PERCENTILE" => {
-                self.samples.sort_by(f64::total_cmp);
+                // Select only the two adjacent order statistics. All members
+                // of the right partition are >= the selected sample.
                 // Interpolate in exact units so opposite endpoints cannot overflow.
                 let pos = u128::from(self.count - 1) * u128::from(self.percentile);
                 let i = (pos / 100) as usize;
                 let weight = (pos % 100) as u32;
-                let lo = self.samples[i];
+                let (_, &mut lo, right) = self.samples.select_nth_unstable_by(i, f64::total_cmp);
                 if weight == 0 {
                     return number(lo);
                 }
-                let hi = self.samples[i + 1];
+                let hi = *right
+                    .iter()
+                    .min_by(|a, b| a.total_cmp(b))
+                    .expect("fractional rank has a successor");
                 BigRational::new_raw(
                     units(lo) * (100 - weight) + units(hi) * weight,
                     BigInt::from(100) << 1074,
@@ -187,9 +191,29 @@ pub fn validate_aggregate_response(method: &str, response: &V) -> Result<V> {
 
 fn typed_aggregate_response(method: &str, response: &V, input: Option<&str>) -> Result<V> {
     let invalid = || provider_error("invalid aggregate response");
-    if response["aggregate"] != method || !response.as_object().is_some_and(|o| o.len() == 2) {
+    if response["aggregate"] != method
+        || pairs(response).any(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "aggregate" | "value" | "timestamp" | "input_type"
+            )
+        })
+        || response
+            .get("timestamp")
+            .is_some_and(|v| text(v).trim().is_empty())
+        || response.get("input_type").is_some_and(|v| {
+            response.get("timestamp").is_none()
+                || !(matches!(text(v), "INTEGER" | "NUMBER")
+                    || (method == "DISTINCT" && matches!(text(v), "BOOLEAN" | "STRING")))
+        })
+    {
         return Err(invalid());
     }
+    let recorded = response["input_type"].as_str();
+    if matches!((input, recorded), (Some(a), Some(b)) if a != b) {
+        return Err(err("E_BINDING", "aggregate input differs from Catalog"));
+    }
+    let input = input.or(recorded);
     let value = response.get("value").ok_or_else(invalid)?;
     match method {
         "COUNT" | "DISTINCT" => integer(i128::from(value.as_u64().ok_or_else(invalid)?)),
@@ -352,25 +376,28 @@ impl Run<'_> {
             .iter()
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
-        let args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
+        let mut args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
+        self.p.bind_query_args(id, &plan.entity, &mut args);
         let v = self.call("feature", id, d, args).await?;
         let input = self.p.feature_inputs.get(id).map(String::as_str);
+        if let Some(ts) = v["timestamp"].as_str() {
+            if let Some(field) = self.p.source_timestamps.get(&plan.entity) {
+                if field != ts {
+                    return Err(err("E_BINDING", "source timestamp differs from Catalog"));
+                }
+            } else if self
+                .observed_timestamps
+                .entry(plan.entity.clone())
+                .or_insert_with(|| ts.to_owned())
+                != ts
+            {
+                return Err(err("E_BINDING", "inconsistent timestamps for one source"));
+            }
+        }
         if kind == "AGGREGATION" && v.get("aggregate").is_some() {
             return typed_aggregate_response(&plan.method, &v, input);
         }
         let (ts, rows) = feature_rows(&v)?;
-        if let Some(field) = self.p.source_timestamps.get(&plan.entity) {
-            if field != ts {
-                return Err(err("E_BINDING", "row timestamp differs from Catalog"));
-            }
-        } else if self
-            .observed_timestamps
-            .entry(plan.entity.clone())
-            .or_insert_with(|| ts.to_owned())
-            != ts
-        {
-            return Err(err("E_BINDING", "inconsistent timestamps for one source"));
-        }
         let mut selected = vec![];
         let mut earliest = None;
         let cutoff = i128::from(self.record.as_of) * NANOS;
@@ -456,4 +483,36 @@ fn distinct_respects_numeric_equality() {
         aggregate(&json!({"method":"DISTINCT","field":"x"}), &refs, None).unwrap(),
         2
     );
+}
+
+#[cfg(test)]
+mod percentile_tests {
+    use super::*;
+
+    #[test]
+    fn selection_matches_sorted_reference_including_endpoints_and_ties() {
+        let mut values: Vec<i64> = Vec::new();
+        for n in 1i64..=53 {
+            values.push((n * n * 17) % 31 - 15);
+            let mut sorted = values.clone();
+            sorted.sort();
+            for p in [0, 1, 13, 25, 50, 77, 98, 99, 100] {
+                let mut reducer = NumericAggregate::new("PERCENTILE", Some("INTEGER"), p).unwrap();
+                for x in &values {
+                    reducer.push(&json!(x)).unwrap();
+                }
+                let rank = (n - 1) * p as i64;
+                let a = sorted[(rank / 100) as usize];
+                let b = sorted[((rank + 99) / 100) as usize];
+                assert_eq!(
+                    reducer.finish().unwrap(),
+                    json!((a * 100 + (b - a) * (rank % 100)) as f64 / 100.0)
+                );
+            }
+        }
+        let mut extremes = NumericAggregate::new("MEDIAN", Some("NUMBER"), 50).unwrap();
+        extremes.push(&json!(f64::MAX)).unwrap();
+        extremes.push(&json!(-f64::MAX)).unwrap();
+        assert_eq!(extremes.finish().unwrap(), json!(0.0));
+    }
 }

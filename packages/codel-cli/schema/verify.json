@@ -1,0 +1,238 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Codel verify v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "as_of": {
+      "type": "integer"
+    },
+    "facts": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "domains": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {},
+            "minItems": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "boundary": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "boundary"
+            ]
+          }
+        ]
+      }
+    },
+    "assertions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "when": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "APPROVE",
+              "DECLINE",
+              "PASS",
+              "REVIEW",
+              "HOLD"
+            ]
+          },
+          "forbidden_outcomes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "APPROVE",
+                "DECLINE",
+                "PASS",
+                "REVIEW",
+                "HOLD"
+              ]
+            },
+            "minItems": 0
+          },
+          "forbidden_actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/actionId"
+            },
+            "minItems": 0
+          },
+          "required_actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/actionId"
+            },
+            "minItems": 0
+          },
+          "forbidden_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/callId"
+            },
+            "minItems": 0
+          },
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/callId"
+            },
+            "minItems": 0
+          },
+          "allow_state_writes": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "no_new_calls": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "outcome"
+            ]
+          },
+          {
+            "required": [
+              "forbidden_outcomes"
+            ],
+            "properties": {
+              "forbidden_outcomes": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "forbidden_actions"
+            ],
+            "properties": {
+              "forbidden_actions": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "required_actions"
+            ],
+            "properties": {
+              "required_actions": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "forbidden_calls"
+            ],
+            "properties": {
+              "forbidden_calls": {
+                "minItems": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "calls"
+            ]
+          },
+          {
+            "required": [
+              "allow_state_writes"
+            ],
+            "properties": {
+              "allow_state_writes": {
+                "const": false
+              }
+            }
+          },
+          {
+            "required": [
+              "set"
+            ],
+            "properties": {
+              "set": {
+                "minProperties": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "unchanged"
+            ],
+            "properties": {
+              "unchanged": {
+                "const": true
+              }
+            }
+          },
+          {
+            "required": [
+              "no_new_calls"
+            ],
+            "properties": {
+              "no_new_calls": {
+                "const": true
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "as_of",
+    "facts",
+    "assertions"
+  ],
+  "definitions": {
+    "actionId": {
+      "type": "string",
+      "pattern": "^(?!end(?![\\s\\S]))[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])",
+      "description": "An Action ID declared in the baseline or any candidate."
+    },
+    "callId": {
+      "type": "string",
+      "pattern": "^(commit|(feature|lookup|state)\\.(?!end(?![\\s\\S]))[A-Za-z_][A-Za-z0-9_]*|(list|graph|model)\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*|service\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+)(?![\\s\\S])",
+      "description": "An observed call ID declared in the baseline or any candidate, or commit."
+    }
+  }
+}

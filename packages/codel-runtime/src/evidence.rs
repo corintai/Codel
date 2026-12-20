@@ -56,9 +56,29 @@ impl Runtime {
     }
     pub fn attach_evidence(
         &self,
-        record: codel_engine::Record,
+        mut record: codel_engine::Record,
         feature_freshness: Map<V>,
     ) -> RuntimeRecord {
+        // Preserve the actual contract before hashing the journal. A failed query
+        // has no reply payload on which to carry the time column or input type.
+        for row in &mut record.observations {
+            let call = &mut row.call;
+            let Some(contract) = self.config.contracts.get(logical(call)) else {
+                continue;
+            };
+            if call.kind == "feature" && row.response.is_err() && call.args.is_object() {
+                if let Some(ts) = contract["timestamp"].as_str() {
+                    call.args["timestamp"] = json!(ts);
+                    if let Some(ty) = self.query_input_type(call) {
+                        call.args["input_type"] = json!(ty);
+                    }
+                }
+            } else if matches!(call.kind.as_str(), "list" | "model" | "state")
+                && call.declaration.is_object()
+            {
+                ResourceCatalog::project_declaration(&call.kind, &mut call.declaration, contract);
+            }
+        }
         let evidence = self.evidence(&record, &feature_freshness);
         RuntimeRecord {
             record,

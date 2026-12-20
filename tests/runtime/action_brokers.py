@@ -13,17 +13,15 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
+from example_databases import container, handle_termination
+
+
 def docker(*args, **options):
     return subprocess.check_output(["docker", *args], text=True, **options).strip()
 
 
 def start(stack, image, port, env, host_port=""):
-    # Only expose disposable test listeners on loopback.
-    flags = [value for key in env for value in ("-e", key)]
-    cid = docker("run", "--rm", "-d", "-p", f"127.0.0.1:{host_port}:{port}",
-                 *flags, image, env={**os.environ, **env})
-    stack.callback(docker, "rm", "-fv", cid)
-    return cid
+    return container(stack, image, port, env, host_port)[0]
 
 
 def kafka_broker(stack, topic="risk"):
@@ -131,4 +129,5 @@ def test_delivery():
 
 
 if __name__ == "__main__":
-    test_delivery()
+    with handle_termination():
+        test_delivery()

@@ -479,3 +479,42 @@ fn catalog_tracks_public_changes_and_rebuilds_invalid_caches() {
     cli(dir, &["catalog", "refresh"], true);
     assert_eq!(cli(dir, &["catalog", "list"], true), json!([]));
 }
+
+#[test]
+fn endpoint_plan_never_resolves_or_publishes_connection_values() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path();
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config/fraud/bindings.yaml");
+    let source = fs::read_to_string(input)
+        .unwrap()
+        .replace("${CORINT_SCENARIO_DB}", "sqlite:///test-private-path");
+    fs::write(dir.join("bindings.yaml"), source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_codel"))
+        .current_dir(dir)
+        .env("CORINT_SCENARIO_POSTGRES_URL", "private-endpoint-value")
+        .args(["catalog", "check", "--plan", "--bindings", "bindings.yaml"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let plan: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(!plan.to_string().contains("private"));
+    let endpoints = plan["endpoints"].as_array().unwrap();
+    let find = |id: &str| endpoints.iter().find(|p| p["id"] == id).unwrap();
+    assert_eq!(
+        find("card_postgres")["variable"],
+        "CORINT_SCENARIO_POSTGRES_URL"
+    );
+    assert_eq!(find("card_postgres")["sources"], json!(["card_attempts"]));
+    assert!(find("scenario_sqlite")["sources"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("blocked_accounts")));
+    assert_eq!(
+        find("fraud_state_sqlite")["sources"],
+        json!(["fraud_counters"])
+    );
+    assert!(find("scenario_sqlite")["variable"].is_null());
+    assert_eq!(find("transfer_audit_http")["delivery_only"], true);
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+}

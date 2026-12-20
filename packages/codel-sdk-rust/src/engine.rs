@@ -72,7 +72,7 @@ impl CompilationCache<'_> {
                     entry: entry.into(),
                     input: digest,
                     files,
-                    policy: Policy(Arc::new(program)),
+                    policy: Policy::compiled(program),
                 })
             }
         };

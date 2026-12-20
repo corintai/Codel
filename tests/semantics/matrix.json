@@ -1,0 +1,155 @@
+{
+  "version": "0.1",
+  "topics": {
+    "R001": {
+      "positive": ["Released policy", "packages/codel-compiler/tests/releases.rs", "second_release_compiles_verbatim_and_never_falls_back_for_unknown_versions"],
+      "negative": ["Retired version", "packages/codel-compiler/tests/releases.rs", "historical_language_is_rejected_before_resource_and_input_checks"],
+      "boundary": ["Version before shape", "packages/codel-sdk-rust/tests/conformance.rs", "version_selection_precedes_shape_checks_in_both_orders"]
+    },
+    "R002": {
+      "positive": ["Direct group import", "packages/codel-sdk-rust/tests/feature_groups.rs", "group_only_import_has_independent_lazy_members_and_flat_provider_calls"],
+      "negative": ["Unimported Action", "packages/codel-sdk-rust/tests/actions.rs", "declaration_reference_and_argument_errors"],
+      "boundary": ["Depth limit", "packages/codel-compiler/tests/contracts.rs", "active_import_depth_counts_the_registry_as_level_one"]
+    },
+    "R003": {
+      "positive": ["Registry fact routing", "tests/cases.rs", "cases::escalation_reads_pending_writes_and_replay_has_no_side_effects"],
+      "negative": ["Non-fact path", "packages/codel-compiler/tests/contracts.rs", "registry_rejects_non_fact_paths_even_after_an_unconditional_route"],
+      "boundary": ["Shared step callers", "packages/codel-compiler/tests/agent.rs", "step_scopes_intersect_callers_and_exclude_internal_markers"]
+    },
+    "R004": {
+      "positive": ["Shared time field", "packages/codel-sdk-rust/tests/contracts.rs", "one_source_timestamp_is_required_and_projected_for_both_modes"],
+      "negative": ["Untagged rows", "packages/codel-sdk-rust/tests/feature_groups.rs", "bare_rows_never_infer_event_time"],
+      "boundary": ["Two time columns", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::binding_selects_both_sql_bounds_on_one_table"]
+    },
+    "R005": {
+      "positive": ["Short circuit", "packages/codel-compiler/tests/agent.rs", "guard_proofs_include_short_circuit_and_early_exit"],
+      "negative": ["COUNT guarding SUM", "packages/codel-compiler/tests/agent.rs", "count_does_not_prove_sum_or_its_dependents_non_null"],
+      "boundary": ["Divisor guards", "packages/codel-compiler/tests/agent.rs", "divisor_guards_are_contextual_and_literal_bounds_still_propagate_null"]
+    },
+    "R006": {
+      "positive": ["Independent reads", "packages/codel-sdk-rust/tests/contracts.rs", "direct_operations_check_each_parallel_member"],
+      "negative": ["Writable operation", "packages/codel-runtime/src/tests/providers.rs", "tests::providers::direct_service_calls_cover_single_parallel_and_preflight"],
+      "boundary": ["Partial failure", "packages/codel-sdk-rust/tests/parallel_table.rs", "parallel_failures_preserve_independent_results"]
+    },
+    "R007": {
+      "positive": ["Atomic batch", "tests/cases.rs", "cases::escalation_reads_pending_writes_and_replay_has_no_side_effects"],
+      "negative": ["Two stores", "packages/codel-runtime/src/tests/providers.rs", "tests::providers::state_routes_must_resolve_to_one_store_before_any_mutation"],
+      "boundary": ["Lost acknowledgement", "tests/cases.rs", "cases::lost_acknowledgement_withholds_the_decision_without_repeating_the_commit"]
+    },
+    "R008": {
+      "positive": ["Typed intent", "packages/codel-sdk-rust/tests/actions.rs", "typed_intents_snapshot_and_replay"],
+      "negative": ["Wrong parameter type", "packages/codel-sdk-rust/tests/actions.rs", "dynamic_type_failure_cancels_staged_write"],
+      "boundary": ["Explicit rounding", "packages/codel-sdk-rust/tests/actions.rs", "computed_action_parameters_require_explicit_integer_rounding"]
+    },
+    "registry.md#registry-selection": {
+      "positive": ["Matched case", "tests/cases.rs", "cases::authorization_precedes_deadline_and_severity"],
+      "negative": ["Unmatched event", "tests/matrix.rs", "matrix::risk"],
+      "boundary": ["Catch-all route", "tests/matrix.rs", "matrix::fraud"]
+    },
+    "contracts.md#policy-and-host-checks": {
+      "positive": ["Frozen contracts", "packages/codel-sdk-rust/tests/runtime_catalog.rs", "domain_snapshots_accept_actual_contracts_and_reject_narrower_grants"],
+      "negative": ["Unknown asset", "packages/codel-sdk-rust/tests/runtime_catalog.rs", "only_an_explicit_matching_asset_can_satisfy_a_declaration"],
+      "boundary": ["Authorization order", "packages/codel-sdk-rust/tests/contracts.rs", "all_published_assets_require_contracts_before_authorization"]
+    },
+    "rule.md#assigning-request-variables": {
+      "positive": ["Simultaneous writes", "packages/codel-sdk-rust/tests/semantics.rs", "simultaneous_assignments_and_local_score"],
+      "negative": ["Type clash", "packages/codel-sdk-rust/tests/conformance.rs", "variable_declarations_do_not_depend_on_caller_or_traversal_order"],
+      "boundary": ["Conditional assignment", "packages/codel-sdk-rust/tests/conformance.rs", "direct_match_guarantees_only_writes_of_that_rule"]
+    },
+    "ruleset.md#evaluation": {
+      "positive": ["Score accumulation", "packages/codel-sdk-rust/tests/semantics.rs", "simultaneous_assignments_and_local_score"],
+      "negative": ["Score overflow", "packages/codel-sdk-rust/tests/semantics.rs", "ruleset_rejects_score_overflow"],
+      "boundary": ["Veto short circuit", "packages/codel-sdk-rust/tests/semantics.rs", "ruleset_veto_short_circuits_later_rules"]
+    },
+    "table.md#evaluation": {
+      "positive": ["First match", "packages/codel-sdk-rust/tests/parallel_table.rs", "first_match_and_ordered_parallel_replay"],
+      "negative": ["Unsafe output read", "packages/codel-sdk-rust/tests/semantics.rs", "matrix_signal_position_and_skips_control_read_safety"],
+      "boundary": ["Ties and default", "packages/codel-sdk-rust/tests/parallel_table.rs", "table_boundaries_choose_first_match_and_default"]
+    },
+    "list.md#identity-and-binding": {
+      "positive": ["Catalog match mode", "packages/codel-sdk-rust/tests/contracts.rs", "catalog_list_mode_applies_to_offline_snapshots_and_rejects_legacy_bindings"],
+      "negative": ["Mistyped key", "packages/codel-sdk-rust/tests/contracts.rs", "lists_graphs_and_stores_check_operands"],
+      "boundary": ["Dotted, case-sensitive names and replay", "packages/codel-sdk-rust/tests/contracts.rs", "dotted_list_names_keep_case_and_binding_during_replay"]
+    },
+    "graph.md#traversal-and-coverage": {
+      "positive": ["Complete traversal", "packages/codel-sdk-rust/tests/conformance.rs", "graph_coverage_and_repeated_model_reads_use_one_call_per_step"],
+      "negative": ["Excess hops", "packages/codel-sdk-rust/tests/contracts.rs", "lists_graphs_and_stores_check_operands"],
+      "boundary": ["Incomplete result", "tests/ingestion.rs", "ingestion::incomplete_coverage_does_not_read_or_clear_state"]
+    },
+    "service.md#service-invocation-in-a-pipeline": {
+      "positive": ["Guarded output", "packages/codel-sdk-rust/tests/host.rs", "service_reads_require_a_non_null_guard_or_completion"],
+      "negative": ["Invalid transport fields", "packages/codel-compiler/tests/contracts.rs", "direct_service_calls_reject_declarations_and_policy_transport_fields"],
+      "boundary": ["Failed overwrite", "packages/codel-sdk-rust/tests/host.rs", "service_status_tracks_skips_and_failed_overwrites_independently_of_output_name"]
+    },
+    "model.md#reading-a-prediction": {
+      "positive": ["Typed prediction", "packages/codel-sdk-rust/tests/contracts.rs", "models_require_typed_inputs_and_outputs"],
+      "negative": ["Null prediction", "tests/ingestion.rs", "ingestion::malformed_observations_and_lost_acknowledgements_are_errors"],
+      "boundary": ["Repeated reads", "packages/codel-sdk-rust/tests/conformance.rs", "graph_coverage_and_repeated_model_reads_use_one_call_per_step"]
+    },
+    "expression.md#types-and-errors": {
+      "positive": ["Reference arithmetic", "tests/language.rs", "language::generated_expressions_match_reference_and_replay"],
+      "negative": ["Division by zero", "tests/language.rs", "language::public_arithmetic_preserves_signed_remainders_and_binary64_division"],
+      "boundary": ["Exact integer limits", "tests/language.rs", "language::integer_arithmetic_matches_wide_oracle_and_replay"]
+    },
+    "feature.md#time-windows": {
+      "positive": ["Visible history", "tests/payments.rs", "payments::sqlite_history_to_final_payment_and_replay"],
+      "negative": ["Zero duration", "packages/codel-sdk-rust/tests/feature_groups.rs", "reject_ambiguous_overrides_duplicate_members_and_invalid_operators"],
+      "boundary": ["Cutoff and late arrival", "tests/payments.rs", "payments::late_arrival_does_not_change_the_recorded_cutoff"]
+    },
+    "feature.md#aggregate-result-types": {
+      "positive": ["Integer vs number", "packages/codel-sdk-rust/tests/conformance.rs", "aggregate_return_types_follow_the_input_even_for_whole_numbers"],
+      "negative": ["Invalid provider value", "tests/payments.rs", "payments::all_nine_aggregates_and_their_empty_sets"],
+      "boundary": ["Empty and all null", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_prepared_aggregates"]
+    },
+    "feature.md#precision-and-rounding": {
+      "positive": ["SQLite and row results", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_and_row_providers_share_exact_reductions_and_result_types"],
+      "negative": ["Overflow after summation", "packages/codel-sdk-rust/tests/conformance.rs", "aggregates_are_permutation_invariant"],
+      "boundary": ["Finite endpoints", "packages/codel-sdk-rust/tests/conformance.rs", "interpolation_does_not_overflow_between_finite_endpoints"]
+    },
+    "feature.md#temporal": {
+      "positive": ["Earliest instant and replay", "packages/codel-sdk-rust/tests/conformance.rs", "temporal_selects_earliest_matching_instant_and_replays"],
+      "negative": ["Invalid timestamp and failed query", "packages/codel-sdk-rust/tests/conformance.rs", "feature_absence_returns_null_and_errors_stop_evaluation"],
+      "boundary": ["Fractional truncation", "packages/codel-sdk-rust/tests/conformance.rs", "elapsed_uses_the_full_instant_before_truncating"]
+    },
+    "feature.md#expression": {
+      "positive": ["Compact source", "packages/codel-sdk-rust/tests/conformance.rs", "expression_feature_source_omits_internal_selectors"],
+      "negative": ["Method alone", "packages/codel-sdk-rust/tests/conformance.rs", "method_alone_is_not_a_legacy_expression_declaration"],
+      "boundary": ["Legacy migration warning", "packages/codel-sdk-rust/tests/conformance.rs", "legacy_expression_declarations_warn_and_normalize_like_compact_source"]
+    },
+    "feature.md#normalization": {
+      "positive": ["Source and normalized schemas", "packages/codel-compiler/src/source.rs", "source::tests::expression_selector_belongs_to_normalized_schema"],
+      "negative": ["Rejected time overrides", "packages/codel-compiler/src/source.rs", "source::tests::temporal_time_override_is_invalid_in_both_schemas"],
+      "boundary": ["Equivalent legacy selectors", "packages/codel-sdk-rust/tests/conformance.rs", "legacy_expression_declarations_warn_and_normalize_like_compact_source"]
+    },
+    "feature.md#lookup-results": {
+      "positive": ["Typed lookup", "packages/codel-sdk-rust/tests/feature_groups.rs", "operators_support_typed_lookups_empty_history_and_group_dependencies"],
+      "negative": ["Provider failure", "packages/codel-sdk-rust/tests/conformance.rs", "history_failure_stops_before_later_dependencies_or_actions"],
+      "boundary": ["Missing, null, zero and false", "packages/codel-sdk-rust/tests/conformance.rs", "feature_absence_returns_null_and_errors_stop_evaluation"]
+    },
+    "state.md#writes": {
+      "positive": ["Staged increments", "tests/cases.rs", "cases::two_increments_share_one_baseline_and_commit_the_final_value_once"],
+      "negative": ["Rollback on conflict", "tests/cases.rs", "cases::conflict_on_second_write_rolls_back_the_batch"],
+      "boundary": ["Concurrent revisions", "tests/cases.rs", "cases::simultaneous_reviews_cannot_both_commit_the_same_baseline"]
+    },
+    "errors.md#execution": {
+      "positive": ["Short-circuited division", "tests/language.rs", "language::short_circuit_and_integer_limits"],
+      "negative": ["Malformed observation", "tests/ingestion.rs", "ingestion::malformed_observations_and_lost_acknowledgements_are_errors"],
+      "boundary": ["Call budget before commit", "tests/ingestion.rs", "ingestion::provider_call_budget_expires_before_commit"]
+    },
+    "docs/sdk/rust.md#replay": {
+      "positive": ["Offline COUNT", "packages/codel-sdk-rust/tests/conformance.rs", "pushed_count_matches_rows_and_replays_without_source_data"],
+      "negative": ["Reordered observations", "packages/codel-sdk-rust/tests/parallel_table.rs", "replay_rejects_reordered_extra_and_modified_observations"],
+      "boundary": ["Legacy records", "packages/codel-sdk-rust/tests/parallel_table.rs", "legacy_recordings_replay_with_or_without_events"]
+    },
+    "docs/cli/backtesting.md#backtest-independent-records": {
+      "positive": ["Compatible Catalog", "packages/codel-sdk-rust/tests/contracts.rs", "source_calls_replay_with_a_compatible_catalog_without_relaxing_identity"],
+      "negative": ["Changed query", "packages/codel-sdk-rust/tests/contracts.rs", "query_contract_is_part_of_backtest_identity"],
+      "boundary": ["Same policy, new contract", "packages/codel-sdk-rust/tests/contracts.rs", "same_source_different_catalog_rechecks_record_calls_and_prepares_supplements"]
+    },
+    "docs/runtime/connectors.md#event-aggregation": {
+      "positive": ["SQLite queries", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_prepared_aggregates"],
+      "negative": ["ClickHouse column mismatch", "packages/codel-connectors/src/datasource.rs", "datasource::tests::clickhouse_decodes_integer_tokens_by_column_type"],
+      "boundary": ["Visibility and expiry", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::late_rows_advanced_aggregates_and_expiring_lists"]
+    }
+  }
+}

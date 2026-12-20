@@ -46,13 +46,19 @@ fn scalar(s: String, style: TScalarStyle) -> Result<V> {
     Ok(V::String(s))
 }
 pub fn decode(src: &str) -> Result<Vec<V>> {
-    decode_at(src, "", None)
+    decode_at(src, "", None, None)
 }
 
-pub(super) fn decode_at(src: &str, name: &str, warnings: Option<&mut Vec<V>>) -> Result<Vec<V>> {
+pub(super) type Spans = Vec<std::collections::BTreeMap<String, SourceSpan>>;
+pub(super) fn decode_at(
+    src: &str,
+    name: &str,
+    warnings: Option<&mut Vec<V>>,
+    spans: Option<&mut Spans>,
+) -> Result<Vec<V>> {
     let mut edits = Vec::new();
     let collect = warnings.is_some() && src.contains('\'');
-    let docs = decode_raw(src, collect.then_some(&mut edits)).map_err(|mut error| {
+    let docs = parse(src, collect.then_some(&mut edits), spans).map_err(|mut error| {
         if error.code == "E_INVALID_STRUCTURE" {
             if let Some((_, first)) = crate::quoting::recovery(src) {
                 error.message.push_str(". ");
@@ -69,7 +75,79 @@ pub(super) fn decode_at(src: &str, name: &str, warnings: Option<&mut Vec<V>>) ->
 
 pub(super) fn decode_raw(
     src: &str,
+    edits: Option<&mut Vec<crate::quoting::Edit>>,
+) -> Result<Vec<V>> {
+    parse(src, edits, None)
+}
+
+// Count raw quoted text, including escapes. YAML folds multiline scalars,
+// so use a point for a folded value when its end cannot be proven.
+fn span(
+    chars: &[char],
+    document: usize,
+    pos: yaml_rust2::scanner::Marker,
+    style: TScalarStyle,
+    raw: &str,
+) -> SourceSpan {
+    let start = pos.index().min(chars.len());
+    if start == chars.len() {
+        return SourceSpan {
+            document,
+            line: pos.line(),
+            column: pos.col() + 1,
+            end_line: pos.line(),
+            end_column: pos.col() + 1,
+        };
+    }
+    let mut width = 0;
+    match style {
+        TScalarStyle::SingleQuoted | TScalarStyle::DoubleQuoted => {
+            let quote = chars[start];
+            let mut i = start + 1;
+            while let Some(&ch) = chars.get(i) {
+                i += 1;
+                if ch == '\\' && quote == '"'
+                    || ch == '\'' && quote == '\'' && chars.get(i) == Some(&'\'')
+                {
+                    i += 1;
+                } else if ch == quote {
+                    width = i - start;
+                    break;
+                }
+            }
+        }
+        TScalarStyle::Plain
+            if raw
+                .chars()
+                .eq(chars[start..].iter().copied().take(raw.chars().count())) =>
+        {
+            width = raw.chars().count()
+        }
+        _ => (),
+    }
+    let mut end_line = pos.line();
+    let mut end_column = pos.col() + 1;
+    for ch in &chars[start..start + width] {
+        if *ch == '\n' {
+            end_line += 1;
+            end_column = 1;
+        } else {
+            end_column += 1;
+        }
+    }
+    SourceSpan {
+        document,
+        line: pos.line(),
+        column: pos.col() + 1,
+        end_line,
+        end_column,
+    }
+}
+
+fn parse(
+    src: &str,
     mut edits: Option<&mut Vec<crate::quoting::Edit>>,
+    mut spans: Option<&mut Spans>,
 ) -> Result<Vec<V>> {
     if src.len() > 1 << 20 {
         return Err(err("E_IMPORT_LIMIT", "source exceeds 1 MiB").stage("validate"));
@@ -97,6 +175,40 @@ pub(super) fn decode_raw(
         let (ev, pos) = parser.next_token().map_err(|x| bad(x.to_string()))?;
         if stack.len() > 256 {
             return Err(bad("excessive YAML nesting"));
+        }
+        if let Some(index) = spans.as_deref_mut() {
+            if matches!(ev, Event::DocumentStart) {
+                index.push(Default::default());
+            }
+            if let Event::Scalar(ref raw, style, 0, None) = ev {
+                // Keep only value locations. Never expand an adversarially large
+                // parent key into thousands of copies before schema validation.
+                if !matches!(stack.last(), Some((V::Object(_), None))) {
+                    let mut path = String::new();
+                    for (container, key) in &stack {
+                        path.push('/');
+                        if let Some(k) = key {
+                            if k.len() > 1024 {
+                                path.clear();
+                                break;
+                            }
+                            path.push_str(&k.replace('~', "~0").replace('/', "~1"));
+                        } else if let V::Array(xs) = container {
+                            path.push_str(&xs.len().to_string());
+                        }
+                        if path.len() > 2048 {
+                            path.clear();
+                            break;
+                        }
+                    }
+                    if !path.is_empty() {
+                        let document = docs.len();
+                        if let Some(map) = index.get_mut(document) {
+                            map.insert(path, span(&chars, document, pos, style, raw));
+                        }
+                    }
+                }
+            }
         }
         let node = match ev {
             Event::StreamEnd => break,
@@ -408,19 +520,25 @@ fn normalize_resources(doc: &mut V) -> Result<()> {
     Ok(())
 }
 pub fn validate(src: &str) -> Result<Vec<V>> {
-    validate_documents(decode(src)?, &mut Default::default())
+    let mut spans = Vec::new();
+    let docs = decode_at(src, "", None, Some(&mut spans))?;
+    validate_documents(docs, &mut Default::default(), &spans)
 }
 
-pub(super) fn check_versions(docs: &[V]) -> Result<()> {
-    for d in docs {
+pub(super) fn check_versions(docs: &[V], spans: &Spans) -> Result<()> {
+    for (i, d) in docs.iter().enumerate() {
         if d.get("registry").is_some() != d.get("codel").is_some()
             || d.get("codel").is_some() && d["codel"] != "0.1"
         {
-            return Err(err(
-                "E_INVALID_VERSION",
-                "only a Registry declares codel: \"0.1\"",
-            )
-            .stage("validate"));
+            let message = if d["codel"] == "0.2" {
+                "historical language 0.2 requires migration to 0.1, including resource and input contracts. Do not just change the version"
+            } else {
+                "only a Registry declares codel: \"0.1\". Check the originating release before migration"
+            };
+            let mut e = err("E_INVALID_VERSION", message).stage("validate");
+            e.field = "/codel".into();
+            e.span = spans.get(i).and_then(|m| m.get("/codel")).copied();
+            return Err(e);
         }
     }
     Ok(())
@@ -429,8 +547,9 @@ pub(super) fn check_versions(docs: &[V]) -> Result<()> {
 pub(super) fn validate_documents(
     mut docs: Vec<V>,
     expansion: &mut super::feature::Expansion,
+    spans: &Spans,
 ) -> Result<Vec<V>> {
-    check_versions(&docs)?;
+    check_versions(&docs, spans)?;
     let single = docs.len() == 1;
     for (i, d) in docs.iter_mut().enumerate() {
         if d.get("import").is_some() && i > 0 {
@@ -440,7 +559,10 @@ pub(super) fn validate_documents(
         if header && single {
             return Err(bad("empty import header file"));
         }
-        check(if header { "import-header" } else { "authoring" }, d)?;
+        check(if header { "import-header" } else { "authoring" }, d).map_err(|mut e| {
+            e.span = spans.get(i).and_then(|m| m.get(&e.field)).copied();
+            e
+        })?;
         if let Some(table) = d.get("table") {
             table_shape(table)?;
         }
@@ -453,12 +575,16 @@ pub fn input(src: &str) -> Result<V> {
     input_with_warnings(src, None)
 }
 pub(super) fn input_with_warnings(src: &str, warnings: Option<&mut Vec<V>>) -> Result<V> {
-    let mut ds = decode_at(src, "input-schema", warnings)?;
+    let mut spans = Vec::new();
+    let mut ds = decode_at(src, "input-schema", warnings, Some(&mut spans))?;
     if ds.len() != 1 {
         return Err(bad("expected one input contract"));
     }
     let v = ds.remove(0);
-    check("input", &v)?;
+    check("input", &v).map_err(|mut e| {
+        e.span = spans.first().and_then(|m| m.get(&e.field)).copied();
+        e
+    })?;
     fn walk(f: &V, depth: usize, count: &mut usize) -> Result<()> {
         for (_, field) in pairs(f) {
             *count += 1;
@@ -474,4 +600,32 @@ pub(super) fn input_with_warnings(src: &str, warnings: Option<&mut Vec<V>>) -> R
 }
 pub fn normalized(v: &V) -> Result<()> {
     check("language", v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expression_selector_belongs_to_normalized_schema() {
+        let source = json!({"feature":[{"id":"total","expression":"facts.n * 2"}]});
+        check("authoring", &source).unwrap();
+        assert!(normalized(&source).is_err());
+        let expanded = validate(&source.to_string()).unwrap();
+        normalized(&expanded[0]).unwrap();
+        assert_eq!(expanded[0]["feature"][0]["type"], "EXPRESSION");
+        assert_eq!(expanded[0]["feature"][0]["method"], "EXPRESSION");
+    }
+
+    #[test]
+    fn temporal_time_override_is_invalid_in_both_schemas() {
+        let mut source = json!({"feature":[{"id":"elapsed","from":"events",
+            "temporal":{"where":"id == 1","method":"TIME_SINCE","unit":"MINUTES"}}]});
+        let mut resolved = validate(&source.to_string()).unwrap();
+        normalized(&resolved[0]).unwrap();
+        source["feature"][0]["temporal"]["on"] = json!("created_at");
+        resolved[0]["feature"][0]["on"] = json!("created_at");
+        assert!(check("authoring", &source).is_err());
+        assert!(normalized(&resolved[0]).is_err());
+    }
 }

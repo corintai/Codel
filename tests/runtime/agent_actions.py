@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from action_brokers import kafka_broker
+from example_databases import handle_termination
 
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "examples/policies/agent-governance"
@@ -108,4 +109,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with handle_termination():
+        main()

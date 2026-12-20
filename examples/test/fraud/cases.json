@@ -4,11 +4,14 @@
     {
       "category": "反欺诈",
       "title": "转账风控",
+      "title_en": "Transfer risk",
       "pipeline": "transfer",
+      "hint_en": "Compare the transfer with the last 30 days of posted transactions.",
       "hint": "金额突增时返回近 30 天的均值、95 分位和标准差。未入账的流水不参与统计。对比「分散转出」与「熟客减分」，观察相同历史流水下收款人和金额对评分的影响。",
       "examples": [
         {
           "name": "日常转账",
+          "name_en": "Routine transfer",
           "request": {
             "operation": "transfer.check",
             "subject": "regular",
@@ -21,6 +24,7 @@
         },
         {
           "name": "金额突增",
+          "name_en": "Sudden increase in amount",
           "request": {
             "operation": "transfer.check",
             "subject": "regular",
@@ -39,6 +43,7 @@
         },
         {
           "name": "分散转出",
+          "name_en": "Split transfers",
           "request": {
             "operation": "transfer.check",
             "subject": "split",
@@ -55,6 +60,7 @@
         },
         {
           "name": "熟客减分",
+          "name_en": "Lower risk score for a returning customer",
           "request": {
             "operation": "transfer.check",
             "subject": "split",
@@ -67,6 +73,7 @@
         },
         {
           "name": "首次转账",
+          "name_en": "First transfer",
           "request": {
             "operation": "transfer.check",
             "subject": "new",
@@ -82,11 +89,14 @@
     {
       "category": "反欺诈",
       "title": "申请核验",
+      "title_en": "Application verification",
       "pipeline": "application",
+      "hint_en": "Follow the checks for identity misuse and connections to restricted accounts.",
       "hint": "名单和冒用信号按顺序否决。通过后再调用身份核验服务，检查两跳内关联的受限账户。",
       "examples": [
         {
           "name": "核验通过",
+          "name_en": "Verification passed",
           "request": {
             "operation": "application.verify",
             "subject": "normal",
@@ -98,6 +108,7 @@
         },
         {
           "name": "双重命中",
+          "name_en": "Two risk indicators",
           "request": {
             "operation": "application.verify",
             "subject": "blocked",
@@ -114,6 +125,7 @@
         },
         {
           "name": "疑似冒用",
+          "name_en": "Suspected impersonation",
           "request": {
             "operation": "application.verify",
             "subject": "normal",
@@ -131,6 +143,7 @@
         },
         {
           "name": "身份不符",
+          "name_en": "Identity mismatch",
           "request": {
             "operation": "application.verify",
             "subject": "mismatch",
@@ -142,6 +155,7 @@
         },
         {
           "name": "团伙关联",
+          "name_en": "Fraud ring connection",
           "request": {
             "operation": "application.verify",
             "subject": "linked",
@@ -153,6 +167,7 @@
         },
         {
           "name": "核验中断",
+          "name_en": "Verification interrupted",
           "request": {
             "operation": "application.verify",
             "subject": "offline",
@@ -164,6 +179,7 @@
         },
         {
           "name": "仅换卡",
+          "name_en": "Card change only",
           "testOnly": true,
           "request": {
             "operation": "application.verify",
@@ -181,11 +197,14 @@
     {
       "category": "反欺诈",
       "title": "退款审核",
+      "title_en": "Refund review",
       "pipeline": "refund",
+      "hint_en": "Compare refund requests against the 600 remaining on the order.",
       "hint": "订单已付 1000 元，已退 400 元。比较申请 600 元和 601 元的结果，也可修改订单号或退款去向。",
       "examples": [
         {
           "name": "部分退款",
+          "name_en": "Partial refund",
           "request": {
             "operation": "refund.check",
             "subject": "regular",
@@ -206,6 +225,7 @@
         },
         {
           "name": "退清余额",
+          "name_en": "Refund remaining balance",
           "request": {
             "operation": "refund.check",
             "subject": "regular",
@@ -226,6 +246,7 @@
         },
         {
           "name": "超退一元",
+          "name_en": "One yuan above remaining balance",
           "request": {
             "operation": "refund.check",
             "subject": "regular",
@@ -246,6 +267,7 @@
         },
         {
           "name": "非原路退",
+          "name_en": "Refund to a different payment method",
           "request": {
             "operation": "refund.check",
             "subject": "regular",
@@ -263,6 +285,7 @@
         },
         {
           "name": "单号异常",
+          "name_en": "Invalid order ID",
           "request": {
             "operation": "refund.check",
             "subject": "regular",
@@ -283,11 +306,14 @@
     {
       "category": "反欺诈",
       "title": "登录风控",
+      "title_en": "Login risk",
       "pipeline": "login",
+      "hint_en": "See how account age, failed logins and device links affect login risk.",
       "hint": "按账户天数折算登录失败频率，再结合名单和设备关联评分。",
       "examples": [
         {
           "name": "正常登录",
+          "name_en": "Normal login",
           "request": {
             "operation": "login.check",
             "subject": "normal"
@@ -298,6 +324,7 @@
         },
         {
           "name": "短时高频",
+          "name_en": "Rapid login attempts",
           "request": {
             "operation": "login.check",
             "subject": "rapid"
@@ -312,6 +339,7 @@
         },
         {
           "name": "设备关联",
+          "name_en": "Linked device",
           "request": {
             "operation": "login.check",
             "subject": "linked"
@@ -322,6 +350,7 @@
         },
         {
           "name": "名单命中",
+          "name_en": "List match",
           "request": {
             "operation": "login.check",
             "subject": "blocked"
@@ -335,12 +364,15 @@
     {
       "category": "反欺诈",
       "title": "PostgreSQL · 试卡识别",
+      "title_en": "Card testing detection on PostgreSQL",
       "pipeline": "card_velocity",
+      "hint_en": "Count declined attempts on the same card over the last ten minutes.",
       "requires_env": "CORINT_SCENARIO_POSTGRES_URL",
       "hint": "按卡号统计最近 10 分钟的拒付尝试。SQL 在 PostgreSQL 过滤时间和状态，排除成功交易与过期记录。",
       "examples": [
         {
           "name": "偶发失败",
+          "name_en": "Occasional failure",
           "request": {
             "operation": "card.velocity",
             "subject": "card-regular"
@@ -354,6 +386,7 @@
         },
         {
           "name": "连续试卡",
+          "name_en": "Repeated card testing",
           "request": {
             "operation": "card.velocity",
             "subject": "card-burst"
@@ -370,12 +403,15 @@
     {
       "category": "反欺诈",
       "title": "RisingWave · 异地支付",
+      "title_en": "Payment location on RisingWave",
       "pipeline": "city_payment",
+      "hint_en": "Look up successful payments in the same city over the past seven days.",
       "requires_env": "CORINT_SCENARIO_RISINGWAVE_URL",
       "hint": "按支付编号读取物化视图中该用户近 7 天在当前城市的成功支付次数。对比零次与无记录的处理。",
       "examples": [
         {
           "name": "常用城市",
+          "name_en": "Usual city",
           "request": {
             "operation": "payment.city",
             "subject": "sim_pay_000001"
@@ -386,6 +422,7 @@
         },
         {
           "name": "陌生城市",
+          "name_en": "Unfamiliar city",
           "request": {
             "operation": "payment.city",
             "subject": "sim_pay_000067"
@@ -399,6 +436,7 @@
         },
         {
           "name": "支付未入库",
+          "name_en": "Payment not yet recorded",
           "request": {
             "operation": "payment.city",
             "subject": "sim_pay_missing"
@@ -411,11 +449,14 @@
     },
     {
       "title": "账户接管",
+      "title_en": "Account takeover",
       "pipeline": "account_takeover",
+      "hint_en": "See when a blocked device makes a login history lookup unnecessary.",
       "hint": "先查禁用设备编号，再查禁用设备系列。任意命中都会跳过登录历史查询。",
       "examples": [
         {
           "name": "账户接管 · REVIEW",
+          "name_en": "Review potential account takeover",
           "request": {
             "operation": "login",
             "user_id": "u7",
@@ -442,6 +483,7 @@
         },
         {
           "name": "已禁用的模拟器系列",
+          "name_en": "Blocked emulator family",
           "request": {
             "operation": "login",
             "user_id": "u7",
@@ -468,10 +510,13 @@
     },
     {
       "title": "团伙欺诈",
+      "title_en": "Fraud ring detection",
       "pipeline": "fraud_ring",
+      "hint_en": "Inspect the signals linking this request to a fraud ring.",
       "examples": [
         {
           "name": "团伙欺诈 · DECLINE",
+          "name_en": "Decline fraud ring activity",
           "request": {
             "operation": "payout.screen",
             "account_id": "a9",
@@ -497,10 +542,13 @@
     },
     {
       "title": "身份反欺诈",
+      "title_en": "Identity fraud",
       "pipeline": "identity_fraud",
+      "hint_en": "Find the identity signals that trigger manual review.",
       "examples": [
         {
           "name": "身份反欺诈 · REVIEW",
+          "name_en": "Review suspected identity fraud",
           "request": {
             "operation": "identity.verify",
             "document_status": "match",
@@ -527,10 +575,13 @@
     },
     {
       "title": "支付取证",
+      "title_en": "Payment evidence",
       "pipeline": "prepare_payment",
+      "hint_en": "Inspect the evidence collected before making a payment decision.",
       "examples": [
         {
           "name": "支付取证 · PASS",
+          "name_en": "Collect payment evidence",
           "request": {
             "operation": "payment.prepare",
             "type": "payment",
@@ -574,6 +625,7 @@
         },
         {
           "name": "老客户的账户年龄与信任分",
+          "name_en": "Account age and trust score for a returning customer",
           "testOnly": true,
           "request": {
             "operation": "payment.prepare",
@@ -610,10 +662,13 @@
     },
     {
       "title": "支付决策",
+      "title_en": "Payment decision",
       "pipeline": "payment",
+      "hint_en": "See which payment signals trigger review.",
       "examples": [
         {
           "name": "支付决策 · REVIEW",
+          "name_en": "Review payment",
           "request": {
             "operation": "payment.decide",
             "type": "payment",
@@ -656,10 +711,13 @@
     },
     {
       "title": "优惠滥用",
+      "title_en": "Promotion abuse",
       "pipeline": "promotion_abuse",
+      "hint_en": "Inspect the conditions that flag suspected promotion abuse.",
       "examples": [
         {
           "name": "优惠滥用 · REVIEW",
+          "name_en": "Review promotion abuse",
           "request": {
             "operation": "claim_coupon",
             "already_claimed": false,
@@ -686,10 +744,13 @@
     },
     {
       "title": "转账核验",
+      "title_en": "Transfer verification",
       "pipeline": "transfer_verification",
+      "hint_en": "Check whether verification is sufficient to approve the transfer.",
       "examples": [
         {
           "name": "转账核验 · APPROVE",
+          "name_en": "Approve verified transfer",
           "request": {
             "operation": "transfer.submit",
             "transfer_id": "tx/7",
@@ -712,11 +773,14 @@
     {
       "category": "反欺诈",
       "title": "收款人核验",
+      "title_en": "Beneficiary verification",
       "pipeline": "beneficiary_transfer",
+      "hint_en": "Follow the escalation across consecutive suspicious transfers.",
       "hint": "按付款人累计已完成分类的连续异常转账。第一次追加核验，第二次转人工，正常转账清零。身份服务离线时保留原计数。",
       "examples": [
         {
           "name": "首次大额转账",
+          "name_en": "First large transfer",
           "request": {
             "operation": "beneficiary.transfer",
             "subject": "regular",
@@ -734,6 +798,7 @@
         },
         {
           "name": "再次超出常用区间",
+          "name_en": "Repeated transfer above the usual range",
           "request": {
             "operation": "beneficiary.transfer",
             "subject": "regular",
@@ -761,6 +826,7 @@
         },
         {
           "name": "回到历史中位数",
+          "name_en": "Back to the historical median",
           "request": {
             "operation": "beneficiary.transfer",
             "subject": "regular",
@@ -776,6 +842,7 @@
         },
         {
           "name": "冻结的收款账号",
+          "name_en": "Frozen beneficiary account",
           "request": {
             "operation": "beneficiary.transfer",
             "subject": "regular",
@@ -793,6 +860,7 @@
         },
         {
           "name": "收款方核验离线",
+          "name_en": "Beneficiary verification offline",
           "request": {
             "operation": "beneficiary.transfer",
             "subject": "regular",

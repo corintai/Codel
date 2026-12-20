@@ -32,6 +32,7 @@ pipeline:
           - graph.session_links.count == 0
           - feature.daily_mb != null
           - feature.downloads > 0
+          - feature.projected_mb != null
           - feature.projected_mb <= feature.daily_mb
           - feature.download_days != null
       next: download_risk

@@ -2,8 +2,15 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
+
+# The worker ignores user site packages and PYTHONPATH, even when this
+# parent process can import the training libraries.
+if subprocess.run([sys.executable, "-I", "-c", "import numpy, lightgbm, xgboost"]).returncode:
+    sys.exit("Model workers need numpy, lightgbm and xgboost in the interpreter's "
+             "isolated environment. Install them in a virtualenv and run this script with its Python.")
 
 import lightgbm as lgb
 import numpy as np

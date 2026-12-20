@@ -13,6 +13,9 @@ const SKILL_DIR: &str = "skills/codel-toolkit";
 #[derive(Args)]
 #[group(multiple = false)]
 pub struct Spec {
+    /// Language topic, "rules" with a rule ID or "errors" with a diagnostic code.
+    #[arg(num_args=1..=2)]
+    topic: Vec<String>,
     /// Print the absolute directory containing README.md and versions.json.
     #[arg(long)]
     path: bool,
@@ -37,7 +40,26 @@ pub struct Skill {
 }
 
 pub fn spec(options: &Spec) -> io::Result<()> {
-    if let Some(dir) = &options.export {
+    if let Some(topic) = options.topic.first() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(codel::spec::get("versions.json").unwrap())?;
+        let version = manifest["latest_supported"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("no released spec"))?;
+        let doc = codel::spec::get(&format!("{version}/{topic}.md"))
+            .ok_or_else(|| io::Error::other("unknown topic"))?;
+        if let Some(code) = options.topic.get(1) {
+            let row = doc
+                .lines()
+                .find(|l| {
+                    matches!(topic.as_str(), "errors" | "rules") && l.contains(&format!("`{code}`"))
+                })
+                .ok_or_else(|| io::Error::other("unknown diagnostic"))?;
+            println!("{row}");
+        } else {
+            print!("{doc}");
+        }
+    } else if let Some(dir) = &options.export {
         export(dir, SPEC)?;
     } else if options.path {
         println!("{}", bundle()?.join("spec").display());

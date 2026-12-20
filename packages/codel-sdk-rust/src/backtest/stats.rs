@@ -10,6 +10,7 @@ struct Distribution {
     ok: usize,
     error: usize,
     missing: usize,
+    blocked: usize,
     outcomes: Counts,
     visits: Counts,
     matches: Counts,
@@ -32,11 +33,12 @@ impl Distribution {
             }
             Status::Error => self.error += 1,
             Status::Missing => self.missing += 1,
+            Status::Blocked => self.blocked += 1,
         }
     }
 
     fn summary(&self) -> Value {
-        json!({"ok":self.ok,"error":self.error,"missing":self.missing,"blocked":0,"outcomes":self.outcomes})
+        json!({"ok":self.ok,"error":self.error,"missing":self.missing,"blocked":self.blocked,"outcomes":self.outcomes})
     }
 
     fn coverage(&self, policy: &Policy) -> Value {
@@ -92,9 +94,19 @@ pub(super) struct Stats {
     changed: usize,
     error: usize,
     missing: usize,
+    blocked: usize,
 }
 
 impl Stats {
+    /// Count exclusions once per input, including pairs where both sides failed.
+    pub(super) fn excluded(&self, paired: bool) -> usize {
+        if paired {
+            self.error + self.missing + self.blocked
+        } else {
+            self.candidate.error + self.candidate.missing + self.candidate.blocked
+        }
+    }
+
     pub(super) fn add(&mut self, row: &Comparison) {
         if let Some(e) = &row.candidate.evidence {
             let group = if e.evidence_used.iter().any(|r| r.source == "mock") {
@@ -130,6 +142,8 @@ impl Stats {
             *self.pairs.entry(pair).or_default() += 1;
         } else if status == "error" {
             self.error += 1;
+        } else if status == "blocked" {
+            self.blocked += 1;
         } else {
             self.missing += 1;
         }
@@ -143,7 +157,7 @@ impl Stats {
         let candidate = self.candidate;
         RunSummary {
             summary: json!({"schema_version":SCHEMA_VERSION,"total":total,
-                "error":candidate.error,"missing":candidate.missing,"blocked":0,
+                "error":candidate.error,"missing":candidate.missing,"blocked":candidate.blocked,
                 "candidate":candidate.summary(),"comparable":null,"incomparable":null,
                 "changed":null,"unchanged":null,"outcome_changed":null,"compatibility":null}),
             transitions: json!({"schema_version":SCHEMA_VERSION,"pairs":[],"before":{},"after":{}}),
@@ -152,6 +166,7 @@ impl Stats {
     }
 
     pub(super) fn finish(self, plan: Plan<'_>, total: usize) -> RunSummary {
+        let incomparable = self.excluded(true);
         let mut before = Counts::new();
         let mut after = Counts::new();
         let mut pairs = Vec::new();
@@ -168,7 +183,7 @@ impl Stats {
         }
         let mut reports = RunSummary {
             summary: json!({"schema_version":SCHEMA_VERSION,"total":total,"comparable":comparable,
-                "incomparable":self.error+self.missing,"error":self.error,"missing":self.missing,"blocked":0,
+                "incomparable":incomparable,"error":self.error,"missing":self.missing,"blocked":self.blocked,
                 "changed":self.changed,"unchanged":comparable-self.changed,"outcome_changed":outcome_changed,
                 "baseline":self.baseline.summary(),"candidate":self.candidate.summary(),
                 "compatibility":plan.baseline.compatibility(plan.candidate)}),

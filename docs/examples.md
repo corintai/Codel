@@ -1,6 +1,8 @@
 # Codel policy examples
 
 Explore four business domains written for [Codel 0.1](../spec/0.1/overall.md).
+Run `./quickstart.sh` from the repository root to [explore decisions
+interactively](guides/quickstart.md).
 For a first example, [trace a rate quote](getting-started.md) from
 request facts to the selected decision.
 
@@ -234,15 +236,23 @@ leave some field types [unverified](runtime/connectors.md#check-sql-schemas).
 Omit `--provider scenario_sqlite` to check all three Fraud databases. The full
 check also requires `CORINT_SCENARIO_POSTGRES_URL` and
 `CORINT_SCENARIO_RISINGWAVE_URL`. It fails if either variable is missing.
-The example runner never triggers this check automatically. A policy
-resolves a SQL query provider's URL only when it reads from that provider.
+The test runner checks only the selected providers, including SQLite.
+A policy resolves a SQL query provider's URL only when it reads from that provider.
 The bindings use the default timeouts.
 
 The 104 local cases include successive authorizations for the same task.
 Actions appear in the result without delivery. To run all 112
 cases with disposable PostgreSQL, MySQL and RisingWave instances, install
 Docker and `psql` and run `python3 -B tests/runtime/example_databases.py`.
-The runner ignores external database URLs unless you pass `--external`.
+The shared runner ignores external URLs by default. Its `test` command
+supports `--docker` for disposable containers and `--configured` for
+[test server bindings](guides/quickstart.md#test-database-bindings).
+Configured mode needs permission to create and drop databases. It loads
+fixtures only into a separate database per selected provider.
+
+The old `run.py --external` option stops with migration instructions before
+accessing a database. Choose the mode explicitly. Single `execute` and
+`explain` requests through this runner use local fixtures only.
 
 Offline fixtures can seed a different initial State. The ingestion fixture
 starts with two strikes. With an empty local store the first flagged
@@ -678,6 +688,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-20 | Describe isolated database modes and migration. |
 | 2026-12-19 | Reference the object storage List directly in the membership test. |
 | 2026-12-18 | Use direct List membership, Model and Graph steps, and inline destination intents. |
 | 2026-12-18 | Document the policy-owned counters and the purchase balance lookup. |

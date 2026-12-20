@@ -11,6 +11,20 @@ at the operation that detects them, even if one tool combines operations.
 An unhandled failure stops evaluation. Never select a fallback decision,
 publish partial results or release intents because of an error.
 
+A source location identifies the original file in `source` and a
+document-relative JSON Pointer in `field`. When available, `span` gives
+the zero-based YAML `document` and a half-open range from `line`, `column`
+to `end_line`, `end_column`. Lines count from the start of the file.
+Lines and Unicode character columns start at one. An empty range marks
+a known starting point when the end is uncertain.
+
+## Authoring warnings
+
+`W_NULLABLE_FEATURE` identifies a [potentially null Feature](feature.md#guarding-nullable-values)
+at its use. Include the Feature ID, possible causes and a suggested guard.
+A warning alone does not invalidate the policy. A successful query with
+no value remains distinct from a failed query.
+
 ## Source and compilation
 
 | Code | Condition |
@@ -27,7 +41,10 @@ publish partial results or release intents because of an error.
 
 Use the [import diagnostic table](import.md#import-diagnostics) for paths,
 dependencies, duplicate resources and unresolved targets. Use `E_UNRESOLVED_REFERENCE` for missing or wrong-kind targets in
-source and normalized policies. The operation identifies the stage.
+source and normalized policies. For example, an unknown Registry target
+is a `resolve` failure at `/registry/0/pipeline` for the first row. An invalid
+condition in that row is a `compile` failure at `/registry/0/when` or its
+offending child.
 
 ## Execution
 

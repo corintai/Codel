@@ -210,7 +210,12 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     result
 }
 
-pub fn format_runtime_file(path: &std::path::Path, check: bool, catalog: bool) -> Report {
+pub fn format_runtime_file(
+    path: &std::path::Path,
+    check: bool,
+    catalog: bool,
+    dry_run: bool,
+) -> Report {
     let root = path.parent().ok_or("expected a YAML file")?;
     let name = path
         .file_name()
@@ -222,10 +227,16 @@ pub fn format_runtime_file(path: &std::path::Path, check: bool, catalog: bool) -
     if src != out {
         changes.push((name, src, out));
     }
-    write_formatted(root, check, changes)
+    write_formatted(root, check, dry_run, changes)
 }
 
-pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) -> Report {
+pub fn format_sources(
+    policy: &PolicyArgs,
+    check: bool,
+    include_bindings: bool,
+    files: &[String],
+    dry_run: bool,
+) -> Report {
     let a = &policy.source;
     let originals = codel::resolve_for_format(&a.root, a.entry_in(&a.root)?)?;
     let mut names: BTreeSet<&str> = originals.keys().map(String::as_str).collect();
@@ -246,14 +257,32 @@ pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) 
             }
         }
     }
+    // Validate the complete selection before preparing any writes. An existing
+    // file outside the formatting set is still an invalid target.
+    if !files.is_empty() {
+        for file in files {
+            if !names.contains(file.as_str()) {
+                return Err(format!("outside formatting scope: {file}").into());
+            }
+        }
+        names = files.iter().map(String::as_str).collect();
+    }
+    if dry_run && (names.contains(BINDINGS) || names.contains("bindings.yml")) {
+        return Err("cannot preview Resource Bindings".into());
+    }
     let input_source = codel::read_source(&a.root, &policy.input)?;
     let quoted_input = codel::quote_yaml_conflicts(&input_source);
     let contract = quoted_input.as_deref().unwrap_or(&input_source);
     let validation = codel::validate_input(contract);
-    let schema = if quoted_input.is_some() {
-        Some(validation?)
-    } else {
-        validation.ok()
+    let schema = match validation {
+        Ok(schema) => Some(schema),
+        Err(error) if quoted_input.is_some() => return Err(error.into()),
+        Err(_) => {
+            // An unfinished schema can still be formatted. Malformed YAML
+            // cannot supply context, even for a different selected file.
+            codel::decode_source(contract)?;
+            None
+        }
     };
     let mut changes = Vec::new();
     let mut migrated_guard = false;
@@ -303,15 +332,23 @@ pub fn format_sources(policy: &PolicyArgs, check: bool, include_bindings: bool) 
             }
         }
     }
-    write_formatted(&a.root, check, changes)
+    write_formatted(&a.root, check, dry_run, changes)
 }
 
 fn write_formatted(
     root: &std::path::Path,
     check: bool,
+    dry_run: bool,
     changes: Vec<(&str, String, String)>,
 ) -> Report {
     let paths: Vec<_> = changes.iter().map(|(name, ..)| *name).collect();
+    if dry_run {
+        let edits: Vec<_> = changes
+            .iter()
+            .map(|(file, before, after)| json!({"file":file,"before":before,"after":after}))
+            .collect();
+        return Ok(json!({"dry_run":true,"changed":paths,"edits":edits}));
+    }
     if check && !paths.is_empty() {
         return Err(format!("format required: {paths:?}").into());
     }

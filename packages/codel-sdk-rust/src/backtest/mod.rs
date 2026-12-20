@@ -1,9 +1,10 @@
-//! Independent, deterministic comparisons on Records and frozen Events.
+//! Deterministic comparisons on Records and frozen Events.
 //! Input adapters own preflight validation and publication of complete runs.
 mod event;
 pub use event::{
-    prepare_event_observations, run_events, EventDiff, EventEvidence, EventObservation, EventPlan,
-    EventReply, EventResult, EventRow, EventSide, InputMode, Matching,
+    prepare_event_observations, run_continuous, run_events, Commit, EventDiff, EventEvidence,
+    EventObservation, EventPlan, EventReply, EventResult, EventRow, EventSide, InitialState,
+    InputMode, Matching, StateRead, StateReport,
 };
 mod stats;
 mod supplement;
@@ -24,6 +25,12 @@ pub struct Plan<'a> {
     pub candidate: &'a Policy,
 }
 
+// Identical source may resolve to different calls under different snapshots.
+fn same_policy(baseline: &Policy, candidate: &Policy) -> bool {
+    baseline.revision() == candidate.revision()
+        && baseline.0.catalog_revision == candidate.0.catalog_revision
+}
+
 pub struct Row {
     pub id: String,
     pub record: Record,
@@ -35,6 +42,7 @@ pub enum Status {
     Ok,
     Error,
     Missing,
+    Blocked,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -49,6 +57,8 @@ pub struct Diagnostic {
     pub resource_id: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub candidate_indices: Vec<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index_source: Option<&'static str>,
 }
@@ -66,6 +76,7 @@ impl Diagnostic {
             kind: call.kind.clone(),
             resource_id: call.id.clone(),
             candidate_indices: indices,
+            blocked_by: None,
             index_source: None,
         }
     }
@@ -146,6 +157,7 @@ impl Side {
                     kind: String::new(),
                     resource_id: String::new(),
                     candidate_indices: vec![],
+                    blocked_by: None,
                     index_source: None,
                 },
             ),
@@ -250,7 +262,10 @@ fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Dif
         _ if baseline.status == Status::Error || candidate.status == Status::Error => {
             ("error", None)
         }
-        _ => ("missing", None),
+        _ if baseline.status == Status::Missing || candidate.status == Status::Missing => {
+            ("missing", None)
+        }
+        _ => ("blocked", None),
     }
 }
 

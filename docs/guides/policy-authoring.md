@@ -538,6 +538,14 @@ the style warnings. Compilation leaves
 the source and execution order unchanged. A successful `compile` omits
 `warnings` when there are no findings.
 
+For [nullable Features](../../spec/0.1/feature.md#guarding-nullable-values),
+inspect the reported `causes` and the first unguarded use. In the
+[inference policy](../../examples/policies/agent-governance/pipelines/inference.yaml),
+a positive request count alone cannot justify spending tokens. The tier
+step also checks `feature.used_tokens != null`, so missing usage follows
+the existing HOLD path. Use an independently reviewed missing-value case
+for each business decision. Never infer zero or an outcome from a warning.
+
 Treat lint and coverage findings separately from compilation errors.
 `codel lint` reports a provably shadowed row as `unreachable_row`.
 For a scored `ALL` Ruleset, it estimates the possible total from the

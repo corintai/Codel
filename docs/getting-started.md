@@ -4,6 +4,7 @@
 
 For policy authors and application developers who want to understand a
 decision by reading its YAML files. No SDK or CLI installation is needed.
+To run and edit examples in a terminal, try the [interactive quickstart](guides/quickstart.md).
 
 ## Feature Overview
 
@@ -68,6 +69,7 @@ lists structural checks. Execution requires a Codel 0.1 implementation.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-20 | Link the interactive quickstart. |
 | 2026-12-16 | Explain how each policy defines its request and routing fields. |
 | 2026-12-16 | Use direct null checks for optional request variables. |
 | 2026-12-15 | Align the language references with Codel 0.1. |

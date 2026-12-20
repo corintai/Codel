@@ -196,7 +196,7 @@ fn reject_unsafe_groups_and_malformed_tables() {
         (
             ENTRY.replace("months: 6", "months: \"${service.bureau.score}\""),
             "E_INVALID_REF",
-            "/pipeline",
+            "/pipeline/step/1/parallel/1/params/months",
         ),
         (
             ENTRY.replace(
@@ -224,7 +224,7 @@ fn reject_unsafe_groups_and_malformed_tables() {
         (
             ENTRY.replace("APPROVE\"", "DECLINE\""),
             "E_INVALID_REF",
-            "/pipeline",
+            "/pipeline/decision/0/when/all/2",
         ),
     ] {
         let e = compile(&entry, LIMITS).unwrap_err();
@@ -257,7 +257,11 @@ fn reject_unsafe_groups_and_malformed_tables() {
             "E_INVALID_STRUCTURE",
             "/table/rows/1",
         ),
-        (without_limit(LIMITS, 100000), "E_INVALID_REF", "/pipeline"),
+        (
+            without_limit(LIMITS, 100000),
+            "E_INVALID_REF",
+            "/pipeline/decision/0/results/set/limit",
+        ),
         (
             LIMITS.replace("vars.limit: 0", "vars.limit: true"),
             "E_TYPE",

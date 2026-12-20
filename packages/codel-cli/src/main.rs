@@ -1,11 +1,15 @@
+mod agent;
 mod backtest;
 mod bundle;
 mod catalog;
+mod catalog_diff;
 mod daemon;
 mod format;
 mod history;
+mod protocol;
 mod tools;
 mod upgrade;
+mod verify;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use codel::{Policy, Record, Unbound, Value};
@@ -17,6 +21,14 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[derive(Debug)]
+struct Rejected(Value);
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+impl std::error::Error for Rejected {}
 type Report = Result<Value, Box<dyn std::error::Error>>;
 
 #[derive(Parser)]
@@ -33,9 +45,15 @@ struct Cli {
     /// Run in this process without starting or contacting a daemon.
     #[arg(long, global = true)]
     no_daemon: bool,
+    /// Disable implicit home lookup, provider access, live State commits and delivery.
+    #[arg(long, global = true)]
+    offline: bool,
     /// Wrap the result of a cached command with the policy revision used.
     #[arg(long, global = true)]
     with_revision: bool,
+    /// Return a versioned envelope with input, policy and offline execution identity.
+    #[arg(long, global = true, conflicts_with = "with_revision")]
+    evidence: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -50,6 +68,28 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Serve read-only Model Context Protocol tools on stdio for one policy.
+    Mcp(protocol::Options),
+    /// Serve editor diagnostics, completion, hover and definitions on stdio.
+    Lsp(protocol::Options),
+    /// Check invariants over a finite offline suite, with optional candidate roots.
+    Verify(verify::Options),
+    /// List supported language, offline contracts, and commands as JSON.
+    Capabilities,
+    /// Print a versioned, offline JSON Schema for an agent input or report.
+    Schema { name: String },
+    /// Inspect a compiled resource or list all policy symbols.
+    Inspect(agent::Query),
+    /// Find direct users of a qualified resource.
+    References(agent::Query),
+    /// Traverse transitive consumers of a qualified resource.
+    Impact(agent::Query),
+    /// Preview revision-checked source edits without writing files.
+    Patch(agent::Patch),
+    /// Check candidate scope and contract changes against a baseline.
+    VerifyChanges(agent::Compare),
+    /// Inspect migration requirements without rewriting existing sources.
+    Migrate(agent::Migration),
     /// Manage the local policy cache (starts automatically on Unix).
     #[command(subcommand)]
     Daemon(daemon::Action),
@@ -85,6 +125,9 @@ enum Command {
         /// Read a synthetic fixture suite or an exact observation array.
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Resolve offline types and event times from this Catalog snapshot.
+        #[arg(long, requires = "fixture", value_name = "FILE")]
+        catalog: Option<PathBuf>,
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
@@ -146,6 +189,9 @@ enum Command {
         /// Read a synthetic fixture suite or an exact observation array.
         #[arg(long)]
         fixture: Option<PathBuf>,
+        /// Resolve offline types and event times from this Catalog snapshot.
+        #[arg(long, requires = "fixture", value_name = "FILE")]
+        catalog: Option<PathBuf>,
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
@@ -160,6 +206,9 @@ enum Command {
         /// Read the record from this path, relative to the working directory.
         #[arg(long)]
         record: PathBuf,
+        /// Use the exact offline Catalog snapshot supplied when recording.
+        #[arg(long, value_name = "FILE")]
+        catalog: Option<PathBuf>,
     },
     /// Recheck frozen HTTP model inputs against the recorded outputs.
     Reverify {
@@ -192,12 +241,27 @@ enum Command {
         /// Format only this Resource Bindings YAML file, without loading providers.
         #[arg(long, value_name = "FILE", conflicts_with = "include_bindings")]
         bindings: Option<PathBuf>,
+        /// Limit formatting to a resolved policy-relative path. Repeat to select more files.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["catalog", "bindings"])]
+        file: Vec<String>,
+        /// Preview full text edits without writing files. Excludes Resource Bindings.
+        #[arg(long, visible_alias = "preview", conflicts_with_all = ["check", "include_bindings", "bindings"])]
+        dry_run: bool,
         /// Fail if formatting would change files, without writing them.
         #[arg(long)]
         check: bool,
     },
     /// Report unused rules and unreachable conditions.
-    Lint(PolicyArgs),
+    Lint {
+        #[command(flatten)]
+        policy: PolicyArgs,
+        /// Fail when any advisory diagnostic is present.
+        #[arg(long)]
+        strict: bool,
+        /// Check an offline Catalog snapshot before linting.
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+    },
     /// Backtest a policy offline on historical Records or independent Events.
     Backtest(backtest::Options),
     /// Compare two policies on the same requests.
@@ -210,9 +274,15 @@ enum Command {
         /// Compare using a baseline Record, array or directory of JSON records.
         #[arg(long, conflicts_with_all=["facts","as_of"])]
         records: Option<PathBuf>,
+        /// Resolve both policies against the recorded offline Catalog snapshot.
+        #[arg(long, requires = "records", value_name = "FILE")]
+        catalog: Option<PathBuf>,
         /// Fail on missing observations, errors or regressions against feedback.
         #[arg(long, requires = "records")]
         gate: bool,
+        /// Reject changed effects, unresolved evidence and compatibility review flags.
+        #[arg(long, requires = "records")]
+        check_effects: bool,
         /// Validate candidate Resource Bindings and run configured activation samples.
         #[arg(long, requires = "records")]
         target_bindings: Option<PathBuf>,
@@ -254,6 +324,14 @@ impl Source {
             Some(entry) => Ok(entry),
             None => Policy::repository_entry(dir),
         }
+    }
+
+    /// Relative to the policy root, even for a nested registry.
+    fn default_fixture(&self, dir: &Path) -> Result<String, codel::Error> {
+        Ok(match self.entry_in(dir)?.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/fixtures.json"),
+            None => "fixtures.json".into(),
+        })
     }
 }
 
@@ -317,10 +395,34 @@ impl RequestTime {
     }
 }
 
+// Hash the same bytes we decode. A concurrent edit cannot relabel an observation.
+fn input_bytes(path: &Path, identity: &mut Value, key: &str) -> std::io::Result<Vec<u8>> {
+    let bytes = fs::read(path)?;
+    if identity.get("schema_version").is_some() {
+        use sha2::{Digest, Sha256};
+        identity[key] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    }
+    Ok(bytes)
+}
+
 impl Evaluation {
-    fn load(&self) -> Result<(Policy, Value, RequestTime), Box<dyn std::error::Error>> {
+    fn load(
+        &self,
+        identity: &mut Value,
+    ) -> Result<(Policy, Value, RequestTime), Box<dyn std::error::Error>> {
         let policy = self.policy.load()?;
-        let facts = serde_json::from_slice(&fs::read(self.policy.source.root.join(&self.facts))?)?;
+        let facts = codel::strict_json(&input_bytes(
+            &self.policy.source.root.join(&self.facts),
+            identity,
+            "facts_sha256",
+        )?)
+        .map_err(|e| {
+            codel::err(
+                "E_INPUT_SCHEMA",
+                format!("invalid request JSON at {}:{}", e.line(), e.column()),
+            )
+            .stage("execute")
+        })?;
         Ok((
             policy,
             facts,
@@ -356,7 +458,9 @@ fn main() -> std::io::Result<()> {
         mut command,
         home,
         no_daemon,
+        offline,
         with_revision,
+        evidence,
     } = Cli::try_parse().unwrap_or_else(|e| {
         if std::env::args_os().nth(1).is_some_and(|a| a == "backtest") {
             if e.use_stderr() {
@@ -382,6 +486,58 @@ fn main() -> std::io::Result<()> {
         }
         e.exit()
     });
+    if offline
+        && !matches!(
+            &command,
+            Command::Compile { .. }
+                | Command::Lint { .. }
+                | Command::Test { .. }
+                | Command::Replay { .. }
+                | Command::Execute {
+                    bindings: None,
+                    action_mode: ActionMode::ReturnOnly,
+                    ..
+                }
+                | Command::Explain { bindings: None, .. }
+                | Command::Validate(_)
+                | Command::Resolve(_)
+                | Command::Verify(_)
+                | Command::Inspect(_)
+                | Command::Impact(_)
+                | Command::References(_)
+                | Command::Migrate(_)
+                | Command::VerifyChanges(_)
+                | Command::Patch(_)
+                | Command::Capabilities
+                | Command::Schema { .. }
+                | Command::Mcp(_)
+                | Command::Lsp(_)
+                | Command::Diff {
+                    target_bindings: None,
+                    ..
+                }
+                | Command::Backtest(_)
+        )
+    {
+        eprintln!(
+            "{}",
+            json!({"code":"E_USAGE","message":"operation not permitted in offline mode"})
+        );
+        std::process::exit(1);
+    }
+    if evidence && command.cached_policy().is_none() {
+        eprintln!(
+            "{}",
+            json!({"code":"E_USAGE","message":"--evidence requires a cacheable command"})
+        );
+        std::process::exit(1);
+    }
+    if let Command::Mcp(options) = command {
+        return protocol::serve(options, false);
+    }
+    if let Command::Lsp(options) = command {
+        return protocol::serve(options, true);
+    }
     if let Command::Backtest(options) = command {
         match backtest::execute(options) {
             Ok(report) => println!("{report}"),
@@ -422,11 +578,11 @@ fn main() -> std::io::Result<()> {
         upgrade::notify();
         return Ok(());
     }
-    let use_daemon = daemon::enabled(no_daemon) && command.cached_policy().is_some();
+    let use_daemon = !offline && daemon::enabled(no_daemon) && command.cached_policy().is_some();
     let reply = match command {
         Command::Daemon(action) => daemon::control(action, home),
         _ if use_daemon => daemon::request(home),
-        _ => daemon::Reply::from_result(run_local(command, home, with_revision)),
+        _ => daemon::Reply::from_result(run_local(command, home, with_revision, evidence, offline)),
     };
     if reply.ok {
         println!("{}", reply.value);
@@ -441,7 +597,7 @@ impl Command {
     fn cached_policy(&mut self) -> Option<&mut PolicyArgs> {
         match self {
             Command::Compile { policy, .. }
-            | Command::Lint(policy)
+            | Command::Lint { policy, .. }
             | Command::Replay { policy, .. } => Some(policy),
             Command::Execute {
                 action_mode: ActionMode::ReturnOnly,
@@ -455,24 +611,75 @@ impl Command {
     }
 }
 
-fn run_local(mut command: Command, home: Option<PathBuf>, with_revision: bool) -> Report {
-    if !with_revision {
-        return run(command, home);
+fn run_local(
+    mut command: Command,
+    home: Option<PathBuf>,
+    with_revision: bool,
+    evidence: bool,
+    offline: bool,
+) -> Report {
+    if !with_revision && !evidence {
+        return run(command, home, &mut Value::Null, offline);
     }
     let args = command
         .cached_policy()
-        .ok_or("--with-revision requires a cacheable command")?;
+        .ok_or("--with-revision requires a cacheable command (as does --evidence)")?;
     let snapshot = match &args.prepared {
         Some(snapshot) => snapshot.clone(),
         None => Arc::new(daemon::Prepared::new(args.load()?)),
     };
     args.prepared = Some(snapshot.clone());
-    let result = run(command, home)?;
-    Ok(json!({"revision":snapshot.policy.revision(), "result":result}))
+    let mut identity = snapshot.policy.identity();
+    identity["catalog_revision"] = Value::Null;
+    identity["offline"] = json!(
+        offline
+            || matches!(
+                &command,
+                Command::Execute {
+                    fixture: Some(_),
+                    ..
+                } | Command::Explain {
+                    fixture: Some(_),
+                    ..
+                } | Command::Test { .. }
+                    | Command::Compile { .. }
+                    | Command::Lint { .. }
+                    | Command::Replay { .. }
+            )
+    );
+    let result = run(command, home, &mut identity, offline)?;
+    if !evidence {
+        return Ok(json!({"revision":snapshot.policy.revision(), "result":result}));
+    }
+    identity["result"] = result;
+    Ok(identity)
 }
 
-fn run(command: Command, home: Option<PathBuf>) -> Report {
+fn frozen_catalog(path: &Path) -> Result<codel::ResourceCatalog, Box<dyn std::error::Error>> {
+    Ok(codel::ResourceCatalog::from_json(&fs::read(path)?)?)
+}
+
+fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: bool) -> Report {
+    let snapshot = |root: Option<PathBuf>,
+                    path: &Path|
+     -> Result<codel::ResourceCatalog, Box<dyn std::error::Error>> {
+        if offline {
+            frozen_catalog(path)
+        } else {
+            catalog::for_policy(root, path)
+        }
+    };
     match command {
+        Command::Lsp(_) | Command::Mcp(_) => unreachable!("stdio mode"),
+        Command::Verify(options) => verify::run(options),
+        Command::Capabilities => Ok(agent::capabilities()),
+        Command::Schema { name } => agent::schema(&name),
+        Command::Inspect(q) => agent::query(q, "inspect"),
+        Command::References(q) => agent::query(q, "references"),
+        Command::Impact(q) => agent::query(q, "impact"),
+        Command::Patch(p) => agent::patch(p),
+        Command::VerifyChanges(p) => agent::changes(p),
+        Command::Migrate(p) => agent::migrate(p),
         Command::Daemon(_) => unreachable!("handled by the daemon client"),
         Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
         Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
@@ -490,13 +697,15 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
         )?),
         Command::Compile { policy, catalog } => {
             let policy = policy.load()?;
+            identity["mode"] = json!("compile");
             let mut result = json!({"revision":policy.revision()});
             if !policy.warnings().is_empty() {
                 result["warnings"] = json!(policy.warnings());
             }
             if let Some(path) = catalog {
-                let catalog = catalog::for_policy(home, &path)?;
+                let catalog = snapshot(home, &path)?;
                 policy.check_catalog(&catalog)?;
+                identity["catalog_revision"] = json!(catalog.revision());
                 result["catalog_revision"] = json!(catalog.revision());
             }
             Ok(result)
@@ -517,12 +726,20 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             evaluation,
             fixture,
             fixture_case,
+            catalog,
             bindings,
             action_mode,
             request_id,
             journal,
         } => {
-            let (policy, facts, time) = evaluation.load()?;
+            let (policy, facts, time) = evaluation.load(identity)?;
+            let policy = if let Some(path) = catalog {
+                let c = frozen_catalog(&path)?;
+                identity["catalog_revision"] = json!(c.revision());
+                policy.with_catalog(&c)?
+            } else {
+                policy
+            };
             if matches!(action_mode, ActionMode::Dispatch) {
                 if fixture.is_some() {
                     return Err("fixtures cannot dispatch".into());
@@ -542,8 +759,17 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
                     return Err("--fixture with --bindings requires SIMULATE".into());
                 }
                 let decision = if let Some(path) = fixture {
-                    history::simulate(&policy, facts, &time, &path, fixture_case.as_deref())?
-                        .result?
+                    let rec = history::simulate(
+                        &policy,
+                        facts,
+                        &time,
+                        &path,
+                        fixture_case.as_deref(),
+                        identity,
+                    )?;
+                    identity["as_of"] = json!(rec.as_of);
+                    identity["mode"] = json!("fixture");
+                    rec.result?
                 } else {
                     policy.execute(facts, time.as_of, &Unbound)?
                 };
@@ -553,6 +779,12 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
                 }
                 return Ok(decision);
             }
+            identity["as_of"] = json!(time.as_of);
+            identity["mode"] = json!(if offline { "unbound" } else { "execute" });
+            if offline {
+                return Ok(policy.execute(facts, time.as_of, &Unbound)?);
+            }
+
             if let Some(runtime) = evaluation.runtime(&policy, bindings, home)? {
                 let until = Instant::now() + Duration::from_secs(30);
                 let request = runtime.evaluation(time.started, until, None);
@@ -567,25 +799,29 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             coverage,
             catalog,
         } => {
-            let (mut policy, facts, time) = evaluation.load()?;
+            let (mut policy, facts, time) = evaluation.load(identity)?;
             let checked = if let Some(path) = catalog {
-                let catalog = catalog::for_policy(home, &path)?;
+                let catalog = snapshot(home, &path)?;
                 policy = policy.with_catalog(&catalog)?;
+                identity["catalog_revision"] = json!(catalog.revision());
                 Some(catalog.revision().to_owned())
             } else {
                 None
             };
+            identity["mode"] = json!("test");
             let path = evaluation.policy.source.root.join(expected);
-            let expected = serde_json::from_slice(&fs::read(path)?)?;
+            let expected = codel::strict_json(&input_bytes(&path, identity, "expected_sha256")?)?;
             let root = &evaluation.policy.source.root;
-            let registry = root.join(evaluation.policy.source.entry_in(root)?);
-            let default = registry.with_file_name("fixtures.json");
+            let default = root.join(evaluation.policy.source.default_fixture(root)?);
             let mut result =
                 if let Some(file) = fixture.or_else(|| default.is_file().then_some(default)) {
-                    let suite = codel::Fixtures::parse(&fs::read(file)?)?;
+                    let suite =
+                        codel::Fixtures::parse(&input_bytes(&file, identity, "fixture_sha256")?)?;
                     let records = suite.verify(&policy, &facts, &expected, evaluation.as_of)?;
+                    identity["as_of"] = json!(records.iter().map(|r| r.as_of).collect::<Vec<_>>());
                     tools::fixture_report(&policy, &records, coverage)?
                 } else {
+                    identity["as_of"] = json!(time.as_of);
                     tools::test(&policy, facts, time.as_of, expected, coverage)?
                 };
             if let Some(revision) = checked {
@@ -598,15 +834,42 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             record,
             fixture,
             fixture_case,
+            catalog,
             bindings,
             profile,
         } => {
-            let (policy, facts, time) = evaluation.load()?;
+            let (policy, facts, time) = evaluation.load(identity)?;
+            let policy = if let Some(path) = catalog {
+                let c = frozen_catalog(&path)?;
+                identity["catalog_revision"] = json!(c.revision());
+                policy.with_catalog(&c)?
+            } else {
+                policy
+            };
+            identity["mode"] = json!(if fixture.is_some() {
+                "fixture"
+            } else if offline {
+                "unbound"
+            } else {
+                "execute"
+            });
             let mut diagnostics = None;
             let rec: codel::RuntimeRecord = if let Some(path) = fixture {
-                history::simulate(&policy, facts, &time, &path, fixture_case.as_deref())?.into()
+                history::simulate(
+                    &policy,
+                    facts,
+                    &time,
+                    &path,
+                    fixture_case.as_deref(),
+                    identity,
+                )?
+                .into()
             } else {
-                let runtime = evaluation.runtime(&policy, bindings, home)?;
+                let runtime = if offline {
+                    None
+                } else {
+                    evaluation.runtime(&policy, bindings, home)?
+                };
                 if profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
                     let proofs = codel::Proofs::default();
@@ -630,6 +893,7 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
                     policy.record(facts, time.as_of, &Unbound).into()
                 }
             };
+            identity["as_of"] = json!(rec.record.as_of);
             if let Some(path) = record {
                 fs::write(path, serde_json::to_vec(&rec)?)?;
             }
@@ -640,9 +904,21 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             }
             Ok(output)
         }
-        Command::Replay { policy, record } => {
-            let policy = policy.load()?;
-            let rec: Record = serde_json::from_slice(&fs::read(record)?)?;
+        Command::Replay {
+            policy,
+            record,
+            catalog,
+        } => {
+            let mut policy = policy.load()?;
+            let rec: Record =
+                codel::strict_json(&input_bytes(&record, identity, "record_sha256")?)?;
+            if let Some(path) = catalog {
+                let c = frozen_catalog(&path)?;
+                identity["catalog_revision"] = json!(c.revision());
+                policy = policy.with_catalog(&c)?;
+            }
+            identity["mode"] = json!("replay");
+            identity["as_of"] = json!(rec.as_of);
             Ok(policy.replay(&rec)?.result?)
         }
         Command::Reverify {
@@ -653,7 +929,7 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             rtol,
         } => {
             let policy = policy.load()?;
-            let saved: codel::RuntimeRecord = serde_json::from_slice(&fs::read(record)?)?;
+            let saved: codel::RuntimeRecord = codel::strict_json(&fs::read(record)?)?;
             let runtime = codel::Runtime::load(&bindings)?;
             let n = policy.reverify_models(&runtime, &saved, atol, rtol)?;
             if n == 0 {
@@ -664,41 +940,84 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
         Command::Fmt {
             policy,
             check,
+            file,
+            dry_run,
             include_bindings,
             catalog,
             bindings,
         } => match (catalog, bindings) {
             (Some(path), _) => {
-                tools::format_runtime_file(&policy.source.root.join(path), check, true)
+                tools::format_runtime_file(&policy.source.root.join(path), check, true, dry_run)
             }
             (_, Some(path)) => {
-                tools::format_runtime_file(&policy.source.root.join(path), check, false)
+                tools::format_runtime_file(&policy.source.root.join(path), check, false, dry_run)
             }
-            _ => tools::format_sources(&policy, check, include_bindings),
+            _ => tools::format_sources(&policy, check, include_bindings, &file, dry_run),
         },
-        Command::Lint(policy) => Ok(tools::lint(&policy.load()?)),
+        Command::Lint {
+            policy,
+            strict,
+            catalog,
+        } => {
+            let mut p = policy.load()?;
+            if let Some(path) = catalog {
+                let snapshot = frozen_catalog(&path)?;
+                identity["catalog_revision"] = json!(snapshot.revision());
+                p = p.with_catalog(&snapshot)?;
+            }
+            identity["mode"] = json!("lint");
+            let report = tools::lint(&p);
+            if strict
+                && report["warnings"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+            {
+                return Err(Rejected(report).into());
+            }
+            Ok(report)
+        }
         Command::Diff {
             evaluation,
             against,
             records,
+            catalog,
             gate,
+            check_effects,
             target_bindings,
             report,
         } => {
-            let candidate = evaluation.policy.load_in(&against)?;
+            let mut candidate = evaluation.policy.load_in(&against)?;
             let data = if let Some(path) = records {
-                let mut report = history::compare(&evaluation.policy.load()?, &candidate, &path)?;
+                let mut base = evaluation.policy.load()?;
+                let snapshot = catalog.as_deref().map(frozen_catalog).transpose()?;
+                if let Some(c) = &snapshot {
+                    base = base.with_catalog(c)?;
+                    candidate = candidate.with_catalog(c)?;
+                }
+                let mut report = history::compare(&base, &candidate, &path)?;
+                if let Some(c) = snapshot {
+                    report["catalog_revision"] = json!(c.revision());
+                }
                 if let Some(path) = target_bindings {
                     candidate.runtime(&path)?;
                     report["target_bindings_validated"] = json!(true);
                 }
                 report
             } else {
-                let (policy, facts, time) = evaluation.load()?;
+                let (policy, facts, time) = evaluation.load(identity)?;
                 tools::diff(&policy, &candidate, facts, time.as_of)?
             };
             let result = history::save(report.as_deref(), data)?;
-            if gate && (result["incomparable"] != 0 || result["feedback"]["regressed"] != 0) {
+            if (gate || check_effects)
+                && (result["incomparable"] != 0 || result["feedback"]["regressed"] != 0)
+                || check_effects
+                    && (result["changed"] != 0
+                        || result["effects"]["changed"] != 0
+                        || result["compatibility"]["requires_review"] == true)
+            {
+                if check_effects {
+                    return Err(Rejected(result).into());
+                }
                 return Err(format!("candidate rejected: {result}").into());
             }
             Ok(result)
@@ -707,7 +1026,7 @@ fn run(command: Command, home: Option<PathBuf>) -> Report {
             evaluation,
             iterations,
         } => {
-            let (policy, facts, time) = evaluation.load()?;
+            let (policy, facts, time) = evaluation.load(identity)?;
             tools::bench(&policy, facts, time.as_of, iterations)
         }
     }

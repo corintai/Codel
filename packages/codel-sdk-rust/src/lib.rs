@@ -1,8 +1,14 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
 pub mod backtest;
+mod evidence;
+pub use evidence::capabilities;
+mod inspect;
+mod observation;
+pub use inspect::UsageIndex;
 mod catalog;
 pub mod coverage;
 mod fixtures;
+mod verify;
 pub use fixtures::Fixtures;
 mod engine;
 /// Offline language specification bundled with this SDK release.
@@ -26,7 +32,7 @@ pub use codel_engine::{
     BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
     Progress, Provider, Record, StaticList, Unbound,
 };
-pub use codel_lang::{err, Error, FeatureQuery, Result, V as Value};
+pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
 pub use engine::{
     CompilationCache, Engine, EngineBuilder, ReloadConfig, ReloadError, ReloadMode, ReloadStatus,
@@ -70,7 +76,12 @@ mod repository;
 pub use repository::Repository;
 
 #[derive(Clone, Debug)]
-pub struct Policy(Arc<codel_lang::Program>);
+pub struct Policy(
+    Arc<codel_lang::Program>,
+    // Rebinding must start from the original declarations, before inferred
+    // State types, list modes and other catalog-specific data were installed.
+    #[cfg(feature = "runtime")] Option<Arc<codel_lang::Program>>,
+);
 /// Discover the import graph with recoverable punctuation quoted in memory.
 pub fn resolve_for_format(root: &Path, entry: &str) -> Result<BTreeMap<String, String>> {
     let mut originals = BTreeMap::new();
@@ -87,6 +98,21 @@ pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
     Ok(json!({"files":g.files,"registry":g.program.registry,"resources":g.program.resources}))
 }
 impl Policy {
+    fn compiled(program: codel_lang::Program) -> Self {
+        Self(
+            Arc::new(program),
+            #[cfg(feature = "runtime")]
+            None,
+        )
+    }
+
+    // A new deployment must validate the source, without declarations inferred
+    // from a previously applied offline snapshot.
+    #[cfg(feature = "runtime")]
+    fn original(&self) -> &Arc<codel_lang::Program> {
+        self.1.as_ref().unwrap_or(&self.0)
+    }
+
     /// Load trusted bindings separately from the policy and validate required resources.
     #[cfg(feature = "runtime")]
     pub fn runtime(&self, path: &Path) -> Result<Runtime> {
@@ -96,22 +122,28 @@ impl Policy {
     }
     #[cfg(feature = "runtime")]
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
-        runtime.check(&self.0, &self.requirements())
+        runtime.check(self.original(), &self.requirements())
     }
     /// Offline logical compatibility check, independent of live activation.
     #[cfg(feature = "runtime")]
     pub fn check_catalog(&self, catalog: &ResourceCatalog) -> Result<()> {
-        catalog.check(&self.0, &self.requirements())
+        catalog.check(self.original(), &self.requirements())
     }
 
     /// Resolve trusted types for an offline run without mutating the cached policy.
     #[cfg(feature = "runtime")]
     pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
-        self.check_catalog(catalog)?;
-        let mut p = (*self.0).clone();
+        let original = self.original();
+        let types = catalog.checked_feature_types(original, &self.requirements())?;
+        let mut p = (**original).clone();
+        p.feature_types = types;
+        p.catalog_revision = Some(catalog.revision().to_owned());
         p.source_timestamps.clear();
         p.feature_inputs.clear();
         for (id, query) in &p.queries {
+            if p.get("feature", id)?["enabled"] == false {
+                continue;
+            }
             if let Some(source) = catalog.describe(&query.entity) {
                 if let Some(field) = &query.field {
                     if let Some(ty) = source["fields"][field]["type"].as_str() {
@@ -125,7 +157,7 @@ impl Policy {
             }
         }
         for (id, decl) in p.resources.get("feature").into_iter().flatten() {
-            if decl["type"] != "LOOKUP" {
+            if decl["type"] != "LOOKUP" || decl["enabled"] == false {
                 continue;
             }
             let field = decl["lookup"]["field"].as_str().unwrap_or(id);
@@ -143,33 +175,10 @@ impl Policy {
                 .into_iter()
                 .flat_map(|group| group.values_mut())
             {
-                let Some(id) = d[if kind == "action" { "to" } else { "from" }].as_str() else {
-                    continue;
-                };
-                let Some(c) = catalog.describe(id) else {
-                    continue;
-                };
-                match kind {
-                    "list" => d["match_type"] = c["match_type"].clone(),
-                    "state" if d.get("value_type").is_none() => {
-                        d["value_type"] = c["value_types"][0].clone()
-                    }
-                    "model" | "action" => {
-                        let (target, source) = if kind == "model" {
-                            ("fields", "outputs")
-                        } else {
-                            ("params", "params")
-                        };
-                        d[target] = json!({});
-                        for (k, v) in codel_lang::pairs(&c[source]) {
-                            d[target][k] = v["type"].clone();
-                        }
-                    }
-                    _ => {}
-                }
+                catalog.bind_declaration(kind, d);
             }
         }
-        Ok(Self(Arc::new(p)))
+        Ok(Self(Arc::new(p), Some(original.clone())))
     }
 
     /// Whether evaluation (excluding optional Action delivery) requires providers.
@@ -194,12 +203,12 @@ impl Policy {
         journal: &Path,
     ) -> Result<Value> {
         self.check_runtime(runtime)?;
-        runtime.dispatch_actions(&self.0, facts, as_of, request_id, journal)
+        runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
     /// Plan routes for an offline result. No provider is opened or invoked.
     #[cfg(feature = "runtime")]
     pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
-        RuntimeConfig::simulate_actions(bindings, &self.0, decision)
+        RuntimeConfig::simulate_actions(bindings, self.original(), decision)
     }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
@@ -225,7 +234,7 @@ impl Policy {
         input: &str,
         source: impl Fn(&str) -> Result<String>,
     ) -> Result<Self> {
-        codel_compiler::compile(entries, input, source).map(|p| Self(Arc::new(p)))
+        codel_compiler::compile(entries, input, source).map(Self::compiled)
     }
     pub fn from_sources(
         entries: &[&str],
@@ -583,7 +592,7 @@ impl Policy {
         let missing = std::sync::OnceLock::new();
         let provider = |call: &Call| {
             let mut iter = cursor.lock().expect("offline cursor");
-            match iter.find(|o| &o.call == call) {
+            match iter.find(|o| self.resolve_observation(o, false).as_ref() == call) {
                 Some(o) => o.response.clone(),
                 None => Err(missing
                     .get_or_init(|| {
@@ -602,11 +611,17 @@ impl Policy {
     /// Verify the baseline before evaluating a different revision without live I/O.
     pub fn compare_record(&self, candidate: &Policy, record: &Record) -> Result<Record> {
         self.replay(record)?;
+        if candidate.0.catalog_revision != self.0.catalog_revision {
+            return Err(err(
+                "E_INCOMPARABLE",
+                "baseline and candidate require the same Catalog revision",
+            ));
+        }
         candidate.simulate(
             record.facts.clone(),
             record.as_of,
             record.limits.clone(),
-            &record.observations,
+            &self.resolved_record(record).observations,
             false,
         )
     }
@@ -702,10 +717,12 @@ impl Policy {
     pub fn record_runtime(&self, facts: Value, as_of: i64, runtime: &Runtime) -> RuntimeRecord {
         let proofs = Proofs::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let record = self.record(
+        let record = codel_engine::execute(
+            self.original(),
+            &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
             facts,
             as_of,
-            &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
+            true,
         );
         runtime.attach_evidence(record, proofs.into_inner().expect("exclusive evidence"))
     }
@@ -733,13 +750,43 @@ impl Policy {
         codel_engine::execute_with(&self.0, provider, facts, as_of, limits, true, trace)
     }
     pub fn replay(&self, record: &Record) -> Result<Record> {
-        codel_engine::replay(&self.0, record)
+        let resolved = self.resolved_record(record);
+        let mut actual = codel_engine::replay(&self.0, &resolved)?;
+        // Replay validates against the projected identity, but returns the
+        // original wire representation to preserve existing evidence digests.
+        if matches!(resolved, std::borrow::Cow::Owned(_)) {
+            for (row, original) in actual.observations.iter_mut().zip(&record.observations) {
+                row.call.clone_from(&original.call);
+            }
+        }
+        Ok(actual)
     }
 }
+// A JSON integer can match its NUMBER representation. Avoid converting
+// two distinct large integers to the same rounded floating-point value.
+fn same_value(a: &Value, b: &Value) -> bool {
+    if a == b {
+        return true;
+    }
+    let (number, integer) = if a.is_f64() { (a, b) } else { (b, a) };
+    number.is_f64()
+        && integer.as_i64().is_some_and(|n| {
+            n.unsigned_abs() <= codel_lang::MAX_INT as u64 && number.as_f64() == Some(n as f64)
+        })
+}
+
 /// Compare a trusted, unfiltered entry decision with an example fixture.
 /// State assertions are supplied separately from the committed test store.
 pub fn compare(actual: &Value, expected: &Value, state: &Value) -> Vec<String> {
-    let mut diff = vec![];
+    let mut diff: Vec<String> = codel_lang::pairs(expected)
+        .filter(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                "outcome" | "reasons" | "actions" | "set" | "state_after"
+            )
+        })
+        .map(|(key, _)| format!("unknown expected field /{key}"))
+        .collect();
     if actual["outcome"] != expected["outcome"] || !expected["outcome"].is_string() {
         diff.push("outcome".into())
     }
@@ -750,23 +797,24 @@ pub fn compare(actual: &Value, expected: &Value, state: &Value) -> Vec<String> {
             diff.push(key.into())
         }
     }
-    fn same(a: &Value, b: &Value) -> bool {
-        a == b || (a.is_number() && b.is_number() && a.as_f64() == b.as_f64())
-    }
     let fields = json!({});
     let a = actual.get("set").unwrap_or(&fields);
     let b = expected.get("set").unwrap_or(&fields);
     if !a.is_object()
         || !b.is_object()
         || a.as_object().unwrap().len() != b.as_object().unwrap().len()
-        || codel_lang::pairs(b).any(|(k, x)| a.get(k).is_none_or(|v| !same(x, v)))
+        || codel_lang::pairs(b).any(|(k, x)| a.get(k).is_none_or(|v| !same_value(x, v)))
     {
         diff.push("set".into())
     }
     if let Some(map) = expected.get("state_after") {
+        // An omitted state_after skips the check. An explicit empty map
+        // asserts no writes were committed. A nonempty map checks named keys.
         if !map.is_object()
+            || (map.as_object().is_some_and(|m| m.is_empty())
+                && state.as_object().is_some_and(|s| !s.is_empty()))
             || codel_lang::pairs(map)
-                .any(|(id, v)| state.get(id).is_none_or(|actual| !same(v, actual)))
+                .any(|(id, v)| state.get(id).is_none_or(|actual| !same_value(v, actual)))
         {
             diff.push("state_after".into())
         }

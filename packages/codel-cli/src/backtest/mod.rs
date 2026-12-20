@@ -1,4 +1,4 @@
-//! Independent Record and Event file adapter. Only the private staging tree is mutable before publication.
+//! Record and Event file adapter. Only the private staging tree is mutable before publication.
 mod input;
 
 use codel::{
@@ -46,8 +46,18 @@ pub struct Options {
     /// New directory for the completed result.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
-    #[arg(long,default_value="independent",value_parser=["independent"])]
+    /// Independent rows (default) or sequential simulation with private State.
+    #[arg(long,default_value="independent",value_parser=["independent","continuous"])]
     mode: String,
+    /// Complete snapshot immediately before the first Event, or 'empty' for a cold start.
+    #[arg(long, value_name = "FILE|empty")]
+    initial_state: Option<PathBuf>,
+    /// Offline candidate Catalog snapshot, also used for the baseline unless overridden.
+    #[arg(long, value_name = "FILE")]
+    catalog: Option<PathBuf>,
+    /// Separate offline Catalog snapshot for the baseline.
+    #[arg(long, value_name = "FILE", requires = "baseline")]
+    baseline_catalog: Option<PathBuf>,
     /// Emit JSONL progress on stderr.
     #[arg(long,value_parser=["jsonl"])]
     progress: Option<String>,
@@ -117,6 +127,16 @@ fn run(
     cancelled: &(dyn Fn() -> bool + Sync),
     emit: &dyn Fn(Value),
 ) -> Result<Value> {
+    let continuous = options.mode == "continuous";
+    if continuous != options.initial_state.is_some()
+        || continuous && (options.workers.unwrap_or(1) != 1 || options.supplement.is_some())
+    {
+        return Err(err(
+            "E_USAGE",
+            "continuous mode requires --initial-state, Events and one worker",
+        )
+        .stage("arguments"));
+    }
     if options.output.to_str().is_none() {
         return Err(err("E_USAGE", "output path must be UTF-8").stage("arguments"));
     }
@@ -144,16 +164,34 @@ fn run(
     };
     ctx.progress("validate", 0, None);
     ctx.check("validate")?;
+    // Read each snapshot once for both compilation checks and offline evaluation.
+    let catalog = options.catalog.as_deref().map(input::catalog).transpose()?;
+    let baseline_catalog = options
+        .baseline_catalog
+        .as_deref()
+        .map(input::catalog)
+        .transpose()?;
     let baseline = options
         .baseline
         .as_deref()
-        .map(|root| input::compile(root, options.entry.as_deref(), &options.input))
+        .map(|root| {
+            input::compile(
+                root,
+                options.entry.as_deref(),
+                &options.input,
+                baseline_catalog.as_ref().or(catalog.as_ref()),
+            )
+        })
         .transpose()?;
     let base_id = baseline.as_ref().map(|(_, id)| id);
     let baseline = baseline.as_ref().map(|(policy, _)| policy);
     ctx.check("validate")?;
-    let (candidate, candidate_id) =
-        input::compile(&options.policy, options.entry.as_deref(), &options.input)?;
+    let (candidate, candidate_id) = input::compile(
+        &options.policy,
+        options.entry.as_deref(),
+        &options.input,
+        catalog.as_ref(),
+    )?;
     let event_plan = backtest::EventPlan {
         baseline,
         workers: usize::from(options.workers.unwrap_or(1)),
@@ -171,6 +209,14 @@ fn run(
         &event_plan,
         &staging.path().join("rows.sqlite"),
     )?;
+    let snapshot = options
+        .initial_state
+        .as_deref()
+        .map(input::snapshot)
+        .transpose()?;
+    if let Some((initial, _)) = &snapshot {
+        initial.validate(&event_plan)?;
+    }
     let total = dataset.count;
     let result = staging.path().join("results");
     fs::create_dir(&result).map_err(output_error)?;
@@ -203,26 +249,25 @@ fn run(
                     .map_err(|_| err("E_DATASET", "invalid frozen event").stage("evaluate"))?,
             )
         });
-        backtest::run_events(
-            event_plan.clone(),
-            rows,
-            |row| {
-                write_row(
-                    &mut decisions,
-                    &mut errors,
-                    row,
-                    row.index,
-                    &row.id,
-                    row.baseline.as_ref().map(|s| &s.result),
-                    &row.candidate.result,
-                )
-                .map_err(write_error)?;
-                written += 1;
-                Ok(())
-            },
-            progress,
-            cancelled,
-        )
+        let sink = |row: &backtest::EventResult| {
+            write_row(
+                &mut decisions,
+                &mut errors,
+                row,
+                row.index,
+                &row.id,
+                row.baseline.as_ref().map(|s| &s.result),
+                &row.candidate.result,
+            )
+            .map_err(write_error)?;
+            written += 1;
+            Ok(())
+        };
+        if let Some((initial, _)) = &snapshot {
+            backtest::run_continuous(event_plan.clone(), initial, rows, sink, progress, cancelled)
+        } else {
+            backtest::run_events(event_plan.clone(), rows, sink, progress, cancelled)
+        }
     } else {
         let plan = Plan {
             baseline: baseline
@@ -333,6 +378,14 @@ fn run(
         });
         if baseline.is_none() {
             manifest.as_object_mut().unwrap().remove("baseline");
+        }
+    }
+    if let Some((_, metadata)) = snapshot {
+        manifest["initial_state"] = metadata;
+        manifest["ordering"] = json!("assumed_file_order");
+        manifest["history"] = json!("assumed_scenario");
+        if !dataset.event_mock {
+            manifest["evidence_tier"] = json!("continuous_scenario");
         }
     }
     if let Some(info) = dataset.extra {

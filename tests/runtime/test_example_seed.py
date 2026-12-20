@@ -1,6 +1,7 @@
 """Regression checks for the persistent SQLite database used by Decision demos."""
 from pathlib import Path
 import runpy
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ class ExampleSeedTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             seed(root)
-            with sqlite3.connect(root / "scenario.sqlite") as db:
+            with closing(sqlite3.connect(root / "scenario.sqlite")) as db, db:
                 def balance(budget_id):
                     return db.execute(
                         "SELECT available_cents FROM purchase_balances WHERE budget_id = ?",
@@ -28,7 +29,7 @@ class ExampleSeedTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             seed(root)
-            with sqlite3.connect(root / "scenario.sqlite") as db:
+            with closing(sqlite3.connect(root / "scenario.sqlite")) as db, db:
                 db.executescript("""
                     DROP VIEW transfers;
                     CREATE VIEW transfers AS SELECT subject FROM transfer_events;

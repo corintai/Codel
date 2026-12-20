@@ -1,6 +1,10 @@
 use super::{EventObservation, EventPlan, EventRow, Matching, Source};
-use crate::{backtest::supplement, err, Call, Policy, Result, Value};
+use crate::{
+    backtest::{supplement, Plan},
+    err, Call, Policy, Result, Value,
+};
 use codel_lang::{matches_type, scalar_type, text, Operator};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 pub(super) fn invalid() -> crate::Error {
@@ -18,11 +22,15 @@ fn state_key(policy: &Policy, declaration: &Value, key: &Value) -> bool {
     matches_type(key, text(&field["type"]))
 }
 
+fn state_value(decl: &Value, value: &Value) -> bool {
+    decl["value_type"]
+        .as_str()
+        .map_or_else(|| scalar(value), |ty| matches_type(value, ty))
+}
+
 fn state_read(decl: &Value, reply: &Value) -> bool {
     match reply["found"].as_bool() {
-        Some(true) => {
-            matches_type(&reply["value"], text(&decl["value_type"])) && !reply["revision"].is_null()
-        }
+        Some(true) => state_value(decl, &reply["value"]) && !reply["revision"].is_null(),
         Some(false) => true,
         None => false,
     }
@@ -47,13 +55,12 @@ fn valid_commit(policy: &Policy, call: &Call) -> bool {
                 && write["from"] == d["from"]
                 && state_key(policy, d, &write["key"])
                 && state_read(d, &write["baseline"])
-                && matches_type(&write["value"], text(&d["value_type"]))
+                && state_value(d, &write["value"])
         })
 }
 
-fn valid_for(policy: &Policy, item: &EventObservation) -> bool {
+fn valid_for(policy: &Policy, item: &EventObservation, call: &Call) -> bool {
     let observation = &item.observation;
-    let call = &observation.call;
     let ordered = item.matching == Matching::Ordered;
     let ok = observation.response.as_ref().ok();
     match call.kind.as_str() {
@@ -83,11 +90,11 @@ fn valid_for(policy: &Policy, item: &EventObservation) -> bool {
                 && (ordered || operation["parallel"] == true)
                 && call.args["params"].is_object()
                 && call.args.as_object().is_some_and(|o| o.len() == 2)
-                && supplement::valid_reply(observation)
+                && supplement::valid_reply(call, observation)
         }
         _ => {
             supplement::eligible(policy, call)
-                && supplement::valid_reply(observation)
+                && supplement::valid_reply(call, observation)
                 && match call.kind.as_str() {
                     "model" => call
                         .args
@@ -130,8 +137,7 @@ fn valid_query(policy: &Policy, call: &Call) -> bool {
     let Some(filters) = call.args["filters"].as_array() else {
         return false;
     };
-    call.args.as_object().is_some_and(|o| o.len() == 3)
-        && scalar(&call.args["dimension"])
+    scalar(&call.args["dimension"])
         && call.args["window_seconds"] == serde_json::json!(query.window_seconds)
         && filters.len() == query.predicates.len()
         && filters.iter().zip(&query.predicates).all(|(f, pred)| {
@@ -149,7 +155,11 @@ fn valid_query(policy: &Policy, call: &Call) -> bool {
 }
 
 impl EventObservation {
-    pub(super) fn validate(&self, plan: &EventPlan<'_>, as_of: i64) -> Result<()> {
+    pub(super) fn validate(
+        &self,
+        plan: &EventPlan<'_>,
+        as_of: i64,
+    ) -> Result<[Option<Cow<'_, Call>>; 2]> {
         let permitted = match self.source {
             Source::Historical => self.available_at.is_some_and(|t| t <= as_of),
             Source::Mock => {
@@ -164,15 +174,38 @@ impl EventObservation {
                 .response
                 .as_ref()
                 .is_err_and(|e| e.code.trim().is_empty())
-            || !plan.policies().any(|policy| valid_for(policy, self))
         {
             return Err(invalid());
         }
-        Ok(())
+        let candidate = plan.candidate;
+        if plan.baseline.is_some_and(|baseline| {
+            supplement::ambiguous_projection(
+                Plan {
+                    baseline,
+                    candidate,
+                },
+                &self.observation.call,
+            )
+        }) {
+            return Err(invalid());
+        }
+        // An unbound caller and its projected counterpart may share the
+        // observation. Validate each independently and index equal keys once.
+        let resolve = |policy: &Policy| {
+            let call = policy.resolve_observation(&self.observation, false);
+            valid_for(policy, self, &call).then_some(call)
+        };
+        let a = plan.baseline.and_then(resolve);
+        let b = resolve(candidate);
+        if a.is_none() && b.is_none() {
+            return Err(invalid());
+        }
+        let b = b.filter(|key| Some(key) != a.as_ref());
+        Ok([a, b])
     }
 }
 
-pub(super) type Positions<'a> = HashMap<&'a Call, Vec<usize>>;
+pub(super) type Positions<'a> = HashMap<Cow<'a, Call>, Vec<usize>>;
 
 impl EventRow {
     /// Validate all entries, including unreachable calls. Adapters enforce
@@ -187,17 +220,18 @@ impl EventRow {
             return Err(invalid());
         }
         for (i, item) in self.observations.iter().enumerate() {
-            item.validate(plan, self.as_of)?;
-            let call = &item.observation.call;
-            let positions = index.entry(call).or_default();
-            if let Some(&first) = positions.first() {
-                if self.observations[first].matching != item.matching
-                    || (item.matching == Matching::Snapshot && call.kind == "service")
-                {
-                    return Err(invalid());
+            for key in item.validate(plan, self.as_of)?.into_iter().flatten() {
+                let positions = index.entry(key).or_default();
+                if let Some(&first) = positions.first() {
+                    if self.observations[first].matching != item.matching
+                        || (item.matching == Matching::Snapshot
+                            && item.observation.call.kind == "service")
+                    {
+                        return Err(invalid());
+                    }
                 }
+                positions.push(i);
             }
-            positions.push(i);
         }
         Ok(index)
     }

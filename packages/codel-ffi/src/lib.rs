@@ -117,6 +117,9 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             .collect::<serde_json::Map<_, _>>()
             .into());
     }
+    if op == "capabilities" {
+        return Ok(codel::capabilities());
+    }
     if op == "validate" {
         return Ok(json!(codel::validate(
             req["source"].as_str().ok_or_else(bad)?
@@ -233,6 +236,21 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
     };
     let policy = &snapshot.policy;
     let runtime = &snapshot.runtime;
+    if op == "inspect" {
+        let id = match req.get("resource") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_str().ok_or_else(bad)?),
+        };
+        // Use the same immutable snapshot for both the policy and its type information.
+        let resolved = runtime
+            .as_ref()
+            .map(|rt| policy.with_catalog(&rt.catalog()))
+            .transpose()?;
+        let policy = resolved.as_ref().unwrap_or(policy);
+        let mut result = policy.inspect(id)?;
+        result["warnings"] = json!(policy.warnings());
+        return Ok(result);
+    }
     if op == "catalog" {
         let runtime = runtime
             .as_ref()
@@ -337,7 +355,7 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
     }
     if op == "replay" {
         let tape: Record = match req["record"].take() {
-            Value::String(raw) => serde_json::from_str(&raw).map_err(|_| bad())?,
+            Value::String(raw) => codel::strict_json(raw.as_bytes()).map_err(|_| bad())?,
             value => serde_json::from_value(value).map_err(|_| bad())?,
         };
         return policy.replay(&tape)?.result;
@@ -413,7 +431,7 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
 pub unsafe extern "C" fn codel_reply(sink: *mut c_void, response: *const c_char) {
     if !sink.is_null() && !response.is_null() {
         *sink.cast::<Option<Value>>() =
-            serde_json::from_slice(CStr::from_ptr(response).to_bytes()).ok();
+            codel::strict_json(CStr::from_ptr(response).to_bytes()).ok();
     }
 }
 /// # Safety
@@ -428,7 +446,7 @@ pub unsafe extern "C" fn codel_invoke(
         if request.is_null() {
             return Err(bad());
         }
-        let req = serde_json::from_slice(CStr::from_ptr(request).to_bytes()).map_err(|_| bad())?;
+        let req = codel::strict_json(CStr::from_ptr(request).to_bytes()).map_err(|_| bad())?;
         dispatch(req, cb, context)
     })
     .unwrap_or_else(|_| Err(err("E_SDK", "SDK failure")));

@@ -4,11 +4,14 @@
     {
       "category": "安全",
       "title": "数据导出",
+      "title_en": "Data export",
       "pipeline": "export_data",
+      "hint_en": "Check permissions and device status in parallel, including a service outage.",
       "hint": "子流程并行核验权限与设备。服务中断时使用兜底响应，暂缓导出。",
       "examples": [
         {
           "name": "授权导出",
+          "name_en": "Authorized export",
           "request": {
             "operation": "data.export",
             "subject": "staff"
@@ -19,6 +22,7 @@
         },
         {
           "name": "陌生设备",
+          "name_en": "Unrecognized device",
           "request": {
             "operation": "data.export",
             "subject": "untrusted"
@@ -29,6 +33,7 @@
         },
         {
           "name": "无权限",
+          "name_en": "Missing permission",
           "request": {
             "operation": "data.export",
             "subject": "outsider"
@@ -39,6 +44,7 @@
         },
         {
           "name": "服务中断",
+          "name_en": "Service unavailable",
           "request": {
             "operation": "data.export",
             "subject": "offline"
@@ -51,11 +57,14 @@
     },
     {
       "title": "导出审批",
+      "title_en": "Export approval",
       "pipeline": "data_export",
+      "hint_en": "Compare the exact destination with the allowlist and inspect approval actions.",
       "hint": "导出目标必须完整匹配白名单。命中敏感内容时，安全审批动作仅携带导出范围和主管审批状态。",
       "examples": [
         {
           "name": "导出审批 · REVIEW",
+          "name_en": "Export requires review",
           "request": {
             "operation": "customer.export",
             "export_permitted": true,
@@ -83,6 +92,7 @@
         },
         {
           "name": "敏感导出 · 主管已批准，仍需安全审批",
+          "name_en": "Sensitive export still needs security approval after manager approval",
           "request": {
             "operation": "customer.export",
             "export_permitted": true,
@@ -117,10 +127,13 @@
     },
     {
       "title": "数据防护",
+      "title_en": "Data protection",
       "pipeline": "data_protection",
+      "hint_en": "See when protected data must be held.",
       "examples": [
         {
           "name": "数据防护 · HOLD",
+          "name_en": "Hold protected data",
           "request": {
             "operation": "support.respond",
             "case_access": true,
@@ -148,10 +161,13 @@
     },
     {
       "title": "特权操作",
+      "title_en": "Privileged operations",
       "pipeline": "privileged_operation",
+      "hint_en": "Check the approvals required for a privileged operation.",
       "examples": [
         {
           "name": "特权操作 · HOLD",
+          "name_en": "Hold privileged operation",
           "request": {
             "operation": "admin.role_change",
             "grant_current": true,
@@ -181,10 +197,13 @@
     },
     {
       "title": "文档访问",
+      "title_en": "Document access",
       "pipeline": "resource_access",
+      "hint_en": "Inspect how a document access request is authorized.",
       "examples": [
         {
           "name": "文档访问 · APPROVE",
+          "name_en": "Approve document access",
           "request": {
             "operation": "document.read",
             "subject_project": "t1",
@@ -214,11 +233,14 @@
     {
       "category": "安全",
       "title": "下载审查",
+      "title_en": "Download review",
       "pipeline": "download",
+      "hint_en": "Compare the requested download with 600 MB already used and a 1200 MB daily limit.",
       "hint": "24 小时内已下载 600 MB，上限 1200 MB。连续两次触发告警时升级处理，正常放行后清零，未评分不计数。",
       "examples": [
         {
           "name": "模型与历史行为均异常",
+          "name_en": "Model and activity history both flag risk",
           "request": {
             "operation": "download.check",
             "subject": "staff",
@@ -255,6 +277,7 @@
         },
         {
           "name": "老账号单笔超过新账号上限",
+          "name_en": "Established account exceeds the new account limit",
           "request": {
             "operation": "download.check",
             "subject": "staff",
@@ -275,6 +298,7 @@
         },
         {
           "name": "超出额度一兆字节",
+          "name_en": "One megabyte over quota",
           "request": {
             "operation": "download.check",
             "subject": "staff",
@@ -298,6 +322,7 @@
         },
         {
           "name": "隔离网段",
+          "name_en": "Isolated network segment",
           "request": {
             "operation": "download.check",
             "subject": "staff",
@@ -324,6 +349,7 @@
         },
         {
           "name": "共用失陷设备",
+          "name_en": "Shared compromised device",
           "request": {
             "operation": "download.check",
             "subject": "linked",

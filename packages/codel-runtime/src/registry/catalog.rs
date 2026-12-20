@@ -192,6 +192,7 @@ fn supports(data: &V, cap: Capability) -> bool {
 }
 
 impl ResourceCatalog {
+    pub const SCHEMA_VERSION: u32 = VERSION;
     fn fingerprint(&self) -> String {
         let bytes = serde_json::to_vec(&(VERSION, &self.groups)).expect("serializable catalog");
         format!("{:x}", Sha256::digest(bytes))
@@ -200,7 +201,7 @@ impl ResourceCatalog {
         &self.revision
     }
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
-        let data: V = serde_json::from_slice(bytes).map_err(|_| invalid_catalog())?;
+        let data: V = codel_lang::strict_json(bytes).map_err(|_| invalid_catalog())?;
         Self::try_from(data)
     }
     fn find(&self, id: &str, cap: Capability) -> Result<&V> {
@@ -215,6 +216,37 @@ impl ResourceCatalog {
                 )
             })
     }
+    /// Resolve just the fields used by the evaluator for a compiled declaration.
+    /// Live observations and offline policies must use the same projection.
+    pub fn bind_declaration(&self, kind: &str, declaration: &mut V) {
+        let key = if kind == "action" { "to" } else { "from" };
+        if let Some(contract) = declaration[key].as_str().and_then(|id| self.describe(id)) {
+            Self::project_declaration(kind, declaration, &contract);
+        }
+    }
+
+    pub(crate) fn project_declaration(kind: &str, declaration: &mut V, contract: &V) {
+        match kind {
+            "list" => declaration["match_type"] = contract["match_type"].clone(),
+            "state" if declaration.get("value_type").is_none() => {
+                if let [ty] = items(&contract["value_types"]) {
+                    declaration["value_type"] = ty.clone();
+                }
+            }
+            "model" | "action" => {
+                let (target, source) = if kind == "model" {
+                    ("fields", "outputs")
+                } else {
+                    ("params", "params")
+                };
+                declaration[target] = codel_lang::pairs(&contract[source])
+                    .map(|(k, v)| (k.clone(), v["type"].clone()))
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+
     pub fn describe(&self, id: &str) -> Option<V> {
         self.groups
             .values()

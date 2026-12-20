@@ -71,7 +71,10 @@ pipeline:
           provider_score: ${service.lookup.score}
           payment_count_1h: ${feature.payment_count_1h}
 
-    - when: service.lookup.available == false
+    - when:
+        all:
+          - service.lookup.available == false
+          - feature.average_payment_1h != null
       results:
         outcome: HOLD
         reasons:

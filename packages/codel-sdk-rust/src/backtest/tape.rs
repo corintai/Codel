@@ -9,6 +9,8 @@ pub(super) fn compare(
     extra: Option<&[Supplement]>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(Side, Side)> {
+    let resolved = baseline.resolved_record(record);
+    let record = resolved.as_ref();
     let traced = codel_engine::replay_traced(&baseline.0, record, cancelled)?;
     let mut before = Side::complete(traced, (0..record.observations.len()).collect());
     if extra.is_some() {
@@ -22,7 +24,7 @@ pub(super) fn compare(
             ..Evidence::default()
         });
     }
-    if baseline.revision() == candidate.revision() {
+    if super::same_policy(baseline, candidate) {
         return Ok((before.clone(), before));
     }
     super::check(cancelled)?;

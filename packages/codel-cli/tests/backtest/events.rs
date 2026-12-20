@@ -835,3 +835,603 @@ fn c3_mapped_service_parity_and_no_live_fallback_or_action_dispatch() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+const CONTINUOUS: &[&str] = &[
+    "--baseline",
+    "old",
+    "--mode",
+    "continuous",
+    "--initial-state",
+    "empty",
+];
+const COUNT_SCHEMA: &str = "name: count\nfields: {user: {type: STRING, required: true}}";
+const COUNT: &str = r#"codel: "0.1"
+registry: [{when: "true", pipeline: count}]
+state: [{id: strikes, from: moderation, key: facts.user, value_type: INTEGER}]
+pipeline:
+  id: count
+  step:
+    - {id: add, state: strikes, operation: INCREMENT, value: 1, next: end}
+  decision:
+    - when: state.strikes.value >= 3
+      results: {outcome: DECLINE}
+    - default: true
+      results: {outcome: REVIEW}
+"#;
+
+fn stream() -> Vec<EventRow> {
+    ["A", "B", "A", "A"]
+        .into_iter()
+        .enumerate()
+        .map(|(n, user)| event(&format!("event-{n}"), json!({"user":user}), vec![]))
+        .collect()
+}
+
+#[test]
+fn continuous_isolated_histories_match_sdk_and_report_effects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let old = write_policy(root, "old", COUNT, COUNT_SCHEMA);
+    let rows = stream();
+    save(root, &rows);
+    for (dir, doc, writes) in [
+        ("threshold", COUNT.replace(">= 3", ">= 2"), false),
+        ("double", COUNT.replace("value: 1", "value: 2"), true),
+    ] {
+        let candidate = write_policy(root, "new", &doc, COUNT_SCHEMA);
+        invoke(root, dir, CONTINUOUS, 0);
+        let out = root.join(dir);
+        let pairs = lines(&fs::read(out.join("decisions.jsonl")).unwrap());
+        let mut plan = EventPlan::new(&candidate);
+        plan.baseline = Some(&old);
+        let mut sdk = vec![];
+        let summary = run_continuous(
+            plan,
+            &InitialState::empty(),
+            rows.iter().cloned().map(Ok),
+            |r| {
+                sdk.push(json!(r));
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+        assert_eq!(pairs, sdk);
+        assert_eq!(summary.summary, read(&out.join("summary.json")));
+        assert_eq!(summary.summary["comparable"], 4);
+        assert_eq!(summary.summary["changed"], 1);
+        assert_eq!(summary.summary["outcome_changed"], 1);
+        assert_eq!(pairs[2]["candidate"]["decision"]["outcome"], "DECLINE");
+        assert_eq!(pairs[2]["baseline"]["decision"]["outcome"], "REVIEW");
+        let manifest = read(&out.join("manifest.json"));
+        assert_eq!(manifest["mode"], "continuous");
+        assert_eq!(manifest["initial_state"]["kind"], "empty");
+        assert_eq!(manifest["evidence_tier"], "continuous_scenario");
+        assert_eq!(manifest["history"], "assumed_scenario");
+        assert_eq!(manifest["ordering"], "assumed_file_order");
+        assert_eq!(summary.summary["denominator"], 4);
+        assert_eq!(summary.summary["excluded"], 0);
+        for (i, writer) in [None, None, Some(0), Some(2)].iter().enumerate() {
+            assert_eq!(pairs[i]["diff"]["writes_changed"], writes);
+            for name in ["baseline", "candidate"] {
+                assert_eq!(
+                    pairs[i][name]["state"],
+                    json!({"reads":[{"state":"strikes","writer_index":writer}],"staged":["strikes"],"commit":"committed"})
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn continuous_missing_or_ambiguous_read_blocks_only_affected_side() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_policy(root, "old", COUNT, COUNT_SCHEMA);
+    let candidate = write_policy(
+        root,
+        "new",
+        &COUNT.replace(
+            "  decision:",
+            r#"  decision:
+    - when:
+        all:
+          - facts.user == "B"
+          - facts.user in list.denied
+      results: {outcome: DECLINE}"#,
+        ),
+        COUNT_SCHEMA,
+    );
+    let mut rows = stream();
+    for dir in ["missing", "ambiguous"] {
+        if dir == "ambiguous" {
+            let rec = candidate.record(json!({"user":"B"}), 1000, &|c: &Call| {
+                Ok(match c.kind.as_str() {
+                    "state" => json!({"found":false}),
+                    "list" => json!(true),
+                    "commit" => json!({"committed":true}),
+                    _ => unreachable!(),
+                })
+            });
+            let obs = rec
+                .observations
+                .into_iter()
+                .find(|o| o.call.kind == "list")
+                .unwrap();
+            rows[1].observations = [false, true]
+                .map(|value| EventObservation {
+                    source: Source::Historical,
+                    source_id: "denied".into(),
+                    available_at: Some(500),
+                    matching: Matching::Ordered,
+                    observation: codel::Observation {
+                        call: obs.call.clone(),
+                        response: Ok(json!(value)),
+                    },
+                })
+                .to_vec();
+        }
+        save(root, &rows);
+        invoke(root, dir, CONTINUOUS, 0);
+        let out = root.join(dir);
+        let summary = read(&out.join("summary.json"));
+        assert_eq!(summary["baseline"]["ok"], 4);
+        assert_eq!(summary["candidate"]["blocked"], 2);
+        assert_eq!(summary["candidate"]["missing"], 1);
+        assert_eq!(summary["candidate"]["ok"], 1);
+        assert_eq!(summary["history"], "assumed_scenario");
+        assert_eq!(summary["total"], 4);
+        assert_eq!(summary["denominator"], 1);
+        assert_eq!(summary["excluded"], 3);
+        assert_eq!(summary["incomparable"], 3);
+        assert_eq!(
+            read(&out.join("transitions.json"))["pairs"],
+            json!([{"from":"REVIEW","to":"REVIEW","count":1}])
+        );
+        let errors = lines(&fs::read(out.join("errors.jsonl")).unwrap());
+        assert_eq!(errors.len(), 3);
+        for diagnostic in &errors[1..] {
+            assert_eq!(diagnostic["side"], "candidate");
+            assert_eq!(diagnostic["code"], "E_BLOCKED");
+            assert_eq!(diagnostic["blocked_by"], "event-1");
+        }
+        assert_eq!(summary["missing"], 1);
+        assert_eq!(summary["blocked"], 2);
+        assert_eq!(summary["comparable"], 1);
+        let pairs = lines(&fs::read(out.join("decisions.jsonl")).unwrap());
+        assert_eq!(pairs[1]["candidate"]["state"]["commit"], "not_attempted");
+        assert_eq!(pairs[1]["candidate"]["state"]["staged"], json!(["strikes"]));
+        assert_eq!(
+            pairs[1]["candidate"]["reason"],
+            if dir == "missing" {
+                "unrecorded_call"
+            } else {
+                "ambiguous_observation"
+            }
+        );
+        for i in [2, 3] {
+            assert_eq!(pairs[i]["baseline"]["state"]["commit"], "committed");
+            assert_eq!(pairs[i]["candidate"]["blocked_by"], "event-1");
+            assert_eq!(pairs[i]["candidate"]["status"], "blocked");
+            assert_eq!(pairs[i]["candidate"]["state"]["reads"], json!([]));
+            assert!(pairs[i].get("diff").is_none());
+        }
+        assert_eq!(pairs[3]["baseline"]["decision"]["outcome"], "DECLINE");
+    }
+}
+
+#[test]
+fn continuous_snapshot_validation_and_event_order_are_preflighted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_policy(root, "old", COUNT, COUNT_SCHEMA);
+    let p = write_policy(root, "new", COUNT, COUNT_SCHEMA);
+    let mut rows = stream();
+    save(root, &rows);
+    let entry =
+        json!({"provider":"moderation","state":"strikes","key":"A","value":2,"revision":"r0"});
+    let args = ["--mode", "continuous", "--initial-state", "snapshot"];
+    // Serde ordinarily accepts structs as positional arrays. Reject both levels.
+    fs::write(root.join("snapshot"), json!([1, [entry]]).to_string()).unwrap();
+    assert_eq!(invoke(root, "bad", &args, 1)["code"], "E_DATASET");
+    for entries in [
+        json!([["moderation", "strikes", "A", 2, "r0"]]),
+        json!([{"provider":"moderation","state":"strikes","key":"A","value":2,"revision":null}]),
+        json!([entry, entry]),
+        json!([{"provider":"moderation","state":"strikes","key":1,"value":2,"revision":"r0"}]),
+        json!([{"provider":"moderation","state":"strikes","key":"A","value":"2","revision":"r0"}]),
+    ] {
+        fs::write(
+            root.join("snapshot"),
+            json!({"schema_version":1,"entries":entries}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(invoke(root, "bad", &args, 1)["code"], "E_DATASET");
+    }
+    fs::write(
+        root.join("snapshot"),
+        json!({"schema_version":1,"entries":[entry]}).to_string(),
+    )
+    .unwrap();
+    invoke(root, "warm", &args, 0);
+    let warm = lines(&fs::read(root.join("warm/decisions.jsonl")).unwrap());
+    assert_eq!(warm[0]["candidate"]["decision"]["outcome"], "DECLINE");
+    assert_eq!(
+        read(&root.join("warm/manifest.json"))["history"],
+        "assumed_scenario"
+    );
+    assert_eq!(read(&root.join("warm/summary.json"))["denominator"], 4);
+    assert_eq!(
+        warm[0]["candidate"]["state"]["reads"][0]["writer_index"],
+        Value::Null
+    );
+    assert_eq!(
+        read(&root.join("warm/manifest.json"))["initial_state"]["sha256"],
+        digest(&root.join("snapshot"))
+    );
+    rows[3].as_of = 999;
+    save(root, &rows);
+    assert_eq!(invoke(root, "bad", CONTINUOUS, 1)["line"], 4);
+    rows[3].as_of = 1000;
+    rows[3].observations =
+        prepare_event_observations(&EventPlan::new(&p), &rows[3].facts, 1000, |call, _| {
+            Ok(Some(match call.kind.as_str() {
+                "state" => freeze(0, Ok(json!({"found":false}))),
+                "commit" => freeze(1, Ok(json!({"committed":true}))),
+                _ => unreachable!(),
+            }))
+        })
+        .unwrap();
+    save(root, &rows);
+    assert_eq!(invoke(root, "bad", CONTINUOUS, 1)["line"], 4);
+    save(root, &rows[..3]);
+    write_policy(
+        root,
+        "old",
+        &COUNT.replace("from: moderation", "from: other"),
+        COUNT_SCHEMA,
+    );
+    assert_eq!(invoke(root, "bad", CONTINUOUS, 1)["code"], "E_DATASET");
+    assert_eq!(
+        invoke(
+            root,
+            "bad",
+            &[
+                "--mode",
+                "continuous",
+                "--workers",
+                "2",
+                "--initial-state",
+                "empty"
+            ],
+            2
+        )["code"],
+        "E_USAGE"
+    );
+}
+
+#[test]
+fn continuous_confirmed_error_discards_staged_writes_and_peer_still_commits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let contract = COUNT_SCHEMA.replace(
+        "fields: {",
+        "fields: {divisor: {type: INTEGER, required: true}, ",
+    );
+    write_policy(root, "old", COUNT, &contract);
+    write_policy(
+        root,
+        "new",
+        &COUNT.replace(
+            "when: state.strikes.value >= 3",
+            "when: state.strikes.value / facts.divisor >= 3",
+        ),
+        &contract,
+    );
+    let mut rows = stream();
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.facts["divisor"] = json!(if i == 0 { 0 } else { 1 });
+    }
+    save(root, &rows);
+    invoke(root, "run", CONTINUOUS, 0);
+    let pairs = lines(&fs::read(root.join("run/decisions.jsonl")).unwrap());
+    assert_eq!(pairs[0]["candidate"]["code"], "E_DIVISION_BY_ZERO");
+    assert_eq!(pairs[0]["candidate"]["state"]["staged"], json!(["strikes"]));
+    assert_eq!(pairs[0]["candidate"]["state"]["commit"], "not_attempted");
+    assert_eq!(
+        pairs[2]["candidate"]["state"]["reads"][0]["writer_index"],
+        Value::Null
+    );
+    assert_eq!(pairs[2]["baseline"]["state"]["reads"][0]["writer_index"], 0);
+    assert_eq!(pairs[3]["baseline"]["decision"]["outcome"], "DECLINE");
+    assert_eq!(pairs[3]["candidate"]["decision"]["outcome"], "REVIEW");
+    save(root, &rows[..3]);
+    invoke(root, "prefix", CONTINUOUS, 0);
+    assert_eq!(
+        lines(&fs::read(root.join("prefix/decisions.jsonl")).unwrap()),
+        pairs[..3]
+    );
+}
+
+#[test]
+fn independent_records_require_exact_commit_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let original = write_policy(root, "old", COUNT, COUNT_SCHEMA);
+    let mut out = fs::File::create(root.join("input")).unwrap();
+    for (index, row) in stream().into_iter().enumerate() {
+        let record = original.record(row.facts, row.as_of, &|call: &Call| {
+            Ok(match call.kind.as_str() {
+                "state" if index < 2 => json!({"found":false}),
+                "state" => json!({"found":true,"value":index-1,"revision":index}),
+                "commit" => json!({"committed":true}),
+                _ => unreachable!(),
+            })
+        });
+        writeln!(out, "{}", envelope(index, &record)).unwrap();
+    }
+    drop(out);
+    for (dir, doc, expected) in [
+        ("threshold", COUNT.replace(">= 3", ">= 2"), 4),
+        ("double", COUNT.replace("value: 1", "value: 2"), 0),
+    ] {
+        write_policy(root, "new", &doc, COUNT_SCHEMA);
+        invoke(root, dir, &["--baseline", "old"], 0);
+        let summary = read(&root.join(dir).join("summary.json"));
+        assert_eq!(summary["comparable"], expected);
+        assert_eq!(summary["missing"], 4 - expected);
+        assert_eq!(
+            summary["outcome_changed"],
+            if expected == 4 { 1 } else { 0 }
+        );
+    }
+}
+
+#[test]
+fn continuous_frozen_catalog_supplies_state_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_policy(
+        root,
+        "new",
+        &COUNT
+            .replace("moderation", "risk_counters")
+            .replace(", value_type: INTEGER", ""),
+        COUNT_SCHEMA,
+    );
+    save(root, &stream());
+    let catalog = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/config/risk/catalog.json"
+    );
+    let args = [
+        "--mode",
+        "continuous",
+        "--initial-state",
+        "empty",
+        "--catalog",
+        catalog,
+    ];
+    invoke(root, "result", &args, 0);
+    assert_eq!(
+        read(&root.join("result/manifest.json"))["candidate"]["catalog_revision"],
+        read(Path::new(catalog))["revision"]
+    );
+    let rows = lines(&fs::read(root.join("result/decisions.jsonl")).unwrap());
+    assert_eq!(rows[3]["candidate"]["decision"]["outcome"], "DECLINE");
+}
+
+fn list_projection(policy: &Policy, mode: &str, root: &Path) -> (Policy, codel::Runtime) {
+    let bindings = codel::Bindings::from_value(&json!({"provider":[{
+        "id":"local","type":"memory","entries":["staff"],"lists":{"denied":{
+            "description":"Denied","key":{"type":"STRING","description":"Name"},"match_type":mode
+        }}
+    }]}))
+    .unwrap();
+    let catalog = bindings.catalog();
+    fs::write(root.join(mode), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    (
+        policy.with_catalog(&catalog).unwrap(),
+        codel::Runtime::from_bindings(bindings, root).unwrap(),
+    )
+}
+
+#[test]
+fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let raw = write_policy(
+        root,
+        "new",
+        &condition("facts.name in list.denied"),
+        "name: example\nfields: {name: {type: STRING, required: true}}",
+    );
+    let (base, prefix_runtime) = list_projection(&raw, "PREFIX", root);
+    let (next, exact_runtime) = list_projection(&raw, "EXACT", root);
+    let facts = json!({"name":"staff/one"});
+    let untagged = prepare_event_observations(&EventPlan::new(&raw), &facts, 1000, |_, _| {
+        Ok(Some(freeze(0, Ok(json!(true)))))
+    })
+    .unwrap();
+    let bare = event("case", facts.clone(), untagged);
+    let mut events = EventPlan::new(&next);
+    events.baseline = Some(&base);
+    assert_eq!(bare.validate(&events).unwrap_err().code, "E_DATASET");
+    let cli_args = [
+        "--baseline",
+        "new",
+        "--baseline-catalog",
+        "PREFIX",
+        "--catalog",
+        "EXACT",
+    ];
+    save(root, std::slice::from_ref(&bare));
+    assert_eq!(invoke(root, "bad-event", &cli_args, 1)["code"], "E_DATASET");
+
+    let projected = prepare_event_observations(&events, &facts, 1000, |call, _| {
+        let prefix = call.declaration["match_type"] == "PREFIX";
+        Ok(Some(freeze(usize::from(!prefix), Ok(json!(prefix)))))
+    })
+    .unwrap();
+    assert_eq!(projected.len(), 2);
+    // A pair of runtime recordings of the same logical resource must
+    // preserve the respective match modes in a single Event.
+    let mut live = projected.clone();
+    for (entry, rt) in live.iter_mut().zip([&prefix_runtime, &exact_runtime]) {
+        let saved = raw.record_runtime(facts.clone(), 1000, rt);
+        let observation = saved.record.observations.into_iter().next().unwrap();
+        assert_eq!(observation, entry.observation);
+        entry.observation = observation;
+    }
+    let both = event("both", facts.clone(), live);
+    save(root, &[both]);
+    invoke(root, "both", &cli_args, 0);
+    let pair = read(&root.join("both/decisions.jsonl"));
+    assert_eq!(pair["baseline"]["observations_used"], json!([0]));
+    assert_eq!(pair["candidate"]["observations_used"], json!([1]));
+
+    let plan = Plan {
+        baseline: &base,
+        candidate: &next,
+    };
+    let record = base.record(facts.clone(), 1000, &|_: &Call| Ok(json!(true)));
+    let mut extra = prepare_supplement(plan, &record, false, |call| {
+        assert_eq!(call.declaration["match_type"], "EXACT");
+        Ok(Some(freeze(1, Ok(json!(false))).reply))
+    })
+    .unwrap();
+    assert_eq!(extra.len(), 1);
+    dataset(root, &record, 1);
+    let save_extra = |entries: &[Supplement]| {
+        fs::write(
+            root.join("extra"),
+            json!({
+                "schema_version":1,"kind":"supplement","id":"tx-0","observations":entries
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let args = [cli_args.as_slice(), &["--supplement", "extra"]].concat();
+    save_extra(&extra);
+    invoke(root, "supplement", &args, 0);
+    let pair = read(&root.join("supplement/decisions.jsonl"));
+    assert_eq!(pair["candidate"]["decision"]["outcome"], "APPROVE");
+    extra[0].observation.call = bare.observations[0].observation.call.clone();
+    save_extra(&extra);
+    assert_eq!(
+        invoke(root, "bad-supplement", &args, 1)["code"],
+        "E_DATASET"
+    );
+    assert_eq!(
+        run_supplemented(
+            plan,
+            Default::default(),
+            [Ok(SupplementedRow {
+                row: Row {
+                    id: "case".into(),
+                    record
+                },
+                observations: extra
+            })],
+            |_| panic!("invalid evidence must not be published"),
+            |_| {},
+            || false
+        )
+        .err()
+        .unwrap()
+        .code,
+        "E_DATASET"
+    );
+
+    for (a, b) in [(&raw, &next), (&next, &raw), (&next, &next)] {
+        let mut compatible = EventPlan::new(b);
+        compatible.baseline = Some(a);
+        let merged = prepare_event_observations(&compatible, &facts, 1000, |_, _| {
+            Ok(Some(freeze(0, Ok(json!(false)))))
+        })
+        .unwrap();
+        assert_eq!(merged.len(), 1);
+        run_events(
+            compatible,
+            [Ok(bare.clone()), Ok(event("merged", facts.clone(), merged))],
+            |row| {
+                assert_eq!(row.baseline.as_ref().unwrap().result.observations_used, [0]);
+                assert_eq!(row.candidate.result.observations_used, [0]);
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn conflicting_model_and_state_projections_require_explicit_declarations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let facts = json!({"amount":1});
+    let model = SIMPLE.replace(
+        "  decision:",
+        r#"  step: [{id: m, model: risk, params: {a: 1}, next: end}]
+  decision:"#,
+    );
+    let state = condition("state.attempts.found")
+        + "state: [{id: attempts, from: counters, key: facts.amount}]\n";
+    for (kind, doc, response) in [
+        ("model", model, json!({"score":1})),
+        ("state", state, json!({"found":false})),
+    ] {
+        let raw = write_policy(root, kind, &doc, SCHEMA);
+        let bind = |ty: &str| {
+            let provider = if kind == "model" {
+                json!({"id":"predictor","type":"http","url":"https://example.invalid","models":{
+                    "risk":{"path":"/predict","description":"Score","inputs":{"a":{"type":"INTEGER","description":"A"}},"outputs":{"score":{"type":ty,"description":"Score"}}}
+                }})
+            } else {
+                json!({"id":"count","type":"sql","driver":"sqlite","path":"counts.sqlite",
+                    "state_stores":{"counters":{"description":"Counts","key_types":["INTEGER"],"value_types":[ty]}}
+                })
+            };
+            let c = codel::Bindings::from_value(&json!({"provider":[provider]}))
+                .unwrap()
+                .catalog();
+            raw.with_catalog(&c).unwrap()
+        };
+        let base = bind("INTEGER");
+        let next = bind(if kind == "model" { "NUMBER" } else { "STRING" });
+        let untagged = prepare_event_observations(&EventPlan::new(&raw), &facts, 1000, |_, _| {
+            Ok(Some(freeze(0, Ok(response.clone()))))
+        })
+        .unwrap();
+        assert_eq!(untagged.len(), 1);
+        let mut plan = EventPlan::new(&next);
+        plan.baseline = Some(&base);
+        let row = event("case", facts.clone(), untagged);
+        assert_eq!(row.validate(&plan).unwrap_err().code, "E_DATASET", "{kind}");
+        if kind == "model" {
+            let supplement = Supplement {
+                source: Source::Historical,
+                source_id: "archive".into(),
+                available_at: Some(999),
+                observation: row.observations[0].observation.clone(),
+            };
+            assert_eq!(
+                supplement
+                    .validate_for_plan(
+                        Plan {
+                            baseline: &base,
+                            candidate: &next
+                        },
+                        1000,
+                        false
+                    )
+                    .unwrap_err()
+                    .code,
+                "E_DATASET"
+            );
+        }
+    }
+}

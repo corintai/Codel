@@ -106,6 +106,13 @@ impl Default for ExecutionLimits {
 pub struct Record {
     pub limits: ExecutionLimits,
     pub revision: String,
+    /// Absent for historical records and policies evaluated without an offline Catalog.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "record_catalog"
+    )]
+    pub catalog_revision: Option<String>,
     pub facts: V,
     pub as_of: i64,
     pub observations: Vec<Observation>,
@@ -114,6 +121,12 @@ pub struct Record {
     pub trace_enabled: Option<bool>,
     pub trace: Vec<V>,
     pub result: Result<V>,
+}
+// Only absence selects the legacy path. An explicit null is not a revision.
+fn record_catalog<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 struct Run<'a> {
     diagnostics: Option<&'a mut Vec<V>>,
@@ -316,6 +329,7 @@ fn new_run<'a>(
         record: Record {
             limits,
             revision: p.revision.clone(),
+            catalog_revision: p.catalog_revision.clone(),
             facts,
             as_of,
             observations: vec![],
@@ -385,6 +399,13 @@ fn verify_record(
     if p.revision != rec.revision {
         return Err(mismatch());
     }
+    if rec.catalog_revision.is_some() && p.catalog_revision != rec.catalog_revision {
+        return Err(err(
+            "E_REPLAY",
+            "supply the exact Catalog snapshot used to record this decision",
+        )
+        .stage("replay"));
+    }
     let reproduce = |trace| {
         let mut tape = rec.observations.iter();
         let actual = evaluate_tape(p, rec, trace, |calls| {
@@ -411,6 +432,7 @@ fn verify_record(
     let mut actual = reproduce(traced)?;
     // Preserve the wire representation when replaying recordings predating the flag.
     actual.trace_enabled = rec.trace_enabled;
+    actual.catalog_revision.clone_from(&rec.catalog_revision);
     if actual != *rec {
         return Err(mismatch());
     }
