@@ -326,7 +326,21 @@ fn declared_number_preserves_result_type_for_whole_values_and_replay() {
             .record(&resolved, facts.clone(), None, None)
             .unwrap();
         assert_eq!(record.result.as_ref().unwrap()["set"]["v"], json!(4.0));
-        assert_eq!(p.replay(&record).unwrap(), record);
+        assert_eq!(record.catalog_revision.as_deref(), Some(catalog.revision()));
+        assert_eq!(resolved.replay(&record).unwrap(), record);
+        assert_eq!(p.replay(&record).unwrap_err().code, "E_REPLAY");
+        assert_eq!(
+            resolved.compare_record(&p, &record).unwrap_err().code,
+            "E_INCOMPARABLE"
+        );
+        let mut historical = record;
+        historical.catalog_revision = None;
+        assert_eq!(p.replay(&historical).unwrap(), historical);
+        assert_eq!(
+            resolved.compare_record(&p, &historical).unwrap_err().code,
+            "E_INCOMPARABLE"
+        );
+        resolved.compare_record(&resolved, &historical).unwrap();
         let pushed = resolved.record(facts.clone(), 120, &|_: &codel::Call| {
             Ok(json!({"aggregate":method,"value":4}))
         });
@@ -1017,4 +1031,56 @@ fn catalog_checks_signed_literals_and_rejects_scalar_traversal() {
     }
     rejects(&c, make("subject.foo == 'x'"), "scalar");
     rejects(&c, make("days_late contains 1"), "STRING");
+}
+
+#[test]
+fn same_source_different_catalog_rechecks_record_calls_and_prepares_supplements() {
+    use codel::backtest::{self, Plan, Row, Status};
+    let p = value("", "facts.subject in list.paused_channels");
+    let base = p.with_catalog(&catalog("risk")).unwrap();
+    let exact = Bindings::from_value(&json!({"provider":[{
+        "id":"memory","type":"memory","entries":["paused/"],"lists":{"paused_channels":{
+            "description":"Paused","key":{"type":"STRING","description":"Member"},"match_type":"EXACT"
+        }}
+    }]})).unwrap();
+    let candidate = p.with_catalog(&exact.catalog()).unwrap();
+    let runtime = Runtime::from_bindings(exact, Path::new(".")).unwrap();
+    let live = base.record_runtime(json!({"subject":"paused/web","n":0}), 100, &runtime);
+    assert!(live.record.catalog_revision.is_none());
+    assert_eq!(
+        p.replay(&live.record).unwrap().result.unwrap()["set"]["v"],
+        false
+    );
+    let plan = Plan {
+        baseline: &base,
+        candidate: &candidate,
+    };
+    let record = base.record(
+        json!({"subject":"paused/web","n":0}),
+        100,
+        &|_: &codel::Call| Ok(json!(["paused/"])),
+    );
+    let mut requests = 0;
+    backtest::prepare_supplement(plan, &record, false, |call| {
+        assert_eq!(call.declaration["match_type"], "EXACT");
+        requests += 1;
+        Ok(None)
+    })
+    .unwrap();
+    assert_eq!(requests, 1);
+    backtest::run(
+        plan,
+        [Ok(Row {
+            id: "case".into(),
+            record,
+        })],
+        |row| {
+            assert_eq!(row.baseline.status, Status::Ok);
+            assert_eq!(row.candidate.status, Status::Missing);
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
 }

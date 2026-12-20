@@ -17,7 +17,8 @@ codel lint --offline --strict --catalog snapshot.json
 codel test --offline --catalog snapshot.json --fixture fixtures.json --evidence
 codel execute --offline --catalog snapshot.json --fixture fixtures.json --evidence
 codel explain --offline --catalog snapshot.json --fixture fixtures.json --record row.json
-codel diff --offline --against ../candidate --records row.json --check-effects
+codel replay --offline --catalog snapshot.json --record row.json
+codel diff --offline --catalog snapshot.json --against ../candidate --records row.json --check-effects
 ```
 
 `--offline` bypasses the daemon, home Bindings and automatic Catalog
@@ -32,7 +33,10 @@ language versions, source revision, input schema digest, mode, offline
 flag and Catalog revision. File digests cover the exact bytes read for
 facts, expectations, fixtures and replay inputs when present. A null
 Catalog revision leaves provider contracts unverified. Evaluations also report Unix seconds. Test suites report times
-in case order. Use the original Record for replay.
+in case order. Keep the original Record and its Catalog snapshot together.
+Records created with `--catalog` pin its revision. Supply that exact snapshot
+to replay or compare them. [Historical comparisons](backtesting.md#compare-historical-records-offline)
+use one snapshot for both policies.
 
 Raw JSON rejects duplicate keys recursively. Fixture `check_args` matches
 every occurrence by default. Append `#2` to a call ID to check just the
@@ -82,7 +86,11 @@ Each edit matches once, in order, within resolved source or the input
 schema. Optional `sha256` checks the original file bytes. Preview compiles
 in memory. Repeat allow flags to limit paths and normalized resources.
 The comparison checks resolved sources and protects the standard root
-request, expected, fixtures, Bindings and Catalog files. The host must
+request, expected, fixtures, Bindings and Catalog files, plus `fixtures.json`
+beside the Registry. Repeat `--protect-file PATH` for custom inputs relative
+to both policy roots. Use `/` between path components.
+A missing file on both sides, a symlink or a path
+outside the root is rejected for these explicit inputs. The host must
 also review the full repository diff and publish atomically.
 
 Migration is diagnostic only. Supply the originating release when known.
@@ -110,6 +118,8 @@ replies. Named cases, calls and expectations in that file belong to
 }
 ```
 
+Omit unused assertion fields. Explicit `null` is invalid for these fields.
+Business values such as `set.total` can still be null.
 Use explicit arrays or integer boundaries (previous, exact and next).
 Domains replace top-level facts. The Cartesian product is limited to
 10,000 cases. Guards use Codel conditions over request facts. Inspect

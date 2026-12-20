@@ -169,7 +169,7 @@ fn delta(base: &Policy, other: &Policy) -> Value {
       "possible_consumers":impact,"compatibility":base.compatibility(other),"warnings":other.warnings(),"behavior":"unverified"})
 }
 pub fn patch(args: Patch) -> Report {
-    let edits: Edits = codel::strict_json(&fs::read(&args.edits)?)?;
+    let edits: Edits = codel_lang::strict_json_rows(&fs::read(&args.edits)?, "edits")?;
     let mut files = sources(&args.policy)?;
     let before = compile(&args.policy, &files)?;
     if before.revision() != edits.revision {
@@ -228,39 +228,66 @@ pub struct Compare {
     /// Restrict changed normalized resources.
     #[arg(long)]
     allow_resource: Vec<String>,
+    /// Freeze an additional input relative to both policy roots. Use / between components.
+    #[arg(long, value_name = "PATH")]
+    protect_file: Vec<String>,
 }
+
+fn protected_digest(root: &Path, path: &str) -> std::io::Result<Option<[u8; 32]>> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Error, ErrorKind};
+    if path.contains(['\\', ':']) || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "expected a policy-relative protected file",
+        ));
+    }
+    let mut file = root.to_owned();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        file.push(part);
+        // Do not follow links through an intermediate directory either.
+        match file.symlink_metadata() {
+            Ok(m) if parts.peek().is_some() && m.is_dir() => (),
+            Ok(m) if parts.peek().is_none() && m.is_file() => (),
+            Ok(_) => {
+                return Err(Error::other(
+                    "expected a regular protected file without symlinks",
+                ))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    let mut hash = Sha256::new();
+    std::io::copy(&mut fs::File::open(file)?, &mut hash)?;
+    Ok(Some(hash.finalize().into()))
+}
+
 pub fn changes(args: Compare) -> Report {
     let mut p = args.policy;
+    let mut paths = BTreeSet::from([
+        "expected.json".into(),
+        "fixtures.json".into(),
+        "request.json".into(),
+        "bindings.yaml".into(),
+        "bindings.yml".into(),
+        "bindings.json".into(),
+        "catalog.yaml".into(),
+        "catalog.yml".into(),
+        "catalog.json".into(),
+        p.source.default_fixture(&p.source.root)?,
+        p.source.default_fixture(&args.against)?,
+    ]);
+    paths.extend(args.protect_file.iter().cloned());
     let mut protected = BTreeSet::new();
-    for path in [
-        "expected.json",
-        "fixtures.json",
-        "request.json",
-        "bindings.yaml",
-        "bindings.yml",
-        "bindings.json",
-        "catalog.yaml",
-        "catalog.yml",
-        "catalog.json",
-    ] {
-        let digest = |dir: &Path| -> std::io::Result<Option<[u8; 32]>> {
-            use sha2::{Digest, Sha256};
-            let f = dir.join(path);
-            match f.symlink_metadata() {
-                Ok(m) if m.is_file() => {
-                    let mut hash = Sha256::new();
-                    std::io::copy(&mut fs::File::open(f)?, &mut hash)?;
-                    Ok(Some(hash.finalize().into()))
-                }
-                Ok(_) => Err(std::io::Error::other(
-                    "expected a regular file for protected input",
-                )),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(e),
-            }
-        };
-        if digest(&p.source.root)? != digest(&args.against)? {
+    for path in paths {
+        let old = protected_digest(&p.source.root, &path)?;
+        let new = protected_digest(&args.against, &path)?;
+        if old != new {
             protected.insert(path);
+        } else if old.is_none() && args.protect_file.contains(&path) {
+            return Err(format!("missing protected file {path}").into());
         }
     }
     let before = sources(&p)?;

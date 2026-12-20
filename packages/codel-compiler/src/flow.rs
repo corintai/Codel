@@ -174,18 +174,25 @@ pub struct ContractTypes {
 }
 impl ContractTypes {
     pub fn check(&self, p: &Program) -> Result<()> {
+        self.checked_feature_types(p).map(drop)
+    }
+
+    /// Include the inferred types of formulas that depend on bound sources.
+    pub fn checked_feature_types(&self, p: &Program) -> Result<BTreeMap<String, String>> {
         if self.states.is_empty()
             && self.actions.is_empty()
             && self.features.is_empty()
             && self.lists.is_empty()
             && self.params.is_empty()
         {
-            return Ok(());
+            return Ok(p.feature_types.clone());
         }
-        verify(p, Some(self)).map(|_| ()).map_err(|mut e| {
-            e.code = "E_BINDING".into();
-            e
-        })
+        verify(p, Some(self))
+            .map(|(types, _, _)| types)
+            .map_err(|mut e| {
+                e.code = "E_BINDING".into();
+                e
+            })
     }
 }
 

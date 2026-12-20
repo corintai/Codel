@@ -54,7 +54,8 @@ fn invalid(message: impl Into<String>) -> Error {
 impl Fixtures {
     /// Read a fixture suite, validating names and mutually exclusive expectations.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let data: Self = codel_lang::strict_json(bytes).map_err(|e| invalid(e.to_string()))?;
+        let data: Self =
+            codel_lang::strict_json_rows(bytes, "cases").map_err(|e| invalid(e.to_string()))?;
         let mut names = BTreeSet::new();
         for case in &data.cases {
             if case.name.trim().is_empty()

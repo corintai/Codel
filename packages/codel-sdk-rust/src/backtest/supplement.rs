@@ -177,7 +177,7 @@ pub fn prepare_supplement(
 ) -> Result<Vec<Supplement>> {
     codel_engine::replay_traced(&plan.baseline.0, record, || false)?;
     let mut extra = Vec::new();
-    if plan.baseline.revision() == plan.candidate.revision() {
+    if super::same_policy(plan.baseline, plan.candidate) {
         return Ok(extra);
     }
     let mut cursor = super::tape::Cursor::default();

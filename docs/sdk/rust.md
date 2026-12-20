@@ -161,6 +161,13 @@ sensitive data. `Policy::replay` requires the same revision, uses recorded respo
 and never invokes a live provider. An inconsistent replay yields `E_REPLAY`.
 Authenticate stored records separately if tamper resistance is required.
 
+When recording with `Policy::with_catalog`, keep the snapshot identified by
+`record.catalog_revision`. Use `with_catalog` with that snapshot before
+replay and on both policies before `compare_record`. Both policies must
+use the same snapshot even for historical records without a revision pin.
+Rebinding and live runtime checks use the original source declarations.
+Replay a live `record_runtime` recording with the original policy.
+
 Use `Policy::record_with` to set `ExecutionLimits` and disable trace events while
 retaining the observations needed for replay. Defaults allow 1,000,000 expression
 node evaluations and 1,024 provider calls per request. Replay uses the same budgets.

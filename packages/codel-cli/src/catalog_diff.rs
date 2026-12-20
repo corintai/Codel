@@ -31,10 +31,15 @@ pub struct Impact {
 
 fn classify(path: &[&str], a: &Value, b: &Value) -> &'static str {
     let leaf = path.last().copied().unwrap_or_default();
-    if leaf == "description" && path.len() > 2 {
+    // In a validated Catalog, descriptions are text. User-named fields,
+    // parameters, operations and assets are objects, even when called "description".
+    if leaf == "description" && (a.is_string() || b.is_string()) {
         return "documentation";
     }
-    if matches!(leaf, "capabilities" | "read_only") {
+    if matches!(
+        path,
+        ["state_stores", _, "capabilities"] | ["services", _, "operations", _, "read_only"]
+    ) {
         return "permission_change";
     }
     if a.is_null() {

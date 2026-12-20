@@ -71,6 +71,38 @@ fn invoke(cmd: &mut Command, ok: bool) -> Value {
 }
 
 #[test]
+fn daemon_does_not_hold_an_inherited_client_pipe_open() {
+    use std::io::Read;
+    use std::os::{
+        fd::AsRawFd,
+        unix::{net::UnixStream, process::CommandExt},
+    };
+
+    let t = Sandbox::new();
+    t.policy();
+    let (mut reader, writer) = UnixStream::pair().unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let fd = writer.as_raw_fd();
+    let mut cmd = t.cli();
+    // SAFETY: only the child's copy is made inheritable. fcntl is
+    // async-signal-safe and writer stays alive through spawn.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    invoke(cmd.arg("compile"), true);
+    drop(writer);
+    assert_eq!(t.status()["running"], true);
+    assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
 fn concurrent_agent_calls_start_one_daemon_and_share_compilation() {
     let t = Sandbox::new();
     let rev = t.run(&["init"])["revision"].clone();
@@ -160,6 +192,52 @@ fn immediate_import_and_schema_edits_never_serve_a_stale_decision() {
         t.run(&["execute", "--entry", "registry.yml"])["outcome"],
         "PASS"
     );
+}
+
+#[test]
+fn replay_uses_the_callers_catalog_without_changing_the_cached_policy() {
+    let t = Sandbox::new();
+    t.policy();
+    t.run(&["compile"]);
+    let sub = t.root().join("client");
+    fs::create_dir(&sub).unwrap();
+    let save_catalog = |description: &str| {
+        let bindings = json!({"provider":[{"type":"sql","driver":"sqlite","id":"data",
+            "path":"counts.sqlite","state_stores":{"counts":{
+                "description":description,"key_types":["STRING"],"value_types":["INTEGER"]}}}]});
+        let cat = codel::Bindings::from_value(&bindings).unwrap().catalog();
+        fs::write(sub.join("snapshot.json"), serde_json::to_vec(&cat).unwrap()).unwrap();
+    };
+    save_catalog("Original");
+    fs::write(
+        sub.join("fixture.json"),
+        r#"{"as_of":10,"calls":[],"responses":{}}"#,
+    )
+    .unwrap();
+    let invoke_client = |cmd, extra: &[&str], ok| {
+        invoke(
+            t.cli()
+                .current_dir(&sub)
+                .args([
+                    cmd,
+                    "-p",
+                    "..",
+                    "--catalog",
+                    "snapshot.json",
+                    "--record",
+                    "row.json",
+                ])
+                .args(extra),
+            ok,
+        )
+    };
+    let saved = invoke_client("explain", &["--fixture", "fixture.json"], true);
+    let replay = invoke_client("replay", &["--evidence"], true);
+    assert_eq!(saved["catalog_revision"], replay["catalog_revision"]);
+    assert_eq!(replay["result"]["outcome"], "PASS");
+    save_catalog("Different");
+    assert_eq!(invoke_client("replay", &[], false)["code"], "E_REPLAY");
+    assert!(t.run(&["explain"]).get("catalog_revision").is_none());
 }
 
 #[test]

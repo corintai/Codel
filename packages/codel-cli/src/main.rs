@@ -206,6 +206,9 @@ enum Command {
         /// Read the record from this path, relative to the working directory.
         #[arg(long)]
         record: PathBuf,
+        /// Use the exact offline Catalog snapshot supplied when recording.
+        #[arg(long, value_name = "FILE")]
+        catalog: Option<PathBuf>,
     },
     /// Recheck frozen HTTP model inputs against the recorded outputs.
     Reverify {
@@ -271,6 +274,9 @@ enum Command {
         /// Compare using a baseline Record, array or directory of JSON records.
         #[arg(long, conflicts_with_all=["facts","as_of"])]
         records: Option<PathBuf>,
+        /// Resolve both policies against the recorded offline Catalog snapshot.
+        #[arg(long, requires = "records", value_name = "FILE")]
+        catalog: Option<PathBuf>,
         /// Fail on missing observations, errors or regressions against feedback.
         #[arg(long, requires = "records")]
         gate: bool,
@@ -318,6 +324,14 @@ impl Source {
             Some(entry) => Ok(entry),
             None => Policy::repository_entry(dir),
         }
+    }
+
+    /// Relative to the policy root, even for a nested registry.
+    fn default_fixture(&self, dir: &Path) -> Result<String, codel::Error> {
+        Ok(match self.entry_in(dir)?.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/fixtures.json"),
+            None => "fixtures.json".into(),
+        })
     }
 }
 
@@ -641,12 +655,16 @@ fn run_local(
     Ok(identity)
 }
 
+fn frozen_catalog(path: &Path) -> Result<codel::ResourceCatalog, Box<dyn std::error::Error>> {
+    Ok(codel::ResourceCatalog::from_json(&fs::read(path)?)?)
+}
+
 fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: bool) -> Report {
     let snapshot = |root: Option<PathBuf>,
                     path: &Path|
      -> Result<codel::ResourceCatalog, Box<dyn std::error::Error>> {
         if offline {
-            Ok(codel::ResourceCatalog::from_json(&fs::read(path)?)?)
+            frozen_catalog(path)
         } else {
             catalog::for_policy(root, path)
         }
@@ -716,7 +734,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         } => {
             let (policy, facts, time) = evaluation.load(identity)?;
             let policy = if let Some(path) = catalog {
-                let c = codel::ResourceCatalog::from_json(&fs::read(path)?)?;
+                let c = frozen_catalog(&path)?;
                 identity["catalog_revision"] = json!(c.revision());
                 policy.with_catalog(&c)?
             } else {
@@ -794,8 +812,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             let path = evaluation.policy.source.root.join(expected);
             let expected = codel::strict_json(&input_bytes(&path, identity, "expected_sha256")?)?;
             let root = &evaluation.policy.source.root;
-            let registry = root.join(evaluation.policy.source.entry_in(root)?);
-            let default = registry.with_file_name("fixtures.json");
+            let default = root.join(evaluation.policy.source.default_fixture(root)?);
             let mut result =
                 if let Some(file) = fixture.or_else(|| default.is_file().then_some(default)) {
                     let suite =
@@ -823,7 +840,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         } => {
             let (policy, facts, time) = evaluation.load(identity)?;
             let policy = if let Some(path) = catalog {
-                let c = codel::ResourceCatalog::from_json(&fs::read(path)?)?;
+                let c = frozen_catalog(&path)?;
                 identity["catalog_revision"] = json!(c.revision());
                 policy.with_catalog(&c)?
             } else {
@@ -887,10 +904,19 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             }
             Ok(output)
         }
-        Command::Replay { policy, record } => {
-            let policy = policy.load()?;
+        Command::Replay {
+            policy,
+            record,
+            catalog,
+        } => {
+            let mut policy = policy.load()?;
             let rec: Record =
                 codel::strict_json(&input_bytes(&record, identity, "record_sha256")?)?;
+            if let Some(path) = catalog {
+                let c = frozen_catalog(&path)?;
+                identity["catalog_revision"] = json!(c.revision());
+                policy = policy.with_catalog(&c)?;
+            }
             identity["mode"] = json!("replay");
             identity["as_of"] = json!(rec.as_of);
             Ok(policy.replay(&rec)?.result?)
@@ -935,7 +961,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         } => {
             let mut p = policy.load()?;
             if let Some(path) = catalog {
-                let snapshot = codel::ResourceCatalog::from_json(&fs::read(path)?)?;
+                let snapshot = frozen_catalog(&path)?;
                 identity["catalog_revision"] = json!(snapshot.revision());
                 p = p.with_catalog(&snapshot)?;
             }
@@ -954,14 +980,24 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             evaluation,
             against,
             records,
+            catalog,
             gate,
             check_effects,
             target_bindings,
             report,
         } => {
-            let candidate = evaluation.policy.load_in(&against)?;
+            let mut candidate = evaluation.policy.load_in(&against)?;
             let data = if let Some(path) = records {
-                let mut report = history::compare(&evaluation.policy.load()?, &candidate, &path)?;
+                let mut base = evaluation.policy.load()?;
+                let snapshot = catalog.as_deref().map(frozen_catalog).transpose()?;
+                if let Some(c) = &snapshot {
+                    base = base.with_catalog(c)?;
+                    candidate = candidate.with_catalog(c)?;
+                }
+                let mut report = history::compare(&base, &candidate, &path)?;
+                if let Some(c) = snapshot {
+                    report["catalog_revision"] = json!(c.revision());
+                }
                 if let Some(path) = target_bindings {
                     candidate.runtime(&path)?;
                     report["target_bindings_validated"] = json!(true);

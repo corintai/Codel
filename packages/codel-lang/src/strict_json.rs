@@ -10,6 +10,41 @@ pub fn strict_json<T: de::DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<
     serde_json::from_slice(bytes)
 }
 
+/// Decode a command document whose named array contains object rows with
+/// non-null fields. Serde otherwise accepts positional arrays for structs
+/// and treats explicit null as an omitted Option. Do not recurse into payloads
+/// like facts, expected set values or provider replies, where null is data.
+pub fn strict_json_rows<T: de::DeserializeOwned>(
+    bytes: &[u8],
+    name: &str,
+) -> serde_json::Result<T> {
+    use serde::de::Error;
+    use serde_json::{Error as JsonError, Value};
+
+    let raw: Value = strict_json(bytes)?;
+    if !raw.is_object() {
+        return Err(JsonError::custom("expected a JSON object"));
+    }
+    if let Some(rows) = raw.get(name) {
+        let rows = rows
+            .as_array()
+            .ok_or_else(|| JsonError::custom(format!("expected array at /{name}")))?;
+        for (i, row) in rows.iter().enumerate() {
+            let fields = row
+                .as_object()
+                .ok_or_else(|| JsonError::custom(format!("expected object at /{name}/{i}")))?;
+            for (key, value) in fields {
+                if value.is_null() {
+                    return Err(JsonError::custom(format!(
+                        "unexpected null at /{name}/{i}/{key}"
+                    )));
+                }
+            }
+        }
+    }
+    serde_json::from_value(raw)
+}
+
 // serde_json::Value normally accepts duplicate object keys, including inside
 // arbitrary facts, call arguments and decision outputs. Check before decoding.
 struct Unique;

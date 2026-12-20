@@ -192,7 +192,12 @@ impl Cache {
                 .chain(record)
                 .chain(catalog)
                 .for_each(resolve),
-            Command::Replay { record, .. } => resolve(record),
+            Command::Replay {
+                record, catalog, ..
+            } => {
+                resolve(record);
+                catalog.iter_mut().for_each(resolve);
+            }
             _ => {}
         }
         let args = cli

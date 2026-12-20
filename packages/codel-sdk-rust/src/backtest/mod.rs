@@ -25,6 +25,12 @@ pub struct Plan<'a> {
     pub candidate: &'a Policy,
 }
 
+// Identical source may resolve to different calls under different snapshots.
+fn same_policy(baseline: &Policy, candidate: &Policy) -> bool {
+    baseline.revision() == candidate.revision()
+        && baseline.0.catalog_revision == candidate.0.catalog_revision
+}
+
 pub struct Row {
     pub id: String,
     pub record: Record,

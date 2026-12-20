@@ -8,7 +8,11 @@ Use `backtest` for a complete per-request comparison. Point `--baseline`
 at the original policy and `--policy` at the candidate. Each JSONL line
 requires `schema_version: 1`, `kind: "record"`, a unique nonblank string
 `id` and the complete original Codel `record`. Preserve numeric types.
-Split datasets by original policy revision.
+Split datasets by original policy revision and recorded Catalog revision.
+Use `--catalog FILE` for both policies or supply `--baseline-catalog FILE`
+to replay the original snapshot against a different candidate Catalog.
+If the resolved calls change, the candidate needs matching observations
+even when both policies have identical source.
 
 Run this example from a checkout with a freshly built CLI. It uses one
 fixture and compares the policy with itself. Expect one unchanged decision.
@@ -144,6 +148,12 @@ match an unused recorded call in order, including its declaration and
 parameters. Unneeded observations may be skipped. A new or changed call
 is incomparable, even if it could otherwise fall back. Commits are matched
 as data. Neither operation contacts providers or persists State.
+
+For a Record with `catalog_revision`, supply the original snapshot with
+`--catalog FILE` to `replay` and `diff --records`. Group records by revision.
+Missing or mismatched snapshots prevent replay. Older records without
+this field still require exact call and result matches. Supply the original
+snapshot if it was used to resolve those declarations.
 
 Inspect `comparable`, `incomparable`, `missing` and `errors` before interpreting
 transitions. Only successful pairs contribute to distributions. The report

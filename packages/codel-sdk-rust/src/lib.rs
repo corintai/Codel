@@ -75,7 +75,12 @@ mod repository;
 pub use repository::Repository;
 
 #[derive(Clone, Debug)]
-pub struct Policy(Arc<codel_lang::Program>);
+pub struct Policy(
+    Arc<codel_lang::Program>,
+    // Rebinding must start from the original declarations, before inferred
+    // State types, list modes and other catalog-specific data were installed.
+    #[cfg(feature = "runtime")] Option<Arc<codel_lang::Program>>,
+);
 /// Discover the import graph with recoverable punctuation quoted in memory.
 pub fn resolve_for_format(root: &Path, entry: &str) -> Result<BTreeMap<String, String>> {
     let mut originals = BTreeMap::new();
@@ -92,6 +97,21 @@ pub fn resolve(root: &Path, entry: &str) -> Result<Value> {
     Ok(json!({"files":g.files,"registry":g.program.registry,"resources":g.program.resources}))
 }
 impl Policy {
+    fn compiled(program: codel_lang::Program) -> Self {
+        Self(
+            Arc::new(program),
+            #[cfg(feature = "runtime")]
+            None,
+        )
+    }
+
+    // A new deployment must validate the source, without declarations inferred
+    // from a previously applied offline snapshot.
+    #[cfg(feature = "runtime")]
+    fn original(&self) -> &Arc<codel_lang::Program> {
+        self.1.as_ref().unwrap_or(&self.0)
+    }
+
     /// Load trusted bindings separately from the policy and validate required resources.
     #[cfg(feature = "runtime")]
     pub fn runtime(&self, path: &Path) -> Result<Runtime> {
@@ -101,22 +121,28 @@ impl Policy {
     }
     #[cfg(feature = "runtime")]
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
-        runtime.check(&self.0, &self.requirements())
+        runtime.check(self.original(), &self.requirements())
     }
     /// Offline logical compatibility check, independent of live activation.
     #[cfg(feature = "runtime")]
     pub fn check_catalog(&self, catalog: &ResourceCatalog) -> Result<()> {
-        catalog.check(&self.0, &self.requirements())
+        catalog.check(self.original(), &self.requirements())
     }
 
     /// Resolve trusted types for an offline run without mutating the cached policy.
     #[cfg(feature = "runtime")]
     pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
-        self.check_catalog(catalog)?;
-        let mut p = (*self.0).clone();
+        let original = self.original();
+        let types = catalog.checked_feature_types(original, &self.requirements())?;
+        let mut p = (**original).clone();
+        p.feature_types = types;
+        p.catalog_revision = Some(catalog.revision().to_owned());
         p.source_timestamps.clear();
         p.feature_inputs.clear();
         for (id, query) in &p.queries {
+            if p.get("feature", id)?["enabled"] == false {
+                continue;
+            }
             if let Some(source) = catalog.describe(&query.entity) {
                 if let Some(field) = &query.field {
                     if let Some(ty) = source["fields"][field]["type"].as_str() {
@@ -130,7 +156,7 @@ impl Policy {
             }
         }
         for (id, decl) in p.resources.get("feature").into_iter().flatten() {
-            if decl["type"] != "LOOKUP" {
+            if decl["type"] != "LOOKUP" || decl["enabled"] == false {
                 continue;
             }
             let field = decl["lookup"]["field"].as_str().unwrap_or(id);
@@ -174,7 +200,7 @@ impl Policy {
                 }
             }
         }
-        Ok(Self(Arc::new(p)))
+        Ok(Self(Arc::new(p), Some(original.clone())))
     }
 
     /// Whether evaluation (excluding optional Action delivery) requires providers.
@@ -199,12 +225,12 @@ impl Policy {
         journal: &Path,
     ) -> Result<Value> {
         self.check_runtime(runtime)?;
-        runtime.dispatch_actions(&self.0, facts, as_of, request_id, journal)
+        runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
     /// Plan routes for an offline result. No provider is opened or invoked.
     #[cfg(feature = "runtime")]
     pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
-        RuntimeConfig::simulate_actions(bindings, &self.0, decision)
+        RuntimeConfig::simulate_actions(bindings, self.original(), decision)
     }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
@@ -230,7 +256,7 @@ impl Policy {
         input: &str,
         source: impl Fn(&str) -> Result<String>,
     ) -> Result<Self> {
-        codel_compiler::compile(entries, input, source).map(|p| Self(Arc::new(p)))
+        codel_compiler::compile(entries, input, source).map(Self::compiled)
     }
     pub fn from_sources(
         entries: &[&str],
@@ -607,6 +633,12 @@ impl Policy {
     /// Verify the baseline before evaluating a different revision without live I/O.
     pub fn compare_record(&self, candidate: &Policy, record: &Record) -> Result<Record> {
         self.replay(record)?;
+        if candidate.0.catalog_revision != self.0.catalog_revision {
+            return Err(err(
+                "E_INCOMPARABLE",
+                "baseline and candidate require the same Catalog revision",
+            ));
+        }
         candidate.simulate(
             record.facts.clone(),
             record.as_of,
@@ -707,10 +739,12 @@ impl Policy {
     pub fn record_runtime(&self, facts: Value, as_of: i64, runtime: &Runtime) -> RuntimeRecord {
         let proofs = Proofs::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let record = self.record(
+        let record = codel_engine::execute(
+            self.original(),
+            &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
             facts,
             as_of,
-            &runtime.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
+            true,
         );
         runtime.attach_evidence(record, proofs.into_inner().expect("exclusive evidence"))
     }

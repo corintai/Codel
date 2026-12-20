@@ -4,6 +4,15 @@ use codel_lang::{pairs, scalar_type, Expression, Part};
 
 impl ResourceCatalog {
     pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
+        self.checked_feature_types(p, required).map(drop)
+    }
+
+    /// Validate an offline policy and return its catalog-specific Feature types.
+    pub fn checked_feature_types(
+        &self,
+        p: &Program,
+        required: &BTreeMap<(String, String), bool>,
+    ) -> Result<BTreeMap<String, String>> {
         self.validate_for(p, required, None)
     }
     // Live activation has separate custom routes and an opt-in delivery phase.
@@ -12,7 +21,7 @@ impl ResourceCatalog {
         p: &Program,
         required: &BTreeMap<(String, String), bool>,
         live: Option<&RuntimeConfig>,
-    ) -> Result<()> {
+    ) -> Result<BTreeMap<String, String>> {
         let mut types = ContractTypes::default();
         let skip = |id: &str| live.is_some_and(|cfg| cfg.registry.is_custom(id));
         for ((kind, id), write) in required {
@@ -99,7 +108,7 @@ impl ResourceCatalog {
                 }
             }
         }
-        types.check(p)
+        types.checked_feature_types(p)
     }
 }
 fn mismatch(label: &str, detail: &str) -> Error {

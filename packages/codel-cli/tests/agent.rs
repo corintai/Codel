@@ -518,3 +518,179 @@ fn restrict_candidate_changes_to_an_allowed_interval() {
     assert_eq!(missing["reports"][1]["status"], "insufficient_evidence");
     assert_eq!(missing["reports"][1]["comparable"], 0);
 }
+
+#[test]
+fn frozen_catalog_round_trips_every_example_and_preserves_legacy_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    for domain in ["agent-governance", "risk", "security"] {
+        let root = examples.join("policies").join(domain);
+        let root = root.to_str().unwrap();
+        let bindings = examples.join("config").join(domain).join("bindings.yaml");
+        cli(
+            p,
+            &[
+                "catalog",
+                "refresh",
+                "--bindings",
+                bindings.to_str().unwrap(),
+            ],
+            true,
+        );
+        let cat = "home/catalog.json";
+        let tests = examples.join("test").join(domain);
+        let mut dirs = vec![tests.clone()];
+        dirs.extend(
+            fs::read_dir(&tests)
+                .unwrap()
+                .map(|d| d.unwrap().path())
+                .filter(|dir| dir.join("fixtures.json").is_file()),
+        );
+        for dir in dirs {
+            let facts = dir.join("request.json");
+            let fixture = dir.join("fixtures.json");
+            let rec = cli(
+                p,
+                &[
+                    "explain",
+                    "--offline",
+                    "-p",
+                    root,
+                    "--catalog",
+                    cat,
+                    "-f",
+                    facts.to_str().unwrap(),
+                    "--fixture",
+                    fixture.to_str().unwrap(),
+                    "--record",
+                    "row.json",
+                ],
+                true,
+            );
+            let replay = [
+                "replay",
+                "--offline",
+                "-p",
+                root,
+                "--record",
+                "row.json",
+                "--evidence",
+            ];
+            let diff = [
+                "diff",
+                "--offline",
+                "-p",
+                root,
+                "--against",
+                root,
+                "--records",
+                "row.json",
+                "--check-effects",
+            ];
+            let pinned = |args: &[&str], ok| cli(p, &[args, &["--catalog", cat]].concat(), ok);
+            let out = pinned(&replay, true);
+            assert!(rec["catalog_revision"].is_string());
+            assert_eq!(out["catalog_revision"], rec["catalog_revision"]);
+            assert_eq!(out["result"], rec["result"]["Ok"]);
+            let report = pinned(&diff, true);
+            assert_eq!(report["catalog_revision"], rec["catalog_revision"]);
+            assert_eq!(report["comparable"], 1);
+            assert_eq!(report["effects"]["changed"], 0);
+
+            if dir == tests {
+                // The policy and even all observations can match while the pin differs.
+                for args in [replay.as_slice(), diff.as_slice()] {
+                    assert_eq!(cli(p, args, false)["code"], "E_REPLAY");
+                }
+                let mut row = rec.clone();
+                row["catalog_revision"] = json!("0".repeat(64));
+                let save = |row: &Value| fs::write(p.join("row.json"), row.to_string()).unwrap();
+                save(&row);
+                assert_eq!(pinned(&replay, false)["code"], "E_REPLAY");
+                assert_eq!(pinned(&diff, false)["code"], "E_REPLAY");
+                row["catalog_revision"] = Value::Null;
+                save(&row);
+                pinned(&replay, false);
+                pinned(&diff, false);
+                row.as_object_mut().unwrap().remove("catalog_revision");
+                save(&row);
+                pinned(&replay, true);
+                pinned(&diff, true);
+                if !row["observations"].as_array().unwrap().is_empty() {
+                    row["observations"][0]["call"]["declaration"]["modified"] = json!(true);
+                    save(&row);
+                    assert_eq!(pinned(&replay, false)["code"], "E_REPLAY");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn frozen_state_type_cannot_satisfy_the_target_bindings_gate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    fs::write(
+        p.join("registry.yaml"),
+        r#"codel: "0.1"
+registry: [{when: "true", pipeline: count}]
+state: [{id: calls, from: counters, key: facts.user_id}]
+pipeline:
+  id: count
+  step: [{id: add, state: calls, operation: INCREMENT, value: 1, next: end}]
+  decision: [{default: true, results: {outcome: APPROVE}}]"#,
+    )
+    .unwrap();
+    fs::write(
+        p.join("input-schema.yaml"),
+        "name: test\nfields: {user_id: {type: STRING, required: true}}",
+    )
+    .unwrap();
+    fs::write(p.join("request.json"), r#"{"user_id":"a"}"#).unwrap();
+    fs::write(p.join("fixtures.json"), r#"{"as_of":10,"responses":{"state.calls":{"found":false},"commit":{"committed":true}},"calls":["state.calls","commit"]}"#).unwrap();
+    let target = |types: Value| {
+        let config = json!({"provider":[{"id":"state_db","type":"sql","driver":"sqlite",
+        "path":"counts.sqlite","state_stores":{"counters":{
+            "description":"Counters","key_types":["STRING"],"value_types":types
+        }}}]});
+        fs::write(p.join("target.json"), config.to_string()).unwrap();
+    };
+    target(json!(["INTEGER"]));
+    cli(
+        p,
+        &["catalog", "refresh", "--bindings", "target.json"],
+        true,
+    );
+    cli(
+        p,
+        &[
+            "explain",
+            "--offline",
+            "--catalog",
+            "home/catalog.json",
+            "--fixture",
+            "fixtures.json",
+            "--record",
+            "row.json",
+        ],
+        true,
+    );
+    let args = [
+        "diff",
+        "--records",
+        "row.json",
+        "--catalog",
+        "home/catalog.json",
+        "--against",
+        ".",
+        "--target-bindings",
+        "target.json",
+        "--check-effects",
+    ];
+    assert_eq!(cli(p, &args, true)["target_bindings_validated"], true);
+    target(json!(["INTEGER", "STRING"]));
+    let error = cli(p, &args, false);
+    assert_eq!(error["code"], "E_BINDING");
+    assert!(error["message"].as_str().unwrap().contains("value_type"));
+}

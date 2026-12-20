@@ -211,6 +211,8 @@ pub struct Program {
     pub input_digest: String,
     /// Non-blocking authoring diagnostics, separate from executable predicates.
     pub warnings: Vec<V>,
+    /// Exact offline Catalog applied to this program, separate from the source revision.
+    pub catalog_revision: Option<String>,
     /// Logical bindings from a resolved Catalog, independent of policy declarations.
     pub source_timestamps: BTreeMap<String, String>,
     /// Catalog field type selected by a Lookup or aggregate, including offline providers.
@@ -392,4 +394,4 @@ pub fn window_seconds(s: &str) -> Result<i64> {
 }
 
 mod strict_json;
-pub use strict_json::{check_unique_json, strict_json};
+pub use strict_json::{check_unique_json, strict_json, strict_json_rows};

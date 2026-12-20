@@ -55,6 +55,49 @@ fn connect(path: &Path, deadline: Instant) -> io::Result<Option<UnixStream>> {
     }
 }
 
+// A launcher may pass extra descriptors (including pipes belonging to a
+// concurrent invocation). Keeping even one writer open in the server prevents
+// that invocation from ever seeing EOF. Mark them in the short-lived CLI
+// before spawning, leaving stdio and the spawn implementation's own FDs alone.
+fn isolate_daemon_fds(deadline: Instant) -> io::Result<()> {
+    fn mark(fd: libc::c_int) -> io::Result<()> {
+        if fd > 2 {
+            // SAFETY: F_SETFD only changes the descriptor flag in this process.
+            // A descriptor that has disappeared is already safe to ignore.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                let e = io::Error::last_os_error();
+                if e.raw_os_error() != Some(libc::EBADF) {
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+    if let Ok(entries) = fs::read_dir("/proc/self/fd").or_else(|_| fs::read_dir("/dev/fd")) {
+        for entry in entries {
+            remaining(deadline)?;
+            if let Ok(fd) = entry?.file_name().to_string_lossy().parse() {
+                mark(fd)?;
+            }
+        }
+    } else {
+        // Unix without a mounted descriptor directory.
+        // SAFETY: sysconf takes no pointers.
+        let max = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+        let limit = i32::try_from(max)
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| io::Error::other("cannot determine open file limit"))?;
+        for fd in 3..limit {
+            if fd % 1024 == 0 {
+                remaining(deadline)?;
+            }
+            mark(fd)?;
+        }
+    }
+    Ok(())
+}
+
 fn start(path: &Path, home: Option<PathBuf>, deadline: Instant) -> io::Result<UnixStream> {
     let starter = lock_file(&path.with_file_name("startup.lock"))?;
     loop {
@@ -72,6 +115,8 @@ fn start(path: &Path, home: Option<PathBuf>, deadline: Instant) -> io::Result<Un
     if let Some(home) = home {
         cmd.arg("--home").arg(std::path::absolute(home)?);
     }
+    isolate_daemon_fds(deadline)?;
+    remaining(deadline)?;
     let mut child = cmd
         .args(["daemon", "serve"])
         .stdin(Stdio::null())

@@ -96,7 +96,10 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
                     count(&mut missing, &e.message);
                     continue;
                 }
-                Err(e) => return Err(format!("baseline record {index}: {e}").into()),
+                Err(mut e) => {
+                    e.message = format!("baseline record {index}: {}", e.message);
+                    return Err(e.into());
+                }
                 Ok(record) => record,
             };
             let delta = base.changed_effects(candidate, &rec, &actual);

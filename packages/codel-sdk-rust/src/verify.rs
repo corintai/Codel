@@ -16,6 +16,7 @@ struct Suite {
     domains: BTreeMap<String, Domain>,
     assertions: Vec<Assertion>,
 }
+
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Domain {
@@ -67,6 +68,16 @@ fn call_id(call: &crate::Call) -> String {
 }
 impl Assertion {
     fn validate(&self) -> Result<()> {
+        if self
+            .when
+            .as_ref()
+            .is_some_and(|v| !v.is_string() && !v.is_object())
+        {
+            return Err(invalid(format!(
+                "expected condition in assertion {}",
+                self.id
+            )));
+        }
         if self
             .required_actions
             .iter()
@@ -175,7 +186,8 @@ impl Policy {
         bytes: &[u8],
         fixture_bytes: Option<&[u8]>,
     ) -> Result<Value> {
-        let suite: Suite = crate::strict_json(bytes).map_err(|e| invalid(e.to_string()))?;
+        let suite: Suite = codel_lang::strict_json_rows(bytes, "assertions")
+            .map_err(|e| invalid(e.to_string()))?;
         if suite.schema_version != 1 || suite.assertions.is_empty() || candidates.len() > 32 {
             return Err(invalid(
                 "require v1, nonempty assertions and at most 32 candidates",

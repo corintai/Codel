@@ -24,15 +24,24 @@ impl UsageIndex {
             .insert(path.into());
     }
 
+    fn reference(&mut self, owner: &str, path: &str, name: &str) {
+        if let Some((kind, suffix)) = name.split_once('.') {
+            match kind {
+                "facts" | "list" => self.link(owner, name.into(), path),
+                "state" | "feature" => {
+                    let id = suffix.split_once('.').map_or(suffix, |(id, _)| id);
+                    self.link(owner, format!("{kind}.{id}"), path)
+                }
+                _ => (),
+            }
+        }
+    }
+
     fn expression(&mut self, owner: &str, path: &str, e: &E) {
         let mut queue = vec![e];
         while let Some(node) = queue.pop() {
             match node {
-                E::FieldAccess(parts) if parts.len() > 1 => match parts[0].as_str() {
-                    "facts" | "list" => self.link(owner, parts.join("."), path),
-                    "state" | "feature" => self.link(owner, parts[..2].join("."), path),
-                    _ => (),
-                },
+                E::FieldAccess(parts) => self.reference(owner, path, &parts.join(".")),
                 E::Binary(a, _, b) => {
                     queue.push(a);
                     queue.push(b)
@@ -44,40 +53,53 @@ impl UsageIndex {
         }
     }
 
-    fn walk(&mut self, p: &Program, owner: &str, path: &str, v: &Value) {
-        match v {
-            Value::Object(map) => {
-                for (key, child) in map {
-                    if !path.is_empty()
-                        || !matches!(
-                            key.as_str(),
-                            "description" | "name" | "tags" | "id" | "version"
-                        )
-                    {
-                        self.walk(p, owner, &format!("{path}/{key}"), child);
+    // The compiler interns expressions and templates by text. Only interpret
+    // them in their own syntax positions, never in unrelated string literals.
+    fn condition(&mut self, p: &Program, owner: &str, path: &str, v: &Value) {
+        if let Some(expr) = v.as_str().and_then(|s| p.expressions.get(s)) {
+            self.expression(owner, path, expr);
+        }
+        for (op, children) in pairs(v) {
+            for (i, child) in items(children).iter().enumerate() {
+                self.condition(p, owner, &format!("{path}/{op}/{i}"), child);
+            }
+        }
+    }
+
+    fn template(&mut self, p: &Program, owner: &str, path: &str, v: &Value) {
+        if let Some(parts) = v.as_str().and_then(|s| p.templates.get(s)) {
+            for part in parts {
+                if let Part::Expr(name) = part {
+                    if let Some(expr) = p.expressions.get(name) {
+                        self.expression(owner, path, expr);
                     }
                 }
             }
-            Value::Array(rows) => {
-                for (i, row) in rows.iter().enumerate() {
-                    self.walk(p, owner, &format!("{path}/{i}"), row)
-                }
-            }
-            Value::String(s) => {
-                if let Some(e) = p.expressions.get(s) {
-                    self.expression(owner, path, e);
-                }
-                if let Some(t) = p.templates.get(s) {
-                    for part in t {
-                        if let Part::Expr(name) = part {
-                            if let Some(e) = p.expressions.get(name) {
-                                self.expression(owner, path, e)
-                            }
-                        }
+        }
+    }
+
+    fn object(&mut self, p: &Program, owner: &str, path: &str, v: &Value) {
+        for (key, child) in pairs(v) {
+            let here = format!("{path}/{key}");
+            match key.as_str() {
+                "when" => self.condition(p, owner, &here, child),
+                "value" => self.template(p, owner, &here, child),
+                "set" | "params" => {
+                    for (name, val) in pairs(child) {
+                        self.template(p, owner, &format!("{here}/{name}"), val);
                     }
                 }
+                "start" if v.get("graph").is_some() => {
+                    self.link(owner, text(child).into(), &here);
+                }
+                "results" => self.object(p, owner, &here, child),
+                "decision" | "conclusion" | "route" | "step" | "parallel" | "actions" => {
+                    for (i, item) in items(child).iter().enumerate() {
+                        self.object(p, owner, &format!("{here}/{i}"), item);
+                    }
+                }
+                _ => (),
             }
-            _ => (),
         }
     }
 
@@ -175,19 +197,24 @@ impl Policy {
                         }
                     }
                 }
+                if kind == "state" {
+                    graph.link(&owner, text(&d["key"]).into(), "/key");
+                }
                 if kind == "feature" {
+                    graph.condition(p, &owner, "/expression", &d["expression"]);
+                    graph.template(p, &owner, "/dimension_value", &d["dimension_value"]);
+                    for (name, value) in pairs(&d["lookup"]["equals"]) {
+                        graph.template(p, &owner, &format!("/lookup/equals/{name}"), value);
+                    }
                     node["nullable"] = json!(p.nullable_features.contains(id));
                     node["type"] = json!(p.feature_types.get(id));
                     node["method"] = json!(d.get("method").unwrap_or(&d["type"]));
                     node["input_type"] = json!(p.feature_inputs.get(id));
-                    if let Some(input) = p.feature_inputs.get(id) {
-                        node["type"] = json!(if d["type"] == "LOOKUP" {
-                            input.as_str()
-                        } else {
-                            codel_lang::aggregate_type(text(&d["method"]), input)
-                        });
-                    }
-                    if let Some(ts) = p.source_timestamps.get(text(&d["from"])) {
+                    if let Some(ts) = p
+                        .source_timestamps
+                        .get(text(&d["from"]))
+                        .filter(|_| d["enabled"] != false)
+                    {
                         node["timestamp"] = json!(ts);
                         graph.link(
                             &owner,
@@ -279,7 +306,23 @@ impl Policy {
                         graph.link(&owner, format!("rule.{}", text(r)), &format!("/rules/{i}"))
                     }
                 }
-                graph.walk(p, &owner, "", d);
+                if kind == "table" {
+                    // Keep sites relative to the exposed positional table definition.
+                    let inputs = items(&d["inputs"]);
+                    for (i, input) in inputs.iter().enumerate() {
+                        graph.reference(&owner, &format!("/inputs/{i}"), text(input));
+                    }
+                    for (i, row) in items(&d["rows"]).iter().enumerate() {
+                        for (j, cell) in items(row).iter().enumerate().skip(inputs.len()) {
+                            graph.template(p, &owner, &format!("/rows/{i}/{j}"), cell);
+                        }
+                    }
+                    for (name, value) in pairs(&d["default"]) {
+                        graph.template(p, &owner, &format!("/default/{name}"), value);
+                    }
+                } else if matches!(kind.as_str(), "rule" | "ruleset" | "pipeline") {
+                    graph.object(p, &owner, "", d);
+                }
                 graph.nodes.insert(owner, node);
             }
         }
@@ -291,7 +334,7 @@ impl Policy {
                 format!("pipeline.{}", text(&row["pipeline"])),
                 "/pipeline",
             );
-            graph.walk(p, &name, "", row);
+            graph.condition(p, &name, "/when", &row["when"]);
         }
         graph
     }
