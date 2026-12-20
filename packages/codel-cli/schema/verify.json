@@ -79,32 +79,28 @@
           "forbidden_actions": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/actionId"
             },
             "minItems": 0
           },
           "required_actions": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/actionId"
             },
             "minItems": 0
           },
           "forbidden_calls": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/callId"
             },
             "minItems": 0
           },
           "calls": {
             "type": "array",
             "items": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/definitions/callId"
             },
             "minItems": 0
           },
@@ -226,5 +222,17 @@
     "as_of",
     "facts",
     "assertions"
-  ]
+  ],
+  "definitions": {
+    "actionId": {
+      "type": "string",
+      "pattern": "^(?!end(?![\\s\\S]))[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])",
+      "description": "An Action ID declared in the baseline or any candidate."
+    },
+    "callId": {
+      "type": "string",
+      "pattern": "^(commit|(feature|lookup|state)\\.(?!end(?![\\s\\S]))[A-Za-z_][A-Za-z0-9_]*|(list|graph|model)\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*|service\\.[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+)(?![\\s\\S])",
+      "description": "An observed call ID declared in the baseline or any candidate, or commit."
+    }
+  }
 }

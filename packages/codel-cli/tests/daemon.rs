@@ -299,3 +299,64 @@ fn runtime_changes_are_checked_separately_from_policy_and_fixtures() {
     assert_eq!(second["revision"], first["revision"]);
     assert_eq!(t.status()["policies"][0]["reloads"], 0);
 }
+
+#[test]
+fn auto_start_waits_for_in_flight_work_to_drain_after_stop() {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt, process::Stdio};
+
+    let t = Sandbox::new();
+    t.policy();
+    t.run(&["compile"]);
+    // Hold a fixture read open until the listener closes. This exercises
+    // shutdown without a slow external provider or a production State write.
+    let pipe = t.root().join("slow.json");
+    let name = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: name is a valid C string for the duration of mkfifo.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let launch = |args: &[&str]| {
+        t.cli()
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = launch(&["execute", "--fixture", "slow.json"]);
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut fixture = loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&pipe)
+        {
+            Ok(f) => break f,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < until => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) => panic!("waiting for worker: {e}"),
+        }
+    };
+    let stop = launch(&["daemon", "stop"]);
+    // A status request racing the stop may have its connection closed.
+    loop {
+        let status = t.cli().args(["daemon", "status"]).output().unwrap();
+        if status.status.success()
+            && serde_json::from_slice::<Value>(&status.stdout).unwrap()["running"] == false
+        {
+            break;
+        }
+        assert!(Instant::now() < until, "listener still running");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let next = launch(&["compile"]);
+    thread::sleep(Duration::from_millis(200));
+    fixture
+        .write_all(br#"{"as_of":10,"calls":[],"responses":{}}"#)
+        .unwrap();
+    drop(fixture);
+    for client in [first, stop, next] {
+        let out = client.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert_eq!(t.status()["completed"], 1);
+}

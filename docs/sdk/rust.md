@@ -95,7 +95,7 @@ See [the scenario providers](../../packages/codel-sdk-rust/tests/scenarios.rs) f
 
 | Call kind | Successful response |
 |---|---|
-| `feature` | Bound rows such as `{"timestamp":"occurred_at","rows":[{"uid":"u","occurred_at":90}]}` or a tagged aggregate such as `{"aggregate":"COUNT","value":6}` |
+| `feature` | Bound rows such as `{"timestamp":"occurred_at","rows":[{"uid":"u","occurred_at":90}]}` or a tagged aggregate such as `{"timestamp":"occurred_at","aggregate":"COUNT","value":6}` |
 | `lookup` | Object with `found` and the selected `value` when found |
 | `list` | Collection of entries or an authoritative Boolean match |
 | `service` | For `{operation, params}`, return `status` and a decoded `body` with logical field names. Custom hosts must enforce the Catalog signature and parallel permissions. See [typed fields](../../spec/0.1/service.md#typed-response-fields). |
@@ -166,7 +166,18 @@ When recording with `Policy::with_catalog`, keep the snapshot identified by
 replay and on both policies before `compare_record`. Both policies must
 use the same snapshot even for historical records without a revision pin.
 Rebinding and live runtime checks use the original source declarations.
-Replay a live `record_runtime` recording with the original policy.
+Replay a live `record_runtime` recording with the original policy or its
+matching Catalog. Live recordings include the List match mode, Model
+output fields and State value type when uniquely determined. Only a
+Catalog can validate these fields against the provider contract. Keep
+the original snapshot for older calls that only carry source declarations.
+
+Frozen query calls include `args.timestamp` and, where known,
+`args.input_type`. Live providers should return the same fields on rows
+and pushed aggregates. A failed runtime query records them in the call
+arguments. A pinned legacy Record can recover missing query metadata
+from its exact Catalog. Replay older unpinned aggregates or failures
+without timestamp evidence only with the original unbound policy.
 
 Use `Policy::record_with` to set `ExecutionLimits` and disable trace events while
 retaining the observations needed for replay. Defaults allow 1,000,000 expression
@@ -270,7 +281,9 @@ let line = serde_json::json!({
 
 Write one such line per supplemented ID for the CLI. For embedded runs,
 preflight the whole dataset, check unique IDs and validate each entry with
-`Supplement::validate`. Pair each Record with its ordered entries in a
+`Supplement::validate_for_plan`. Paired Events and supplements reject a bare
+List, Model or State declaration when the two Catalogs resolve it differently.
+Pair each Record with its ordered entries in a
 `SupplementedRow`. Pass an empty vector for an omitted ID. Use
 `backtest::run_supplemented(plan, options, rows, sink, progress, cancelled)`
 with `SupplementOptions::default()` for one worker and historical reads

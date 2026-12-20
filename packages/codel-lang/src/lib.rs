@@ -234,6 +234,16 @@ pub struct Program {
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {
+    /// Query identity for a request evaluated against a frozen Catalog.
+    pub fn bind_query_args(&self, id: &str, source: &str, args: &mut V) {
+        if let Some(ts) = self.source_timestamps.get(source) {
+            args["timestamp"] = json!(ts);
+            if let Some(input) = self.feature_inputs.get(id) {
+                args["input_type"] = json!(input);
+            }
+        }
+    }
+
     /// Look up a raw source path relative to a declaration, including grouped Features.
     pub fn source_span(&self, kind: &str, id: &str, suffix: &str) -> Option<&SourceSpan> {
         let key = (kind.to_owned(), id.to_owned());

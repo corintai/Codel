@@ -51,7 +51,7 @@ pub fn prepare_event_observations(
                         gap = true;
                         break;
                     };
-                    let item = EventObservation {
+                    let mut item = EventObservation {
                         source: reply.source,
                         source_id: reply.source_id,
                         available_at: reply.available_at,
@@ -61,7 +61,25 @@ pub fn prepare_event_observations(
                             response: reply.response,
                         },
                     };
-                    item.validate(plan, as_of)?;
+                    let keys = item.validate(plan, as_of)?;
+                    if !keys.iter().flatten().any(|key| key.as_ref() == call) {
+                        return Err(invalid());
+                    }
+                    // Store the unambiguous projected form when an unbound and
+                    // bound policy resolve the same frozen source position.
+                    if let Some(field) = super::super::supplement::projection_field(call) {
+                        let projected = keys.into_iter().flatten().find_map(|v| match v {
+                            std::borrow::Cow::Owned(key)
+                                if key.declaration.get(field).is_some() =>
+                            {
+                                Some(key)
+                            }
+                            _ => None,
+                        });
+                        if let Some(key) = projected {
+                            item.observation.call = key;
+                        }
+                    }
                     if combined
                         .get(&position)
                         .is_some_and(|previous| previous != &item)

@@ -28,6 +28,10 @@ impl Policy {
         before: &Record,
         after: &Record,
     ) -> Vec<&'static str> {
+        // Legacy recordings and newly evaluated calls can encode the same
+        // resolved contract differently. Use the same rules as replay.
+        let before = self.resolved_record(before);
+        let after = other.resolved_record(after);
         let mut diff = Vec::new();
         let state = |o: &&Observation| matches!(o.call.kind.as_str(), "state" | "commit");
         if !before
@@ -38,16 +42,13 @@ impl Policy {
         {
             diff.push("state");
         }
+        // Compare the full sequence so a State read moving across a Service
+        // call is observable even when neither individual subsequence changes.
         if !before
             .observations
             .iter()
-            .filter(|o| !state(o))
             .map(|o| &o.call)
-            .eq(after
-                .observations
-                .iter()
-                .filter(|o| !state(o))
-                .map(|o| &o.call))
+            .eq(after.observations.iter().map(|o| &o.call))
         {
             diff.push("calls");
         }

@@ -34,10 +34,10 @@ without a daemon, live providers or Action dispatch.
 
 | Task | Check |
 |---|---|
-| Generate | Complete a policy using the supplied shared Feature. Compare all decisions against seven frozen requests. |
+| Generate | Check the shared Feature dependency and seven frozen requests. Replacing the shared formula with zero must change at least one decision. |
 | Understand | Identify the Feature source, direct dependencies and transitive consumers. |
-| Edit | Move one threshold and preserve the default branch, comments and shared resources. |
-| Repair | Fix an invalid expression, reference or type and restore the original behavior. |
+| Edit | Change only the specified threshold. Compare the rest of the normalized pipeline and preserve comments and shared resources. |
+| Repair | Restore the original behavior and pass the same shared Feature checks as Generate. |
 | Verify | Supply a finite suite that passes the correct policy and exposes an outcome counterexample in the boundary mutant. |
 | Migrate | Remove deprecated expression syntax, clear migration warnings and preserve normalized resources and decisions. |
 

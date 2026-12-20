@@ -3,6 +3,7 @@ pub mod backtest;
 mod evidence;
 pub use evidence::capabilities;
 mod inspect;
+mod observation;
 pub use inspect::UsageIndex;
 mod catalog;
 pub mod coverage;
@@ -174,30 +175,7 @@ impl Policy {
                 .into_iter()
                 .flat_map(|group| group.values_mut())
             {
-                let Some(id) = d[if kind == "action" { "to" } else { "from" }].as_str() else {
-                    continue;
-                };
-                let Some(c) = catalog.describe(id) else {
-                    continue;
-                };
-                match kind {
-                    "list" => d["match_type"] = c["match_type"].clone(),
-                    "state" if d.get("value_type").is_none() => {
-                        d["value_type"] = c["value_types"][0].clone()
-                    }
-                    "model" | "action" => {
-                        let (target, source) = if kind == "model" {
-                            ("fields", "outputs")
-                        } else {
-                            ("params", "params")
-                        };
-                        d[target] = json!({});
-                        for (k, v) in codel_lang::pairs(&c[source]) {
-                            d[target][k] = v["type"].clone();
-                        }
-                    }
-                    _ => {}
-                }
+                catalog.bind_declaration(kind, d);
             }
         }
         Ok(Self(Arc::new(p), Some(original.clone())))
@@ -614,7 +592,7 @@ impl Policy {
         let missing = std::sync::OnceLock::new();
         let provider = |call: &Call| {
             let mut iter = cursor.lock().expect("offline cursor");
-            match iter.find(|o| &o.call == call) {
+            match iter.find(|o| self.resolve_observation(o, false).as_ref() == call) {
                 Some(o) => o.response.clone(),
                 None => Err(missing
                     .get_or_init(|| {
@@ -643,7 +621,7 @@ impl Policy {
             record.facts.clone(),
             record.as_of,
             record.limits.clone(),
-            &record.observations,
+            &self.resolved_record(record).observations,
             false,
         )
     }
@@ -772,9 +750,31 @@ impl Policy {
         codel_engine::execute_with(&self.0, provider, facts, as_of, limits, true, trace)
     }
     pub fn replay(&self, record: &Record) -> Result<Record> {
-        codel_engine::replay(&self.0, record)
+        let resolved = self.resolved_record(record);
+        let mut actual = codel_engine::replay(&self.0, &resolved)?;
+        // Replay validates against the projected identity, but returns the
+        // original wire representation to preserve existing evidence digests.
+        if matches!(resolved, std::borrow::Cow::Owned(_)) {
+            for (row, original) in actual.observations.iter_mut().zip(&record.observations) {
+                row.call.clone_from(&original.call);
+            }
+        }
+        Ok(actual)
     }
 }
+// A JSON integer can match its NUMBER representation. Avoid converting
+// two distinct large integers to the same rounded floating-point value.
+fn same_value(a: &Value, b: &Value) -> bool {
+    if a == b {
+        return true;
+    }
+    let (number, integer) = if a.is_f64() { (a, b) } else { (b, a) };
+    number.is_f64()
+        && integer.as_i64().is_some_and(|n| {
+            n.unsigned_abs() <= codel_lang::MAX_INT as u64 && number.as_f64() == Some(n as f64)
+        })
+}
+
 /// Compare a trusted, unfiltered entry decision with an example fixture.
 /// State assertions are supplied separately from the committed test store.
 pub fn compare(actual: &Value, expected: &Value, state: &Value) -> Vec<String> {
@@ -797,23 +797,24 @@ pub fn compare(actual: &Value, expected: &Value, state: &Value) -> Vec<String> {
             diff.push(key.into())
         }
     }
-    fn same(a: &Value, b: &Value) -> bool {
-        a == b || (a.is_number() && b.is_number() && a.as_f64() == b.as_f64())
-    }
     let fields = json!({});
     let a = actual.get("set").unwrap_or(&fields);
     let b = expected.get("set").unwrap_or(&fields);
     if !a.is_object()
         || !b.is_object()
         || a.as_object().unwrap().len() != b.as_object().unwrap().len()
-        || codel_lang::pairs(b).any(|(k, x)| a.get(k).is_none_or(|v| !same(x, v)))
+        || codel_lang::pairs(b).any(|(k, x)| a.get(k).is_none_or(|v| !same_value(x, v)))
     {
         diff.push("set".into())
     }
     if let Some(map) = expected.get("state_after") {
+        // An omitted state_after skips the check. An explicit empty map
+        // asserts no writes were committed. A nonempty map checks named keys.
         if !map.is_object()
+            || (map.as_object().is_some_and(|m| m.is_empty())
+                && state.as_object().is_some_and(|s| !s.is_empty()))
             || codel_lang::pairs(map)
-                .any(|(id, v)| state.get(id).is_none_or(|actual| !same(v, actual)))
+                .any(|(id, v)| state.get(id).is_none_or(|actual| !same_value(v, actual)))
         {
             diff.push("state_after".into())
         }

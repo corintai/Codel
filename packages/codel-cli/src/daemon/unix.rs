@@ -248,7 +248,8 @@ fn serve(home: Option<PathBuf>) -> Report {
         result
     });
     fs::remove_file(&path)?;
-    fs::remove_file(path.with_extension("lock"))?;
+    // Keep the lock inode stable. A waiter may already have opened this
+    // file while workers were draining after the listener closed.
     drop(owner);
     result?;
     if let Some(stream) = stopping {

@@ -548,7 +548,10 @@ impl Code {
                             dimension: text(&v["dimension"]).into(),
                             window_seconds: window,
                             method: text(&v["method"]).into(),
-                            field: v["field"].as_str().map(str::to_owned),
+                            field: v["field"]
+                                .as_str()
+                                .filter(|_| v["method"] != "COUNT")
+                                .map(str::to_owned),
                             predicates,
                         }
                         .into(),

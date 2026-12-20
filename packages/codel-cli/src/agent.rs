@@ -104,9 +104,6 @@ pub fn query(q: Query, kind: &str) -> Report {
     if kind == "references" {
         result.as_object_mut().unwrap().remove("impact");
     }
-    if let Some(c) = snapshot {
-        result["catalog_revision"] = json!(c.revision());
-    }
     Ok(result)
 }
 

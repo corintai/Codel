@@ -665,7 +665,50 @@ impl Runtime {
         }
         results
     }
+    fn query_input_type(&self, c: &Call) -> Option<&str> {
+        if c.declaration["method"] == "COUNT" {
+            return None;
+        }
+        let field = c.declaration["field"].as_str()?;
+        self.config
+            .resource("feature", logical(c))?
+            .output
+            .fields
+            .get(field)
+            .map(|ty| ty.kind.as_str())
+    }
+
     fn dispatch(
+        &self,
+        c: &Call,
+        transaction: Option<&str>,
+        status: bool,
+        evaluation: Evaluation<'_>,
+        scans: Option<&EvaluationScans>,
+    ) -> Result<V> {
+        let mut reply = self.dispatch_inner(c, transaction, status, evaluation, scans)?;
+        // A pushed value has already discarded the rows. Retain the logical
+        // query contract so a later offline run cannot reinterpret its window.
+        if c.kind == "feature" && reply.get("aggregate").is_some() {
+            if let Some(source) = self.config.contracts.get(logical(c)) {
+                let timestamp = source["timestamp"]
+                    .as_str()
+                    .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
+                if reply.get("timestamp").is_some_and(|t| t != timestamp) {
+                    return Err(err("E_BINDING", "aggregate timestamp differs from binding"));
+                }
+                reply["timestamp"] = json!(timestamp);
+                if let Some(input) = self.query_input_type(c) {
+                    if reply.get("input_type").is_some_and(|t| t != input) {
+                        return Err(err("E_BINDING", "aggregate input differs from binding"));
+                    }
+                    reply["input_type"] = json!(input);
+                }
+            }
+        }
+        Ok(reply)
+    }
+    fn dispatch_inner(
         &self,
         c: &Call,
         transaction: Option<&str>,
@@ -918,13 +961,8 @@ impl Runtime {
                 .and_then(|source| source["timestamp"].as_str())
                 .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
             let mut snapshot = json!({"timestamp":timestamp});
-            if let Some(field) = c.declaration["field"].as_str() {
-                if let Some(ty) = cfg
-                    .resource("feature", logical(c))
-                    .and_then(|r| r.output.fields.get(field))
-                {
-                    snapshot["input_type"] = json!(ty.kind);
-                }
+            if let Some(input) = self.query_input_type(c) {
+                snapshot["input_type"] = json!(input);
             }
             snapshot["rows"] = reply;
             return Ok(snapshot);

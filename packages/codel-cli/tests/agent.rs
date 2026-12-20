@@ -316,7 +316,8 @@ fn exchange(root: &Path, protocol: &str, requests: Vec<Value>) -> Vec<Value> {
         if protocol == "lsp" {
             write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap()
         } else {
-            writeln!(stdin, "{body}").unwrap()
+            // A blank transport line must not introduce an error frame.
+            writeln!(stdin, " \t\r\n{body}\n").unwrap()
         }
     }
     drop(stdin);
@@ -693,4 +694,155 @@ pipeline:
     let error = cli(p, &args, false);
     assert_eq!(error["code"], "E_BINDING");
     assert!(error["message"].as_str().unwrap().contains("value_type"));
+}
+
+#[test]
+fn lsp_completes_incomplete_names_from_live_schema_and_last_good_symbols() {
+    let tmp = demo();
+    let root = tmp.path();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(
+        root.join("registry.yaml"),
+        r#"codel: "0.1"
+import: {pipelines: [sub/pipeline.yaml]}
+registry: [{when: "true", pipeline: review}]
+"#,
+    )
+    .unwrap();
+    let path = root.join("sub/pipeline.yaml");
+    let disk = "pipeline:\n  id: review\n  decision:\n    - default: true\n      results: {outcome: PASS}\n";
+    fs::write(&path, disk).unwrap();
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let schema = url::Url::from_file_path(root.join("input-schema.yaml"))
+        .unwrap()
+        .to_string();
+    let good = r#"pipeline:
+  id: review
+  decision:
+    - when: feature.total > 0
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+feature: [{id: total, expression: "facts.amount * 2"}]
+"#;
+    let request = |id, col| {
+        json!({"id":id,"method":"textDocument/completion","params":{
+            "textDocument":{"uri":uri},"position":{"line":3,"character":col},
+            "context":{"triggerKind":2,"triggerCharacter":"."}
+        }})
+    };
+    let change = |text| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri},"contentChanges":[{"text":text}]}});
+    let out = exchange(
+        root,
+        "lsp",
+        vec![
+            json!({"id":1,"method":"initialize"}),
+            json!({"method":"initialized"}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":good}}}),
+            change(good.replace("feature.total", "feature.")),
+            request(2, 20),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":schema,
+            "text":"name: request\nfields: {customer: {type: OBJECT, required: true, fields: {id: {type: STRING, required: true}}}}\n"}}}),
+            change(good.replace("feature.total", "facts.customer.")),
+            request(3, 27),
+            json!({"method":"exit"}),
+        ],
+    );
+    let reply = |id: u64| &out.iter().find(|m| m["id"] == id).unwrap()["result"];
+    for (id, name, end) in [(2, "feature.total", 20), (3, "facts.customer.id", 27)] {
+        assert_eq!(
+            reply(id),
+            &json!([{"label":name,"textEdit":{"newText":name,
+            "range":{"start":{"line":3,"character":12},"end":{"line":3,"character":end}}}}]),
+            "{out:?}"
+        );
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), disk);
+}
+
+#[test]
+fn lsp_resolves_state_members_and_dotted_service_operations() {
+    let tmp = demo();
+    let path = tmp.path().join("registry.yaml");
+    let uri = url::Url::from_file_path(&path).unwrap().to_string();
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: review}]
+state:
+  - id: strikes
+    from: counters
+    key: facts.amount
+    value_type: INTEGER
+pipeline:
+  id: review
+  step:
+    - {id: credit, service: risk.records.credit, next: query}
+    - {id: query, service: 'state.strikes.found', next: end}
+  decision:
+    - when: {all: [state.strikes.found, state.strikes.value >= 3]}
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+"#;
+    let request = |id, method, line, character| json!({"id":id,"method":method,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}});
+    let out = exchange(
+        tmp.path(),
+        "lsp",
+        vec![
+            json!({"id":1,"method":"initialize"}),
+            json!({"method":"initialized"}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":src}}}),
+            request(2, "textDocument/definition", 13, 34),
+            request(3, "textDocument/hover", 13, 53),
+            request(4, "textDocument/definition", 10, 42),
+            request(5, "textDocument/hover", 10, 42),
+            request(6, "textDocument/definition", 11, 42),
+            json!({"method":"exit"}),
+        ],
+    );
+    let reply = |id: u64| &out.iter().find(|m| m["id"] == id).unwrap()["result"];
+    assert_eq!(reply(2)["range"]["start"]["line"], 3, "{out:?}");
+    assert_eq!(reply(2)["uri"], uri);
+    assert!(reply(3)["contents"]["value"]
+        .as_str()
+        .unwrap()
+        .contains("state.strikes"));
+    assert_eq!(reply(4)["uri"], uri);
+    assert_eq!(reply(4)["range"]["start"]["line"], 10);
+    let service: Value =
+        serde_json::from_str(reply(5)["contents"]["value"].as_str().unwrap()).unwrap();
+    assert_eq!(service["resource"], "service.risk.records");
+    assert_eq!(service["operation"], "credit");
+    assert_eq!(reply(6)["range"]["start"]["line"], 11);
+}
+
+#[cfg(unix)]
+#[test]
+fn lsp_preserves_workspace_alias_but_rejects_links_below_the_root() {
+    use std::os::unix::fs::symlink;
+    let tmp = demo();
+    let aliases = tempfile::tempdir().unwrap();
+    let alias = aliases.path().join("alias");
+    symlink(tmp.path(), &alias).unwrap();
+    symlink(aliases.path(), tmp.path().join("outside")).unwrap();
+    let uri = url::Url::from_file_path(alias.join("registry.yaml"))
+        .unwrap()
+        .to_string();
+    let external = url::Url::from_file_path(alias.join("outside/registry.yaml"))
+        .unwrap()
+        .to_string();
+    let open = |uri: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":"invalid: ["}}});
+    let out = exchange(
+        &alias,
+        "lsp",
+        vec![
+            json!({"id":1,"method":"initialize"}),
+            json!({"method":"initialized"}),
+            open(&uri),
+            open(&external),
+            json!({"method":"exit"}),
+        ],
+    );
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_eq!(out[1]["params"]["uri"], uri);
+    assert_eq!(out[1]["params"]["diagnostics"][0]["severity"], 1);
 }

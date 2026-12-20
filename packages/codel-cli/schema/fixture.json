@@ -157,7 +157,8 @@
         },
         "state_after": {
           "type": "object",
-          "additionalProperties": {}
+          "additionalProperties": {},
+          "description": "Check listed committed writes. An empty object asserts that no writes were committed."
         }
       },
       "required": [

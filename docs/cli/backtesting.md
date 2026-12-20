@@ -12,7 +12,14 @@ Split datasets by original policy revision and recorded Catalog revision.
 Use `--catalog FILE` for both policies or supply `--baseline-catalog FILE`
 to replay the original snapshot against a different candidate Catalog.
 If the resolved calls change, the candidate needs matching observations
-even when both policies have identical source.
+even when both policies have identical source. Changing a Feature
+source's timestamp or projected input type requires evidence for the
+new query. A description-only change can reuse the original observation.
+Keep [query metadata](../sdk/rust.md) intact when exporting Events and
+supplements, including failed queries. When the two Catalogs disagree
+on List matching, Model outputs or State value type, include the resolved
+declaration for each observation. Ambiguous source declarations fail
+validation with `E_DATASET`.
 
 Run this example from a checkout with a freshly built CLI. It uses one
 fixture and compares the policy with itself. Expect one unchanged decision.

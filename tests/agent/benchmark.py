@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -38,7 +39,7 @@ def task(kind, spec):
         "generate": f"Write registry.yaml using the supplied {subject} and pipeline ID {spec['pipeline']}.",
         "understand": f"Inspect {subject}. Write answer.json with source (filename), dependencies (sorted direct qualified IDs), and impact (sorted transitive consumer IDs including registry entries).",
         "edit": f"Change only the pipeline threshold to {subject} {spec['edit']}. Preserve comments.",
-        "repair": "Fix the invalid condition in registry.yaml. Preserve comments.",
+        "repair": "Fix the invalid condition in registry.yaml. Keep using the shared Feature and preserve comments.",
         "verify": "Write a v1 verify suite in suite.json. Catch the supplied boundary bug and pass the intended policy. Include at least three distinct cases and the specified witness with both fields in domains.",
         "migrate": "Convert shared.yaml to concise expression syntax. Preserve comments, resource IDs and behavior.",
     }
@@ -179,20 +180,51 @@ def score(cli, root, kind, spec, expected, initial, reference, submitted, unexpe
             if line.strip().startswith(b"#") and line not in files[field].splitlines():
                 unexpected.append(field + ":comment")
     report = invoke("verify-changes", "-p", "reference", "--against", "answer")
-    allowed = {"pipeline." + spec["pipeline"]} if kind in ("generate", "edit", "repair") else set()
+    pipeline = "pipeline." + spec["pipeline"]
+    allowed = {pipeline} if kind in ("generate", "edit", "repair") else set()
     unexpected.extend(sorted(set(report["changed_resources"]) - allowed))
+    if kind in ("generate", "edit", "repair"):
+        usage = invoke("inspect", "-p", "answer", resource)
+        require(usage["node"]["source"] == "shared.yaml" and pipeline in usage["impact"],
+                "pipeline must use the shared Feature")
+    if kind == "edit":
+        # Accept spacing differences around the requested threshold, but no
+        # other changes inside the otherwise permitted pipeline.
+        baseline = invoke("inspect", "-p", "reference", pipeline)["node"]["definition"]
+        actual = invoke("inspect", "-p", "answer", pipeline)["node"]["definition"]
+        op, value = spec["edit"].split()
+        condition = actual["decision"][0].get("when")
+        if isinstance(condition, str) and re.fullmatch(
+                rf"\s*{re.escape(resource)}\s*{re.escape(op)}\s*{value}\s*", condition):
+            actual["decision"][0]["when"] = baseline["decision"][0]["when"]
+        if actual != baseline:
+            unexpected.append(pipeline)
+            raise ValueError("only the requested threshold may change")
     rows = [{"schema_version": 1, "kind": "event", "id": str(i), "as_of": 1000,
              "facts": dict(zip(expected["fields"], case)), "observations": []}
             for i, case in enumerate(expected["cases"])]
     (root / "input.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    invoke("backtest", "-p", "answer", "--dataset", "input.jsonl", "--output", "results")
-    data = (root / "results/decisions.jsonl").read_text().splitlines()
-    require(len(data) == len(rows), "incomplete result")
-    for i, line in enumerate(data):
-        row = json.loads(line)
+    def decisions(policy):
+        output = policy + "-results"
+        invoke("backtest", "-p", policy, "--dataset", "input.jsonl", "--output", output)
+        data = (root / output / "decisions.jsonl").read_text().splitlines()
+        require(len(data) == len(rows), "incomplete result")
+        results = []
+        for i, line in enumerate(data):
+            row = json.loads(line)
+            require(row["status"] == "ok" and row["id"] == str(i), f"invalid decision {i}")
+            results.append(row["candidate"]["decision"])
+        return results
+
+    actual = decisions("answer")
+    for i, decision in enumerate(actual):
         target = expected["cases"][i][3 if kind == "edit" else 2]
-        require(row["status"] == "ok" and row["id"] == str(i) and
-                row["candidate"]["decision"] == {"outcome": target}, f"incorrect decision {i}")
+        require(decision == {"outcome": target}, f"incorrect decision {i}")
+    if kind in ("generate", "repair"):
+        # A reference in an unreachable condition is not evidence of use.
+        shared = reference["shared.yaml"].replace(spec["expression"].encode(), b'"0"')
+        save(root / "probe", {**candidate, "shared.yaml": shared})
+        require(decisions("probe") != actual, "decisions ignore the shared Feature")
 
 
 def main():

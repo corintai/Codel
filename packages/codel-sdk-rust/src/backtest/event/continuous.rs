@@ -36,7 +36,7 @@ impl InitialState {
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
-        crate::strict_json(bytes).map_err(|_| invalid())
+        codel_lang::strict_json_rows(bytes, "entries").map_err(|_| invalid())
     }
 
     pub fn validate(&self, plan: &EventPlan<'_>) -> Result<()> {

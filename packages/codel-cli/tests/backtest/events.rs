@@ -1032,7 +1032,12 @@ fn continuous_snapshot_validation_and_event_order_are_preflighted() {
     let entry =
         json!({"provider":"moderation","state":"strikes","key":"A","value":2,"revision":"r0"});
     let args = ["--mode", "continuous", "--initial-state", "snapshot"];
+    // Serde ordinarily accepts structs as positional arrays. Reject both levels.
+    fs::write(root.join("snapshot"), json!([1, [entry]]).to_string()).unwrap();
+    assert_eq!(invoke(root, "bad", &args, 1)["code"], "E_DATASET");
     for entries in [
+        json!([["moderation", "strikes", "A", 2, "r0"]]),
+        json!([{"provider":"moderation","state":"strikes","key":"A","value":2,"revision":null}]),
         json!([entry, entry]),
         json!([{"provider":"moderation","state":"strikes","key":1,"value":2,"revision":"r0"}]),
         json!([{"provider":"moderation","state":"strikes","key":"A","value":"2","revision":"r0"}]),
@@ -1215,4 +1220,218 @@ fn continuous_frozen_catalog_supplies_state_types() {
     );
     let rows = lines(&fs::read(root.join("result/decisions.jsonl")).unwrap());
     assert_eq!(rows[3]["candidate"]["decision"]["outcome"], "DECLINE");
+}
+
+fn list_projection(policy: &Policy, mode: &str, root: &Path) -> (Policy, codel::Runtime) {
+    let bindings = codel::Bindings::from_value(&json!({"provider":[{
+        "id":"local","type":"memory","entries":["staff"],"lists":{"denied":{
+            "description":"Denied","key":{"type":"STRING","description":"Name"},"match_type":mode
+        }}
+    }]}))
+    .unwrap();
+    let catalog = bindings.catalog();
+    fs::write(root.join(mode), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    (
+        policy.with_catalog(&catalog).unwrap(),
+        codel::Runtime::from_bindings(bindings, root).unwrap(),
+    )
+}
+
+#[test]
+fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let raw = write_policy(
+        root,
+        "new",
+        &condition("facts.name in list.denied"),
+        "name: example\nfields: {name: {type: STRING, required: true}}",
+    );
+    let (base, prefix_runtime) = list_projection(&raw, "PREFIX", root);
+    let (next, exact_runtime) = list_projection(&raw, "EXACT", root);
+    let facts = json!({"name":"staff/one"});
+    let untagged = prepare_event_observations(&EventPlan::new(&raw), &facts, 1000, |_, _| {
+        Ok(Some(freeze(0, Ok(json!(true)))))
+    })
+    .unwrap();
+    let bare = event("case", facts.clone(), untagged);
+    let mut events = EventPlan::new(&next);
+    events.baseline = Some(&base);
+    assert_eq!(bare.validate(&events).unwrap_err().code, "E_DATASET");
+    let cli_args = [
+        "--baseline",
+        "new",
+        "--baseline-catalog",
+        "PREFIX",
+        "--catalog",
+        "EXACT",
+    ];
+    save(root, std::slice::from_ref(&bare));
+    assert_eq!(invoke(root, "bad-event", &cli_args, 1)["code"], "E_DATASET");
+
+    let projected = prepare_event_observations(&events, &facts, 1000, |call, _| {
+        let prefix = call.declaration["match_type"] == "PREFIX";
+        Ok(Some(freeze(usize::from(!prefix), Ok(json!(prefix)))))
+    })
+    .unwrap();
+    assert_eq!(projected.len(), 2);
+    // A pair of runtime recordings of the same logical resource must
+    // preserve the respective match modes in a single Event.
+    let mut live = projected.clone();
+    for (entry, rt) in live.iter_mut().zip([&prefix_runtime, &exact_runtime]) {
+        let saved = raw.record_runtime(facts.clone(), 1000, rt);
+        let observation = saved.record.observations.into_iter().next().unwrap();
+        assert_eq!(observation, entry.observation);
+        entry.observation = observation;
+    }
+    let both = event("both", facts.clone(), live);
+    save(root, &[both]);
+    invoke(root, "both", &cli_args, 0);
+    let pair = read(&root.join("both/decisions.jsonl"));
+    assert_eq!(pair["baseline"]["observations_used"], json!([0]));
+    assert_eq!(pair["candidate"]["observations_used"], json!([1]));
+
+    let plan = Plan {
+        baseline: &base,
+        candidate: &next,
+    };
+    let record = base.record(facts.clone(), 1000, &|_: &Call| Ok(json!(true)));
+    let mut extra = prepare_supplement(plan, &record, false, |call| {
+        assert_eq!(call.declaration["match_type"], "EXACT");
+        Ok(Some(freeze(1, Ok(json!(false))).reply))
+    })
+    .unwrap();
+    assert_eq!(extra.len(), 1);
+    dataset(root, &record, 1);
+    let save_extra = |entries: &[Supplement]| {
+        fs::write(
+            root.join("extra"),
+            json!({
+                "schema_version":1,"kind":"supplement","id":"tx-0","observations":entries
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let args = [cli_args.as_slice(), &["--supplement", "extra"]].concat();
+    save_extra(&extra);
+    invoke(root, "supplement", &args, 0);
+    let pair = read(&root.join("supplement/decisions.jsonl"));
+    assert_eq!(pair["candidate"]["decision"]["outcome"], "APPROVE");
+    extra[0].observation.call = bare.observations[0].observation.call.clone();
+    save_extra(&extra);
+    assert_eq!(
+        invoke(root, "bad-supplement", &args, 1)["code"],
+        "E_DATASET"
+    );
+    assert_eq!(
+        run_supplemented(
+            plan,
+            Default::default(),
+            [Ok(SupplementedRow {
+                row: Row {
+                    id: "case".into(),
+                    record
+                },
+                observations: extra
+            })],
+            |_| panic!("invalid evidence must not be published"),
+            |_| {},
+            || false
+        )
+        .err()
+        .unwrap()
+        .code,
+        "E_DATASET"
+    );
+
+    for (a, b) in [(&raw, &next), (&next, &raw), (&next, &next)] {
+        let mut compatible = EventPlan::new(b);
+        compatible.baseline = Some(a);
+        let merged = prepare_event_observations(&compatible, &facts, 1000, |_, _| {
+            Ok(Some(freeze(0, Ok(json!(false)))))
+        })
+        .unwrap();
+        assert_eq!(merged.len(), 1);
+        run_events(
+            compatible,
+            [Ok(bare.clone()), Ok(event("merged", facts.clone(), merged))],
+            |row| {
+                assert_eq!(row.baseline.as_ref().unwrap().result.observations_used, [0]);
+                assert_eq!(row.candidate.result.observations_used, [0]);
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn conflicting_model_and_state_projections_require_explicit_declarations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let facts = json!({"amount":1});
+    let model = SIMPLE.replace(
+        "  decision:",
+        r#"  step: [{id: m, model: risk, params: {a: 1}, next: end}]
+  decision:"#,
+    );
+    let state = condition("state.attempts.found")
+        + "state: [{id: attempts, from: counters, key: facts.amount}]\n";
+    for (kind, doc, response) in [
+        ("model", model, json!({"score":1})),
+        ("state", state, json!({"found":false})),
+    ] {
+        let raw = write_policy(root, kind, &doc, SCHEMA);
+        let bind = |ty: &str| {
+            let provider = if kind == "model" {
+                json!({"id":"predictor","type":"http","url":"https://example.invalid","models":{
+                    "risk":{"path":"/predict","description":"Score","inputs":{"a":{"type":"INTEGER","description":"A"}},"outputs":{"score":{"type":ty,"description":"Score"}}}
+                }})
+            } else {
+                json!({"id":"count","type":"sql","driver":"sqlite","path":"counts.sqlite",
+                    "state_stores":{"counters":{"description":"Counts","key_types":["INTEGER"],"value_types":[ty]}}
+                })
+            };
+            let c = codel::Bindings::from_value(&json!({"provider":[provider]}))
+                .unwrap()
+                .catalog();
+            raw.with_catalog(&c).unwrap()
+        };
+        let base = bind("INTEGER");
+        let next = bind(if kind == "model" { "NUMBER" } else { "STRING" });
+        let untagged = prepare_event_observations(&EventPlan::new(&raw), &facts, 1000, |_, _| {
+            Ok(Some(freeze(0, Ok(response.clone()))))
+        })
+        .unwrap();
+        assert_eq!(untagged.len(), 1);
+        let mut plan = EventPlan::new(&next);
+        plan.baseline = Some(&base);
+        let row = event("case", facts.clone(), untagged);
+        assert_eq!(row.validate(&plan).unwrap_err().code, "E_DATASET", "{kind}");
+        if kind == "model" {
+            let supplement = Supplement {
+                source: Source::Historical,
+                source_id: "archive".into(),
+                available_at: Some(999),
+                observation: row.observations[0].observation.clone(),
+            };
+            assert_eq!(
+                supplement
+                    .validate_for_plan(
+                        Plan {
+                            baseline: &base,
+                            candidate: &next
+                        },
+                        1000,
+                        false
+                    )
+                    .unwrap_err()
+                    .code,
+                "E_DATASET"
+            );
+        }
+    }
 }

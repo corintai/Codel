@@ -1,5 +1,7 @@
 //! Bounded, offline verification. No runtime or provider handle is accepted.
-use crate::{err, Fixtures, Policy, Record, Result, Unbound, Value};
+use crate::{
+    err, fixtures::key as call_id, same_value, Fixtures, Policy, Record, Result, Unbound, Value,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,21 +55,36 @@ fn guard(when: &Value, contract: &str) -> crate::Result<Policy> {
     .to_string();
     Policy::compile(&["guard.yaml"], contract, |_| Ok(doc.clone()))
 }
-fn call_id(call: &crate::Call) -> String {
-    if call.kind == "commit" {
-        "commit".to_string()
-    } else if call.kind == "service" {
-        format!(
-            "service.{}.{}",
-            call.id,
-            codel_lang::text(&call.args["operation"])
-        )
-    } else {
-        format!("{}.{}", call.kind, call.id)
+// Check the compiled resource table, including implicit resources from
+// Pipeline steps. An asset name may itself contain dots.
+fn declares_call(p: &Policy, call: &str) -> bool {
+    if call == "commit" {
+        return true;
+    }
+    let Some((kind, id)) = call.split_once('.') else {
+        return false;
+    };
+    match kind {
+        "service" => id.rsplit_once('.').is_some_and(|(asset, operation)| {
+            p.definition(kind, asset)
+                .is_some_and(|d| d["operations"].get(operation).is_some())
+        }),
+        "feature" | "lookup" => p.definition("feature", id).is_some_and(|d| {
+            matches!(
+                (kind, codel_lang::text(&d["type"])),
+                ("lookup", "LOOKUP") | ("feature", "AGGREGATION" | "TEMPORAL")
+            )
+        }),
+        "list" | "state" | "model" | "graph" => p.definition(kind, id).is_some(),
+        _ => false,
     }
 }
 impl Assertion {
-    fn validate(&self) -> Result<()> {
+    fn compares(&self) -> bool {
+        self.unchanged || self.no_new_calls
+    }
+
+    fn validate(&self, policies: &[&Policy]) -> Result<()> {
         if self
             .when
             .as_ref()
@@ -78,19 +95,31 @@ impl Assertion {
                 self.id
             )));
         }
-        if self
-            .required_actions
+        for id in self.required_actions.iter().chain(&self.forbidden_actions) {
+            if !policies
+                .iter()
+                .any(|p| p.definition("action", id).is_some())
+            {
+                return Err(invalid(format!(
+                    "unknown action {id} in assertion {}",
+                    self.id
+                )));
+            }
+        }
+        for call in self
+            .forbidden_calls
             .iter()
-            .chain(&self.forbidden_actions)
-            .chain(&self.forbidden_calls)
             .chain(self.calls.iter().flatten())
-            .any(|s| s.trim().is_empty())
         {
-            return Err(invalid("empty action or call identifier"));
+            if !policies.iter().any(|p| declares_call(p, call)) {
+                return Err(invalid(format!(
+                    "unknown call {call} in assertion {}",
+                    self.id
+                )));
+            }
         }
         if self.id.trim().is_empty()
-            || !self.unchanged
-                && !self.no_new_calls
+            || !self.compares()
                 && self.outcome.is_none()
                 && self.forbidden_outcomes.is_empty()
                 && self.forbidden_actions.is_empty()
@@ -147,11 +176,10 @@ impl Assertion {
         if self.allow_state_writes == Some(false) && calls.iter().any(|x| x == "commit") {
             return Some("state");
         }
-        if self
-            .set
-            .as_ref()
-            .is_some_and(|m| m.iter().any(|(key, val)| out["set"].get(key) != Some(val)))
-        {
+        if self.set.as_ref().is_some_and(|m| {
+            m.iter()
+                .any(|(key, val)| out["set"].get(key).is_none_or(|v| !same_value(v, val)))
+        }) {
             return Some("set");
         }
         None
@@ -165,6 +193,7 @@ struct Counts {
     errors: Vec<Value>,
     witnesses: Vec<Value>,
     missing: usize,
+    incomplete_comparison: bool,
     violations: usize,
     changed: usize,
     comparable: usize,
@@ -194,14 +223,15 @@ impl Policy {
             ));
         }
         let contract = self.input_contract().to_string();
+        let policies: Vec<_> = std::iter::once(self).chain(candidates).collect();
         let mut seen = BTreeSet::new();
         let mut guards = Vec::new();
         for a in &suite.assertions {
-            a.validate()?;
+            a.validate(&policies)?;
             if !seen.insert(&a.id) {
                 return Err(invalid("duplicate assertion ID"));
             }
-            if candidates.is_empty() && (a.unchanged || a.no_new_calls) {
+            if candidates.is_empty() && a.compares() {
                 return Err(invalid("comparison requires a candidate"));
             }
             guards.push(a.when.as_ref().map(|w| guard(w, &contract)).transpose()?);
@@ -226,7 +256,6 @@ impl Policy {
         }
 
         let fixture = fixture_bytes.map(Fixtures::parse).transpose()?;
-        let policies: Vec<_> = std::iter::once(self).chain(candidates).collect();
         let mut stats: Vec<_> = policies
             .iter()
             .map(|_| Counts {
@@ -276,17 +305,19 @@ impl Policy {
                 for (k, n) in &calls {
                     *s.calls.entry(k.clone()).or_default() += n;
                 }
-                let Some(old) = old else { continue };
-                s.comparable += 1;
+                s.comparable += usize::from(old.is_some());
                 let changed = i > 0
-                    && (old.result != record.result
-                        || !self.changed_effects(p, old, record).is_empty());
+                    && old.is_some_and(|old| {
+                        old.result != record.result
+                            || !self.changed_effects(p, old, record).is_empty()
+                    });
                 if changed {
                     s.changed += 1;
                 }
-                let added = calls
-                    .iter()
-                    .any(|(key, count)| *count > old_calls.get(key).copied().unwrap_or(0));
+                let added = old.is_some()
+                    && calls
+                        .iter()
+                        .any(|(key, count)| *count > old_calls.get(key).copied().unwrap_or(0));
                 if applies.is_none() {
                     let mut active = Vec::new();
                     for (a, g) in suite.assertions.iter().zip(&guards) {
@@ -302,7 +333,13 @@ impl Policy {
                     applies = Some(active);
                 }
                 for a in applies.iter().flatten() {
-                    *s.hit.get_mut(&a.id).expect("registered assertion") += 1;
+                    // A baseline gap blocks comparison, but independent checks
+                    // on this candidate can still yield a counterexample.
+                    if a.compares() && old.is_none() {
+                        s.incomplete_comparison = true;
+                    } else {
+                        *s.hit.get_mut(&a.id).expect("registered assertion") += 1;
+                    }
                     let failure = if a.unchanged && changed {
                         Some("changed")
                     } else if a.no_new_calls && added {
@@ -324,7 +361,7 @@ impl Policy {
         for (p, s) in policies.iter().zip(stats) {
             let status = if s.violations > 0 {
                 "counterexample"
-            } else if s.comparable < size || s.hit.values().any(|&n| n == 0) {
+            } else if s.missing > 0 || s.incomplete_comparison || s.hit.values().any(|&n| n == 0) {
                 "insufficient_evidence"
             } else {
                 "passed_declared_domain"

@@ -62,7 +62,14 @@ pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
     match call.kind.as_str() {
         "lookup" => d["type"] == "LOOKUP" && args.get("key").is_some() && args["field"].is_string(),
         "feature" => {
-            matches!(d["type"].as_str(), Some("AGGREGATION" | "TEMPORAL"))
+            let mut contract = serde_json::json!({});
+            policy
+                .0
+                .bind_query_args(&call.id, &call.binding, &mut contract);
+            args.as_object()
+                .is_some_and(|o| o.len() == 3 + codel_lang::pairs(&contract).count())
+                && codel_lang::pairs(&contract).all(|(k, v)| args.get(k) == Some(v))
+                && matches!(d["type"].as_str(), Some("AGGREGATION" | "TEMPORAL"))
                 && args.get("dimension").is_some()
                 && args["filters"].is_array()
                 && args.get("window_seconds").is_some()
@@ -82,8 +89,7 @@ pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
     }
 }
 
-pub(super) fn valid_reply(observation: &Observation) -> bool {
-    let call = &observation.call;
+pub(super) fn valid_reply(call: &Call, observation: &Observation) -> bool {
     let d = &call.declaration;
     let v = match &observation.response {
         Err(e) => return !e.code.trim().is_empty(),
@@ -91,6 +97,12 @@ pub(super) fn valid_reply(observation: &Observation) -> bool {
     };
     match call.kind.as_str() {
         "feature" => {
+            if ["timestamp", "input_type"]
+                .iter()
+                .any(|k| matches!((call.args.get(*k), v.get(*k)), (Some(a), Some(b)) if a != b))
+            {
+                return false;
+            }
             codel_engine::feature_rows(v).is_ok_and(|(_, rows)| rows.iter().all(Value::is_object))
                 || (d["type"] == "AGGREGATION"
                     && codel_engine::validate_aggregate_response(codel_lang::text(&d["method"]), v)
@@ -129,10 +141,44 @@ pub(super) fn valid_reply(observation: &Observation) -> bool {
     }
 }
 
+// The wire declaration must identify the effective contract when a legacy
+// source call could refer to two distinct projections. Reply contents are
+// never evidence of which projection produced them.
+pub(super) fn projection_field(call: &Call) -> Option<&'static str> {
+    match call.kind.as_str() {
+        "list" => Some("match_type"),
+        "model" => Some("fields"),
+        "state" => Some("value_type"),
+        _ => None,
+    }
+}
+
+pub(super) fn ambiguous_projection<'a>(plan: Plan<'a>, call: &Call) -> bool {
+    let Some(field) = projection_field(call) else {
+        return false;
+    };
+    if call.declaration.get(field).is_some() {
+        return false;
+    }
+    let projection = |policy: &'a Policy| {
+        let d = policy.0.get(&call.kind, &call.id).ok()?;
+        d.get(field).filter(|_| d["from"] == call.binding)
+    };
+    matches!((projection(plan.baseline),projection(plan.candidate)), (Some(a), Some(b)) if a != b)
+}
+
 impl Supplement {
-    /// Validate even unused entries before admitting a dataset for execution.
+    /// Check both projections before admitting even an unused observation.
+    pub fn validate_for_plan(&self, plan: Plan<'_>, as_of: i64, allow_mock: bool) -> Result<()> {
+        if ambiguous_projection(plan, &self.observation.call) {
+            return Err(err("E_DATASET", "ambiguous supplemental declaration").stage("validate"));
+        }
+        self.validate(plan.candidate, as_of, allow_mock)
+    }
+
+    /// Validate the candidate in isolation. Use validate_for_plan for paired runs.
     pub fn validate(&self, candidate: &Policy, as_of: i64, allow_mock: bool) -> Result<()> {
-        let call = &self.observation.call;
+        let call = candidate.resolve_observation(&self.observation, false);
         let permitted = match self.source {
             Source::Historical => self.available_at.is_some_and(|t| t <= as_of),
             Source::Mock => allow_mock && self.available_at.is_none(),
@@ -140,8 +186,8 @@ impl Supplement {
         if !permitted
             || self.source_id.trim().is_empty()
             || call.as_of != as_of
-            || !eligible(candidate, call)
-            || !valid_reply(&self.observation)
+            || !eligible(candidate, &call)
+            || !valid_reply(&call, &self.observation)
         {
             return Err(err("E_DATASET", "invalid supplemental observation").stage("validate"));
         }
@@ -175,6 +221,8 @@ pub fn prepare_supplement(
     allow_mock: bool,
     mut resolve: impl FnMut(&Call) -> Result<Option<FrozenReply>>,
 ) -> Result<Vec<Supplement>> {
+    let resolved = plan.baseline.resolved_record(record);
+    let record = resolved.as_ref();
     codel_engine::replay_traced(&plan.baseline.0, record, || false)?;
     let mut extra = Vec::new();
     if super::same_policy(plan.baseline, plan.candidate) {
@@ -207,7 +255,7 @@ pub fn prepare_supplement(
                     response: reply.response,
                 },
             };
-            item.validate(plan.candidate, record.as_of, allow_mock)?;
+            item.validate_for_plan(plan, record.as_of, allow_mock)?;
             extra.push(item);
         }
         cursor

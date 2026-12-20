@@ -22,7 +22,10 @@ run the Java binding. Go uses the linker's library path.
 | Go | `Capabilities()` | `policy.Inspect(resource)` |
 
 Use the actual handle. Omit the resource to list identifiers (empty
-string in Go). These calls use the compiled snapshot. The engine
+string in Go). These calls use the compiled snapshot. With managed Bindings,
+`inspect` resolves types, event time and field dependencies against the same
+snapshot's Catalog and returns its `catalog_revision`. Inspection is static
+and does not query providers. The engine
 manifest describes this build. The CLI also lists its own commands.
 Use the [CLI](../cli/agent-tools.md) for patch previews, finite suites
 and editor protocols. Rust exposes `Policy::verify_domain`, backtest and observation comparison

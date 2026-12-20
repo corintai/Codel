@@ -34,12 +34,16 @@ def providers(directory):
 def run(args, policy, tmp, env):
     cmd = [args.codel, "execute" if args.command == "test" else args.command, "--policy", str(policy)]
     data = ROOT / "test" / policy.name
-    cmd += ["--bindings", str(ROOT / "config" / policy.name / "bindings.yaml")]
+    bindings = str(ROOT / "config" / policy.name / "bindings.yaml")
+    cmd += ["--bindings", bindings]
     if args.facts:
         return subprocess.call(cmd + ["--facts", str(args.facts.resolve())], env=env)
     suite = json.loads((data / "cases.json").read_text(encoding="utf-8"))
     if args.command != "test":
         return subprocess.call(cmd + ["--facts", str(data / "request.json")], env=env)
+    # Validate every SQLite mapping, including aliases unused by the selected requests.
+    subprocess.run([args.codel, "catalog", "check", "--bindings", bindings,
+                    "--provider", "scenario_sqlite"], env=env, check=True, stdout=subprocess.DEVNULL)
     cases = []
     skipped = 0
     for group in suite["groups"]:

@@ -29,11 +29,16 @@ pub fn run_supplemented(
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool + Sync,
 ) -> Result<RunSummary> {
-    let evaluate = |index, input: SupplementedRow| {
+    let evaluate = |index, mut input: SupplementedRow| {
         check(&cancelled)?;
         let Row { id, record } = input.row;
-        for item in &input.observations {
-            item.validate(plan.candidate, record.as_of, options.allow_mock)?;
+        for item in &mut input.observations {
+            item.validate_for_plan(plan, record.as_of, options.allow_mock)?;
+            if let std::borrow::Cow::Owned(call) =
+                plan.candidate.resolve_observation(&item.observation, false)
+            {
+                item.observation.call = call;
+            }
         }
         let (before, after) = tape::compare(
             plan.baseline,

@@ -44,6 +44,9 @@ fn connect(path: &Path, deadline: Instant) -> io::Result<Option<UnixStream>> {
             Err(Errno::INPROGRESS) => {
                 ready(&socket, PollFlags::OUT, deadline)?;
                 if let Some(e) = socket.take_error()? {
+                    if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+                        return Ok(None);
+                    }
                     return Err(e);
                 }
                 return Ok(Some(socket));
@@ -73,7 +76,14 @@ fn isolate_daemon_fds(deadline: Instant) -> io::Result<()> {
         }
         Ok(())
     }
-    if let Ok(entries) = fs::read_dir("/proc/self/fd").or_else(|_| fs::read_dir("/dev/fd")) {
+    // A static /dev/fd on BSD may list only stdio. Use the dynamic
+    // descriptor directory on Darwin, procfs or a full scan elsewhere.
+    let directory = if cfg!(target_vendor = "apple") {
+        "/dev/fd"
+    } else {
+        "/proc/self/fd"
+    };
+    if let Ok(entries) = fs::read_dir(directory) {
         for entry in entries {
             remaining(deadline)?;
             if let Ok(fd) = entry?.file_name().to_string_lossy().parse() {
@@ -98,8 +108,35 @@ fn isolate_daemon_fds(deadline: Instant) -> io::Result<()> {
     Ok(())
 }
 
+// A stopped listener does not imply the previous owner has finished
+// draining admitted work. Wait before spawning or sending any frame.
+fn wait_for_owner(path: &Path, deadline: Instant) -> io::Result<Option<UnixStream>> {
+    let owner = lock_file(&path.with_extension("lock"))?;
+    loop {
+        match connect(path, deadline) {
+            Ok(Some(stream)) => return Ok(Some(stream)),
+            Ok(None) => (),
+            Err(e) if e.kind() == ErrorKind::TimedOut => {
+                return Err(io::Error::new(
+                    ErrorKind::TimedOut,
+                    "CLI daemon handoff timed out before sending the request",
+                ));
+            }
+            Err(e) => return Err(e),
+        }
+        match owner.try_lock() {
+            Ok(()) => return Ok(None),
+            Err(fs::TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(10)),
+            Err(fs::TryLockError::Error(e)) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
 fn start(path: &Path, home: Option<PathBuf>, deadline: Instant) -> io::Result<UnixStream> {
-    let starter = lock_file(&path.with_file_name("startup.lock"))?;
+    // Serialize launchers per socket. A draining server in one workspace
+    // must not consume the startup budget of another workspace.
+    let starter = lock_file(&path.with_extension("startup"))?;
     loop {
         remaining(deadline)?;
         match starter.try_lock() {
@@ -108,7 +145,7 @@ fn start(path: &Path, home: Option<PathBuf>, deadline: Instant) -> io::Result<Un
             Err(fs::TryLockError::Error(e)) => return Err(e),
         }
     }
-    if let Some(stream) = connect(path, deadline)? {
+    if let Some(stream) = wait_for_owner(path, deadline)? {
         return Ok(stream);
     }
     let mut cmd = Command::new(env::current_exe()?);
@@ -203,6 +240,21 @@ pub(super) fn exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_timeout_is_bounded_and_precedes_dispatch() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("test.sock");
+        let owner = lock_file(&path.with_extension("lock")).unwrap();
+        owner.try_lock().unwrap();
+        let deadline = || Instant::now() + Duration::from_millis(50);
+        let error = wait_for_owner(&path, deadline()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert!(error.to_string().contains("handoff"));
+        assert!(!path.exists());
+        drop(owner);
+        assert!(wait_for_owner(&path, deadline()).unwrap().is_none());
+    }
 
     #[test]
     fn deadline_covers_stalled_senders_and_partial_replies() {

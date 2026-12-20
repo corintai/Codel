@@ -191,9 +191,29 @@ pub fn validate_aggregate_response(method: &str, response: &V) -> Result<V> {
 
 fn typed_aggregate_response(method: &str, response: &V, input: Option<&str>) -> Result<V> {
     let invalid = || provider_error("invalid aggregate response");
-    if response["aggregate"] != method || !response.as_object().is_some_and(|o| o.len() == 2) {
+    if response["aggregate"] != method
+        || pairs(response).any(|(k, _)| {
+            !matches!(
+                k.as_str(),
+                "aggregate" | "value" | "timestamp" | "input_type"
+            )
+        })
+        || response
+            .get("timestamp")
+            .is_some_and(|v| text(v).trim().is_empty())
+        || response.get("input_type").is_some_and(|v| {
+            response.get("timestamp").is_none()
+                || !(matches!(text(v), "INTEGER" | "NUMBER")
+                    || (method == "DISTINCT" && matches!(text(v), "BOOLEAN" | "STRING")))
+        })
+    {
         return Err(invalid());
     }
+    let recorded = response["input_type"].as_str();
+    if matches!((input, recorded), (Some(a), Some(b)) if a != b) {
+        return Err(err("E_BINDING", "aggregate input differs from Catalog"));
+    }
+    let input = input.or(recorded);
     let value = response.get("value").ok_or_else(invalid)?;
     match method {
         "COUNT" | "DISTINCT" => integer(i128::from(value.as_u64().ok_or_else(invalid)?)),
@@ -356,25 +376,28 @@ impl Run<'_> {
             .iter()
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
-        let args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
+        let mut args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
+        self.p.bind_query_args(id, &plan.entity, &mut args);
         let v = self.call("feature", id, d, args).await?;
         let input = self.p.feature_inputs.get(id).map(String::as_str);
+        if let Some(ts) = v["timestamp"].as_str() {
+            if let Some(field) = self.p.source_timestamps.get(&plan.entity) {
+                if field != ts {
+                    return Err(err("E_BINDING", "source timestamp differs from Catalog"));
+                }
+            } else if self
+                .observed_timestamps
+                .entry(plan.entity.clone())
+                .or_insert_with(|| ts.to_owned())
+                != ts
+            {
+                return Err(err("E_BINDING", "inconsistent timestamps for one source"));
+            }
+        }
         if kind == "AGGREGATION" && v.get("aggregate").is_some() {
             return typed_aggregate_response(&plan.method, &v, input);
         }
         let (ts, rows) = feature_rows(&v)?;
-        if let Some(field) = self.p.source_timestamps.get(&plan.entity) {
-            if field != ts {
-                return Err(err("E_BINDING", "row timestamp differs from Catalog"));
-            }
-        } else if self
-            .observed_timestamps
-            .entry(plan.entity.clone())
-            .or_insert_with(|| ts.to_owned())
-            != ts
-        {
-            return Err(err("E_BINDING", "inconsistent timestamps for one source"));
-        }
         let mut selected = vec![];
         let mut earliest = None;
         let cutoff = i128::from(self.record.as_of) * NANOS;

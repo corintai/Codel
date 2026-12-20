@@ -241,6 +241,12 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             None | Some(Value::Null) => None,
             Some(v) => Some(v.as_str().ok_or_else(bad)?),
         };
+        // Use the same immutable snapshot for both the policy and its type information.
+        let resolved = runtime
+            .as_ref()
+            .map(|rt| policy.with_catalog(&rt.catalog()))
+            .transpose()?;
+        let policy = resolved.as_ref().unwrap_or(policy);
         let mut result = policy.inspect(id)?;
         result["warnings"] = json!(policy.warnings());
         return Ok(result);

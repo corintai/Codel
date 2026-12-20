@@ -230,8 +230,10 @@ codel daemon stop
 codel execute -p demo --no-daemon
 ```
 
-The client has a 60-second deadline including startup and reply. A timeout
-after sending leaves the outcome unknown. State may still commit. The
+The 60-second deadline includes startup and reply. Startup has a five-second
+budget, including time spent waiting for a stopping daemon to finish its
+requests. A handoff timeout means the client has not sent the request.
+A timeout after sending leaves the outcome unknown. State may still commit. The
 client never resends a sent request. Inspect `daemon status` for worker
 and queue capacity, active and queued requests, completions, errors,
 rejections, expirations and failed replies.

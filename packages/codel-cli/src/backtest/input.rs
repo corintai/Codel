@@ -277,7 +277,14 @@ pub(super) fn validate(
                     }
                 })?;
             for item in &row.observations {
-                item.validate(plan.candidate, as_of, options.allow_mock)?;
+                item.validate_for_plan(
+                    codel::backtest::Plan {
+                        baseline: plan.baseline.ok_or_else(invalid)?,
+                        candidate: plan.candidate,
+                    },
+                    as_of,
+                    options.allow_mock,
+                )?;
                 has_mock |= item.source == Source::Mock;
             }
             observations += row.observations.len();

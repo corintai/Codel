@@ -117,10 +117,14 @@ fn exercise(rt: &Runtime, show: bool) {
                 want,
                 "{method}"
             );
-            assert_eq!(
-                rec.observations[0].response.as_ref().unwrap()["aggregate"],
-                method
-            );
+            let pushed = rec.observations[0].response.as_ref().unwrap();
+            assert_eq!(pushed["aggregate"], method);
+            assert_eq!(pushed["timestamp"], "occurred");
+            if method == "COUNT" {
+                assert!(pushed.get("input_type").is_none());
+            } else {
+                assert_eq!(pushed["input_type"], "INTEGER");
+            }
             assert_eq!(codel_engine::replay(&p, &rec).unwrap(), rec);
         }
         programs.push(p);
@@ -397,6 +401,9 @@ fn binding_selects_both_sql_bounds_on_one_table() {
                 true,
             );
             assert_eq!(rec.result.as_ref().unwrap()["set"]["value"], want);
+            let reply = rec.observations[0].response.as_ref().unwrap();
+            assert_eq!(reply["timestamp"], field);
+            assert!(reply.get("input_type").is_none());
             assert_eq!(codel_engine::replay(p, &rec).unwrap(), rec);
         }
     }

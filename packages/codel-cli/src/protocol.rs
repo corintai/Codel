@@ -15,15 +15,18 @@ pub struct Options {
 }
 struct Workspace {
     root: PathBuf,
+    display_root: PathBuf,
     entry: String,
     schema: String,
     catalog: Option<codel::ResourceCatalog>,
-    buffers: BTreeMap<String, String>,
+    buffers: BTreeMap<String, (String, String)>,
     published: BTreeSet<String>,
+    symbols: BTreeSet<String>,
 }
 impl Workspace {
     fn open(opts: Options) -> io::Result<Self> {
         let p = opts.policy;
+        let display_root = std::path::absolute(&p.source.root)?;
         let root = p.source.root.canonicalize()?;
         let entry = p
             .source
@@ -40,17 +43,19 @@ impl Workspace {
             .map_err(io::Error::other)?;
         Ok(Self {
             root,
+            display_root,
             entry,
             schema: p.input,
             catalog,
             buffers: BTreeMap::new(),
             published: BTreeSet::new(),
+            symbols: BTreeSet::new(),
         })
     }
     fn source(&self, path: &str) -> codel::Result<String> {
         self.buffers
             .get(path)
-            .cloned()
+            .map(|(_, text)| text.clone())
             .map_or_else(|| codel::read_source(&self.root, path), Ok)
     }
     fn compile(&self) -> codel::Result<Policy> {
@@ -63,18 +68,43 @@ impl Workspace {
         }
     }
     fn path(&self, uri: &str) -> Option<String> {
-        let path = Url::parse(uri).ok()?.to_file_path().ok()?;
-        let path = path.strip_prefix(&self.root).ok()?.to_str()?;
-        if path
-            .split('/')
-            .any(|c| c == ".." || c.is_empty() || c == ".")
-        {
+        let url = Url::parse(uri).ok()?;
+        if url.scheme() != "file" || url.host_str().is_some() {
             return None;
         }
-        Some(path.into())
+        let path = url.to_file_path().ok()?;
+        // Editors can open the launch directory through a symlink, or send
+        // the physical path (notably /private/var vs /var on macOS). Keep
+        // accepting new, unsaved files, but never follow symlinks below root.
+        let physical;
+        let relative = if let Ok(p) = path
+            .strip_prefix(&self.display_root)
+            .or_else(|_| path.strip_prefix(&self.root))
+        {
+            p
+        } else {
+            physical = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+            physical.strip_prefix(&self.root).ok()?
+        };
+        let mut full = self.root.clone();
+        let mut parts = Vec::new();
+        for component in relative.components() {
+            let std::path::Component::Normal(name) = component else {
+                return None;
+            };
+            full.push(name);
+            if full.is_symlink() {
+                return None;
+            }
+            parts.push(name.to_str()?);
+        }
+        (!parts.is_empty()).then(|| parts.join("/"))
     }
     fn uri(&self, path: &str) -> Option<String> {
-        Url::from_file_path(self.root.join(path))
+        if let Some((uri, _)) = self.buffers.get(path) {
+            return Some(uri.clone());
+        }
+        Url::from_file_path(self.display_root.join(path))
             .ok()
             .map(Into::into)
     }
@@ -84,7 +114,10 @@ impl Workspace {
             .map(|s| (s, vec![]))
             .collect();
         let (items, severity) = match self.compile() {
-            Ok(p) => (p.warnings().to_vec(), 2),
+            Ok(p) => {
+                self.symbols = p.usage_index().keys().map(str::to_owned).collect();
+                (p.warnings().to_vec(), 2)
+            }
             Err(e) => (vec![json!(e)], 1),
         };
         for d in items {
@@ -109,6 +142,40 @@ impl Workspace {
         }
         groups.into_iter().map(|(uri,diagnostics)|json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":uri,"diagnostics":diagnostics}})).collect()
     }
+    fn completion(&mut self, word: Option<&Word<'_>>) -> Value {
+        // A trailing dot makes the current document invalid by design.
+        // Use the last successful index, or the on-disk policy when the
+        // first didOpen buffer was already incomplete.
+        if self.symbols.is_empty() {
+            if let Ok(p) = Policy::load(&self.root, &self.entry, &self.schema) {
+                self.symbols = p.usage_index().keys().map(str::to_owned).collect();
+            }
+        }
+        let mut ids = self.symbols.clone();
+        if let Ok(input) = self
+            .source(&self.schema)
+            .and_then(|s| codel::validate_input(&s))
+        {
+            add_fields(&input, "facts", &mut ids);
+        }
+        if let Some(c) = &self.catalog {
+            ids.extend(c.search("").into_iter().map(str::to_owned));
+        }
+        let qualified = word.filter(|w| w.prefix.contains('.'));
+        let mut suggestions = Vec::new();
+        for id in ids {
+            if let Some(w) = qualified {
+                if id.starts_with(w.prefix) {
+                    // Replace the whole token so clients never insert facts.facts.name.
+                    suggestions
+                        .push(json!({"label":id, "textEdit":{"range":w.range,"newText":id}}));
+                }
+            } else {
+                suggestions.push(json!({"label":id}));
+            }
+        }
+        Value::Array(suggestions)
+    }
     fn lsp(&mut self, method: &str, params: &Value) -> Option<Value> {
         let uri = params["textDocument"]["uri"].as_str().unwrap_or("");
         if method == "initialize" {
@@ -121,38 +188,49 @@ impl Workspace {
             return Some(Value::Null);
         }
         let path = self.path(uri)?;
+        let src = self.source(&path).ok()?;
+        let word = word(&src, &params["position"]);
         if method == "textDocument/completion" {
-            let mut ids = BTreeSet::new();
-            if let Ok(policy) = self.compile() {
-                ids.extend(policy.usage_index().keys().map(str::to_owned));
-                ids.extend(
-                    codel_lang::pairs(&policy.input_contract()["fields"])
-                        .map(|(k, _)| format!("facts.{k}")),
-                );
-            }
-            if let Some(c) = &self.catalog {
-                ids.extend(c.search("").into_iter().map(str::to_owned));
-            }
-            return Some(json!(ids
-                .iter()
-                .map(|k| json!({"label":k}))
-                .collect::<Vec<_>>()));
+            return Some(self.completion(word.as_ref()));
         }
         if !matches!(method, "textDocument/hover" | "textDocument/definition") {
             return None;
         }
         let p = self.compile().ok()?;
-        let src = self.source(&path).ok()?;
-        let token = word(&src, &params["position"])?;
+        let word = word?;
         let graph = p.usage_index();
-        let mut matches = graph
-            .keys()
-            .filter(|v| *v == token || v.split_once('.').is_some_and(|(_, s)| s == token));
-        let id = matches.next()?;
-        if matches.next().is_some() {
-            return Some(Value::Null);
-        }
-        let node = graph.describe(id).ok()?;
+        // State reads address members of a declaration. Services instead
+        // declare an operation at the call site, with a possibly dotted ID.
+        let service = word.text.rsplit_once('.').filter(|(id, op)| {
+            word.service_target
+                && p.definition("service", id)
+                    .is_some_and(|d| d["operations"].get(*op).is_some())
+        });
+        let node = if let Some((id, op)) = service {
+            if method == "textDocument/definition" {
+                return Some(json!({"uri":uri,"range":word.range}));
+            }
+            let mut node = graph.describe(&format!("service.{id}")).ok()?;
+            node["operation"] = json!(op);
+            node
+        } else {
+            let token = match word.text.rsplit_once('.') {
+                Some((name, "value" | "found")) if name.starts_with("state.") => name,
+                _ => word.text,
+            };
+            if graph.keys().any(|id| id == token) {
+                graph.describe(token).ok()?
+            } else {
+                let mut matches = graph
+                    .keys()
+                    .filter(|v| v.split_once('.').is_some_and(|(_, s)| s == token));
+                let id = matches.next()?;
+                if matches.next().is_some() {
+                    return Some(Value::Null);
+                }
+                graph.describe(id).ok()?
+            }
+        };
         if method == "textDocument/hover" {
             return Some(
                 json!({"contents":{"kind":"plaintext","value":serde_json::to_string_pretty(&node).ok()?}}),
@@ -230,23 +308,59 @@ fn range(text: &str, span: &Value) -> Value {
     };
     json!({"start":position("line","column"),"end":position("end_line","end_column")})
 }
-fn word<'a>(text: &'a str, pos: &Value) -> Option<&'a str> {
-    let line = text.lines().nth(pos["line"].as_u64()? as usize)?;
-    let bytes = String::from_utf16(
-        &line
-            .encode_utf16()
-            .take(pos["character"].as_u64()? as usize)
-            .collect::<Vec<_>>(),
-    )
-    .ok()?
-    .len();
+fn add_fields(input: &Value, prefix: &str, ids: &mut BTreeSet<String>) {
+    for (name, field) in codel_lang::pairs(&input["fields"]) {
+        let path = format!("{prefix}.{name}");
+        add_fields(field, &path, ids);
+        ids.insert(path);
+    }
+}
+
+struct Word<'a> {
+    text: &'a str,
+    prefix: &'a str,
+    service_target: bool,
+    range: Value,
+}
+
+fn word<'a>(text: &'a str, pos: &Value) -> Option<Word<'a>> {
+    let row = usize::try_from(pos["line"].as_u64()?).ok()?;
+    let col = usize::try_from(pos["character"].as_u64()?).ok()?;
+    let line = text.lines().nth(row)?;
+    let mut bytes = 0;
+    let mut remaining = col;
+    for c in line.chars() {
+        if remaining == 0 {
+            break;
+        }
+        remaining = remaining.checked_sub(c.len_utf16())?;
+        bytes += c.len_utf8();
+    }
+    if remaining != 0 {
+        return None;
+    }
     let delim = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.');
     let start = line[..bytes]
         .rfind(delim)
         .map_or(0, |i| i + line[i..].chars().next().unwrap().len_utf8());
     let end = bytes + line[bytes..].find(delim).unwrap_or(line.len() - bytes);
-    let token = &line[start..end];
-    (!token.is_empty()).then_some(token)
+    // A Service operation can have the same spelling as a State read.
+    // Distinguish the selector in a mapping from an expression operand.
+    let key = line[..start]
+        .trim_end_matches([' ', '\t', '\'', '"'])
+        .strip_suffix(':')
+        .and_then(|s| s.rsplit(['{', ',', ' ', '\t']).find(|s| !s.is_empty()));
+    // Identifiers contain only ASCII, so byte offsets within the token
+    // are also offsets in UTF-16 code units.
+    (start < end).then(|| Word {
+        text: &line[start..end],
+        prefix: &line[start..bytes],
+        service_target: matches!(key, Some("service" | "'service'" | "\"service\"")),
+        range: json!({
+            "start":{"line":row,"character":col-(bytes-start)},
+            "end":{"line":row,"character":col+(end-bytes)}
+        }),
+    })
 }
 
 const MAX: usize = 16 << 20;
@@ -263,6 +377,9 @@ fn read_message(input: &mut impl BufRead, lsp: bool) -> io::Result<Option<Vec<u8
             return Err(io::Error::other("message too large"));
         }
         if !lsp {
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
             return Ok(Some(line));
         }
         headers += line.len();
@@ -352,14 +469,15 @@ pub fn serve(opts: Options, lsp: bool) -> io::Result<()> {
             )
         {
             let doc = &params["textDocument"];
-            if let Some(path) = doc["uri"].as_str().and_then(|uri| workspace.path(uri)) {
+            let uri = doc["uri"].as_str().unwrap_or_default();
+            if let Some(path) = workspace.path(uri) {
                 let text = doc["text"]
                     .as_str()
                     .or_else(|| params["contentChanges"].as_array()?.last()?["text"].as_str());
                 if method == "textDocument/didClose" {
                     workspace.buffers.remove(&path);
                 } else if let Some(text) = text {
-                    workspace.buffers.insert(path, text.into());
+                    workspace.buffers.insert(path, (uri.into(), text.into()));
                 }
                 for msg in workspace.diagnostics() {
                     send(&mut out, lsp, msg)?
@@ -377,7 +495,12 @@ pub fn serve(opts: Options, lsp: bool) -> io::Result<()> {
         };
         let msg = match result {
             Some(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-            None if lsp && matches!(method, "textDocument/definition" | "textDocument/hover") => {
+            None if lsp
+                && matches!(
+                    method,
+                    "textDocument/definition" | "textDocument/hover" | "textDocument/completion"
+                ) =>
+            {
                 json!({"jsonrpc":"2.0","id":id,"result":null})
             }
             None => {

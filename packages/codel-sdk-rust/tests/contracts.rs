@@ -1051,6 +1051,33 @@ fn same_source_different_catalog_rechecks_record_calls_and_prepares_supplements(
         p.replay(&live.record).unwrap().result.unwrap()["set"]["v"],
         false
     );
+    assert_eq!(candidate.replay(&live.record).unwrap(), live.record);
+    assert_eq!(
+        live.record.observations[0].call.declaration["match_type"],
+        "EXACT"
+    );
+    assert_eq!(base.replay(&live.record).unwrap_err().code, "E_REPLAY");
+    let event = historical_event(&live.record);
+    assert!(event.validate(&backtest::EventPlan::new(&base)).is_err());
+    let extra = backtest::Supplement {
+        source: backtest::Source::Historical,
+        source_id: "exact".into(),
+        available_at: Some(100),
+        observation: live.record.observations[0].clone(),
+    };
+    assert!(extra.validate(&base, 100, false).is_err());
+    backtest::run_continuous(
+        backtest::EventPlan::new(&candidate),
+        &backtest::InitialState::empty(),
+        [Ok(event)],
+        |row| {
+            assert_eq!(row.candidate.result.status, Status::Ok);
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
     let plan = Plan {
         baseline: &base,
         candidate: &candidate,
@@ -1083,4 +1110,321 @@ fn same_source_different_catalog_rechecks_record_calls_and_prepares_supplements(
         || false,
     )
     .unwrap();
+}
+
+fn historical_event(record: &codel::Record) -> codel::backtest::EventRow {
+    use codel::backtest::*;
+    EventRow {
+        id: "request".into(),
+        as_of: record.as_of,
+        facts: record.facts.clone(),
+        observations: record
+            .observations
+            .iter()
+            .map(|obs| EventObservation {
+                source: Source::Historical,
+                source_id: "fixture".into(),
+                available_at: Some(record.as_of),
+                matching: Matching::Ordered,
+                observation: obs.clone(),
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn query_contract_is_part_of_backtest_identity() {
+    use codel::backtest::*;
+    let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
+    let bindings = |timestamp: &str, description: &str| {
+        Bindings::from_value(&json!({"provider":[{
+            "id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+            "feature_sources":{"events":{
+                "description":description, "fields":{"uid":"STRING","at":"INTEGER","posted":"INTEGER"},
+                "timestamp":timestamp, "aggregate":{"dimensions":["uid"],"methods":["COUNT"]}
+            }}
+        }]})).unwrap()
+    };
+    let bind = |timestamp: &str, description: &str| {
+        raw.with_catalog(&bindings(timestamp, description).catalog())
+            .unwrap()
+    };
+    for field in ["uid", "absent"] {
+        let count = value(&format!("feature: [{{id: count, from: events, aggregate: {{method: COUNT, field: {field}, where: uid == facts.subject}}}}]"),"feature.count");
+        assert!(count.feature_query("count").unwrap().field.is_none());
+    }
+    let baseline = bind("at", "events");
+    let renamed = bind("at", "event history");
+    let candidate = bind("posted", "events");
+    let facts = json!({"subject":"x","n":0});
+    let record = |ts: &str, n: i32| {
+        raw.record(facts.clone(), 120, &|_: &codel::Call| {
+            Ok(json!({"timestamp":ts,"aggregate":"COUNT","value":n}))
+        })
+    };
+    // A failed query carries no reply from which to infer the source time field.
+    let failed = raw.record(facts.clone(), 120, &|_: &codel::Call| {
+        Err(codel::err("E_TIMEOUT", "offline"))
+    });
+    assert_eq!(raw.replay(&failed).unwrap(), failed);
+    assert_eq!(baseline.replay(&failed).unwrap_err().code, "E_REPLAY");
+    let check_failure = |saved: &codel::Record, owner: &Policy, valid: bool| {
+        let item = Supplement {
+            source: Source::Historical,
+            source_id: "failed".into(),
+            available_at: Some(120),
+            observation: saved.observations[0].clone(),
+        };
+        assert_eq!(item.validate(owner, 120, false).is_ok(), valid);
+        assert_eq!(
+            historical_event(saved)
+                .validate(&EventPlan::new(owner))
+                .is_ok(),
+            valid
+        );
+    };
+    check_failure(&failed, &baseline, false);
+    let runtime = Runtime::from_bindings(bindings("at", "events"), Path::new(".")).unwrap();
+    let tagged = raw.record_runtime(facts.clone(), 120, &runtime);
+    runtime.verify_evidence(&tagged).unwrap();
+    let tagged = tagged.record;
+    assert!(tagged.observations[0].response.is_err());
+    assert_eq!(tagged.observations[0].call.args["timestamp"], "at");
+    assert_eq!(raw.replay(&tagged).unwrap(), tagged);
+    assert_eq!(baseline.replay(&tagged).unwrap(), tagged);
+    assert_eq!(candidate.replay(&tagged).unwrap_err().code, "E_REPLAY");
+    check_failure(&tagged, &baseline, true);
+    check_failure(&tagged, &candidate, false);
+    let old = record("at", 1);
+    let new = record("posted", 0);
+    assert_eq!(baseline.replay(&old).unwrap(), old);
+    assert_eq!(candidate.replay(&old).unwrap_err().code, "E_REPLAY");
+    for (name, v) in [
+        ("timestamp", json!("posted")),
+        ("input_type", json!("INTEGER")),
+        ("bogus", json!(true)),
+    ] {
+        let mut forged = old.clone();
+        forged.observations[0].call.args[name] = v;
+        assert_eq!(raw.replay(&forged).unwrap_err().code, "E_REPLAY");
+        assert_eq!(baseline.replay(&forged).unwrap_err().code, "E_REPLAY");
+    }
+    let mut legacy = old.clone();
+    legacy.observations[0]
+        .response
+        .as_mut()
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("timestamp");
+    assert_eq!(raw.replay(&legacy).unwrap(), legacy);
+    assert_eq!(baseline.replay(&legacy).unwrap_err().code, "E_REPLAY");
+    let pinned = baseline.record(facts.clone(), 120, &|_: &codel::Call| {
+        Ok(json!({"aggregate":"COUNT","value":1}))
+    });
+    assert_eq!(pinned.observations[0].call.args["timestamp"], "at");
+    assert_eq!(baseline.replay(&pinned).unwrap(), pinned);
+    let mut mismatched = pinned.clone();
+    mismatched.observations[0].call.args["timestamp"] = json!("posted");
+    assert_eq!(baseline.replay(&mismatched).unwrap_err().code, "E_REPLAY");
+    legacy.catalog_revision = pinned.catalog_revision;
+    assert_eq!(baseline.replay(&legacy).unwrap(), legacy);
+    for original in [&old, &legacy] {
+        for (other, expected) in [(&candidate, Status::Missing), (&renamed, Status::Ok)] {
+            run(
+                Plan {
+                    baseline: &baseline,
+                    candidate: other,
+                },
+                [Ok(Row {
+                    id: "a".into(),
+                    record: original.clone(),
+                })],
+                |row| {
+                    assert_eq!(row.candidate.status, expected);
+                    Ok(())
+                },
+                |_| {},
+                || false,
+            )
+            .unwrap();
+        }
+    }
+    let plan = Plan {
+        baseline: &baseline,
+        candidate: &candidate,
+    };
+    let mut extra = prepare_supplement(plan, &old, false, |call| {
+        assert_eq!(call.args["timestamp"], "posted");
+        Ok(Some(FrozenReply {
+            source: Source::Historical,
+            source_id: "new".into(),
+            available_at: Some(120),
+            response: new.observations[0].response.clone(),
+        }))
+    })
+    .unwrap();
+    assert_eq!(extra.len(), 1);
+    // A directly imported runtime observation has no Catalog fields in args.
+    extra[0].observation = new.observations[0].clone();
+    run_supplemented(
+        plan,
+        SupplementOptions::default(),
+        [Ok(SupplementedRow {
+            row: Row {
+                id: "case".into(),
+                record: old.clone(),
+            },
+            observations: extra,
+        })],
+        |row| {
+            assert_eq!(row.candidate.decision.as_ref().unwrap()["set"]["v"], 0);
+            assert!(row.candidate.evidence.as_ref().unwrap().source_substituted);
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
+    let mut events = EventPlan::new(&candidate);
+    events.baseline = Some(&baseline);
+    let first = historical_event(&old);
+    let mut both = first.clone();
+    both.id = "next".into();
+    both.observations
+        .extend(historical_event(&new).observations);
+    let rows = || [Ok(first.clone()), Ok(both.clone())];
+    run_events(
+        events.clone(),
+        rows(),
+        |row| {
+            assert_eq!(row.baseline.as_ref().unwrap().result.observations_used, [0]);
+            if row.index == 0 {
+                assert_eq!(row.candidate.result.status, Status::Missing);
+            } else {
+                assert_eq!(row.candidate.result.observations_used, [1]);
+                assert_eq!(
+                    row.candidate.result.decision.as_ref().unwrap()["set"]["v"],
+                    0
+                );
+            }
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
+    run_continuous(
+        events,
+        &InitialState::empty(),
+        rows(),
+        |row| {
+            assert_eq!(row.baseline.as_ref().unwrap().result.status, Status::Ok);
+            assert_eq!(
+                row.candidate.result.status,
+                if row.index == 0 {
+                    Status::Missing
+                } else {
+                    Status::Blocked
+                }
+            );
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn source_calls_replay_with_a_compatible_catalog_without_relaxing_identity() {
+    use codel::backtest::*;
+    let risk = catalog("risk");
+    let list = value("", "facts.subject in list.paused_channels");
+    let model = policy(
+        "",
+        r#"  step: [{id: m, model: affordability_risk, params: {monthly_income: "${facts.n}", projected_debt: "${facts.n}"}, next: end}]"#,
+        r#"set: {v: "${model.m.probability != null}"}"#,
+    );
+    let state = policy(
+        "state: [{id: attempts, from: risk_counters, key: facts.subject}]",
+        "  step: [{id: bump, state: attempts, operation: INCREMENT, value: 1, next: end}]",
+        "set: {done: true}",
+    );
+    let runtime = Runtime::from_bindings(Bindings::from_value(&json!({"provider":[
+        {"id":"memory","type":"memory","entries":["paused/"],"lists":{"paused_channels":{
+            "description":"Paused","key":{"type":"STRING","description":"Member"},"match_type":"PREFIX"
+        }}},
+        {"id":"local","type":"sql","driver":"sqlite","path":"unused.sqlite", "state_stores":{
+            "risk_counters":{"description":"Count","key_types":["STRING"],"value_types":["INTEGER"]}
+        }},
+        {"id":"remote","type":"http","url":"http://localhost","models":{
+            "affordability_risk":{"description":"Risk","path":"/predict",
+               "inputs":{"monthly_income":{"type":"INTEGER","description":"Income"},"projected_debt":{"type":"INTEGER","description":"Debt"}},
+               "outputs":{"probability":{"type":"NUMBER","description":"Probability"}}}
+        }}
+    ]})).unwrap(), Path::new(".")).unwrap();
+    for original in [list, model, state] {
+        let bound = original.with_catalog(&risk).unwrap();
+        let saved = original.record(
+            json!({"n":0,"subject":"paused/web"}),
+            120,
+            &|c: &codel::Call| {
+                Ok(match c.kind.as_str() {
+                    "list" => json!(true),
+                    "model" => json!({"probability":0.1}),
+                    "state" => json!({"found":false}),
+                    "commit" => json!({"committed":true}),
+                    _ => unreachable!(),
+                })
+            },
+        );
+        assert!(saved.result.is_ok());
+        assert_eq!(bound.replay(&saved).unwrap(), saved);
+        let projected = runtime.attach_evidence(saved.clone(), Default::default());
+        runtime.verify_evidence(&projected).unwrap();
+        let projected = projected.record;
+        assert_ne!(projected.observations[0].call, saved.observations[0].call);
+        assert_eq!(original.replay(&projected).unwrap(), projected);
+        assert_eq!(bound.replay(&projected).unwrap(), projected);
+        let mut forged = saved.clone();
+        let call = &mut forged.observations[0].call;
+        match call.kind.as_str() {
+            "list" => call.declaration["match_type"] = json!("REGEX"),
+            "model" => call.declaration["fields"] = json!({"probability":"INTEGER"}),
+            "state" => call.declaration["value_type"] = json!("STRING"),
+            _ => unreachable!(),
+        }
+        assert_eq!(bound.replay(&forged).unwrap_err().code, "E_REPLAY");
+        // Only a supplied Catalog can distinguish two well-formed projections.
+        // Even an unbound replay must reject an invalid projection.
+        let call = &mut forged.observations[0].call;
+        let key = match call.kind.as_str() {
+            "list" => "match_type",
+            "model" => "fields",
+            "state" => "value_type",
+            _ => unreachable!(),
+        };
+        call.declaration[key] = json!("invalid");
+        assert_eq!(original.replay(&forged).unwrap_err().code, "E_REPLAY");
+        let after = bound.compare_record(&bound, &saved).unwrap();
+        assert!(bound.changed_effects(&bound, &saved, &after).is_empty());
+        run_events(
+            EventPlan::new(&bound),
+            [Ok(historical_event(&saved))],
+            |row| {
+                assert_eq!(row.candidate.result.status, Status::Ok);
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+        let mut invalid = saved;
+        invalid.observations[0].call.declaration["modified"] = json!(true);
+        assert_eq!(bound.replay(&invalid).unwrap_err().code, "E_REPLAY");
+        assert!(historical_event(&invalid)
+            .validate(&EventPlan::new(&bound))
+            .is_err());
+    }
 }

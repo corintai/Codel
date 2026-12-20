@@ -342,6 +342,9 @@ impl Policy {
     pub fn inspect(&self, resource: Option<&str>) -> Result<Value> {
         let graph = self.usage_index();
         let mut out = self.identity();
+        if let Some(revision) = &self.0.catalog_revision {
+            out["catalog_revision"] = json!(revision);
+        }
         out["analysis"] = json!("static");
         out["live_bindings_verified"] = json!(false);
         if let Some(id) = resource {

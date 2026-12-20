@@ -62,6 +62,7 @@ provider:
           keys: [customer_id]
 
       customer_scores2:
+        table: customer_scores
         description: "每位客户当前的信任评分。"
         fields:
           customer_id: {type: STRING, description: "客户编号"}

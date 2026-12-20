@@ -38,13 +38,16 @@ Records created with `--catalog` pin its revision. Supply that exact snapshot
 to replay or compare them. [Historical comparisons](backtesting.md#compare-historical-records-offline)
 use one snapshot for both policies.
 
-Raw JSON rejects duplicate keys recursively. Fixture `check_args` matches
+Raw JSON rejects duplicate keys recursively. Fixture `timestamps` must
+agree with the Catalog and any timestamp in the reply, including
+precomputed aggregates. Fixture `check_args` matches
 every occurrence by default. Append `#2` to a call ID to check just the
 second occurrence within each case. Both checks apply when present. A key
 must be exercised somewhere in the suite. Object checks compare named
-arguments, other values compare exactly. `state_after` checks the listed
-committed State values. Arrays of requests require corresponding expected
-decisions.
+arguments, other values compare exactly. A nonempty `state_after` checks
+the listed committed State values. Use `"state_after": {}` to require no
+committed writes, or omit it to skip this check. Arrays of requests require
+corresponding expected decisions.
 
 Use `lint --strict` to fail on warnings. `diff --gate` checks comparability
 and feedback regressions. `--check-effects` additionally rejects decision
@@ -124,9 +127,18 @@ Use explicit arrays or integer boundaries (previous, exact and next).
 Domains replace top-level facts. The Cartesian product is limited to
 10,000 cases. Guards use Codel conditions over request facts. Inspect
 per-assertion coverage, call counts, witness variations and failed requests.
-With candidates, use `"unchanged":true` to protect the decisions and effects
-outside an allowed range, or `"no_new_calls":true` to cap each call ID at
-its baseline count per request. Each pair uses the same fixture replies. A pass
+Call and Action targets must exist in the baseline or a candidate. Use
+`service.ID.OPERATION` for a Service, `lookup.ID` for a Lookup,
+`feature.ID` for a window query and `commit` for a State commit.
+Use `"calls":[]` to forbid all calls. Both `verify` and `test` compare
+numeric `set` values by value, so `5` matches `5.0`.
+
+With candidates, use `"unchanged":true` to protect decisions and effects,
+including the order of State reads, external calls and commits. Use
+`"no_new_calls":true` to cap each call ID at its baseline count per request.
+Each pair uses the same fixture replies. A failed baseline blocks comparison
+at that point. Independent assertions still run on successful candidates
+and can return counterexamples. The overall check still fails. A pass
 applies only to the declared domain. A violation or insufficient evidence
 returns a nonzero exit with a JSON report on stderr. For ordered events and
 State see [backtesting](backtesting.md).
@@ -143,5 +155,6 @@ tools are `codel_capabilities`, `codel_lint`, `codel_inspect` and
 `codel_catalog`. Inspection omits the full definition. Grant access only
 to trusted policy authors. [LSP](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/)
 uses Content-Length framing, full-document changes and UTF-16 positions.
-Open the policy entry or its dependencies. Navigation requires a compiled
-policy and an unambiguous identifier.
+Open the policy entry or its dependencies. While an expression is incomplete,
+completion can use input fields and the last successfully compiled symbols.
+Navigation requires a compiled policy and an unambiguous identifier.

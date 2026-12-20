@@ -14,6 +14,8 @@ snapshot immediately before the first event, for example
 {"schema_version":1,"entries":[{"provider":"moderation_store","state":"strikes","key":"writer-7","value":1,"revision":"r1"}]}
 ```
 
+Use JSON objects for the snapshot and each entry. Positional arrays and
+null entry fields fail validation before the first event.
 Validate [typed keys and values](../../../spec/0.1/state.md#declaration),
 unique addresses and compatible State declarations across sides. Treat
 omitted keys as absent. Reject State observations in event rows in this
