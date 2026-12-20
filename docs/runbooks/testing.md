@@ -89,6 +89,9 @@ fingerprint covers tracked files and new nonignored files outside the
 report directory. Changes between the initial and final snapshots fail the run.
 A failed workspace still produces a matrix of observed and missing tests.
 CI includes filtered failure diagnostics and omits raw process logs.
+If the upgrade fixture cannot start, check the OS error number and kind
+in the diagnostic file. The test retries a busy process launch up to
+three times. It never repeats an upgrade after the child starts.
 
 Counts refer to checks in the selected mode. The workspace's ignored
 external SQL test runs separately for each server in `consistency` and

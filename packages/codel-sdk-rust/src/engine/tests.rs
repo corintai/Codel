@@ -184,7 +184,11 @@ fn watch_detects_atomic_saves_and_ignores_unrelated_edits() {
     let file = root.0.join("p.yaml");
     let tmp = root.0.join("tmp");
     let original = fs::read_to_string(&file).unwrap();
-    fs::write(&file, "bad: [").unwrap();
+    // An editor can spend longer than the debounce interval writing a
+    // partial file. Only the final rename should change the tracked path.
+    fs::write(&tmp, "bad: [").unwrap();
+    thread::sleep(std::time::Duration::from_millis(180));
+    assert_eq!(engine.reload_status().attempts, 0);
     fs::write(&tmp, original.replace("PASS", "DECLINE")).unwrap();
     fs::rename(&tmp, &file).unwrap();
     wait_until(|| engine.revision() != pinned.revision());

@@ -5,10 +5,10 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
+    env, fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 const VERSION: &str = "99.1.2";
@@ -38,6 +38,49 @@ fn error(out: Output, detail: &str) {
 
 fn release() -> Value {
     json!({"version":VERSION, "build":BUILD, "changelog":["First line", "Second line"]})
+}
+
+// A freshly copied executable can still be busy during concurrent forks.
+// Retry spawning only. Once a child exists, never repeat an upgrade.
+fn spawn_fixture<T>(mut spawn: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for delay in [10, 30, 90] {
+        match spawn() {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ExecutableFileBusy | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+#[test]
+fn fixture_retries_only_transient_spawn_errors_and_stops_after_success() {
+    use io::ErrorKind::*;
+    let mut errors = [ExecutableFileBusy, WouldBlock].into_iter();
+    let mut attempts = 0;
+    spawn_fixture(|| {
+        attempts += 1;
+        errors
+            .next()
+            .map_or(Ok(()), |kind| Err(io::Error::from(kind)))
+    })
+    .unwrap();
+    assert_eq!(attempts, 3);
+    for (kind, limit) in [(PermissionDenied, 1), (WouldBlock, 4)] {
+        let mut calls = 0;
+        let error = spawn_fixture(|| {
+            calls += 1;
+            Err::<(), _>(io::Error::from(kind))
+        })
+        .unwrap_err();
+        assert_eq!((error.kind(), calls), (kind, limit));
+    }
 }
 
 struct Fixture {
@@ -83,7 +126,8 @@ if [ -n "$out" ]; then cp "$FIXTURE/${1##*/}" "$out"; else cat "$FIXTURE/${1##*/
     fn run(&self, args: &[&str]) -> Output {
         let mut paths = vec![self.root.path().to_owned()];
         paths.extend(env::split_paths(&env::var_os("PATH").unwrap()));
-        Command::new(&self.exe)
+        let mut command = Command::new(&self.exe);
+        command
             .arg("upgrade")
             .args(args)
             .env("FIXTURE", self.root.path())
@@ -91,7 +135,12 @@ if [ -n "$out" ]; then cp "$FIXTURE/${1##*/}" "$out"; else cat "$FIXTURE/${1##*/
             .env("CARGO_HOME", self.file(".cargo"))
             .env_remove("CARGO_TARGET_DIR")
             .env("PATH", env::join_paths(paths).unwrap())
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        spawn_fixture(|| command.spawn())
+            .expect("cannot spawn upgrade fixture")
+            .wait_with_output()
             .unwrap()
     }
 
