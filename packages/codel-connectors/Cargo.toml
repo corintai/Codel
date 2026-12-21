@@ -6,7 +6,7 @@ license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
 readme.workspace = true
-description = "Bound SQL, Redis, file and HTTP connectors for Codel"
+description = "Bound SQL, Redis, Neo4j, file and HTTP connectors for Codel"
 exclude = ["tests/"]
 
 [features]
@@ -19,6 +19,7 @@ file-sftp = ["opendal", "opendal/services-sftp"]
 file-hdfs = ["opendal", "opendal/services-hdfs-native"]
 
 [dependencies]
+neo4rs = "0.8"
 futures-util = { version = "0.3", default-features = false }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring"] }
 opendal = { version = "0.60", optional = true, default-features = false, features = ["executors-tokio"] }

@@ -210,11 +210,18 @@ then `codel` on your path.
 ```sh
 python3 -B examples/test/run.py test
 python3 -B examples/test/run.py test -p fraud
+python3 -B examples/test/run.py test -p fraud --group city_payment --case '陌生城市'
 python3 -B examples/test/run.py explain -p risk
 ```
 
-Each run [seeds temporary SQLite databases](../examples/test/mock.py) and
-starts a loopback HTTP server for Service and Model calls. Local Features in all four domains read from `scenario_sqlite` at `CORINT_SCENARIO_DB`. For
+Select one Pipeline with `--group` and a case by its `name` or `name_en` with
+`--case`. The runner first replays earlier steps in that group to rebuild
+state. Selecting a group that needs an external SQL database automatically
+starts a disposable Docker container unless you choose `--configured`.
+Running the entire domain without database flags still selects local cases only.
+
+Each run [seeds dedicated SQLite databases](../examples/test/mock.py) and
+starts a loopback HTTP server for Service and Model calls. The runner clears test tables before and after use, keeping the SQLite files in `target/example-tests/`. Local Features in all four domains read from `scenario_sqlite` at `CORINT_SCENARIO_DB`. For
 example, [exposure control](../examples/policies/risk/features/balances.yaml)
 reads the balance by `account_id` and sums pending reservations in SQLite.
 The [payment example](guides/payment.md) reads customer and payment snapshots

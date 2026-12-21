@@ -125,13 +125,20 @@ provider:
         key_types: [STRING]
         value_types: [INTEGER]
 
-  - id: session_links_memory
-    type: memory
-    graph:
-      relation: shares_device
-      target: compromised
-      edges: [[linked, bad_node]]
-      targets: [bad_node]
+  - id: scenario_neo4j
+    type: graph
+    driver: neo4j
+    url: '${CORINT_SCENARIO_NEO4J_URL}'
+    username: '${CORINT_SCENARIO_NEO4J_USERNAME}'
+    password: '${CORINT_SCENARIO_NEO4J_PASSWORD}'
+    database: neo4j
+    mappings:
+      session_links:
+        start_label: Account
+        start_field: id
+        relationship: SHARES_DEVICE
+        target_label: Compromised
+        target_field: id
     graphs:
       session_links:
         description: "共用设备关联的失陷账号"

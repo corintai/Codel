@@ -154,13 +154,20 @@ provider:
         key_types: [STRING]
         value_types: [INTEGER]
 
-  - id: guarantor_links_memory
-    type: memory
-    graph:
-      relation: guaranteed_by
-      target: defaulted
-      edges: [[linked, guarantor_9]]
-      targets: [guarantor_9]
+  - id: scenario_neo4j
+    type: graph
+    driver: neo4j
+    url: '${CORINT_SCENARIO_NEO4J_URL}'
+    username: '${CORINT_SCENARIO_NEO4J_USERNAME}'
+    password: '${CORINT_SCENARIO_NEO4J_PASSWORD}'
+    database: neo4j
+    mappings:
+      guarantor_links:
+        start_label: Borrower
+        start_field: id
+        relationship: GUARANTEED_BY
+        target_label: Defaulted
+        target_field: id
     graphs:
       guarantor_links:
         description: "两跳内有违约记录的担保人"

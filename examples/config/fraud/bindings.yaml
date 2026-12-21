@@ -148,22 +148,38 @@ provider:
         lookup:
           keys: [payment_id]
 
-  - id: device_links_memory
-    type: memory
-    graph:
-      relation: shares_device
-      target: restricted_account
-      edges:
-        - [linked, shared-tablet]
-        - [shared-tablet, bad-1]
-        - [shared-tablet, bad-2]
-      targets: [bad-1, bad-2]
+  - id: scenario_neo4j
+    type: graph
+    driver: neo4j
+    url: '${CORINT_SCENARIO_NEO4J_URL}'
+    username: '${CORINT_SCENARIO_NEO4J_USERNAME}'
+    password: '${CORINT_SCENARIO_NEO4J_PASSWORD}'
+    database: neo4j
+    mappings:
+      restricted_account_links:
+        start_label: Account
+        start_field: id
+        relationship: SHARES_DEVICE
+        target_label: RestrictedAccount
+        target_field: id
+      fraud_account_links:
+        start_label: Account
+        start_field: id
+        relationship: SHARES_DEVICE
+        target_label: ConfirmedFraud
+        target_field: id
     graphs:
       restricted_account_links:
         description: "通过共享设备识别关联账户"
         start: {type: STRING, description: "登录账户编号"}
         relation: shares_device
         target: restricted_account
+        max_hops: 2
+      fraud_account_links:
+        description: "通过共享设备识别关联账户"
+        start: {type: STRING, description: "转账账户编号"}
+        relation: shares_device
+        target: confirmed_fraud
         max_hops: 2
 
   - id: scenario_http
@@ -344,23 +360,6 @@ provider:
         outputs:
           probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
 
-  - id: ring_links_memory
-    type: memory
-    graph:
-      relation: shares_device
-      target: confirmed_fraud
-      edges:
-        - [a9, shared]
-        - [shared, bad-1]
-        - [shared, bad-2]
-      targets: [bad-1, bad-2]
-    graphs:
-      fraud_account_links:
-        description: "通过共享设备识别关联账户"
-        start: {type: STRING, description: "转账账户编号"}
-        relation: shares_device
-        target: confirmed_fraud
-        max_hops: 2
 
   - id: fraud_state_sqlite
     type: sql

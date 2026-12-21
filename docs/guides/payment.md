@@ -75,8 +75,9 @@ A valid response with `available: false` can supply the second request.
    `vars.provider_high` at a provider score of 70 or more. The child returns
    a review signal on a match. A skipped child writes nothing.
 3. [payment_risk](../../examples/policies/fraud/rulesets/payment-risk.yaml) runs four Rules in `ALL` mode.
-   [Velocity](../../examples/policies/fraud/rules/payment-velocity.yaml) checks
-   `facts.type == "payment"` alongside the amount, currency and activity conditions.
+   The [Registry](../../examples/policies/fraud/registry.yaml) already checks
+   `facts.type == "payment"`. [Velocity](../../examples/policies/fraud/rules/payment-velocity.yaml)
+   checks the amount, currency and activity.
    A match adds 50 points. [Device](../../examples/policies/fraud/rules/device-pattern.yaml)
    adds 25. Each hit also writes its flag. [Provider points](../../examples/policies/fraud/rules/provider-points.yaml)
    add 40 once when the child marked high risk.

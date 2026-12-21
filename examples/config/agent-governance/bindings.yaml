@@ -241,14 +241,20 @@ provider:
         outputs:
           probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
 
-  - id: author_links_memory
-    type: memory
-    graph:
-      relation: shares_device
-      target: blocked_account
-      edges:
-        - [author_42, blocked]
-      targets: [blocked]
+  - id: scenario_neo4j
+    type: graph
+    driver: neo4j
+    url: '${CORINT_SCENARIO_NEO4J_URL}'
+    username: '${CORINT_SCENARIO_NEO4J_USERNAME}'
+    password: '${CORINT_SCENARIO_NEO4J_PASSWORD}'
+    database: neo4j
+    mappings:
+      author_network:
+        start_label: Author
+        start_field: id
+        relationship: SHARES_DEVICE
+        target_label: BlockedAccount
+        target_field: id
     graphs:
       author_network:
         description: "通过共享设备识别关联账户"

@@ -396,7 +396,7 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
                 config = Bindings::from_value(&narrow).unwrap();
             }
             "fraud" => config
-                .restrict_capabilities("device_links_memory", &[])
+                .restrict_capabilities("scenario_neo4j", &[])
                 .unwrap(),
             "agent-governance" => {
                 let balances = &snapshot["feature_sources"]["purchase_balances"];

@@ -235,6 +235,8 @@
       "title": "下载审查",
       "title_en": "Download review",
       "pipeline": "download",
+      "requires_env": "CORINT_SCENARIO_NEO4J_URL",
+      "fixtures": {"neo4j": "session_links"},
       "hint_en": "Compare the requested download with 600 MB already used and a 1200 MB daily limit.",
       "hint": "24 小时内已下载 600 MB，上限 1200 MB。连续两次触发告警时升级处理，正常放行后清零，未评分不计数。",
       "examples": [

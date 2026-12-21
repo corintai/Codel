@@ -29,6 +29,21 @@ The English menus show what each scenario checks and which Pipeline runs.
 Choose `a` in a domain to run its scenarios or `5` on the main menu
 to run all available scenarios. Pick a single scenario to edit its cases.
 
+To run one scenario without the menu, specify the domain and Pipeline.
+Add a case name in either language to replay only the steps through that case.
+
+```sh
+./quickstart.sh -p risk --group monitor --case 反复逾期
+./quickstart.sh -p agent-governance --group quota --case "Quota exhausted"
+```
+
+Quickstart reuses `target/example-tests/scenario.sqlite` and `quota.sqlite`.
+The script locks these dedicated files, clears their tables and views before
+and after each group, and starts and stops the loopback Mock for the group. A group selected with
+`--group` automatically uses disposable Docker containers for external SQL
+dependencies unless you specify `--configured`. The CLI receives the prepared
+bindings and evaluates requests. It does not install test data.
+
 ## Inputs and Outputs
 
 Enter JSON values, including double quotes for strings. Edits stay in
@@ -38,7 +53,7 @@ Try **Agent Governance → Invocation quota** and change the third request's
 
 Each case shows the actual outcome alongside the expected outcome.
 Details include returned fields, reasons and requested Actions when present.
-The CLI uses a temporary home, SQLite and local Service and Model responses.
+The CLI uses a temporary home, the prepared SQLite files and local Service and Model responses.
 It never delivers Actions. Source YAML and sample values retain their
 original language.
 

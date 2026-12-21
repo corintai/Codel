@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from examples.test.run import ROOT, DOMAINS, groups, matches, check_bindings
+from examples.test.run import ROOT, DOMAINS, groups, matches, check_bindings, select_groups
 from examples.test.scenario_databases import configuration, required, handle_termination, check_tools, prerequisites
 from .engine import build, explain, session, source
 from .menu import choose, explore, numbered, show, summary
@@ -49,12 +49,12 @@ def setup(selection, args):
     keys = required(g for items in selection.values() for g in items)
     if not keys:
         return False, None
-    if args.docker:
+    if args.docker or (args.group and not args.configured):
         check_tools(keys, False)
         return True, None
     if args.configured:
         check_tools(keys, True)
-        return True, configuration(keys, interactive=not args.all)
+        return True, configuration(keys, interactive=not (args.all or args.group))
     if not args.all and sys.stdin.isatty():
         print("SQL bindings for this selection: " + ", ".join(keys))
         print("Test data will be generated and removed automatically.")
@@ -81,10 +81,8 @@ def run(cli, selection, external, configured, interactive):
                 skipped += count
             else:
                 active.append(group)
-        if not active:
-            continue
-        with session(required(active), configured) as env:
-            for group in active:
+        for group in active:
+            with session(required([group]), configured) as env:
                 path = source(cli, domain, env, group)
                 print(f'\n{TITLES[domain]} / {group["title_en"]}\n{group["hint_en"]}')
                 print(f"Policy: {path.relative_to(ROOT.parent)}", flush=True)
@@ -126,6 +124,9 @@ def resolve_cli(value):
 def main():
     parser = argparse.ArgumentParser(prog="./quickstart.sh", description=__doc__)
     parser.add_argument("--all", action="store_true", help="run all available scenarios without prompts")
+    parser.add_argument("-p", "--policy", choices=DOMAINS, help="Run a scenario in this domain without the menu")
+    parser.add_argument("--group", help="Select a Pipeline ID in the chosen domain")
+    parser.add_argument("--case", help="Run through a named case in the selected group")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--configured", action="store_true", help="create temporary databases on configured test servers")
     mode.add_argument("--docker", "--external", action="store_true", help="include disposable SQL databases (Docker and psql)")
@@ -133,18 +134,29 @@ def main():
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.error("Python 3.11 or newer is required.")
-    suites = {domain: groups(domain) for domain in DOMAINS}
+    if bool(args.policy) != bool(args.group) or (args.case is not None and not args.group):
+        parser.error("select a scenario with --policy and --group, optionally followed by --case")
+    if args.all and args.group:
+        parser.error("--all and --group cannot be combined")
+    if args.group:
+        try:
+            suites = {args.policy: select_groups(groups(args.policy), [args.group], args.case)}
+        except ValueError as error:
+            parser.error(str(error))
+    else:
+        suites = {domain: groups(domain) for domain in DOMAINS}
+    batch = args.all or args.group is not None
     print("Synthetic data only. Actions are displayed and never sent.")
-    if not args.docker and not args.configured:
+    if not args.group and not args.docker and not args.configured:
         print("Scenarios marked [SQL] can use Docker or a configured test server.")
     status = 0
     try:
         cli = resolve_cli(args.cli)
-        for selection, interactive in ([(suites, False)] if args.all else select(suites)):
+        for selection, interactive in ([(suites, False)] if batch else select(suites)):
             try:
                 external, configured = setup(selection, args)
             except (ValueError, RuntimeError) as error:
-                if args.all or not sys.stdin.isatty():
+                if batch or not sys.stdin.isatty():
                     raise
                 print(error)
                 continue

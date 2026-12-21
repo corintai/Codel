@@ -84,6 +84,7 @@ pub struct RuntimeConfig {
     models: Map<codel_inference::Model>,
     remote: Map<codel_inference::HttpConfig>,
     graphs: Map<local::Graph>,
+    neo4j: Map<codel_connectors::Neo4j>,
     states: Map<state::Store>,
     freshness: Map<freshness::Freshness>,
     sources: Map<codel_connectors::SourceConfig>,
@@ -476,6 +477,7 @@ impl Runtime {
                     )?;
                 }
                 Route::Graph => cfg.graphs[name].check(&cfg.contracts[asset])?,
+                Route::Neo4j => {}
                 Route::LocalModel => self
                     .models
                     .get(asset)
@@ -811,6 +813,7 @@ impl Runtime {
                     .map(V::Bool)
             }
             Route::Graph => return cfg.graphs[name].traverse(c),
+            Route::Neo4j => return wait(until, cfg.neo4j[name].traverse(logical(c), &c.args, c.declaration["hops"].as_u64().ok_or_else(invalid)?)),
             Route::State => {
                 let scope = json!([self.config.state_namespace, name]).to_string();
                 let result = cfg.states[name].run(&scope, c, transaction, status, until)?;

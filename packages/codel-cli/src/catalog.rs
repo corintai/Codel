@@ -131,7 +131,7 @@ fn endpoint_plan(source: &Path) -> Report {
     Bindings::from_value(&value)?;
     let mut endpoints = Vec::new();
     for p in value["provider"].as_array().into_iter().flatten() {
-        if !matches!(p["type"].as_str(), Some("sql" | "http")) {
+        if !matches!(p["type"].as_str(), Some("sql" | "http" | "graph")) {
             continue;
         }
         let field = if p.get("url").is_some() {
@@ -144,7 +144,7 @@ fn endpoint_plan(source: &Path) -> Report {
             .map(codel::config_env_key)
             .transpose()?
             .flatten();
-        let sources: std::collections::BTreeSet<_> = ["feature_sources", "lists", "state_stores"]
+        let sources: std::collections::BTreeSet<_> = ["feature_sources", "lists", "state_stores", "graphs"]
             .into_iter()
             .filter_map(|key| p[key].as_object())
             .flat_map(|entries| entries.keys())

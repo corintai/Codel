@@ -91,6 +91,8 @@
       "title": "申请核验",
       "title_en": "Application verification",
       "pipeline": "application",
+      "requires_env": "CORINT_SCENARIO_NEO4J_URL",
+      "fixtures": {"neo4j": "restricted_account_links"},
       "hint_en": "Follow the checks for identity misuse and connections to restricted accounts.",
       "hint": "名单和冒用信号按顺序否决。通过后再调用身份核验服务，检查两跳内关联的受限账户。",
       "examples": [
@@ -308,6 +310,8 @@
       "title": "登录风控",
       "title_en": "Login risk",
       "pipeline": "login",
+      "requires_env": "CORINT_SCENARIO_NEO4J_URL",
+      "fixtures": {"neo4j": "restricted_account_links"},
       "hint_en": "See how account age, failed logins and device links affect login risk.",
       "hint": "按账户天数折算登录失败频率，再结合名单和设备关联评分。",
       "examples": [
@@ -512,6 +516,8 @@
       "title": "团伙欺诈",
       "title_en": "Fraud ring detection",
       "pipeline": "fraud_ring",
+      "requires_env": "CORINT_SCENARIO_NEO4J_URL",
+      "fixtures": {"neo4j": "fraud_account_links"},
       "hint_en": "Inspect the signals linking this request to a fraud ring.",
       "examples": [
         {

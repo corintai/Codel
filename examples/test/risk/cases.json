@@ -627,6 +627,8 @@
       "title": "续贷评估",
       "title_en": "Loan renewal",
       "pipeline": "renewal",
+      "requires_env": "CORINT_SCENARIO_NEO4J_URL",
+      "fixtures": {"neo4j": "guarantor_links"},
       "hint_en": "Follow the eligibility checks before renewing a loan.",
       "hint": "月供超过核实上限或担保关系触发风险时转复核。同一借款人连续两次转复核提示升级，通过清零；未完成评估不计数。",
       "examples": [

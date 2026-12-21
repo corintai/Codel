@@ -1,10 +1,11 @@
 """Fault injection for the public menu, subprocesses and resource cleanup."""
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stderr, redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,12 +14,14 @@ import unittest
 from unittest.mock import patch
 
 from examples.quickstart import main as tour
-from examples.test import run, resources, scenario_databases as db
+from examples.test import fixtures, run, resources, scenario_databases as db
 
 
 class ScenarioControls(unittest.TestCase):
     def test_invalid_group_and_legacy_flags_cannot_provision_or_connect(self):
         for args in (["test", "-p", "fraud", "--group", "card_velocity", "--group", "typo", "--configured"],
+                     ["test", "-p", "fraud", "--case", "unknown"],
+                     ["test", "-p", "fraud", "--group", "city_payment", "--case", "unknown"],
                      ["test", "--external"], ["execute", "-p", "risk", "--configured"],
                      ["explain", "-p", "risk", "--external"], ["execute", "-p", "risk", "--docker"]):
             with patch("sys.argv", ["run.py", *args]), patch.object(db, "configuration") as config, \
@@ -95,6 +98,22 @@ class ScenarioControls(unittest.TestCase):
 
 
 class Lifecycle(unittest.TestCase):
+    def test_reusable_sqlite_fixture_files_preserve_identity_and_refuse_foreign_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scenario.sqlite"
+            fixtures.reset_tables(path)
+            inode = path.stat().st_ino
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("CREATE TABLE example(n); CREATE VIEW examples AS SELECT n FROM example;")
+                fixtures.reset_tables(path)
+                self.assertEqual(path.stat().st_ino, inode)
+                self.assertEqual(db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0], 0)
+                db.executescript("PRAGMA application_id=0; CREATE TABLE user_data(n); INSERT INTO user_data VALUES(5);")
+                with self.assertRaisesRegex(RuntimeError, "unrecognized"):
+                    fixtures.reset_tables(path)
+                self.assertEqual(db.execute("SELECT n FROM user_data").fetchone()[0], 5)
+
+
     urls = {db.POSTGRES: "postgres://test:dummy@localhost/base", db.MYSQL: "mysql://test:dummy@localhost/base"}
 
     def test_retry_probe_but_never_repeat_unacknowledged_create(self):

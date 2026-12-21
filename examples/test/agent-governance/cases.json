@@ -263,6 +263,8 @@
       "title": "知识入库",
       "title_en": "Knowledge ingestion",
       "pipeline": "ingest_document",
+      "requires_env": "CORINT_SCENARIO_NEO4J_URL",
+      "fixtures": {"neo4j": "author_network"},
       "hint_en": "See how repeated detections affect knowledge ingestion.",
       "examples": [
         {

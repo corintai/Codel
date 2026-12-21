@@ -72,14 +72,14 @@ def scenarios():
             return None
         key = domain[0]
         if key == "all":
-            print("SQL cases use disposable Docker databases by default.")
+            print("SQL and graph cases use disposable Docker databases by default.")
             return ["scenario"], True
         rows = domains[key]
         choices = {}
         for name, row in rows.items():
             count = len(row["examples"])
             label = f"{row['title_en']} ({name}) - {count} {'case' if count == 1 else 'cases'}"
-            choices[name] = label + (" (SQL)" if row.get("requires_env") else "")
+            choices[name] = label + (" (Neo4j)" if row.get("fixtures", {}).get("neo4j") else " (SQL)" if row.get("requires_env") else "")
         selected = select(f"{DOMAINS[key]} - Choose scenario groups", choices, multiple=True,
                           aliases={row["title"]: name for name, row in rows.items()})
         if selected is None:
@@ -88,7 +88,7 @@ def scenarios():
         print(f"Selected {inventory(chosen)}.")
         uses_sql = any(g.get("requires_env") for g in chosen)
         if uses_sql:
-            print("Docker will start temporary databases by default." + (" This also requires psql." if key == "fraud" else ""))
+            print("Docker will start temporary databases by default." + (" This also requires psql." if any(g.get("requires_env") in ("CORINT_SCENARIO_POSTGRES_URL", "CORINT_SCENARIO_RISINGWAVE_URL") for g in chosen) else ""))
         args = ["scenario", "--domain", key]
         for name in selected:
             args.extend(["--group", name])

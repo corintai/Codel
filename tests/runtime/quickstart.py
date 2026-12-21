@@ -25,6 +25,9 @@ def tour(cli, *args, keys="", alias=None):
 
 
 def main(cli):
+    selected = tour(cli, "-p", "agent-governance", "--group", "quota", "--case", "配额耗尽")
+    if "3 passed, 0 failed, 0 skipped" not in selected or "Quota exhausted  →  HOLD" not in selected:
+        raise AssertionError(selected)
     log = tour(cli, "--all")
     if log.count("Policy: examples/policies/") != 39 or log.count("(expected ") != 104:
         raise AssertionError(log)
