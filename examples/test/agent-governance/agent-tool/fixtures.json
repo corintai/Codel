@@ -1,0 +1,110 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "service.tool_authorization.grant": {"status": 200, "body": {"available": true, "authorized": true}},
+    "service.outbound_scan.inspect": {"status": 200, "body": {"complete": true, "matched": false}},
+    "model.disclosure_risk": {"risk": 0.08}
+  },
+  "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+  "check_args": {
+    "service.tool_authorization.grant": {"params": {"subject": "assistant", "tool": "send_summary"}},
+    "service.outbound_scan.inspect": {"params": {"text": "项目周报摘要"}},
+    "model.disclosure_risk": {"text": "项目周报摘要"}
+  },
+  "cases": [
+    {
+      "name": "model.disclosure_risk returns -0.1",
+      "responses": {"model.disclosure_risk": {"risk": -0.1}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {"outcome": "REVIEW", "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.disclosure_risk returns 0",
+      "responses": {"model.disclosure_risk": {"risk": 0}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {
+        "outcome": "APPROVE",
+        "set": {"risk": 0},
+        "actions": [{"action": "LOG_TOOL_CALL", "params": {"agent_id": "assistant", "tool": "send_summary", "risk": 0}}]
+      }
+    },
+    {
+      "name": "model.disclosure_risk returns 0.6999",
+      "responses": {"model.disclosure_risk": {"risk": 0.6999}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {
+        "outcome": "APPROVE",
+        "set": {"risk": 0.6999},
+        "actions": [{"action": "LOG_TOOL_CALL", "params": {"agent_id": "assistant", "tool": "send_summary", "risk": 0.6999}}]
+      }
+    },
+    {
+      "name": "model.disclosure_risk returns 0.7",
+      "responses": {"model.disclosure_risk": {"risk": 0.7}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "set": {"risk": 0.7},
+        "actions": [{"action": "REQUEST_HUMAN_CONFIRMATION", "params": {"agent_id": "assistant", "tool": "send_summary", "risk": 0.7, "queue": "outbound_review"}}, {"action": "NOTIFY_REVIEWER", "params": {"recipient_group": "disclosure_on_call", "template_id": "outbound_review_pending"}}]
+      }
+    },
+    {
+      "name": "model.disclosure_risk returns 1",
+      "responses": {"model.disclosure_risk": {"risk": 1}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "set": {"risk": 1},
+        "actions": [{"action": "REQUEST_HUMAN_CONFIRMATION", "params": {"agent_id": "assistant", "tool": "send_summary", "risk": 1, "queue": "outbound_review"}}, {"action": "NOTIFY_REVIEWER", "params": {"recipient_group": "disclosure_on_call", "template_id": "outbound_review_pending"}}]
+      }
+    },
+    {
+      "name": "model.disclosure_risk returns 1.1",
+      "responses": {"model.disclosure_risk": {"risk": 1.1}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {"outcome": "REVIEW", "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.disclosure_risk returns bad",
+      "responses": {"model.disclosure_risk": {"risk": "bad"}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "error": "E_TYPE"
+    },
+    {
+      "name": "prediction timeout",
+      "responses": {"model.disclosure_risk": {"error": "E_TIMEOUT"}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
+      "expected": {"outcome": "REVIEW", "reasons": [], "actions": []}
+    },
+    {
+      "name": "unauthorized tool",
+      "responses": {"service.tool_authorization.grant": {"status": 200, "body": {"available": true, "authorized": false}}},
+      "calls": ["service.tool_authorization.grant"],
+      "expected": {
+        "outcome": "DECLINE",
+        "actions": [{"action": "DENY_TOOL_CALL", "params": {"agent_id": "assistant", "tool": "send_summary"}}]
+      }
+    },
+    {
+      "name": "secret in content",
+      "responses": {"service.outbound_scan.inspect": {"status": 200, "body": {"complete": true, "matched": true}}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect"],
+      "expected": {
+        "outcome": "DECLINE",
+        "actions": [{"action": "REDACT_CONTENT", "params": {"agent_id": "assistant", "tool": "send_summary"}}]
+      }
+    },
+    {
+      "name": "authorization outage stops both checks",
+      "responses": {"service.tool_authorization.grant": {"error": "E_TIMEOUT"}},
+      "calls": ["service.tool_authorization.grant"],
+      "expected": {"outcome": "HOLD", "actions": [{"action": "RETRY_AUTHORIZATION", "params": {"agent_id": "assistant", "tool": "send_summary"}}]}
+    },
+    {
+      "name": "partial scan skips prediction",
+      "responses": {"service.outbound_scan.inspect": {"status": 200, "body": {"complete": false, "matched": false}}},
+      "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect"],
+      "expected": {"outcome": "HOLD", "actions": [{"action": "REQUEST_INSPECTION", "params": {"agent_id": "assistant", "tool": "send_summary"}}]}
+    }
+  ]
+}

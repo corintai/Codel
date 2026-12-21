@@ -28,7 +28,7 @@ def options(argv):
                                 epilog="Run without arguments in a terminal for the interactive menu.")
     p.add_argument("mode", choices=MODES)
     database = p.add_mutually_exclusive_group()
-    database.add_argument("--docker", action="store_true", help="use disposable SQL containers in scenario mode (default)")
+    database.add_argument("--docker", action="store_true", help="use disposable SQL and Neo4j containers in scenario mode (default)")
     database.add_argument("--configured", action="store_true", help="use configured test servers in scenario mode")
     p.add_argument("--domain", choices=DOMAINS, help="Business domain for scenario mode")
     p.add_argument("--group", action="append", default=[], help="Pipeline ID within --domain (repeatable)")
@@ -80,6 +80,7 @@ def environment(home, name):
                CARGO_TERM_COLOR="never", PYTHONPATH=str(Path("packages/codel-sdk-python").resolve()))
     for key in (*PROVIDERS, "CODEL_NO_DAEMON", "CODEL_TEST_BINDINGS", "CODEL_VERIFY_TAPES", "PYTHONOPTIMIZE"):
         env.pop(key, None)
+    env["CODEL_TEST_NEO4J"] = "1" if name == "neo4j" else "0"
     target = Path(env.get("CARGO_TARGET_DIR", "target")).resolve()
     suffix = "dylib" if sys.platform == "darwin" else "so"
     profile = "release" if name.startswith("bench-") else "debug"
@@ -117,6 +118,8 @@ def execute(check, args, out, home, prior):
             proc = run_job(check.command, env=env, stdout=output, stderr=errors)
         if check.name == "matrix" and (out / "matrix.json").is_file():
             result["artifact"] = "matrix.json"
+        if check.name in ("examples", "example_databases") and (out / "scenarios.json").is_file():
+            result["artifact"] = "scenarios.json"
         result["exit_code"] = proc.returncode
         if proc.returncode:
             result["detail"] = f"exit {proc.returncode}"
@@ -124,7 +127,7 @@ def execute(check, args, out, home, prior):
             result["detail"] = validate(check, log.read_text(errors="replace"))
             if check.name in TIMINGS:
                 result["detail"] = timing_summary(check, out / check.artifact)
-            elif check.name in ("matrix", "reference", "stress", "performance"):
+            elif check.name in ("matrix", "reference", "stress", "performance", "examples", "example_databases"):
                 result["detail"] = artifact_summary(check, json.loads((out / result["artifact"]).read_text()))
             result["status"] = "passed"
     except (OSError, ValueError, KeyError, TypeError, IndexError, RuntimeError) as error:

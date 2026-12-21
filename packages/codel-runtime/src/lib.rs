@@ -813,7 +813,16 @@ impl Runtime {
                     .map(V::Bool)
             }
             Route::Graph => return cfg.graphs[name].traverse(c),
-            Route::Neo4j => return wait(until, cfg.neo4j[name].traverse(logical(c), &c.args, c.declaration["hops"].as_u64().ok_or_else(invalid)?)),
+            Route::Neo4j => {
+                return wait(
+                    until,
+                    cfg.neo4j[name].traverse(
+                        logical(c),
+                        &c.args,
+                        c.declaration["hops"].as_u64().ok_or_else(invalid)?,
+                    ),
+                )
+            }
             Route::State => {
                 let scope = json!([self.config.state_namespace, name]).to_string();
                 let result = cfg.states[name].run(&scope, c, transaction, status, until)?;

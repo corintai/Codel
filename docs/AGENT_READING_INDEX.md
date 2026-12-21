@@ -57,7 +57,6 @@ Use when updating a distribution README, a release bundle or its checks.
 | 2026-12-18 | Update the Resource Catalog authoring link. |
 | 2026-12-18 | Link required external contracts and policy generation. |
 | 2026-12-17 | Document typed Actions and reliable dispatch. |
-| 2026-12-16 | Route offline evaluation work to the backtesting proposal. |
 | 2026-12-15 | Align the language references with Codel 0.1. |
 | 2026-12-14 | Route policy, SDK and CLI usage to Codel Toolkit. |
 | 2026-12-14 | Route policy authoring tasks to the repository skill. |

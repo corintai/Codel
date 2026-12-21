@@ -106,7 +106,7 @@ An empty list grants nothing. Unknown or unsupported grants fail with
 and enforces the restrictions during dispatch, including direct SDK calls,
 parallel reads, model batches and every member of a State commit.
 
-`type` selects the connection family. Supply `driver` only for SQL, KV,
+`type` selects the connection family. Supply `driver` only for SQL, KV, Graph,
 file and MQ. The referenced resource or Action selects the operation.
 Bindings reject `protocol`, unknown drivers and unsupported combinations.
 
@@ -119,6 +119,7 @@ Bindings reject `protocol`, unknown drivers and unsupported combinations.
 | `file` | `json` | `list.contains` from an array at `path` or a local `root` containing `<list-id>.json` for each List. |
 | `file` | `lightgbm`, `xgboost` | `model.predict` with `path`, `inputs`, `output` and optional `python` and `sha256`. See [local models](connectors.md#local-models). |
 | `mq` | `kafka`, `rabbitmq` | `action.deliver` with a Kafka topic or a RabbitMQ exchange and routing key. See [delivery](../domains/actions/design.md). |
+| `graph` | `neo4j` | Use a [Bolt connection and physical mappings](connectors.md#neo4j) for `graph.traverse`. |
 | `memory` | Omit | Supply `entries` for `list.contains`, `graph` for `graph.traverse`, or both. See [other resources](connectors.md#other-resources). |
 
 For combined reads and State on PostgreSQL or Redis, add

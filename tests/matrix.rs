@@ -148,3 +148,57 @@ fn security() {
 fn agent_governance() {
     suite("agent-governance")
 }
+
+#[test]
+fn invalid_identifiers_and_counts_stop_before_providers() {
+    for (domain, scenario, path, value) in [
+        ("agent-governance", "", "/subject", json!("　 ")),
+        ("agent-governance", "agent-tool", "/tool", json!(" ")),
+        (
+            "agent-governance",
+            "knowledge-ingestion",
+            "/author_id",
+            json!(" "),
+        ),
+        (
+            "agent-governance",
+            "knowledge-ingestion",
+            "/link_count",
+            json!(-1),
+        ),
+        (
+            "agent-governance",
+            "purchase-budget",
+            "/budget_id",
+            json!(" "),
+        ),
+        ("agent-governance", "inference", "/subject", json!(" ")),
+        ("risk", "renewal", "/subject", json!(" ")),
+        ("risk", "credit-scoring", "/late_payments_12m", json!(-1)),
+        ("risk", "credit-scoring", "/history_months", json!(-1)),
+        ("risk", "credit-scoring", "/utilization_bps", json!(-1)),
+        ("risk", "overdue-management", "/days_past_due", json!(-1)),
+        ("risk", "exposure-control", "/account_id", json!(" ")),
+        ("security", "download", "/subject", json!(" ")),
+        ("fraud", "payment/online", "/request_id", json!(" ")),
+        ("fraud", "payment/online", "/amount_cents", json!(0)),
+        ("fraud", "payment", "/customer/id", json!(" ")),
+        ("fraud", "payment", "/customer/email", json!(" ")),
+        ("fraud", "payment", "/currency", json!(" ")),
+        ("fraud", "account-takeover", "/device_id", json!(" ")),
+        ("fraud", "fraud-ring", "/instrument", json!(" ")),
+    ] {
+        let mut facts = read(&format!(
+            "../examples/test/{domain}/{scenario}/request.json"
+        ));
+        *facts.pointer_mut(path).unwrap() = value;
+        let p = policy(&format!("../examples/policies/{domain}"));
+        let rec = run(&p, facts, &Unbound);
+        assert_eq!(
+            rec.result.unwrap_err().code,
+            "E_NO_PIPELINE_MATCH",
+            "{domain}/{scenario}{path}"
+        );
+        assert!(rec.observations.is_empty(), "{domain}/{scenario}{path}");
+    }
+}

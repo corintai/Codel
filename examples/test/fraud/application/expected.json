@@ -1,0 +1,8 @@
+{
+  "outcome": "PASS",
+  "actions": [
+    {
+      "action": "CONTINUE_APPLICATION"
+    }
+  ]
+}

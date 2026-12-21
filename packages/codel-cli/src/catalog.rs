@@ -144,11 +144,12 @@ fn endpoint_plan(source: &Path) -> Report {
             .map(codel::config_env_key)
             .transpose()?
             .flatten();
-        let sources: std::collections::BTreeSet<_> = ["feature_sources", "lists", "state_stores", "graphs"]
-            .into_iter()
-            .filter_map(|key| p[key].as_object())
-            .flat_map(|entries| entries.keys())
-            .collect();
+        let sources: std::collections::BTreeSet<_> =
+            ["feature_sources", "lists", "state_stores", "graphs"]
+                .into_iter()
+                .filter_map(|key| p[key].as_object())
+                .flat_map(|entries| entries.keys())
+                .collect();
         endpoints.push(json!({
             "id": p["id"], "type": p["type"], "driver": p["driver"], "field": field,
             "variable": variable, "sources": sources, "delivery_only": p.get("destinations").is_some()

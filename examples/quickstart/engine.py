@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from examples.test.fixtures import fixture_directory, reset_tables
 from examples.test.run import ROOT, policy_command, providers
 from examples.test.scenario_databases import databases
+from examples.test import scenario_graph
 
 
 def invoke(cmd, env):
@@ -38,7 +39,7 @@ def build():
 
 
 @contextmanager
-def session(keys, configured):
+def session(keys, configured, domain, group, graph=None):
     with TemporaryDirectory(prefix="codel-tour-") as tmp, fixture_directory() as directory, providers(directory) as env:
         for key in list(env):
             if key.startswith(("CODEL_", "CORINT_SCENARIO_")) and key not in (
@@ -46,12 +47,18 @@ def session(keys, configured):
             ):
                 del env[key]
         env.update(CODEL_HOME=tmp, CODEL_NO_DAEMON="1")
-        if keys:
+        sql = [key for key in keys if key != scenario_graph.URL]
+        if sql:
             target = "Docker containers" if configured is None else "isolated test databases"
             print(f"Preparing synthetic data in {target}...", flush=True)
-        with databases(keys, configured) as urls:
+        with databases(sql, configured) as urls:
+            if scenario_graph.URL in keys:
+                if graph is None:
+                    raise ValueError("Neo4j requires a disposable fixture.")
+                graph.seed(domain, group["fixtures"]["neo4j"])
+                env.update(graph.env)
             yield {**env, **urls}
-        if keys:
+        if sql:
             print("Removed temporary databases.")
 
 

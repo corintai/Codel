@@ -114,6 +114,18 @@
           {"code": "EXPORT_APPROVED", "visibility": "INTERNAL"}
         ]
       }
+    },
+    {
+      "name": "empty text",
+      "facts": {"text": "", "manager_approved": true},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "blank text",
+      "facts": {"text": "  ", "manager_approved": true},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "EXPORT_RESTRICTED", "visibility": "INTERNAL"}], "actions": []}
     }
   ]
 }

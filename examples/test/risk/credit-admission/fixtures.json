@@ -5,6 +5,7 @@
     "model.affordability_risk": {"probability": 0.12}
   },
   "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+  "check_args": {"model.affordability_risk": {"monthly_income": 1000000, "projected_debt": 400000}},
   "cases": [
     {
       "name": "default bypasses model",
@@ -91,6 +92,64 @@
         "actions": [
           {"action": "REVIEW_AFFORDABILITY", "params": {"applicant_id": "borrower_7", "debt_ratio": 0.5}}
         ]
+      }
+    },
+    {
+      "name": "blank applicant",
+      "facts": {"applicant_id": "  "},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "ADMISSION_FAILED", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.affordability_risk returns -0.1",
+      "responses": {"model.affordability_risk": {"probability": -0.1}},
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}],
+        "actions": []
+      }
+    },
+    {
+      "name": "model.affordability_risk returns 1.1",
+      "responses": {"model.affordability_risk": {"probability": 1.1}},
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}],
+        "actions": []
+      }
+    },
+    {
+      "name": "model.affordability_risk returns 0",
+      "responses": {"model.affordability_risk": {"probability": 0}},
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {"outcome": "APPROVE", "reasons": [{"code": "AFFORDABLE", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.affordability_risk returns 0.1999",
+      "responses": {"model.affordability_risk": {"probability": 0.1999}},
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {"outcome": "APPROVE", "reasons": [{"code": "AFFORDABLE", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.affordability_risk returns 1",
+      "responses": {"model.affordability_risk": {"probability": 1}},
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}],
+        "actions": [{"action": "REVIEW_AFFORDABILITY", "params": {"applicant_id": "borrower_7", "debt_ratio": 0.4}}]
+      }
+    },
+    {
+      "name": "prediction timeout",
+      "responses": {"model.affordability_risk": {"error": "E_TIMEOUT"}},
+      "calls": ["list.defaulted_borrowers", "model.affordability_risk"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "CHECK_AFFORDABILITY", "visibility": "INTERNAL"}],
+        "actions": [{"action": "REVIEW_AFFORDABILITY", "params": {"applicant_id": "borrower_7", "debt_ratio": 0.4}}]
       }
     }
   ]

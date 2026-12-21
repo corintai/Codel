@@ -32,7 +32,8 @@
     "commit"
   ],
   "check_args": {
-    "state.strikes": "author_42"
+    "state.strikes": "author_42",
+    "model.submission_moderation": {"link_count": 2, "text": "Unverified mirror links for an urgent client update."}
   },
   "cases": [
     {

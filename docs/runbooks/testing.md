@@ -153,6 +153,10 @@ toolkit in `skills/`. The check scans tracked and unignored files, including
 Markdown variants, reStructuredText and AsciiDoc. Add new
 [package descriptions](releasing.md#package-readmes) to the Git index.
 
+Use Git history for superseded proposals. The checker rejects a top-level
+`archive` directory under `docs/`, regardless of capitalization or file type.
+Link to the current design or acceptance criteria instead.
+
 Stage removals as well as additions. The checker matches GitHub file,
 directory and raw links for this repository's `main` or `HEAD` against
 case-sensitive paths in the Git index. It rejects online links in offline
@@ -230,9 +234,11 @@ Run `./scripts/test.sh scenario` for all 112 cases. This is equivalent to
 `--domain risk`, `fraud`, `security` or `agent-governance`. Repeat `--group`
 with the pipeline IDs shown in parentheses in the menu. The original
 scenario titles are also accepted for existing scripts. Groups run in file
-order to preserve shared counters. Groups marked `SQL` use disposable Docker containers by default.
+order to preserve shared counters. Groups marked `SQL` or `Neo4j` use disposable Docker containers by default.
 Only selected providers start. Fraud database tests also need `psql`.
-Local groups require neither.
+Local groups require neither. Neo4j always uses an isolated Docker container,
+including with `--configured`. The integration suite separately tests graph
+traversal, data replacement, interruption and cleanup.
 
 To use your own test servers, press `c` at the command preview. The menu
 prompts for missing [test database bindings](../guides/quickstart.md#test-database-bindings)
@@ -244,10 +250,10 @@ before prompting. Missing variables stop automation before the build.
 
 The [four domain policies](../examples.md#domain-policies) share a
 [runner](../../examples/test/run.py) with the binding tests. From the repository
-root, run `python3 -B examples/test/run.py test` for the 104 local cases. SQLite supplies Feature data.
+root, run `python3 -B examples/test/run.py test` for the 80 local cases. SQLite supplies Feature data.
 The loopback HTTP server handles Service and Model calls.
 Run `python3 -B tests/runtime/example_databases.py` with Docker and `psql`
-to include the other eight cases. The [database setup](../../examples/test/scenario_databases.py)
+to include the other 32 cases. The [database setup](../../examples/test/scenario_databases.py)
 creates temporary instances and removes them on exit. The test runner
 forwards cancellation to the active process group, waits for the job to
 clean up and stops any remaining processes in that group. A second
@@ -262,12 +268,35 @@ named change to a fresh copy. It also checks missing, mistyped and unmatched
 routing fields for each policy. The Fraud Registry routes other event types to `unhandled_event` only for
 `payment.decide` requests with the required facts.
 
-| Domain | Fact-only variations | Provider-backed variations |
-|---|---:|---:|
-| [Risk](../../tests/data/risk.json) | 13 | 28 |
-| [Fraud](../../tests/data/fraud.json) | 15 | 28 |
-| [Security](../../tests/data/security.json) | 9 | 20 |
-| [Agent governance](../../tests/data/agent-governance.json) | 21 | 26 |
+Run `python3 -B examples/test/inventory.py` to regenerate the table. The
+runtime tests compare it with the checked-in copy. Local, Neo4j and SQL
+sum to the live case count. Baselines count first-level offline scenario
+directories. Comparisons reuse named variations for single-case groups.
+
+| Domain | Groups | Local | Neo4j | SQL | Baselines | Fact variants | Provider variants | Comparisons |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [risk](../../examples/test/risk/cases.json) | 12 | 28 | 6 | 3 | 7 | 13 | 39 | 5 |
+| [fraud](../../examples/test/fraud/cases.json) | 14 | 23 | 12 | 5 | 10 | 15 | 46 | 5 |
+| [security](../../examples/test/security/cases.json) | 6 | 9 | 5 | 0 | 5 | 10 | 33 | 3 |
+| [agent-governance](../../examples/test/agent-governance/cases.json) | 10 | 20 | 1 | 0 | 9 | 21 | 48 | 6 |
+| Total | 42 | 80 | 24 | 8 | 31 | 59 | 166 | 19 |
+
+`./scripts/test.sh scenario` writes `scenarios.json` next to the report.
+For a local run use `python3 -B examples/test/run.py test --coverage coverage.json`.
+Each group lists declared top-level steps, direct dependencies, executed
+and explicitly skipped steps, unreached steps and missing decision rows.
+A step may run in one case and be skipped in another. Nested rows use
+their own paths. Each case lists calls and the fields actually asserted.
+The report excludes payloads and credentials. It complements the
+[Spec semantic matrix](semantic-coverage.md) and the offline fixture suites.
+
+Actions and reasons are exact ordered lists. Omission expects an empty list.
+Only listed `set` fields are compared. `models` checks ordered model IDs,
+arguments and predictions. `writes` checks committed State IDs, keys and
+values. Omission forbids calls or writes respectively. Full groups also
+check consecutive reviews, resets and task isolation against SQLite.
+The report lists these extra requests under `state_probes`. They contribute
+to step and row coverage and stay separate from the numbered stories.
 
 For fact-only decisions, each domain file is keyed by example directory.
 Add a unique `name`, a nested `changes` object and an independently specified
@@ -275,14 +304,17 @@ Add a unique `name`, a nested `changes` object and an independently specified
 
 For external resources, put responses, ordered provider calls and named
 cases in the example's [fixture suite](../examples.md#run-the-examples-locally).
-The matrix covers 27 baseline decisions and 160 named variations.
+The matrix covers 31 baseline decisions and 225 named variations.
+The domain-root [refund case](../../examples/test/fraud/fixtures.json)
+and four [payment preparation variants](../../examples/test/fraud/payment/online/fixtures.json)
+run outside that count.
 The separate [quota suite](../../examples/test/agent-governance/fixtures.json)
 checks the first and last authorizations, exhaustion, conflicting writes
 and provider failures. The [SQLite seed tests](../../tests/runtime/test_example_seed.py)
 distinguish a budget without holds from a missing budget. The
 [SDK tests](../../packages/codel-sdk-rust/tests/scenarios.rs) replay the provider
 cases, including the separate payment preparation stage. The
-[CLI tests](../../packages/codel-cli/tests/fixtures.rs) exercise all 27 scenarios
+[CLI tests](../../packages/codel-cli/tests/fixtures.rs) exercise all 31 scenarios
 without live bindings. They resolve each domain independently and check
 the resource kinds, step types, Feature methods, List and Ruleset modes,
 State writes, outcomes, reason visibility and all four combinations of

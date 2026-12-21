@@ -6,7 +6,7 @@
       "title": "贷前审批",
       "title_en": "Loan underwriting",
       "pipeline": "underwrite",
-      "hint_en": "Change the new installment to see what happens at 40% and 60% debt to income.",
+      "hint_en": "CNY per month. (Existing debt + installment) / income gives the debt ratio. Compare 40% and 60%.",
       "hint": "月还款总额 = 已有月还款额 + 新增月供。调整月供，对比偿债比恰好 40%、超过 40% 和达到 60% 的结果。",
       "examples": [
         {
@@ -22,8 +22,14 @@
           "expected": {
             "outcome": "APPROVE",
             "set": {
-              "debt_pct": 30
-            }
+              "debt_pct": 30,
+              "monthly_total_cny": 3000
+            },
+            "actions": [
+              {
+                "action": "PREPARE_OFFER"
+              }
+            ]
           }
         },
         {
@@ -39,8 +45,14 @@
           "expected": {
             "outcome": "APPROVE",
             "set": {
-              "debt_pct": 40
-            }
+              "debt_pct": 40,
+              "monthly_total_cny": 4000
+            },
+            "actions": [
+              {
+                "action": "PREPARE_OFFER"
+              }
+            ]
           }
         },
         {
@@ -57,7 +69,12 @@
             "outcome": "REVIEW",
             "set": {
               "debt_pct": 40.01
-            }
+            },
+            "actions": [
+              {
+                "action": "VERIFY_INCOME"
+              }
+            ]
           }
         },
         {
@@ -74,7 +91,14 @@
             "outcome": "DECLINE",
             "set": {
               "debt_pct": 60
-            }
+            },
+            "actions": [],
+            "reasons": [
+              {
+                "code": "DEBT_BURDEN",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         },
         {
@@ -88,7 +112,18 @@
             "installment": 1000
           },
           "expected": {
-            "outcome": "DECLINE"
+            "outcome": "DECLINE",
+            "actions": [
+              {
+                "action": "DECLINE_APPLICATION"
+              }
+            ],
+            "reasons": [
+              {
+                "code": "RECENT_ARREARS",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         },
         {
@@ -102,7 +137,12 @@
             "installment": 1000
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REQUEST_CREDIT_HISTORY"
+              }
+            ]
           }
         },
         {
@@ -117,7 +157,15 @@
             "installment": 1000
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "VERIFY_INCOME"
+              }
+            ],
+            "set": {
+              "debt_pct": 30
+            }
           }
         }
       ]
@@ -143,7 +191,12 @@
             "set": {
               "limit_cny": 50000,
               "points": 780
-            }
+            },
+            "actions": [
+              {
+                "action": "PRESENT_LIMIT"
+              }
+            ]
           }
         },
         {
@@ -159,7 +212,12 @@
             "set": {
               "limit_cny": 12000,
               "points": 705
-            }
+            },
+            "actions": [
+              {
+                "action": "PRESENT_LIMIT"
+              }
+            ]
           }
         },
         {
@@ -171,7 +229,12 @@
             "income": 18000
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "REVIEW_INCOME"
+              }
+            ]
           }
         },
         {
@@ -183,7 +246,18 @@
             "income": 18000
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REQUEST_PROFILE"
+              }
+            ],
+            "reasons": [
+              {
+                "code": "PROFILE_MISSING",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         }
       ]
@@ -208,8 +282,14 @@
           "expected": {
             "outcome": "APPROVE",
             "set": {
-              "rate_bps": 480
-            }
+              "rate_bps": 480,
+              "plan": "A-12M"
+            },
+            "actions": [
+              {
+                "action": "PRESENT_QUOTE"
+              }
+            ]
           }
         },
         {
@@ -224,8 +304,14 @@
           "expected": {
             "outcome": "APPROVE",
             "set": {
-              "rate_bps": 700
-            }
+              "rate_bps": 700,
+              "plan": "B-24M"
+            },
+            "actions": [
+              {
+                "action": "PRESENT_QUOTE"
+              }
+            ]
           }
         },
         {
@@ -240,8 +326,14 @@
           "expected": {
             "outcome": "APPROVE",
             "set": {
-              "rate_bps": 680
-            }
+              "rate_bps": 680,
+              "plan": "B-24M"
+            },
+            "actions": [
+              {
+                "action": "PRESENT_QUOTE"
+              }
+            ]
           }
         },
         {
@@ -254,7 +346,12 @@
             "autopay": false
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "REVIEW_PRICE"
+              }
+            ]
           }
         },
         {
@@ -267,7 +364,12 @@
             "autopay": true
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REQUEST_PROFILE"
+              }
+            ]
           }
         }
       ]
@@ -292,7 +394,12 @@
             "set": {
               "late_count": 0,
               "max_days_late": 0
-            }
+            },
+            "actions": [
+              {
+                "action": "CONTINUE_MONITORING"
+              }
+            ]
           }
         },
         {
@@ -307,7 +414,12 @@
             "set": {
               "late_count": 1,
               "max_days_late": 3
-            }
+            },
+            "actions": [
+              {
+                "action": "SEND_REMINDER"
+              }
+            ]
           }
         },
         {
@@ -323,7 +435,12 @@
               "late_count": 2,
               "min_days_late": 3,
               "median_days_late": 4
-            }
+            },
+            "actions": [
+              {
+                "action": "REASSESS_LIMIT"
+              }
+            ]
           }
         },
         {
@@ -337,7 +454,15 @@
             "outcome": "REVIEW",
             "set": {
               "max_days_late": 30
-            }
+            },
+            "actions": [
+              {
+                "action": "PRIORITIZE_REVIEW"
+              },
+              {
+                "action": "PAUSE_LIMIT_INCREASE"
+              }
+            ]
           }
         },
         {
@@ -348,7 +473,12 @@
             "subject": "unknown"
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REQUEST_REPAYMENT_HISTORY"
+              }
+            ]
           }
         }
       ]
@@ -371,7 +501,11 @@
             "application_id": 1
           },
           "expected": {
-            "outcome": "PASS"
+            "outcome": "PASS",
+            "actions": [],
+            "set": {
+              "inquiries_3m": 2
+            }
           }
         },
         {
@@ -383,7 +517,15 @@
             "application_id": 6
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "REVIEW_APPLICATION"
+              }
+            ],
+            "set": {
+              "inquiries_3m": 5
+            }
           }
         },
         {
@@ -395,7 +537,12 @@
             "application_id": 99999999
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REQUEST_DATA"
+              }
+            ]
           }
         }
       ]
@@ -404,8 +551,9 @@
       "title": "授信准入",
       "title_en": "Credit eligibility",
       "pipeline": "credit_admission",
-      "hint_en": "Compare when debt levels trigger a model call or send the application straight to review.",
+      "hint_en": "Loan screening in cents. Above 40% debt skips inference. Above 50% declines.",
       "hint": "负债收入比为 40% 时继续预测，升到 45% 时直接转人工。比较两次模型调用记录和复核参数。",
+      "category": "信贷风控",
       "examples": [
         {
           "name": "授信准入 · APPROVE",
@@ -423,8 +571,21 @@
                 "code": "AFFORDABLE",
                 "visibility": "INTERNAL"
               }
-            ]
-          }
+            ],
+            "actions": []
+          },
+          "models": [
+            {
+              "id": "affordability_risk",
+              "args": {
+                "monthly_income": 1000000,
+                "projected_debt": 400000
+              },
+              "output": {
+                "probability": 0.12
+              }
+            }
+          ]
         },
         {
           "name": "负债收入比 45% · 人工复核",
@@ -454,14 +615,15 @@
             ]
           }
         }
-      ],
-      "category": "信贷风控"
+      ]
     },
     {
       "title": "信用额度",
       "title_en": "Credit limit",
       "pipeline": "credit_limit",
       "hint_en": "Check the amount the applicant can borrow.",
+      "category": "信贷风控",
+      "hint": "并行查询信用和工资报告。金额以分计，资料不全时先补件。",
       "examples": [
         {
           "name": "信用额度 · APPROVE",
@@ -490,13 +652,18 @@
           }
         }
       ],
-      "category": "信贷风控"
+      "comparison": {
+        "scenario": "credit-limit",
+        "case": "report returned without a credit score"
+      }
     },
     {
       "title": "信用评分",
       "title_en": "Credit scoring",
       "pipeline": "credit_scoring",
       "hint_en": "See how late payments and high utilization affect the score.",
+      "category": "信贷风控",
+      "hint": "对比逾期、额度使用率（基点）和信用历史（月）对评分的影响。",
       "examples": [
         {
           "name": "信用评分 · DECLINE",
@@ -519,13 +686,18 @@
           }
         }
       ],
-      "category": "信贷风控"
+      "comparison": {
+        "scenario": "credit-scoring",
+        "case": "below_both"
+      }
     },
     {
       "title": "敞口控制",
       "title_en": "Exposure limits",
       "pipeline": "exposure_control",
       "hint_en": "Check the proposed loan against existing exposure.",
+      "category": "信贷风控",
+      "hint": "核对已有敞口、待处理金额和本次申请之和，金额均为分。",
       "examples": [
         {
           "name": "敞口控制 · REVIEW",
@@ -552,13 +724,18 @@
           }
         }
       ],
-      "category": "信贷风控"
+      "comparison": {
+        "scenario": "exposure-control",
+        "case": "one cent over the ceiling"
+      }
     },
     {
       "title": "逾期管理",
       "title_en": "Delinquency management",
       "pipeline": "overdue_management",
       "hint_en": "See when an overdue account needs review.",
+      "category": "信贷风控",
+      "hint": "根据逾期天数、争议和联系限制选择处置方式。",
       "examples": [
         {
           "name": "逾期管理 · REVIEW",
@@ -585,13 +762,18 @@
           }
         }
       ],
-      "category": "信贷风控"
+      "comparison": {
+        "scenario": "overdue-management",
+        "case": "no_arrears"
+      }
     },
     {
       "title": "按评级报价",
       "title_en": "Rating-based quotes",
       "pipeline": "risk_pricing",
       "hint_en": "Change the credit grade or loan term and compare annual rates.",
+      "category": "信贷风控",
+      "hint": "调整信用等级或贷款月数，比较以基点表示的年利率。",
       "examples": [
         {
           "name": "按评级报价 · APPROVE",
@@ -620,7 +802,10 @@
           }
         }
       ],
-      "category": "信贷风控"
+      "comparison": {
+        "scenario": "risk-pricing",
+        "case": "unknown_grade"
+      }
     },
     {
       "category": "信贷风控",
@@ -628,7 +813,9 @@
       "title_en": "Loan renewal",
       "pipeline": "renewal",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
-      "fixtures": {"neo4j": "guarantor_links"},
+      "fixtures": {
+        "neo4j": "guarantor_links"
+      },
       "hint_en": "Follow the eligibility checks before renewing a loan.",
       "hint": "月供超过核实上限或担保关系触发风险时转复核。同一借款人连续两次转复核提示升级，通过清零；未完成评估不计数。",
       "examples": [
@@ -659,7 +846,14 @@
                 "action": "PREPARE_RENEWAL"
               }
             ]
-          }
+          },
+          "writes": [
+            {
+              "id": "renewal_flags",
+              "key": "gold",
+              "value": 0
+            }
+          ]
         },
         {
           "name": "月供超出一元",
@@ -688,7 +882,14 @@
                 "action": "COUNT_RENEWAL_REVIEW"
               }
             ]
-          }
+          },
+          "writes": [
+            {
+              "id": "renewal_flags",
+              "key": "gold",
+              "value": 1
+            }
+          ]
         },
         {
           "name": "关联违约担保人",
@@ -717,7 +918,14 @@
                 "action": "COUNT_RENEWAL_REVIEW"
               }
             ]
-          }
+          },
+          "writes": [
+            {
+              "id": "renewal_flags",
+              "key": "linked",
+              "value": 1
+            }
+          ]
         },
         {
           "name": "渠道暂停受理",
@@ -748,7 +956,7 @@
         },
         {
           "name": "缺少担保查询授权",
-          "name_en": "Missing payroll records",
+          "name_en": "Missing authorization to check guarantor",
           "request": {
             "operation": "loan.renew",
             "subject": "gold",
@@ -770,11 +978,12 @@
               }
             ],
             "actions": []
-          }
+          },
+          "id": "missing-guarantor-consent"
         },
         {
           "name": "暂无工资记录",
-          "name_en": "Missing authorization to check guarantor",
+          "name_en": "Missing payroll records",
           "request": {
             "operation": "loan.renew",
             "subject": "new",
@@ -804,7 +1013,8 @@
                 }
               }
             ]
-          }
+          },
+          "id": "missing-payroll"
         }
       ]
     }

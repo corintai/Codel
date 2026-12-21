@@ -85,6 +85,16 @@ pipeline:
       results:
         outcome: REVIEW
 
+    - when:
+        all:
+          - results.disclosure_risk.status == "COMPLETED"
+          - any:
+              - model.disclosure_risk.risk < 0
+              - model.disclosure_risk.risk > 1
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVALID_MODEL_OUTPUT, visibility: INTERNAL}]
+
     - when: model.disclosure_risk.risk >= 0.7
       results:
         outcome: REVIEW

@@ -4,5 +4,5 @@ rule:
   when:
     any:
       - facts.task_active == false
-      - facts.granted_dataset == ""
+      - trim(facts.granted_dataset) == ""
       - facts.granted_dataset != facts.requested_dataset

@@ -1,4 +1,4 @@
-"""Provision just the SQL fixtures used by the selected business scenarios."""
+"""Provision just the database fixtures used by the selected business scenarios."""
 from contextlib import contextmanager, ExitStack
 import getpass
 import os
@@ -57,7 +57,7 @@ def check_tools(keys, configured):
         raise RuntimeError("Missing database tools: " + ", ".join(missing))
     if configured:
         tls = ("PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGSSLCRL", "PGSSLCRLDIR")
-        if any(k != MYSQL for k in keys) and any(os.environ.get(k) for k in tls):
+        if any(k in (POSTGRES, RISINGWAVE) for k in keys) and any(os.environ.get(k) for k in tls):
             raise ValueError("Custom PostgreSQL TLS settings are unsupported for test fixtures. Use Docker.")
 
 

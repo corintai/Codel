@@ -105,11 +105,11 @@ fn expected_warnings(domain: &str) -> &'static [&'static str] {
             "pipelines/renewal.yaml/pipeline/decision/3/results/set/payroll_p25_cents payroll_p25",
         ],
         "security" => &[
-            "pipelines/download.yaml/pipeline/decision/2/results/set/average_mb average_mb",
-            "pipelines/download.yaml/pipeline/decision/2/results/set/max_mb max_mb",
-            "pipelines/download.yaml/pipeline/decision/2/results/set/median_mb median_mb",
-            "pipelines/download.yaml/pipeline/decision/2/results/set/min_mb min_mb",
-            "pipelines/download.yaml/pipeline/decision/2/results/set/spread_mb spread_mb",
+            "pipelines/download.yaml/pipeline/decision/3/results/set/average_mb average_mb",
+            "pipelines/download.yaml/pipeline/decision/3/results/set/max_mb max_mb",
+            "pipelines/download.yaml/pipeline/decision/3/results/set/median_mb median_mb",
+            "pipelines/download.yaml/pipeline/decision/3/results/set/min_mb min_mb",
+            "pipelines/download.yaml/pipeline/decision/3/results/set/spread_mb spread_mb",
         ],
         _ => &[],
     }

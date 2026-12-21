@@ -1,0 +1,45 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.blocked_accounts": [
+      "blocked"
+    ],
+    "service.applicant_verification.identity": {
+      "status": 200,
+      "body": {
+        "available": true,
+        "verified": true
+      }
+    },
+    "graph.restricted_account_links": {
+      "complete": true,
+      "count": 0
+    }
+  },
+  "calls": [
+    "list.blocked_accounts",
+    "service.applicant_verification.identity",
+    "graph.restricted_account_links"
+  ],
+  "check_args": {
+    "service.applicant_verification.identity": {
+      "params": {
+        "subject": "normal"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "incomplete graph is different from no links",
+      "responses": {"graph.restricted_account_links": {"complete": false}},
+      "calls": ["list.blocked_accounts", "service.applicant_verification.identity", "graph.restricted_account_links"],
+      "expected": {"outcome": "HOLD", "actions": [{"action": "RECHECK_LINKS"}]}
+    },
+    {
+      "name": "restricted applicant takes precedence over stolen ID",
+      "facts": {"subject": "blocked", "signals": ["stolen_id"]},
+      "calls": ["list.blocked_accounts"],
+      "expected": {"outcome": "DECLINE", "actions": [{"action": "STOP_APPLICATION"}], "set": {"first_hit": "RESTRICTED"}}
+    }
+  ]
+}

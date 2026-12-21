@@ -3,35 +3,41 @@
   "timestamps": {"download_log": "occurred_at", "download_log_history": "occurred_at"},
   "responses": {
     "list.blocked_networks": {"match_type": "PREFIX", "entries": ["quarantine/"]},
-    "graph.session_links": {
-      "complete": true,
-      "count": 1
-    },
-    "lookup.daily_mb": {
-      "found": true,
-      "value": 1200
-    },
-    "feature.downloads": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.download_days": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-11-01T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "model.download_risk": {
-      "probability": 0.9
-    },
-    "state.download_flags": {
-      "found": true,
-      "revision": "r1",
-      "value": 1
-    },
-    "commit": {
-      "committed": true
-    },
-    "feature.used_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.p95_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.device_count": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.average_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.min_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.median_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.max_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}],
-    "feature.spread_mb": [{"subject": "staff", "size_mb": 100, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}]
+    "graph.session_links": {"complete": true, "count": 1},
+    "lookup.daily_mb": {"found": true, "value": 1200},
+    "feature.downloads": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.download_days": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-11-01T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "model.download_risk": {"probability": 0.9},
+    "state.download_flags": {"found": true, "revision": "r1", "value": 1},
+    "commit": {"committed": true},
+    "feature.used_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.p95_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.device_count": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.average_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.min_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.median_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.max_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.spread_mb": [
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ]
   },
   "calls": [
     "list.blocked_networks",
@@ -114,96 +120,40 @@
     },
     {
       "name": "consecutive download alerts escalate",
-      "facts": {
-        "subject": "staff"
-      },
-      "responses": {
-        "graph.session_links": {
-          "complete": true,
-          "count": 0
-        }
-      },
+      "facts": {"subject": "staff"},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}},
       "calls": [
-        "list.blocked_networks",
-        "graph.session_links",
-        "lookup.daily_mb",
-        "feature.downloads",
-        "feature.used_mb",
-        "feature.download_days",
-        "model.download_risk",
-        "feature.p95_mb",
-        "state.download_flags",
-        "feature.average_mb",
-        "feature.max_mb",
-        "feature.median_mb",
-        "feature.min_mb",
-        "feature.spread_mb",
-        "commit"
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "state.download_flags", "feature.average_mb", "feature.max_mb", "feature.median_mb",
+        "feature.min_mb", "feature.spread_mb", "commit"
       ],
       "expected": {
         "outcome": "REVIEW",
-        "actions": [
-          {
-            "action": "OPEN_DOWNLOAD_REVIEW",
-            "params": {
-              "subject": "staff",
-              "size_mb": 400,
-              "escalate": true
-            }
-          }
-        ],
+        "actions": [{"action": "OPEN_DOWNLOAD_REVIEW", "params": {"subject": "staff", "size_mb": 400, "escalate": true}}],
         "set": {
           "consecutive_flags": 2,
           "new_account_limit_hit": false,
           "spike": true,
-          "min_mb": 100,
-          "median_mb": 100,
-          "max_mb": 100,
-          "average_mb": 100,
+          "min_mb": 150,
+          "median_mb": 150,
+          "max_mb": 150,
+          "average_mb": 150,
           "spread_mb": 0
         },
-        "state_after": {
-          "download_flags": 2
-        }
+        "state_after": {"download_flags": 2}
       }
     },
     {
       "name": "normal download clears prior flags",
-      "facts": {
-        "subject": "staff",
-        "download_mb": 100
-      },
-      "responses": {
-        "graph.session_links": {
-          "complete": true,
-          "count": 0
-        },
-        "model.download_risk": {
-          "probability": 0.1
-        }
-      },
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}, "model.download_risk": {"probability": 0.1}},
       "calls": [
-        "list.blocked_networks",
-        "graph.session_links",
-        "lookup.daily_mb",
-        "feature.downloads",
-        "feature.used_mb",
-        "feature.download_days",
-        "model.download_risk",
-        "feature.p95_mb",
-        "feature.device_count",
-        "state.download_flags",
-        "commit"
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "feature.device_count", "state.download_flags", "commit"
       ],
-      "expected": {
-        "outcome": "APPROVE",
-        "set": {
-          "remaining_mb": 1000
-        },
-        "state_after": {
-          "download_flags": 0
-        }
-      }
+      "expected": {"outcome": "APPROVE", "set": {"remaining_mb": 950}, "state_after": {"download_flags": 0}}
     },
     {
       "name": "prediction timeout skips the counter even with a prior alert",
@@ -220,6 +170,133 @@
         "outcome": "HOLD",
         "reasons": [{"code": "DOWNLOAD_LIMIT_UNCONFIRMED", "visibility": "PUBLIC"}]
       }
+    },
+    {
+      "name": "download probability -0.1",
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}, "model.download_risk": {"probability": -0.1}},
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk"
+      ],
+      "expected": {"outcome": "HOLD", "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "download probability 0",
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}, "model.download_risk": {"probability": 0}},
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "feature.device_count", "state.download_flags", "commit"
+      ],
+      "expected": {"outcome": "APPROVE", "set": {"remaining_mb": 950}, "state_after": {"download_flags": 0}}
+    },
+    {
+      "name": "download probability 1",
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}, "model.download_risk": {"probability": 1}},
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "feature.device_count", "state.download_flags", "feature.average_mb", "feature.max_mb",
+        "feature.median_mb", "feature.min_mb", "feature.spread_mb", "commit"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "actions": [{"action": "OPEN_DOWNLOAD_REVIEW", "params": {"subject": "staff", "size_mb": 100, "escalate": true}}],
+        "set": {
+          "consecutive_flags": 2,
+          "new_account_limit_hit": false,
+          "spike": false,
+          "min_mb": 150,
+          "median_mb": 150,
+          "max_mb": 150,
+          "average_mb": 150,
+          "spread_mb": 0
+        },
+        "state_after": {"download_flags": 2}
+      }
+    },
+    {
+      "name": "download probability 1.1",
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}, "model.download_risk": {"probability": 1.1}},
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk"
+      ],
+      "expected": {"outcome": "HOLD", "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "download probability bad",
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {"graph.session_links": {"complete": true, "count": 0}, "model.download_risk": {"probability": "bad"}},
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk"
+      ],
+      "error": "E_TYPE"
+    },
+    {
+      "name": "6 days of history and 100 MB",
+      "facts": {"subject": "staff", "download_mb": 100},
+      "responses": {
+        "graph.session_links": {"complete": true, "count": 0},
+        "model.download_risk": {"probability": 0.1},
+        "feature.download_days": [{"subject": "staff", "occurred_at": "2025-12-26T00:00:00Z", "posted_at": "2025-12-26T00:00:30Z"}]
+      },
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "feature.device_count", "state.download_flags", "commit"
+      ],
+      "expected": {"outcome": "APPROVE", "set": {"remaining_mb": 950}, "state_after": {"download_flags": 0}}
+    },
+    {
+      "name": "6 days of history and 101 MB",
+      "facts": {"subject": "staff", "download_mb": 101},
+      "responses": {
+        "graph.session_links": {"complete": true, "count": 0},
+        "model.download_risk": {"probability": 0.1},
+        "feature.download_days": [{"subject": "staff", "occurred_at": "2025-12-26T00:00:00Z", "posted_at": "2025-12-26T00:00:30Z"}]
+      },
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "feature.device_count", "state.download_flags", "feature.average_mb", "feature.max_mb",
+        "feature.median_mb", "feature.min_mb", "feature.spread_mb", "commit"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "actions": [{"action": "OPEN_DOWNLOAD_REVIEW", "params": {"subject": "staff", "size_mb": 101, "escalate": true}}],
+        "set": {
+          "consecutive_flags": 2,
+          "new_account_limit_hit": true,
+          "spike": false,
+          "min_mb": 150,
+          "median_mb": 150,
+          "max_mb": 150,
+          "average_mb": 150,
+          "spread_mb": 0
+        },
+        "state_after": {"download_flags": 2}
+      }
+    },
+    {
+      "name": "7 days of history and 101 MB",
+      "facts": {"subject": "staff", "download_mb": 101},
+      "responses": {
+        "graph.session_links": {"complete": true, "count": 0},
+        "model.download_risk": {"probability": 0.1},
+        "feature.download_days": [{"subject": "staff", "occurred_at": "2025-12-25T00:00:00Z", "posted_at": "2025-12-25T00:00:30Z"}]
+      },
+      "calls": [
+        "list.blocked_networks", "graph.session_links", "lookup.daily_mb", "feature.downloads",
+        "feature.used_mb", "feature.download_days", "model.download_risk", "feature.p95_mb",
+        "feature.device_count", "state.download_flags", "commit"
+      ],
+      "expected": {"outcome": "APPROVE", "set": {"remaining_mb": 949}, "state_after": {"download_flags": 0}}
     }
   ]
 }

@@ -673,10 +673,19 @@ impl RuntimeConfig {
                 let db: codel_connectors::Neo4j = decode(v)?;
                 db.validate()?;
                 let mapped: BTreeSet<_> = db.assets().collect();
-                let published: BTreeSet<_> = self.resources.iter()
+                let published: BTreeSet<_> = self
+                    .resources
+                    .iter()
                     .filter(|(_, r)| r.provider == name)
-                    .filter_map(|(id, _)| id.strip_prefix("graph.")).collect();
-                if mapped != published || mapped.iter().any(|id| self.contracts[*id]["max_hops"].as_u64().is_none_or(|h| !(1..=64).contains(&h))) {
+                    .filter_map(|(id, _)| id.strip_prefix("graph."))
+                    .collect();
+                if mapped != published
+                    || mapped.iter().any(|id| {
+                        self.contracts[*id]["max_hops"]
+                            .as_u64()
+                            .is_none_or(|h| !(1..=64).contains(&h))
+                    })
+                {
                     return Err(err("E_BINDING", "invalid Neo4j graph mappings or depth"));
                 }
                 self.neo4j.insert(key, db);

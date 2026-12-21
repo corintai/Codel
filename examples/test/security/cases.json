@@ -6,7 +6,7 @@
       "title": "数据导出",
       "title_en": "Data export",
       "pipeline": "export_data",
-      "hint_en": "Check permissions and device status in parallel, including a service outage.",
+      "hint_en": "The directory checks permission and the device service checks trust. Approved exports require masking and audit.",
       "hint": "子流程并行核验权限与设备。服务中断时使用兜底响应，暂缓导出。",
       "examples": [
         {
@@ -17,7 +17,15 @@
             "subject": "staff"
           },
           "expected": {
-            "outcome": "APPROVE"
+            "outcome": "APPROVE",
+            "actions": [
+              {
+                "action": "MASK_IDENTIFIERS"
+              },
+              {
+                "action": "AUDIT_EXPORT"
+              }
+            ]
           }
         },
         {
@@ -28,7 +36,12 @@
             "subject": "untrusted"
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "VERIFY_DEVICE"
+              }
+            ]
           }
         },
         {
@@ -39,7 +52,12 @@
             "subject": "outsider"
           },
           "expected": {
-            "outcome": "DECLINE"
+            "outcome": "DECLINE",
+            "actions": [
+              {
+                "action": "DENY_EXPORT"
+              }
+            ]
           }
         },
         {
@@ -50,7 +68,18 @@
             "subject": "offline"
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "RETRY_CHECKS"
+              }
+            ],
+            "reasons": [
+              {
+                "code": "CHECK_UNAVAILABLE",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         }
       ]
@@ -59,8 +88,9 @@
       "title": "导出审批",
       "title_en": "Export approval",
       "pipeline": "data_export",
-      "hint_en": "Compare the exact destination with the allowlist and inspect approval actions.",
-      "hint": "导出目标必须完整匹配白名单。命中敏感内容时，安全审批动作仅携带导出范围和主管审批状态。",
+      "hint_en": "Sensitive content needs DATA_SECURITY_OFFICER approval within 30 minutes. Large batches also need manager approval.",
+      "hint": "检查目的地和扫描结果。敏感导出需 DATA_SECURITY_OFFICER 在 30 分钟内审批，大批量导出还需主管批准。",
+      "category": "安全",
       "examples": [
         {
           "name": "导出审批 · REVIEW",
@@ -122,14 +152,15 @@
             ]
           }
         }
-      ],
-      "category": "安全"
+      ]
     },
     {
       "title": "数据防护",
       "title_en": "Data protection",
       "pipeline": "data_protection",
       "hint_en": "See when protected data must be held.",
+      "category": "安全",
+      "hint": "先检查工单权限和扫描完整性，再决定是否脱敏并复扫。",
       "examples": [
         {
           "name": "数据防护 · HOLD",
@@ -157,13 +188,18 @@
           }
         }
       ],
-      "category": "安全"
+      "comparison": {
+        "scenario": "data-protection",
+        "case": "clean_response"
+      }
     },
     {
       "title": "特权操作",
       "title_en": "Privileged operations",
       "pipeline": "privileged_operation",
       "hint_en": "Check the approvals required for a privileged operation.",
+      "category": "安全",
+      "hint": "核对变更授权、双人审批以及 MFA 距今是否已满 300 秒。",
       "examples": [
         {
           "name": "特权操作 · HOLD",
@@ -193,13 +229,18 @@
           }
         }
       ],
-      "category": "安全"
+      "comparison": {
+        "scenario": "privileged-operation",
+        "case": "fresh_mfa"
+      }
     },
     {
       "title": "文档访问",
       "title_en": "Document access",
       "pipeline": "resource_access",
       "hint_en": "Inspect how a document access request is authorized.",
+      "category": "安全",
+      "hint": "先验证项目边界，再查文档授权。机密文档还要求管理员身份。",
       "examples": [
         {
           "name": "文档访问 · APPROVE",
@@ -228,7 +269,10 @@
           }
         }
       ],
-      "category": "安全"
+      "comparison": {
+        "scenario": "resource-access",
+        "case": "cross project skips directory"
+      }
     },
     {
       "category": "安全",
@@ -236,7 +280,9 @@
       "title_en": "Download review",
       "pipeline": "download",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
-      "fixtures": {"neo4j": "session_links"},
+      "fixtures": {
+        "neo4j": "session_links"
+      },
       "hint_en": "Compare the requested download with 600 MB already used and a 1200 MB daily limit.",
       "hint": "24 小时内已下载 600 MB，上限 1200 MB。连续两次触发告警时升级处理，正常放行后清零，未评分不计数。",
       "examples": [
@@ -275,7 +321,25 @@
               "average_mb": 200,
               "new_account_limit_hit": false
             }
-          }
+          },
+          "writes": [
+            {
+              "id": "download_flags",
+              "key": "staff",
+              "value": 1
+            }
+          ],
+          "models": [
+            {
+              "id": "download_risk",
+              "args": {
+                "size_mb": 400
+              },
+              "output": {
+                "probability": 0.85
+              }
+            }
+          ]
         },
         {
           "name": "老账号单笔超过新账号上限",
@@ -295,8 +359,27 @@
             "outcome": "APPROVE",
             "set": {
               "remaining_mb": 400
+            },
+            "actions": []
+          },
+          "writes": [
+            {
+              "id": "download_flags",
+              "key": "staff",
+              "value": 0
             }
-          }
+          ],
+          "models": [
+            {
+              "id": "download_risk",
+              "args": {
+                "size_mb": 200
+              },
+              "output": {
+                "probability": 0.1
+              }
+            }
+          ]
         },
         {
           "name": "超出额度一兆字节",
@@ -319,7 +402,8 @@
                 "code": "DOWNLOAD_LIMIT_UNCONFIRMED",
                 "visibility": "PUBLIC"
               }
-            ]
+            ],
+            "actions": []
           }
         },
         {

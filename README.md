@@ -25,10 +25,11 @@ cd Codel
 
 Press Enter twice to explore loan underwriting. Compare decisions, inspect
 the policy and change a payment to see when approval turns into review.
-The script builds the CLI on first use. Local scenarios need no Docker.
-[SQL scenarios](docs/guides/quickstart.md#test-database-bindings) create
-and clean up their own data. Run `./quickstart.sh --all --docker` for all
-112 cases with Docker and `psql`, or use `--configured` with test servers.
+The script builds the CLI on first use. Run `./quickstart.sh --all` for 80
+local cases without Docker. Run `./quickstart.sh --all --docker` for all
+112 cases with Docker and `psql`. [Database scenarios](docs/guides/quickstart.md#test-database-bindings)
+create and remove synthetic data. With `--configured`, SQL uses test servers
+and Neo4j still runs in a disposable Docker container.
 
 ## Install the CLI
 

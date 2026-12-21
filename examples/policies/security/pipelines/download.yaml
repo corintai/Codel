@@ -46,7 +46,11 @@ pipeline:
 
     - id: assess
       ruleset: download_score
-      when: results.download_risk.status == "COMPLETED"
+      when:
+        all:
+          - results.download_risk.status == "COMPLETED"
+          - model.download_risk.probability >= 0
+          - model.download_risk.probability <= 1
       next: dispatch
 
     - id: dispatch
@@ -91,6 +95,16 @@ pipeline:
         actions:
           - action: COUNT_ISOLATED_DOWNLOAD
             to: isolated_download_counter
+
+    - when:
+        all:
+          - results.download_risk.status == "COMPLETED"
+          - any:
+              - model.download_risk.probability < 0
+              - model.download_risk.probability > 1
+      results:
+        outcome: HOLD
+        reasons: [{code: INVALID_MODEL_OUTPUT, visibility: INTERNAL}]
 
     - when: results.assess.status == "SKIPPED"
       results:

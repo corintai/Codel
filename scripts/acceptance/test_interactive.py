@@ -52,7 +52,7 @@ class InteractiveTests(unittest.TestCase):
         self.assertEqual(jobs[-1].required_bindings, ("CORINT_SCENARIO_POSTGRES_URL",))
         self.assertIn("--configured", jobs[-1].command)
         self.assertEqual(requirements(self.jobs("scenario", "--domain", "risk", "--configured")),
-                         {"git", "cargo", "mysql"})
+                         {"git", "cargo", "mysql", "docker"})
 
     def test_configured_checks_tools_and_tls_before_prompt(self):
         command = ["scenario", "--domain", "fraud", "--group", "city_payment", "--configured"]

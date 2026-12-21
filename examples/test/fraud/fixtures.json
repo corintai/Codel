@@ -1,5 +1,13 @@
 {
   "as_of": 1767225600,
   "responses": {},
-  "calls": []
+  "calls": [],
+  "cases": [
+    {
+      "name": "refunded amount exceeds paid total",
+      "facts": {"refund": {"order_id": "ORD-123456", "paid": 1000, "refunded": 1001, "requested": 1, "destination": "original"}},
+      "calls": [],
+      "expected": {"outcome": "HOLD", "actions": [{"action": "RECONCILE_ORDER"}]}
+    }
+  ]
 }

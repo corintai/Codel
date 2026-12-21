@@ -56,7 +56,11 @@ fn domain_registries_have_offline_baselines_and_routed_examples() {
             .join("bindings.yaml")
             .is_file());
         let report = run(&p, &["test"], true);
-        let baseline_cases = if domain == "agent-governance" { 6 } else { 1 };
+        let baseline_cases = match domain {
+            "agent-governance" => 6,
+            "fraud" => 2,
+            _ => 1,
+        };
         assert_eq!(report["cases"], baseline_cases, "{domain}");
         let suite: Value = serde_json::from_slice(
             &fs::read(examples().join("test").join(domain).join("cases.json")).unwrap(),
@@ -152,7 +156,7 @@ fn all_scenarios_share_their_domain_registry() {
             }
         }
     }
-    assert_eq!(count, 27);
+    assert_eq!(count, 31);
 }
 
 #[test]
@@ -484,4 +488,28 @@ fn a_typed_intent_only_plans_delivery_with_a_destination() {
         json!([{"action":"BLOCK_TRANSFER"}])
     );
     assert_eq!(local["dispatch_plan"], json!([]));
+}
+
+#[test]
+fn live_examples_are_explicit_and_cannot_override_offline_tests() {
+    for args in [
+        vec!["test", "--offline", "--examples", "examples", "-p", "fraud"],
+        vec![
+            "test",
+            "--examples",
+            "examples",
+            "-p",
+            "fraud",
+            "--fixture",
+            "cases.json",
+        ],
+        vec!["test", "--group", "login", "-p", "fraud"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codel"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--examples"));
+    }
 }

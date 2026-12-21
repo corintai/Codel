@@ -54,6 +54,41 @@ class Documentation(unittest.TestCase):
                 self.git("add", "-u")
                 list(docs.documents(self.root))
 
+    def test_retired_directory_rejected_before_filtering_by_extension(self):
+        for name in ("docs/archive/backtesting/old.md", "docs/Archive/notes.txt",
+                     "docs/archive/.gitkeep", "docs/archive/assets/diagram.svg"):
+            with self.subTest(name=name):
+                file = self.write(name)
+                for state in ("untracked", "tracked", "unstaged removal"):
+                    if state == "tracked":
+                        self.git("add", name)
+                    elif state == "unstaged removal":
+                        file.unlink()
+                    with self.assertRaisesRegex(ValueError, "Git history"):
+                        list(docs.documents(self.root))
+                self.git("add", "-u")
+                list(docs.documents(self.root))
+
+    def test_retired_directory_cannot_be_reintroduced_as_a_symlink(self):
+        (self.root / "docs/archive").symlink_to("packages", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Git history"):
+            list(docs.documents(self.root))
+        self.write(".gitignore", "/docs/archive\n")
+        with self.assertRaisesRegex(ValueError, "unresolved link"):
+            docs.links(self.write("docs/index.md", "[Old](archive/README.md)"), self.root)
+
+    def test_retired_links_fail_even_with_ignored_local_copy(self):
+        self.write(".gitignore", "/docs/archive/\n")
+        self.write("docs/archive/backtesting/old.md", "# Old")
+        guide = "docs/domains/backtesting/design.md"
+        for link in ("../../archive/backtesting/old.md#old", "../../%61rchive/",
+                     "https://github.com/corintai/Codel/tree/main/docs/archive"):
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, "unresolved link"):
+                docs.links(self.write(guide, f"[Old]({link})"), self.root)
+        self.write("docs/archive-format.md", "# Archive format")
+        docs.links(self.write(guide, "[Format](../../archive-format.md)"), self.root)
+        self.assertIn("docs/archive-format.md", set(docs.documents(self.root)))
+
     def test_missing_untracked_and_symlinked_package_docs(self):
         name = "docs/packages/README.md"
         self.git("rm", "-q", "--cached", name)
@@ -108,7 +143,6 @@ class Documentation(unittest.TestCase):
                     '[link](missing.md "title")']:
             with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "unresolved link"):
                 docs.links(self.write("guide.md", ref), self.root)
-
 
     def test_offline_exports_reject_online_urls_and_cross_boundary_references(self):
         self.write("docs/README.md")

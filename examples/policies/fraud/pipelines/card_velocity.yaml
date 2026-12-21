@@ -10,25 +10,11 @@ pipeline:
   step:
     - id: evaluate
       ruleset: card_velocity_risk
-      when: feature.declines_10m != null
       next: end
 
+  # COUNT is zero on an empty window. A failed query aborts evaluation.
   decision:
-    - when:
-        all:
-          - results.evaluate.status == "COMPLETED"
-          - results.evaluate.signal == "REVIEW"
-      results:
-        outcome: REVIEW
-        actions:
-          - action: VERIFY_CARD
-        set:
-          declines_10m: "${feature.declines_10m}"
-
-    - when:
-        all:
-          - results.evaluate.status == "COMPLETED"
-          - results.evaluate.signal == "PASS"
+    - when: results.evaluate.signal == "PASS"
       results:
         outcome: PASS
         set:
@@ -36,6 +22,8 @@ pipeline:
 
     - default: true
       results:
-        outcome: HOLD
+        outcome: REVIEW
         actions:
-          - action: REQUEST_DATA
+          - action: VERIFY_CARD
+        set:
+          declines_10m: "${feature.declines_10m}"

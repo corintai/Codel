@@ -16,34 +16,15 @@
     "service.transfer_identity.verify"
   ],
   "check_args": {
-    "service.transfer_identity.verify": {
-      "params": {
-        "id": "tx/7",
-        "sender": "u1",
-        "amount": 125000
-      }
-    }
+    "service.transfer_identity.verify": {"params": {"id": "tx/7", "sender": "u1", "amount": 125000}},
+    "model.transfer_fraud_risk": {"sender": "u1", "cents": 125000}
   },
   "cases": [
     {
       "name": "low risk bypasses verification",
-      "responses": {
-        "model.transfer_fraud_risk": {
-          "probability": 0.79
-        }
-      },
-      "calls": [
-        "model.transfer_fraud_risk"
-      ],
-      "expected": {
-        "outcome": "APPROVE",
-        "reasons": [
-          {
-            "code": "TRANSFER_VERIFIED",
-            "visibility": "INTERNAL"
-          }
-        ]
-      }
+      "responses": {"model.transfer_fraud_risk": {"probability": 0.79}},
+      "calls": ["model.transfer_fraud_risk"],
+      "expected": {"outcome": "APPROVE", "reasons": [{"code": "TRANSFER_LOW_RISK", "visibility": "INTERNAL"}], "actions": []}
     },
     {
       "name": "extreme risk bypasses verification",
@@ -256,43 +237,89 @@
     },
     {
       "name": "invalid probability",
-      "responses": {
-        "model.transfer_fraud_risk": {
-          "probability": -0.001
-        }
-      },
-      "calls": [
-        "model.transfer_fraud_risk"
-      ],
+      "responses": {"model.transfer_fraud_risk": {"probability": -0.001}},
+      "calls": ["model.transfer_fraud_risk"],
       "expected": {
-        "outcome": "DECLINE",
-        "reasons": [
-          {
-            "code": "TRANSFER_RISK_HIGH",
-            "visibility": "INTERNAL"
-          }
-        ]
+        "outcome": "REVIEW",
+        "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}],
+        "actions": []
       }
     },
     {
       "name": "just below verification threshold",
-      "responses": {
-        "model.transfer_fraud_risk": {
-          "probability": 0.7999
-        }
-      },
-      "calls": [
-        "model.transfer_fraud_risk"
-      ],
+      "responses": {"model.transfer_fraud_risk": {"probability": 0.7999}},
+      "calls": ["model.transfer_fraud_risk"],
+      "expected": {"outcome": "APPROVE", "reasons": [{"code": "TRANSFER_LOW_RISK", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "invalid sender_id (\"\")",
+      "facts": {"sender_id": ""},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INVALID_TRANSFER", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "invalid transfer_id (\"\")",
+      "facts": {"transfer_id": ""},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INVALID_TRANSFER", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "invalid transfer_id (\"spaces\")",
+      "facts": {"transfer_id": "   "},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INVALID_TRANSFER", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "invalid sender_id (\"spaces\")",
+      "facts": {"sender_id": "　 "},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INVALID_TRANSFER", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "invalid amount_cents (0)",
+      "facts": {"amount_cents": 0},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INVALID_TRANSFER", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "invalid amount_cents (-1)",
+      "facts": {"amount_cents": -1},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INVALID_TRANSFER", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.transfer_fraud_risk returns 0",
+      "responses": {"model.transfer_fraud_risk": {"probability": 0}},
+      "calls": ["model.transfer_fraud_risk"],
+      "expected": {"outcome": "APPROVE", "reasons": [{"code": "TRANSFER_LOW_RISK", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.transfer_fraud_risk returns 1",
+      "responses": {"model.transfer_fraud_risk": {"probability": 1}},
+      "calls": ["model.transfer_fraud_risk"],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "TRANSFER_RISK_HIGH", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "model.transfer_fraud_risk returns 1.1",
+      "responses": {"model.transfer_fraud_risk": {"probability": 1.1}},
+      "calls": ["model.transfer_fraud_risk"],
       "expected": {
-        "outcome": "APPROVE",
-        "reasons": [
-          {
-            "code": "TRANSFER_VERIFIED",
-            "visibility": "INTERNAL"
-          }
-        ]
+        "outcome": "REVIEW",
+        "reasons": [{"code": "INVALID_MODEL_OUTPUT", "visibility": "INTERNAL"}],
+        "actions": []
       }
+    },
+    {
+      "name": "prediction timeout",
+      "responses": {"model.transfer_fraud_risk": {"error": "E_TIMEOUT"}},
+      "calls": ["model.transfer_fraud_risk"],
+      "expected": {"outcome": "REVIEW", "reasons": [], "actions": []}
+    },
+    {
+      "name": "model.transfer_fraud_risk returns bad",
+      "responses": {"model.transfer_fraud_risk": {"probability": "bad"}},
+      "calls": ["model.transfer_fraud_risk"],
+      "error": "E_TYPE"
     }
   ]
 }

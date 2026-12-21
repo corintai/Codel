@@ -5,4 +5,4 @@ rule:
     any:
       - trim(facts.requester_id) == ""
       - trim(facts.approver_id) == ""
-      - facts.requester_id == facts.approver_id
+      - trim(facts.requester_id) == trim(facts.approver_id)

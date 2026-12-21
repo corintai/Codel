@@ -6,7 +6,7 @@
       "title": "转账风控",
       "title_en": "Transfer risk",
       "pipeline": "transfer",
-      "hint_en": "Compare the transfer with the last 30 days of posted transactions.",
+      "hint_en": "CNY. The 30-day mean and 1-hour total exclude transfers not yet visible at decision time.",
       "hint": "金额突增时返回近 30 天的均值、95 分位和标准差。未入账的流水不参与统计。对比「分散转出」与「熟客减分」，观察相同历史流水下收款人和金额对评分的影响。",
       "examples": [
         {
@@ -19,7 +19,16 @@
             "new_payee": false
           },
           "expected": {
-            "outcome": "APPROVE"
+            "outcome": "APPROVE",
+            "actions": [
+              {
+                "action": "ALLOW_TRANSFER"
+              }
+            ],
+            "set": {
+              "mean_30d_cny": 500,
+              "payees_1h": 1
+            }
           }
         },
         {
@@ -38,7 +47,12 @@
               "p95_30d_cny": 590,
               "stddev_30d_cny": 82,
               "payees_1h": 1
-            }
+            },
+            "actions": [
+              {
+                "action": "VERIFY_PAYEE"
+              }
+            ]
           }
         },
         {
@@ -54,8 +68,20 @@
             "outcome": "DECLINE",
             "set": {
               "sent_1h_cny": 10000,
-              "payees_1h": 3
-            }
+              "payees_1h": 3,
+              "mean_30d_cny": 2500
+            },
+            "actions": [
+              {
+                "action": "BLOCK_TRANSFER"
+              }
+            ],
+            "reasons": [
+              {
+                "code": "TRANSFER_RISK",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         },
         {
@@ -68,7 +94,16 @@
             "new_payee": false
           },
           "expected": {
-            "outcome": "APPROVE"
+            "outcome": "APPROVE",
+            "actions": [
+              {
+                "action": "ALLOW_TRANSFER"
+              }
+            ],
+            "set": {
+              "mean_30d_cny": 2500,
+              "payees_1h": 3
+            }
           }
         },
         {
@@ -81,7 +116,12 @@
             "new_payee": true
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "VERIFY_FIRST_TRANSFER"
+              }
+            ]
           }
         }
       ]
@@ -92,7 +132,9 @@
       "title_en": "Application verification",
       "pipeline": "application",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
-      "fixtures": {"neo4j": "restricted_account_links"},
+      "fixtures": {
+        "neo4j": "restricted_account_links"
+      },
       "hint_en": "Follow the checks for identity misuse and connections to restricted accounts.",
       "hint": "名单和冒用信号按顺序否决。通过后再调用身份核验服务，检查两跳内关联的受限账户。",
       "examples": [
@@ -105,7 +147,12 @@
             "signals": []
           },
           "expected": {
-            "outcome": "PASS"
+            "outcome": "PASS",
+            "actions": [
+              {
+                "action": "CONTINUE_APPLICATION"
+              }
+            ]
           }
         },
         {
@@ -122,7 +169,12 @@
             "outcome": "DECLINE",
             "set": {
               "first_hit": "RESTRICTED"
-            }
+            },
+            "actions": [
+              {
+                "action": "STOP_APPLICATION"
+              }
+            ]
           }
         },
         {
@@ -140,7 +192,12 @@
             "outcome": "DECLINE",
             "set": {
               "first_hit": "IMPERSONATION"
-            }
+            },
+            "actions": [
+              {
+                "action": "STOP_APPLICATION"
+              }
+            ]
           }
         },
         {
@@ -152,7 +209,12 @@
             "signals": []
           },
           "expected": {
-            "outcome": "DECLINE"
+            "outcome": "DECLINE",
+            "actions": [
+              {
+                "action": "REJECT_IDENTITY"
+              }
+            ]
           }
         },
         {
@@ -164,7 +226,12 @@
             "signals": []
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "REVIEW_LINKED_APPLICATIONS"
+              }
+            ]
           }
         },
         {
@@ -176,7 +243,12 @@
             "signals": []
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "RETRY_IDENTITY"
+              }
+            ]
           }
         },
         {
@@ -191,7 +263,12 @@
             ]
           },
           "expected": {
-            "outcome": "PASS"
+            "outcome": "PASS",
+            "actions": [
+              {
+                "action": "CONTINUE_APPLICATION"
+              }
+            ]
           }
         }
       ]
@@ -201,7 +278,7 @@
       "title": "退款审核",
       "title_en": "Refund review",
       "pipeline": "refund",
-      "hint_en": "Compare refund requests against the 600 remaining on the order.",
+      "hint_en": "Paid 1,000 CNY less 400 refunded leaves 600. Try 601 or change the destination.",
       "hint": "订单已付 1000 元，已退 400 元。比较申请 600 元和 601 元的结果，也可修改订单号或退款去向。",
       "examples": [
         {
@@ -222,7 +299,12 @@
             "outcome": "APPROVE",
             "set": {
               "remaining_cny": 400
-            }
+            },
+            "actions": [
+              {
+                "action": "REFUND_TO_ORIGINAL"
+              }
+            ]
           }
         },
         {
@@ -243,7 +325,12 @@
             "outcome": "APPROVE",
             "set": {
               "remaining_cny": 0
-            }
+            },
+            "actions": [
+              {
+                "action": "REFUND_TO_ORIGINAL"
+              }
+            ]
           }
         },
         {
@@ -264,7 +351,18 @@
             "outcome": "DECLINE",
             "set": {
               "available_cny": 600
-            }
+            },
+            "actions": [
+              {
+                "action": "STOP_REFUND"
+              }
+            ],
+            "reasons": [
+              {
+                "code": "REFUND_EXCEEDS_BALANCE",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         },
         {
@@ -282,7 +380,12 @@
             }
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "VERIFY_DESTINATION"
+              }
+            ]
           }
         },
         {
@@ -300,7 +403,12 @@
             }
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "VERIFY_ORDER"
+              }
+            ]
           }
         }
       ]
@@ -311,7 +419,9 @@
       "title_en": "Login risk",
       "pipeline": "login",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
-      "fixtures": {"neo4j": "restricted_account_links"},
+      "fixtures": {
+        "neo4j": "restricted_account_links"
+      },
       "hint_en": "See how account age, failed logins and device links affect login risk.",
       "hint": "按账户天数折算登录失败频率，再结合名单和设备关联评分。",
       "examples": [
@@ -323,7 +433,8 @@
             "subject": "normal"
           },
           "expected": {
-            "outcome": "PASS"
+            "outcome": "PASS",
+            "actions": []
           }
         },
         {
@@ -336,8 +447,14 @@
           "expected": {
             "outcome": "DECLINE",
             "set": {
-              "failures": 6
-            }
+              "failures": 6,
+              "age_days": 1
+            },
+            "actions": [
+              {
+                "action": "BLOCK_LOGIN"
+              }
+            ]
           },
           "default": true
         },
@@ -349,7 +466,12 @@
             "subject": "linked"
           },
           "expected": {
-            "outcome": "REVIEW"
+            "outcome": "REVIEW",
+            "actions": [
+              {
+                "action": "REQUIRE_MFA"
+              }
+            ]
           }
         },
         {
@@ -360,7 +482,18 @@
             "subject": "blocked"
           },
           "expected": {
-            "outcome": "DECLINE"
+            "outcome": "DECLINE",
+            "actions": [
+              {
+                "action": "BLOCK_LOGIN"
+              }
+            ],
+            "reasons": [
+              {
+                "code": "ACCOUNT_RESTRICTED",
+                "visibility": "PUBLIC"
+              }
+            ]
           }
         }
       ]
@@ -385,7 +518,8 @@
             "outcome": "PASS",
             "set": {
               "declines_10m": 1
-            }
+            },
+            "actions": []
           }
         },
         {
@@ -399,7 +533,12 @@
             "outcome": "REVIEW",
             "set": {
               "declines_10m": 3
-            }
+            },
+            "actions": [
+              {
+                "action": "VERIFY_CARD"
+              }
+            ]
           }
         }
       ]
@@ -421,7 +560,11 @@
             "subject": "sim_pay_000001"
           },
           "expected": {
-            "outcome": "PASS"
+            "outcome": "PASS",
+            "actions": [],
+            "set": {
+              "city_payments_7d": 4
+            }
           }
         },
         {
@@ -435,7 +578,12 @@
             "outcome": "REVIEW",
             "set": {
               "city_payments_7d": 0
-            }
+            },
+            "actions": [
+              {
+                "action": "VERIFY_LOCATION"
+              }
+            ]
           }
         },
         {
@@ -446,7 +594,12 @@
             "subject": "sim_pay_missing"
           },
           "expected": {
-            "outcome": "HOLD"
+            "outcome": "HOLD",
+            "actions": [
+              {
+                "action": "REQUEST_DATA"
+              }
+            ]
           }
         }
       ]
@@ -457,6 +610,7 @@
       "pipeline": "account_takeover",
       "hint_en": "See when a blocked device makes a login history lookup unnecessary.",
       "hint": "先查禁用设备编号，再查禁用设备系列。任意命中都会跳过登录历史查询。",
+      "category": "反欺诈",
       "examples": [
         {
           "name": "账户接管 · REVIEW",
@@ -509,16 +663,19 @@
             ]
           }
         }
-      ],
-      "category": "反欺诈"
+      ]
     },
     {
       "title": "团伙欺诈",
       "title_en": "Fraud ring detection",
       "pipeline": "fraud_ring",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
-      "fixtures": {"neo4j": "fraud_account_links"},
+      "fixtures": {
+        "neo4j": "fraud_account_links"
+      },
       "hint_en": "Inspect the signals linking this request to a fraud ring.",
+      "category": "反欺诈",
+      "hint": "通过收款账户和支付工具的关联，识别团伙风险。",
       "examples": [
         {
           "name": "团伙欺诈 · DECLINE",
@@ -544,13 +701,18 @@
           }
         }
       ],
-      "category": "反欺诈"
+      "comparison": {
+        "scenario": "fraud-ring",
+        "case": "same device counted once"
+      }
     },
     {
       "title": "身份反欺诈",
       "title_en": "Identity fraud",
       "pipeline": "identity_fraud",
       "hint_en": "Find the identity signals that trigger manual review.",
+      "category": "反欺诈",
+      "hint": "对照证件状态、人脸核验和证件撤销结果。",
       "examples": [
         {
           "name": "身份反欺诈 · REVIEW",
@@ -577,13 +739,18 @@
           }
         }
       ],
-      "category": "反欺诈"
+      "comparison": {
+        "scenario": "identity-fraud",
+        "case": "both_match"
+      }
     },
     {
       "title": "支付取证",
       "title_en": "Payment evidence",
       "pipeline": "prepare_payment",
       "hint_en": "Inspect the evidence collected before making a payment decision.",
+      "category": "反欺诈",
+      "hint": "先查询交易历史、名单与外部评估，将输出映射为支付决策的 evidence。",
       "examples": [
         {
           "name": "支付取证 · PASS",
@@ -659,18 +826,30 @@
             "set": {
               "loyal_customer": true,
               "payment_count_1h": 3,
-              "average_amount_cents": 80000
-            }
+              "average_amount_cents": 80000,
+              "blocked_email": false,
+              "explanation_present": true,
+              "provider_available": true,
+              "provider_score": 20
+            },
+            "reasons": [
+              {
+                "code": "FACTS_READY",
+                "visibility": "INTERNAL"
+              }
+            ],
+            "actions": []
           }
         }
-      ],
-      "category": "反欺诈"
+      ]
     },
     {
       "title": "支付决策",
       "title_en": "Payment decision",
       "pipeline": "payment",
       "hint_en": "See which payment signals trigger review.",
+      "category": "反欺诈",
+      "hint": "由宿主传入准备好的 evidence，观察哪些信号触发支付复核。",
       "examples": [
         {
           "name": "支付决策 · REVIEW",
@@ -713,13 +892,18 @@
           }
         }
       ],
-      "category": "反欺诈"
+      "comparison": {
+        "scenario": "payment",
+        "case": "blocked_before_child"
+      }
     },
     {
       "title": "优惠滥用",
       "title_en": "Promotion abuse",
       "pipeline": "promotion_abuse",
       "hint_en": "Inspect the conditions that flag suspected promotion abuse.",
+      "category": "反欺诈",
+      "hint": "结合重复领取、设备封禁和 24 小时内的账号数判断活动滥用。",
       "examples": [
         {
           "name": "优惠滥用 · REVIEW",
@@ -746,13 +930,18 @@
           }
         }
       ],
-      "category": "反欺诈"
+      "comparison": {
+        "scenario": "promotion-abuse",
+        "case": "two_accounts"
+      }
     },
     {
       "title": "转账核验",
       "title_en": "Transfer verification",
       "pipeline": "transfer_verification",
-      "hint_en": "Check whether verification is sufficient to approve the transfer.",
+      "hint_en": "Cents. Below 0.80 skips verification. From 0.80 to below 0.95 verify the sender. At 0.95 decline.",
+      "category": "反欺诈",
+      "hint": "金额以分计。风险低于 0.80 免验，达到 0.95 拒绝，中间区间核验发送人。",
       "examples": [
         {
           "name": "转账核验 · APPROVE",
@@ -770,11 +959,27 @@
                 "code": "TRANSFER_VERIFIED",
                 "visibility": "INTERNAL"
               }
-            ]
-          }
+            ],
+            "actions": []
+          },
+          "models": [
+            {
+              "id": "transfer_fraud_risk",
+              "args": {
+                "sender": "u1",
+                "cents": 125000
+              },
+              "output": {
+                "probability": 0.8
+              }
+            }
+          ]
         }
       ],
-      "category": "反欺诈"
+      "comparison": {
+        "scenario": "transfer-verification",
+        "case": "identity mismatch"
+      }
     },
     {
       "category": "反欺诈",
@@ -800,7 +1005,14 @@
                 "action": "VERIFY_PAYEE"
               }
             ]
-          }
+          },
+          "writes": [
+            {
+              "id": "payee_challenges",
+              "key": "regular",
+              "value": 1
+            }
+          ]
         },
         {
           "name": "再次超出常用区间",
@@ -828,7 +1040,14 @@
                 }
               }
             ]
-          }
+          },
+          "writes": [
+            {
+              "id": "payee_challenges",
+              "key": "regular",
+              "value": 2
+            }
+          ]
         },
         {
           "name": "回到历史中位数",
@@ -843,8 +1062,16 @@
             "outcome": "APPROVE",
             "set": {
               "transfer_limit": 1000
+            },
+            "actions": []
+          },
+          "writes": [
+            {
+              "id": "payee_challenges",
+              "key": "regular",
+              "value": 0
             }
-          }
+          ]
         },
         {
           "name": "冻结的收款账号",

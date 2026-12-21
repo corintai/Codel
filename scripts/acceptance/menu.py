@@ -4,6 +4,7 @@ import shlex
 
 from reporting import duration, estimate
 from suite import DOMAINS, MODES, groups
+from examples.test.scenario_databases import NEO4J, prerequisites, required
 
 PRIMARY = {
     "fast": "Quick Test",
@@ -72,7 +73,7 @@ def scenarios():
             return None
         key = domain[0]
         if key == "all":
-            print("SQL and graph cases use disposable Docker databases by default.")
+            print("SQL uses disposable Docker databases by default. Neo4j always needs Docker.")
             return ["scenario"], True
         rows = domains[key]
         choices = {}
@@ -86,9 +87,13 @@ def scenarios():
             continue
         chosen = [rows[name] for name in selected] if selected else rows.values()
         print(f"Selected {inventory(chosen)}.")
-        uses_sql = any(g.get("requires_env") for g in chosen)
+        keys = required(chosen)
+        uses_sql = any(key != NEO4J for key in keys)
+        if NEO4J in keys:
+            print("Neo4j always runs in a disposable Docker container.")
         if uses_sql:
-            print("Docker will start temporary databases by default." + (" This also requires psql." if any(g.get("requires_env") in ("CORINT_SCENARIO_POSTGRES_URL", "CORINT_SCENARIO_RISINGWAVE_URL") for g in chosen) else ""))
+            print("Docker will start temporary databases by default." +
+                  (" This also requires psql." if "psql" in prerequisites(keys, False) else ""))
         args = ["scenario", "--domain", key]
         for name in selected:
             args.extend(["--group", name])

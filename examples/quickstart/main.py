@@ -6,14 +6,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-from examples.test.run import ROOT, DOMAINS, groups, matches, check_bindings, select_groups
-from examples.test.scenario_databases import configuration, required, handle_termination, check_tools, prerequisites
+from examples.test import scenario_graph
+from examples.test.inventory import ROOT, DOMAINS, START, groups, plan
+from examples.test.contracts import verify
+from examples.test.run import check_bindings, select_groups
+from examples.test.scenario_databases import NEO4J, configuration, required, handle_termination, check_tools, prerequisites
 from .engine import build, explain, session, source
-from .menu import choose, explore, numbered, show, summary
-
-
-TITLES = {"risk": "Credit Risk", "fraud": "Fraud Prevention", "security": "Data Security",
-          "agent-governance": "Agent Governance"}
+from .menu import choose, comparison_text, explore, numbered, request_line, summary
 
 
 def select(suites):
@@ -21,7 +20,7 @@ def select(suites):
     while True:
         print("\nWelcome to Codel\nExplore a decision, inspect the policy or change the input.\n")
         for key, domain in domains.items():
-            print(f"  {key}. {TITLES[domain]} ({len(suites[domain])} scenarios)")
+            print(f"  {key}. {DOMAINS[domain]} ({len(suites[domain])} scenarios)  ·  Start with {START[domain]}")
         print("  5. Run All Scenarios\n  0. Exit")
         key = choose("Choose a domain", [*domains, "5", "0"], "1")
         if key == "0":
@@ -32,11 +31,14 @@ def select(suites):
         domain = domains[key]
         options = numbered(suites[domain])
         while True:
-            print(f"\n{TITLES[domain]}")
+            print(f"\n{DOMAINS[domain]}")
+            default = next(k for k, g in options.items() if g["pipeline"] == START[domain])
             for number, group in options.items():
-                suffix = " [SQL]" if group.get("requires_env") else ""
+                suffix = " [Neo4j]" if group.get("fixtures", {}).get("neo4j") else " [SQL]" if group.get("requires_env") else ""
+                if number == default:
+                    suffix += " [Recommended]"
                 print(f'  {number:>2}. {group["title_en"]}{suffix}')
-            key = choose("Scenario  ·  A Run domain  ·  0 Back  ·  Q Quit", [*options, "a", "0"], "1")
+            key = choose("Scenario  ·  A Run domain  ·  0 Back  ·  Q Quit", [*options, "a", "0"], default)
             if key == "0":
                 break
             if key == "a":
@@ -56,11 +58,18 @@ def setup(selection, args):
         check_tools(keys, True)
         return True, configuration(keys, interactive=not (args.all or args.group))
     if not args.all and sys.stdin.isatty():
-        print("SQL bindings for this selection: " + ", ".join(keys))
+        print("External bindings for this selection: " + ", ".join(keys))
+        if NEO4J in keys:
+            print("Neo4j always uses a disposable Docker container.")
+            if keys == [NEO4J]:
+                if choose("D Disposable Docker  ·  S Skip", ["d", "s"], "s") == "s":
+                    return False, None
+                check_tools(keys, False)
+                return True, None
         print("Test data will be generated and removed automatically.")
         if "psql" in prerequisites(keys, False):
             print("PostgreSQL and RisingWave scenarios require psql, including in Docker mode.")
-        mode = choose("D Disposable Docker  ·  C Configure test servers  ·  S Skip SQL", ["d", "c", "s"], "s")
+        mode = choose("D Disposable Docker  ·  C Configure SQL servers  ·  S Skip external", ["d", "c", "s"], "s")
         if mode != "s":
             check_tools(keys, mode == "c")
         if mode == "c":
@@ -70,32 +79,47 @@ def setup(selection, args):
 
 
 def run(cli, selection, external, configured, interactive):
+    needed = required(g for items in selection.values() for g in items)
+    with scenario_graph.database(external and NEO4J in needed) as graph:
+        return run_groups(cli, selection, external, configured, interactive, graph)
+
+
+def run_groups(cli, selection, external, configured, interactive, graph):
     passed = failed = skipped = 0
     quit_requested = False
     for domain, items in selection.items():
         active = []
         for group in items:
-            if group.get("requires_env") and not external:
+            if required([group]) and not external:
                 count = len(group["examples"])
                 print(f'Skipping {group["title_en"]} ({count} cases). Run ./quickstart.sh --docker or --configured to include it.')
                 skipped += count
             else:
                 active.append(group)
         for group in active:
-            with session(required([group]), configured) as env:
+            with session(required([group]), configured, domain, group, graph) as env:
                 path = source(cli, domain, env, group)
-                print(f'\n{TITLES[domain]} / {group["title_en"]}\n{group["hint_en"]}')
+                print(f'\n{DOMAINS[domain]} / {group["title_en"]}\n{group["hint_en"]}')
                 print(f"Policy: {path.relative_to(ROOT.parent)}", flush=True)
                 cases = group["examples"]
+                print("Operation: " + cases[0]["request"]["operation"])
+                if group["pipeline"] == "prepare_payment":
+                    print("Host mapping: copy set into payment.decide evidence, omit explanation_present, "
+                          "add provider_required=true.")
                 records = explain(cli, domain, env, [case["request"] for case in cases])
                 for index, (case, record) in enumerate(zip(cases, records, strict=True), 1):
                     print(f"  {index}. {summary(case, record)}")
-                    if matches(record["result"]["Ok"], case["expected"]):
+                    previous = cases[index - 2]["request"] if index > 1 else {}
+                    print("     " + request_line(case["request"], previous))
+                    try:
+                        verify(record, case)
                         passed += 1
-                    else:
+                    except ValueError as error:
                         failed += 1
-                        show("Mismatch. Expected", case["expected"])
-                        show("Received", record["result"]["Ok"])
+                        print(f"Mismatch. {error}")
+                contrast = comparison_text(domain, group)
+                if contrast:
+                    print(contrast)
                 if interactive:
                     try:
                         explore(cli, domain, env, group, records, path)
@@ -123,13 +147,13 @@ def resolve_cli(value):
 
 def main():
     parser = argparse.ArgumentParser(prog="./quickstart.sh", description=__doc__)
-    parser.add_argument("--all", action="store_true", help="run all available scenarios without prompts")
+    parser.add_argument("--all", action="store_true", help="run local scenarios without prompts, skipping external databases unless requested")
     parser.add_argument("-p", "--policy", choices=DOMAINS, help="Run a scenario in this domain without the menu")
     parser.add_argument("--group", help="Select a Pipeline ID in the chosen domain")
     parser.add_argument("--case", help="Run through a named case in the selected group")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--configured", action="store_true", help="create temporary databases on configured test servers")
-    mode.add_argument("--docker", "--external", action="store_true", help="include disposable SQL databases (Docker and psql)")
+    mode.add_argument("--configured", action="store_true", help="use temporary SQL databases on test servers and Docker for Neo4j")
+    mode.add_argument("--docker", "--external", action="store_true", help="include disposable SQL and Neo4j databases (Docker and psql)")
     parser.add_argument("--cli", help="use a compatible Codel binary instead of building from source")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
@@ -147,8 +171,10 @@ def main():
         suites = {domain: groups(domain) for domain in DOMAINS}
     batch = args.all or args.group is not None
     print("Synthetic data only. Actions are displayed and never sent.")
+    print("Amounts: _cents in cents, _bps in basis points. Grants and approvals come from the host.")
+    print("Inspect a case to see provider calls and skipped steps.")
     if not args.group and not args.docker and not args.configured:
-        print("Scenarios marked [SQL] can use Docker or a configured test server.")
+        print("[SQL] uses Docker or a test server. [Neo4j] requires Docker. Batch runs skip both by default.")
     status = 0
     try:
         cli = resolve_cli(args.cli)
@@ -160,9 +186,10 @@ def main():
                     raise
                 print(error)
                 continue
+            print(plan(selection, external, configured is not None), flush=True)
             with handle_termination():
                 active = [domain for domain, items in selection.items()
-                          if external or any(not g.get("requires_env") for g in items)]
+                          if external or any(not required([g]) for g in items)]
                 if active and cli is None:
                     cli = build()
                 for domain in active:

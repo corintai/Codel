@@ -395,9 +395,7 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
                     "url":"https://private.test","access":{"operations":["clearance"]}}]});
                 config = Bindings::from_value(&narrow).unwrap();
             }
-            "fraud" => config
-                .restrict_capabilities("scenario_neo4j", &[])
-                .unwrap(),
+            "fraud" => config.restrict_capabilities("scenario_neo4j", &[]).unwrap(),
             "agent-governance" => {
                 let balances = &snapshot["feature_sources"]["purchase_balances"];
                 assert_eq!(balances["lookup"]["keys"], json!(["budget_id"]));

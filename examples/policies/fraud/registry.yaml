@@ -24,7 +24,7 @@ registry:
       all:
         - facts.operation == "transfer.check"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.amount)
         - facts.amount > 0
         - exists(facts.new_payee)
@@ -34,7 +34,7 @@ registry:
       all:
         - facts.operation == "application.verify"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.signals)
 
   - pipeline: refund
@@ -42,7 +42,7 @@ registry:
       all:
         - facts.operation == "refund.check"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.refund)
 
   - pipeline: login
@@ -50,28 +50,30 @@ registry:
       all:
         - facts.operation == "login.check"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
 
   - pipeline: card_velocity
     when:
       all:
         - facts.operation == "card.velocity"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
 
   - pipeline: city_payment
     when:
       all:
         - facts.operation == "payment.city"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
 
   - pipeline: account_takeover
     when:
       all:
         - facts.operation == "login"
         - exists(facts.user_id)
+        - trim(facts.user_id) != ""
         - exists(facts.device_id)
+        - trim(facts.device_id) != ""
         - exists(facts.new_device)
 
   - pipeline: fraud_ring
@@ -79,7 +81,9 @@ registry:
       all:
         - facts.operation == "payout.screen"
         - exists(facts.account_id)
+        - trim(facts.account_id) != ""
         - exists(facts.instrument)
+        - trim(facts.instrument) != ""
 
   - pipeline: identity_fraud
     when:
@@ -97,6 +101,9 @@ registry:
         - exists(facts.amount_cents)
         - exists(facts.currency)
         - exists(facts.customer)
+        - trim(facts.customer.id) != ""
+        - trim(facts.customer.email) != ""
+        - trim(facts.currency) != ""
         - exists(facts.evidence)
         - facts.type == "payment"
 
@@ -108,6 +115,9 @@ registry:
         - exists(facts.amount_cents)
         - exists(facts.currency)
         - exists(facts.customer)
+        - trim(facts.customer.id) != ""
+        - trim(facts.customer.email) != ""
+        - trim(facts.currency) != ""
         - exists(facts.evidence)
 
   - pipeline: promotion_abuse
@@ -134,7 +144,12 @@ registry:
         - exists(facts.amount_cents)
         - exists(facts.currency)
         - exists(facts.customer)
+        - trim(facts.customer.id) != ""
+        - trim(facts.customer.email) != ""
+        - trim(facts.currency) != ""
+        - facts.amount_cents > 0
         - exists(facts.request_id)
+        - trim(facts.request_id) != ""
         - exists(facts.review_note)
         - exists(facts.settled_statuses)
         - exists(facts.config)
@@ -146,6 +161,6 @@ registry:
         - exists(facts.subject)
         - exists(facts.payee_id)
         - exists(facts.amount)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - trim(facts.payee_id) != ""
         - facts.amount > 0

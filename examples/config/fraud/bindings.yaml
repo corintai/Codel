@@ -61,15 +61,6 @@ provider:
         lookup:
           keys: [customer_id]
 
-      customer_scores2:
-        table: customer_scores
-        description: "每位客户当前的信任评分。"
-        fields:
-          customer_id: {type: STRING, description: "客户编号"}
-          customer_trust_score: {type: INTEGER, description: "客户信任分，分数越高表示信任度越高"}
-        lookup:
-          keys: [customer_id]
-
       device_logins:
         table: logins
         description: "按账户记录的设备登录历史。"

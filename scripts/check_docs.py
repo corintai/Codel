@@ -51,6 +51,11 @@ def headings(path):
     return result
 
 
+def is_docs_archive(name):
+    name = name.casefold()
+    return name == "docs/archive" or name.startswith("docs/archive/")
+
+
 def documents(root):
     """Check both the proposed Git tree and new, unignored files."""
     def listed(*args):
@@ -62,6 +67,9 @@ def documents(root):
     if missing:
         raise ValueError("Package documentation missing from the Git index: " + ", ".join(missing))
     for name in sorted(tracked | listed("--others", "--exclude-standard")):
+        # Check the directory itself, including symlinks, assets and placeholders.
+        if is_docs_archive(name):
+            raise ValueError(f"{name}: keep superseded proposals in Git history and stage the removal")
         path = root / name
         if path.suffix.lower() not in DOC_SUFFIXES and path.name.lower() != "readme":
             continue
@@ -84,6 +92,8 @@ def repository_link(url, name, fragment):
         return True
     kind, name = main.groups()
     name = (name or "").rstrip("/")
+    if is_docs_archive(name):
+        return False
     if kind.lower() == "tree" and fragment:
         name = (name + "/" if name else "") + "README.md"
     # Git's path spelling is authoritative even on case-insensitive filesystems.
@@ -105,8 +115,14 @@ def valid_link(path, href, boundary, *, standalone=False, offline=False):
         return not offline and repository_link(url, name, fragment)
     if url.scheme or url.netloc or name.startswith("/") or (standalone and not href.startswith("#")):
         return False
-    target = (path.parent / name).resolve() if name else path.resolve()
+    local = path.parent / name if name else path
+    # An ignored copy or symlink must not make a retired path look valid.
+    if is_docs_archive(Path(os.path.relpath(local, boundary)).as_posix()):
+        return False
+    target = local.resolve()
     if not target.is_relative_to(boundary) or not target.exists():
+        return False
+    if is_docs_archive(target.relative_to(boundary).as_posix()):
         return False
     if fragment and target.is_dir():
         target = (target / "README.md").resolve()
@@ -183,7 +199,7 @@ def check(cli, tmp):
         path = ROOT / name
         check_document(name, bundle)
         counts["documents"] += 1
-        if name.startswith(("docs/archive/", "spec/")):
+        if name.startswith("spec/"):
             continue
         for block in FENCE.finditer(path.read_text()):
             language, content = block[2].strip(), block[3]

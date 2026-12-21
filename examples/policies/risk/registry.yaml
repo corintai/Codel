@@ -21,7 +21,7 @@ registry:
       all:
         - facts.operation == "credit.apply"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.income)
         - facts.income > 0
         - exists(facts.monthly_debt)
@@ -34,7 +34,7 @@ registry:
       all:
         - facts.operation == "credit.quote"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.income)
         - facts.income >= 0
 
@@ -43,7 +43,7 @@ registry:
       all:
         - facts.operation == "credit.price"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.term_months)
         - facts.term_months in [6,12,24,36]
         - exists(facts.autopay)
@@ -53,14 +53,14 @@ registry:
       all:
         - facts.operation == "loan.monitor"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
 
   - pipeline: bureau_check
     when:
       all:
         - facts.operation == "bureau.check"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - exists(facts.application_id)
         - facts.application_id > 0
 
@@ -84,14 +84,18 @@ registry:
       all:
         - facts.operation == "credit.score"
         - exists(facts.late_payments_12m)
+        - facts.late_payments_12m >= 0
         - exists(facts.utilization_bps)
+        - facts.utilization_bps >= 0
         - exists(facts.history_months)
+        - facts.history_months >= 0
 
   - pipeline: exposure_control
     when:
       all:
         - facts.operation == "exposure.reserve"
         - exists(facts.account_id)
+        - trim(facts.account_id) != ""
         - exists(facts.limit_cents)
         - exists(facts.requested_cents)
 
@@ -100,6 +104,7 @@ registry:
       all:
         - facts.operation == "arrears.route"
         - exists(facts.days_past_due)
+        - facts.days_past_due >= 0
         - exists(facts.disputed)
         - exists(facts.contact_restricted)
 
@@ -119,5 +124,5 @@ registry:
         - exists(facts.contract)
         - trim(facts.channel) != ""
         - exists(facts.installment)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - facts.installment > 0

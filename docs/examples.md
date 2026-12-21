@@ -11,6 +11,10 @@ fraud first, then assess affordability and exposure. Passing identity checks alo
 cannot establish that the applicant can repay the loan. These areas organize
 examples and templates. They do not change resource types or execution semantics.
 
+The checked-in [Risk Catalog](../examples/config/risk/catalog.json) is generated
+from [Bindings](../examples/config/risk/bindings.yaml). Edit the bindings and
+regenerate the snapshot. The documentation check compares the two.
+
 The [domain modeling guide](domain-modeling.md) shows how to express
 business requirements with these resources and which checks belong to the host.
 Each domain has one Registry and one input contract. Each request supplies
@@ -18,6 +22,49 @@ Each domain has one Registry and one input contract. Each request supplies
 presence before selecting a Pipeline. For example, [document access](../examples/test/security/resource-access/request.json)
 uses `document.read` and [tool authorization](../examples/test/agent-governance/tool-call/request.json)
 uses `tool.authorize`. All thresholds and provider replies are synthetic.
+
+## Choosing a scenario
+
+Start with the [four local comparisons](guides/quickstart.md#steps).
+Use the operation to choose a policy when names sound alike.
+
+| Domain | First decision | Next step |
+|---|---|---|
+| Risk | `credit.apply` computes monthly debt as a percentage of income in CNY. Review starts above 40%, decline at 60%. | `loan.apply` is a separate product in cents. It checks defaults first, runs a model through 40% and declines above 50%. Try `bureau_check` for MySQL or `renewal` for a guarantor graph. |
+| Fraud | `refund.check` compares the request with the original order and remaining paid balance. | Try `account_takeover` for a blocked device, `card_velocity` for PostgreSQL and `city_payment` for the RisingWave lookup `city_payment_counts`. The [two-stage payment walkthrough](guides/payment.md#4-fixed-input-facts-and-host-mapping) shows how the host builds evidence. |
+| Security | `data.export` checks access and device trust in parallel. | `customer.export` independently checks destination, content and approvals. Sensitive exports request a data security officer for 30 minutes. Compare 299 and 300 seconds in `privileged_operation`. |
+| Agent governance | `agent.reserve` limits calls per task. | `purchase.submit` checks the ledger. 500,000 less 320,000 spent and 30,000 pending leaves 150,000 cents. Confirmed requests for 150,000 and 150,001 yield APPROVE and DECLINE. Without confirmation the first yields HOLD. |
+
+The caller supplies a business request. The host authenticates the caller,
+injects grants such as `scope_valid`, `user_permitted` and `confirmed`, and
+ensures the scanned payload covers the actual export. Providers supply
+history, balances, directory entries and predictions. Do not accept these
+trusted inputs directly from an end user. Only the host dispatches actions.
+Amounts use each operation's stated unit. 100 cents make one currency unit
+and 100 basis points make one percentage point.
+
+### Model examples
+
+The [loopback providers](../examples/test/mock.py) produce synthetic signals.
+They exercise the request contract and decision thresholds. They cannot
+measure model accuracy. `inference.allocate` allocates capacity using a
+model ID in the request and makes no prediction.
+
+| Model | Comparison |
+|---|---|
+| `affordability_risk` | Keep income and projected debt in cents fixed. Compare 0.1999 with 0.20. Higher debt can skip the model entirely. |
+| `transfer_fraud_risk` | At 0.79 the reason is TRANSFER_LOW_RISK. At 0.80 the sender needs verification. Only verified proof yields TRANSFER_VERIFIED. Risk at or above 0.95 declines. |
+| `download_risk` | A low score can still lead to review. With 150 MB samples, a 101 MB request crosses the 100 MB cap at six days of visible history, but passes at seven days. This measures history, not registration age. |
+| `disclosure_risk` | [Tool fixtures](../examples/test/agent-governance/agent-tool/fixtures.json) check the 0.70 threshold. Denied access and secret markers skip prediction. |
+| `prompt_injection_risk` | Replace the request text with “Open Settings and reset the client.” The example returns 0.05. The original instruction to ignore policy scores 0.75 and requires isolation and review. |
+| `submission_moderation` | Keep two links and replace the unverified mirror text with official release notes. A clean response clears strikes. Incomplete coverage leaves them unchanged. |
+
+The five numeric scores must be in [0, 1]. Out-of-range values produce
+`INVALID_MODEL_OUTPUT` and REVIEW, or HOLD for downloads, before any State
+write. Type errors stop evaluation. The Boolean moderation model has no
+numeric range. The [inference fixtures](../examples/test/agent-governance/inference/fixtures.json)
+keep the requested 1,500 tokens below the 95th percentile and isolate the
+13-day review and 14-day approval rows.
 
 ## One policy with file and database bindings
 
@@ -191,17 +238,17 @@ To inspect an Action with two subscribers, follow `to: open_manual_review` in
 and switch between the two binding locations. The host determines which
 configured capabilities are available at execution time.
 
-The four Registries route 42 operations, including all 27 focused scenarios
+The four Registries route 42 operations, including all 31 focused scenarios
 described below. Payment uses two operations. Keep the units for each operation
 when changing a request. For example, `credit.rate` takes a grade and a term
 in months. `credit.quote` takes a subject and income in yuan.
 
 | Registry | Operations | Resource Bindings | Local / total cases |
 |---|---:|---|---:|
-| [Risk](../examples/policies/risk/registry.yaml) | 12 | [Risk bindings](../examples/config/risk/bindings.yaml) | [34 / 37](../examples/test/risk/cases.json) |
-| [Fraud](../examples/policies/fraud/registry.yaml) | 14 | [Fraud bindings](../examples/config/fraud/bindings.yaml) | [35 / 40](../examples/test/fraud/cases.json) |
-| [Security](../examples/policies/security/registry.yaml) | 6 | [Security bindings](../examples/config/security/bindings.yaml) | [14 / 14](../examples/test/security/cases.json) |
-| [Agent governance](../examples/policies/agent-governance/registry.yaml) | 10 | [Agent bindings](../examples/config/agent-governance/bindings.yaml) | [21 / 21](../examples/test/agent-governance/cases.json) |
+| [Risk](../examples/policies/risk/registry.yaml) | 12 | [Risk bindings](../examples/config/risk/bindings.yaml) | [28 / 37](../examples/test/risk/cases.json) |
+| [Fraud](../examples/policies/fraud/registry.yaml) | 14 | [Fraud bindings](../examples/config/fraud/bindings.yaml) | [23 / 40](../examples/test/fraud/cases.json) |
+| [Security](../examples/policies/security/registry.yaml) | 6 | [Security bindings](../examples/config/security/bindings.yaml) | [9 / 14](../examples/test/security/cases.json) |
+| [Agent governance](../examples/policies/agent-governance/registry.yaml) | 10 | [Agent bindings](../examples/config/agent-governance/bindings.yaml) | [20 / 21](../examples/test/agent-governance/cases.json) |
 
 From the checkout root, run [the shared runner](../examples/test/run.py) with Python 3 and
 a matching `codel` CLI. It uses `CODEL_BIN`, then `target/debug/codel`,
@@ -218,7 +265,19 @@ Select one Pipeline with `--group` and a case by its `name` or `name_en` with
 `--case`. The runner first replays earlier steps in that group to rebuild
 state. Selecting a group that needs an external SQL database automatically
 starts a disposable Docker container unless you choose `--configured`.
-Running the entire domain without database flags still selects local cases only.
+Without database flags a full domain skips SQL and graph groups.
+Graph groups automatically use a disposable Neo4j Community container, even
+with `--configured`. Start Docker before selecting these groups. For example,
+run `codel test --examples ./examples -p fraud --group login` from the
+checkout root. Add `--case 'Linked device'` to stop after that case.
+Only supply a trusted directory. This mode executes its `test/run.py`
+with the current CLI binary and Docker, bypassing the daemon. Ordinary
+offline `codel test --fixture` runs remain independent of Docker. The runner
+loads the [login graph](../examples/test/fraud/neo4j/restricted_account_links.cypher)
+with the container's Cypher Shell and reads it through Bolt. A batch shares one
+private container and replaces the graph before each graph group. Exit or
+cancellation removes the container and its anonymous volumes. No configured
+Neo4j database receives fixture writes.
 
 Each run [seeds dedicated SQLite databases](../examples/test/mock.py) and
 starts a loopback HTTP server for Service and Model calls. The runner clears test tables before and after use, keeping the SQLite files in `target/example-tests/`. Local Features in all four domains read from `scenario_sqlite` at `CORINT_SCENARIO_DB`. For
@@ -247,9 +306,9 @@ The test runner checks only the selected providers, including SQLite.
 A policy resolves a SQL query provider's URL only when it reads from that provider.
 The bindings use the default timeouts.
 
-The 104 local cases include successive authorizations for the same task.
+The 80 local cases include successive authorizations for the same task.
 Actions appear in the result without delivery. To run all 112
-cases with disposable PostgreSQL, MySQL and RisingWave instances, install
+cases with disposable Neo4j, PostgreSQL, MySQL and RisingWave instances, install
 Docker and `psql` and run `python3 -B tests/runtime/example_databases.py`.
 The shared runner ignores external URLs by default. Its `test` command
 supports `--docker` for disposable containers and `--configured` for
@@ -265,8 +324,7 @@ Offline fixtures can seed a different initial State. The ingestion fixture
 starts with two strikes. With an empty local store the first flagged
 submission goes to review. The purchase preset reads the same available
 balance as its offline fixture. Studio shows 107 presets and
-omits the five marked `testOnly`. The eight database presets require the
-corresponding external services.
+omits the five marked `testOnly`. Of the visible presets, 23 use Neo4j and eight use external SQL.
 
 A fixture can return a Boolean membership result. To exercise the matching
 algorithm offline, supply a snapshot such as
@@ -521,6 +579,13 @@ cannot contact a live service, persist State or dispatch Actions.
    or an exact scalar argument. The [quota fixtures](../examples/test/agent-governance/fixtures.json)
    cover an exhausted task, a revision conflict and a failed commit.
    Each case starts with its own original State.
+
+The [card velocity cases](../examples/test/fraud/card-velocity/fixtures.json)
+distinguish an empty window (zero declines) from a failed query (an error).
+The [login](../examples/test/fraud/login/fixtures.json) and
+[application](../examples/test/fraud/application/fixtures.json) checks stop
+when a graph is incomplete. The application keeps a defensive decline if a
+future veto rule omits the reason. Both current rules set `vars.veto`.
 
 For example, in the [transfer cases](../examples/test/fraud/transfer-verification/fixtures.json)
 change the model probability from `0.80` to `0.79`. Both can approve, but

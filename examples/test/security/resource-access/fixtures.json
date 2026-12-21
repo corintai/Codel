@@ -163,6 +163,36 @@
           }
         ]
       }
+    },
+    {
+      "name": "empty document",
+      "facts": {"document": ""},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "PROJECT_BOUNDARY", "visibility": "INTERNAL"}],
+        "actions": [{"action": "BLOCK_READ"}]
+      }
+    },
+    {
+      "name": "blank document",
+      "facts": {"document": "  "},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "PROJECT_BOUNDARY", "visibility": "INTERNAL"}],
+        "actions": [{"action": "BLOCK_READ"}]
+      }
+    },
+    {
+      "name": "blank reader",
+      "facts": {"subject": "   "},
+      "calls": [],
+      "expected": {
+        "outcome": "DECLINE",
+        "reasons": [{"code": "PROJECT_BOUNDARY", "visibility": "INTERNAL"}],
+        "actions": [{"action": "BLOCK_READ"}]
+      }
     }
   ]
 }

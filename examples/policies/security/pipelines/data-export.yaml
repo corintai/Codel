@@ -13,6 +13,7 @@ pipeline:
         all:
           - facts.export_permitted
           - facts.managed_device
+          - trim(facts.text) != ""
           - facts.record_count >= 1
           - facts.record_count <= 100000
           - facts.target in list.allowed_export_targets

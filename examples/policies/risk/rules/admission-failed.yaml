@@ -2,6 +2,7 @@ rule:
   id: admission_failed
   when:
     any:
+      - trim(facts.applicant_id) == ""
       - facts.income_cents <= 0
       - facts.debt_cents < 0
       - facts.applicant_id in list.defaulted_borrowers

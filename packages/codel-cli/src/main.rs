@@ -163,6 +163,18 @@ enum Command {
     Test {
         #[command(flatten)]
         evaluation: Evaluation,
+        /// Run a trusted examples directory's test/run.py with live, disposable providers.
+        /// Set --policy to the domain name, e.g. fraud.
+        #[arg(long, value_name = "DIR", requires = "root",
+              conflicts_with_all = ["offline", "fixture", "expected", "catalog", "coverage", "entry",
+                                    "input", "facts", "as_of", "evidence", "with_revision", "home"])]
+        examples: Option<PathBuf>,
+        /// Select an example Pipeline (repeatable).
+        #[arg(long, requires = "examples", value_name = "PIPELINE")]
+        group: Vec<String>,
+        /// Run through a named case of the selected example Pipeline.
+        #[arg(long, requires = "group", value_name = "NAME")]
+        case: Option<String>,
         /// Expected decision or array of decisions, relative to the policy root.
         #[arg(long, default_value = "expected.json")]
         expected: PathBuf,
@@ -486,6 +498,49 @@ fn main() -> std::io::Result<()> {
         }
         e.exit()
     });
+    // Never infer an executable from a policy or forward a local script to the daemon.
+    if let Command::Test {
+        examples: Some(root),
+        evaluation,
+        group,
+        case,
+        ..
+    } = &command
+    {
+        let runner = root.join("test/run.py");
+        let domain = &evaluation.policy.source.root;
+        if !runner.is_file()
+            || domain.file_name() != Some(domain.as_os_str())
+            || !root.join("policies").join(domain).is_dir()
+        {
+            eprintln!(
+                "{}",
+                json!({"code":"E_USAGE","message":"provide a trusted --examples directory and a domain name such as --policy fraud"})
+            );
+            std::process::exit(2);
+        }
+        let mut cmd = std::process::Command::new("python3");
+        cmd.arg("-B")
+            .arg(runner)
+            .args(["test", "--docker", "--codel"])
+            .arg(std::env::current_exe()?)
+            .arg("--policy")
+            .arg(domain);
+        for id in group {
+            cmd.arg("--group").arg(id);
+        }
+        if let Some(name) = case {
+            cmd.arg("--case").arg(name);
+        }
+        // Let the runner receive cancellation directly so it can tear down its containers.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            return Err(cmd.exec());
+        }
+        #[cfg(not(unix))]
+        std::process::exit(cmd.status()?.code().unwrap_or(1));
+    }
     if offline
         && !matches!(
             &command,
@@ -798,6 +853,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             fixture,
             coverage,
             catalog,
+            ..
         } => {
             let (mut policy, facts, time) = evaluation.load(identity)?;
             let checked = if let Some(path) = catalog {

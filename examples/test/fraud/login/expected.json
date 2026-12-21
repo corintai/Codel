@@ -1,0 +1,14 @@
+{
+  "outcome": "DECLINE",
+  "actions": [
+    {
+      "action": "BLOCK_LOGIN"
+    }
+  ],
+  "reasons": [
+    {
+      "code": "ACCOUNT_RESTRICTED",
+      "visibility": "PUBLIC"
+    }
+  ]
+}

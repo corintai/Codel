@@ -19,6 +19,7 @@ IMAGE = "neo4j:5.26-community@sha256:1d8d184679210c332c1ce719bc6b4d17dbed03ee80c
 
 class GraphFixture:
     def __init__(self, cid, host, password):
+        self.cid = cid
         self.env = {URL: "bolt://" + host, USER: "neo4j", PASSWORD: password}
         self.command = ["docker", "exec", "-i", "-e", "NEO4J_PASSWORD", cid, "cypher-shell",
                         "-a", "bolt://127.0.0.1:7687", "-u", "neo4j", "-d", "neo4j", "--fail-fast"]

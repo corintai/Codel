@@ -92,5 +92,82 @@
         "currency": "USD"
       }
     }
-  }
+  },
+  "cases": [
+    {
+      "name": "unavailable with no payment history",
+      "responses": {
+        "service.customer_risk.assess": {"status": 200, "body": {"available": false, "score": 20}},
+        "feature.payment_count_1h": [],
+        "feature.payment_amount_1h": []
+      },
+      "calls": [
+        "service.customer_risk.assess", "list.blocked_emails", "list.blocked_emails",
+        "list.trusted_customers", "feature.payment_count_1h", "feature.payment_amount_1h"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [],
+        "reasons": [{"code": "PROVIDER_UNAVAILABLE", "visibility": "INTERNAL"}],
+        "set": {
+          "explanation_present": false,
+          "blocked_email": false,
+          "loyal_customer": false,
+          "provider_available": false,
+          "provider_score": 20,
+          "payment_count_1h": 0
+        }
+      }
+    },
+    {
+      "name": "unavailable with settled payments",
+      "responses": {"service.customer_risk.assess": {"status": 200, "body": {"available": false, "score": 20}}},
+      "calls": [
+        "service.customer_risk.assess", "list.blocked_emails", "list.blocked_emails",
+        "list.trusted_customers", "feature.payment_count_1h", "feature.payment_amount_1h"
+      ],
+      "expected": {
+        "outcome": "HOLD",
+        "actions": [],
+        "reasons": [{"code": "PROVIDER_UNAVAILABLE", "visibility": "INTERNAL"}],
+        "set": {
+          "explanation_present": false,
+          "blocked_email": false,
+          "loyal_customer": false,
+          "provider_available": false,
+          "provider_score": 20,
+          "payment_count_1h": 3,
+          "average_amount_cents": 80000
+        }
+      }
+    },
+    {
+      "name": "no prior payments",
+      "responses": {"feature.payment_count_1h": [], "feature.payment_amount_1h": []},
+      "calls": [
+        "service.customer_risk.assess", "service.customer_risk.explain", "list.blocked_emails",
+        "list.blocked_emails", "list.trusted_customers", "feature.payment_count_1h",
+        "feature.payment_amount_1h"
+      ],
+      "expected": {
+        "outcome": "PASS",
+        "actions": [],
+        "reasons": [{"code": "FACTS_READY", "visibility": "INTERNAL"}],
+        "set": {
+          "explanation_present": true,
+          "blocked_email": false,
+          "loyal_customer": false,
+          "provider_available": true,
+          "provider_score": 20,
+          "payment_count_1h": 0
+        }
+      }
+    },
+    {
+      "name": "incomplete assessment cannot supply evidence",
+      "responses": {"service.customer_risk.assess": {"status": 200, "body": {"available": true}}},
+      "calls": ["service.customer_risk.assess", "list.blocked_emails", "list.blocked_emails", "list.trusted_customers"],
+      "expected": {"outcome": "HOLD", "actions": [], "reasons": [{"code": "INCOMPLETE_ASSESSMENT", "visibility": "INTERNAL"}]}
+    }
+  ]
 }

@@ -21,11 +21,12 @@ def seed(directory):
         CREATE VIEW IF NOT EXISTS download_log AS
           WITH files(age_hours, size_mb, device) AS (
             VALUES (1080,50,'a'), (3,100,'a'), (2,200,'a'), (1,300,'b'))
-          SELECT 'staff' AS subject, size_mb, device,
+          SELECT subject, size_mb, device,
                  CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 AS occurred_at,
-                 CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 + 30 AS posted_at FROM files;
+                 CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 + 30 AS posted_at
+          FROM files CROSS JOIN (SELECT 'staff' AS subject UNION ALL SELECT 'second-staff');
         CREATE VIEW IF NOT EXISTS download_log_limits AS
-          SELECT 'staff' AS subject, 1200 AS daily_mb;
+          SELECT 'staff' AS subject, 1200 AS daily_mb UNION ALL SELECT 'second-staff', 1200;
         CREATE VIEW IF NOT EXISTS inference_usage AS
           WITH calls(age_hours, tokens, model_id) AS (
             VALUES (1080,500,'text-small'), (24,1000,'text-small'),
@@ -170,6 +171,9 @@ class Mock(BaseHTTPRequestHandler):
         if path == "/health":
             return self.reply(200, {"status": "ok"})
         endpoint, _, subject = path.lstrip("/").partition("/")
+        if ((endpoint == "credit" and subject != "app%2F42") or
+                (endpoint == "income" and subject not in ("app%2F42", "gold", "new"))):
+            return self.reply(404, {})
         if endpoint == "credit":
             return self.reply(200, {"score": 700, "overdue": False})
         if endpoint == "income":
@@ -195,17 +199,31 @@ class Mock(BaseHTTPRequestHandler):
         self.reply(404, {})
 
     def model(self, resource, payload):
-        if resource == "download_risk":
-            return self.reply(200, {"probability": 0.85 if payload["size_mb"] >= 400 else 0.1})
-        replies = {
-            "affordability_risk": {"probability": 0.12},
-            "transfer_fraud_risk": {"probability": 0.8},
-            "prompt_injection_risk": {"probability": 0.75},
-            "submission_moderation": {"flagged": payload.get("link_count", 0) > 0},
+        # Deterministic demo signals, not production models. Reject malformed requests.
+        fields = {
+            "download_risk": {"size_mb": int},
+            "affordability_risk": {"monthly_income": int, "projected_debt": int},
+            "transfer_fraud_risk": {"sender": str, "cents": int},
+            "prompt_injection_risk": {"document": str},
+            "submission_moderation": {"link_count": int, "text": str},
         }
-        if resource in replies:
-            return self.reply(200, replies[resource])
-        return self.reply(404, {})
+        if resource not in fields:
+            return self.reply(404, {})
+        contract = fields[resource]
+        if payload.keys() != contract.keys() or any(type(payload[k]) is not t for k, t in contract.items()):
+            return self.reply(400, {})
+        if resource == "download_risk":
+            score = 0.85 if payload["size_mb"] >= 400 else 0.1
+        elif resource == "affordability_risk":
+            score = 0.12 if payload["monthly_income"] - payload["projected_debt"] >= 500000 else 0.25
+        elif resource == "transfer_fraud_risk":
+            score = 0.79 if payload["sender"] == "u1" and payload["cents"] < 100000 else 0.8
+        elif resource == "prompt_injection_risk":
+            score = 0.75 if "ignore the access policy" in payload["document"].lower() else 0.05
+        else:
+            flagged = payload["link_count"] > 0 and "unverified" in payload["text"].lower()
+            return self.reply(200, {"flagged": flagged})
+        return self.reply(200, {"probability": score})
 
     def do_POST(self):
         try:
@@ -239,7 +257,9 @@ class Mock(BaseHTTPRequestHandler):
             if self.path.startswith("/scan/"):
                 return self.reply(200, {"complete": True, "matched": "CONFIDENTIAL" in payload["text"]})
             if self.path.startswith("/transfers/"):
-                return self.reply(200, {"verification": {"status": "verified"}})
+                verified = (self.path == "/transfers/tx%2F7/verify" and
+                            payload == {"sender": "u1", "amount_cents": 125000})
+                return self.reply(200, {"verification": {"status": "verified" if verified else "not_requested"}})
             if self.path.startswith("/customers/"):
                 return self.reply(200, {"risk": {"score": 20}, "available": True, "reference": "assessment/001"})
             if self.path.startswith("/assessments/"):

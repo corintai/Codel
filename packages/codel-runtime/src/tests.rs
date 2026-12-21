@@ -460,3 +460,46 @@ fn admin_changes_preserve_historical_membership() {
 }
 
 mod providers;
+
+#[test]
+fn neo4j_validates_physical_mappings_offline_and_limits_graph_calls() {
+    let doc = json!({"provider":[{"id":"source","type":"graph","driver":"neo4j",
+        "url":"${CODEL_TEST_UNSET_NEO4J_URL}","database":"neo4j","username":"user","password":"${SECRET}",
+        "mappings":{"links":{"start_label":"Person","start_field":"id","relationship":"SHARED",
+                     "target_label":"Blocked","target_field":"id"}},
+        "graphs":{"links":{"description":"links","start":{"type":"STRING","description":"ID"},
+                  "relation":"shared","target":"blocked","max_hops":2}}}]});
+    let runtime = configured(Path::new("."), doc.clone());
+    let catalog = serde_json::to_string(&runtime.config.catalog()).unwrap();
+    for private in ["neo4j", "Person", "Blocked", "password", "SECRET"] {
+        assert!(!catalog.contains(private));
+    }
+    for (start, hops) in [(json!("id"), 3), (json!(7), 2)] {
+        let c = call("graph", "links", start, json!({"hops":hops}));
+        assert_eq!(runtime.call(&c).unwrap_err().code, "E_BINDING");
+    }
+    for (path, value) in [
+        ("/url", json!("http://localhost:7474")),
+        ("/url", json!("bolt://usr:password@localhost:7687")),
+        (
+            "/mappings/links/relationship",
+            json!("X`]->(n) DELETE n //"),
+        ),
+        ("/mappings", json!({})),
+        ("/pool_size", json!(0)),
+        ("/timeout_ms", json!(0)),
+        ("/max_count", json!(0)),
+        ("/driver", json!("other")),
+    ] {
+        let mut bad = doc.clone();
+        let mut field = &mut bad["provider"][0];
+        for part in path.split('/').skip(1) {
+            field = &mut field[part];
+        }
+        *field = value;
+        assert!(
+            Runtime::from_json(bad.to_string().as_bytes(), Path::new(".")).is_err(),
+            "{path}"
+        );
+    }
+}

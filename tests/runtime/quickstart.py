@@ -1,9 +1,13 @@
 """Exercise the public entry point with the freshly built CLI."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from examples.test.inventory import inventory
 
 
 def tour(cli, *args, keys="", alias=None):
@@ -11,12 +15,20 @@ def tour(cli, *args, keys="", alias=None):
     # No user-supplied database or home should be used, even outside the checkout.
     with tempfile.TemporaryDirectory() as cwd:
         env = dict(os.environ, CODEL_HOME=cwd, CORINT_SCENARIO_MYSQL_URL="invalid")
+        if args == ("--all",):
+            # Only the wrapper prerequisites. Even a machine with Docker installed exercises a local run.
+            for tool in ("bash", "dirname", "python3"):
+                (Path(cwd) / tool).symlink_to(shutil.which(tool))
+            env["PATH"] = cwd
         if alias:
             binary = Path(cwd) / "tour-cli"
             binary.symlink_to(Path(cli).resolve())
             env["PATH"] = cwd + os.pathsep + env["PATH"]
         result = subprocess.run([script, "--cli", alias or cli, *args], text=True, input=keys, cwd=cwd,
                                 capture_output=True, timeout=180, env=env)
+        if args == ("--all",):
+            for tool in ("bash", "dirname", "python3"):
+                (Path(cwd) / tool).unlink()
         if alias:
             binary.unlink()
         if result.returncode or list(Path(cwd).iterdir()):
@@ -29,11 +41,17 @@ def main(cli):
     if "3 passed, 0 failed, 0 skipped" not in selected or "Quota exhausted  →  HOLD" not in selected:
         raise AssertionError(selected)
     log = tour(cli, "--all")
-    if log.count("Policy: examples/policies/") != 39 or log.count("(expected ") != 104:
+    groups, local, skipped = inventory()
+    if (log.count("Policy: examples/policies/") != groups or log.count("(expected ") != local
+            or f"{local} passed, 0 failed, {skipped} skipped" not in log):
         raise AssertionError(log)
+    for text in ("Operation: credit.apply", "installment=2001", "TRANSFER_VERIFIED", "Offline comparison (expected)",
+                 "report returned without a credit score", "Next: MASK_IDENTIFIERS, AUDIT_EXPORT", "Reserved: 2"):
+        if text not in log:
+            raise AssertionError(f"Missing {text} in {log}")
     print(log)
     loan = tour(cli, alias="./tour-cli", keys="99\n\n\np\n\nt\ne\n4\noops\n4000\n0\n0\n0\n0\n")
-    for text in ["Choose one of", "Welcome to Codel", "id: underwrite", "Trace [", "Observations [",
+    for text in ["Choose one of", "Welcome to Codel", "[Recommended]", "Resources used:", "id: underwrite", "Trace [", "Observations [",
                  "Enter a valid JSON value", "Original → edited: APPROVE → DECLINE", "DEBT_BURDEN",
                  "7 passed, 0 failed, 0 skipped"]:
         if text not in loan:
