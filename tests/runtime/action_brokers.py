@@ -92,12 +92,16 @@ def test_delivery():
         url, auth, queue = rabbit_broker(stack)
         bindings = directory / "bindings.json"
         bindings.write_text(json.dumps({
+            "destinations": {
+                "QUEUE_REVIEW": dict(CONTRACTS["QUEUE_REVIEW"], providers=["cases", "audit"]),
+                "NOTIFY_SUPERVISOR": dict(CONTRACTS["NOTIFY_SUPERVISOR"], providers=["alerts"]),
+            },
             "provider": [
                 {"id": "case_store", "state_stores": {"case_state": CONTRACTS["case_state"]}, "type": "sql",
                  "driver": "sqlite", "path": "state.db"},
-                {"id": "cases", "destinations": {"QUEUE_REVIEW": CONTRACTS["QUEUE_REVIEW"]}, "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "risk"},
-                {"id": "alerts", "destinations": {"NOTIFY_SUPERVISOR": CONTRACTS["NOTIFY_SUPERVISOR"]}, "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "alerts"},
-                {"id": "audit", "destinations": {"QUEUE_REVIEW": {}}, "type": "mq", "driver": "rabbitmq", "routing_key": "cases",
+                {"id": "cases", "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "risk"},
+                {"id": "alerts", "type": "mq", "driver": "kafka", "brokers": [broker], "topic": "alerts"},
+                {"id": "audit", "type": "mq", "driver": "rabbitmq", "routing_key": "cases",
                  "url": url, "authorization": "${CODEL_TEST_ACTION_AUTH}"},
             ],
         }))

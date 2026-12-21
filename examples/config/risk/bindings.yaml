@@ -137,12 +137,6 @@ provider:
     type: http
     url: '${CORINT_SCENARIO_CHECKS}'
     path: /reviews/affordability
-    destinations:
-      affordability_review:
-        description: "偿付能力人工复核队列"
-        params:
-          applicant_id: {type: STRING, description: "申请人编号"}
-          debt_ratio: {type: NUMBER, description: "月负债占月收入的比例，0.4 表示 40%"}
 
   - id: risk_state_sqlite
     type: sql
@@ -154,13 +148,20 @@ provider:
         key_types: [STRING]
         value_types: [INTEGER]
 
-  - id: guarantor_links_memory
-    type: memory
-    graph:
-      relation: guaranteed_by
-      target: defaulted
-      edges: [[linked, guarantor_9]]
-      targets: [guarantor_9]
+  - id: scenario_neo4j
+    type: graph
+    driver: neo4j
+    url: '${CORINT_SCENARIO_NEO4J_URL}'
+    username: '${CORINT_SCENARIO_NEO4J_USERNAME}'
+    password: '${CORINT_SCENARIO_NEO4J_PASSWORD}'
+    database: neo4j
+    mappings:
+      guarantor_links:
+        start_label: Borrower
+        start_field: id
+        relationship: GUARANTEED_BY
+        target_label: Defaulted
+        target_field: id
     graphs:
       guarantor_links:
         description: "两跳内有违约记录的担保人"
@@ -191,7 +192,15 @@ provider:
     type: http
     url: '${CORINT_SCENARIO_CHECKS}'
     path: /metrics/renewal-review
-    destinations:
-      renewal_review_counter:
-        description: "统计转入复核的续贷申请总量，不发送合同和收入信息。"
-        params: {}
+
+destinations:
+  affordability_review:
+    description: "偿付能力人工复核队列"
+    providers: [review_http]
+    params:
+      applicant_id: {type: STRING, description: "申请人编号"}
+      debt_ratio: {type: NUMBER, description: "月负债占月收入的比例，0.4 表示 40%"}
+  renewal_review_counter:
+    description: "统计转入复核的续贷申请总量，不发送合同和收入信息。"
+    providers: [renewal_review_counter_http]
+    params: {}

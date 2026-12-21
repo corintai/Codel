@@ -78,6 +78,33 @@ Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
 consumer. Java and Go stay in source contract tests.
 
+### Package READMEs
+
+Edit release descriptions in `docs/packages/`. Use absolute URLs to guides
+and fragment links for headings on the same page. The standalone CLI
+README can also link to files bundled with the executable.
+
+| Distribution | Source for the packaged `README.md` |
+|---|---|
+| All seven published Rust crates | [Rust package overview](../packages/README.md) |
+| Standalone CLI archive | [CLI archive](../packages/cli/README.md) |
+| `@corint/codel-cli` | [npm CLI](../packages/cli-npm/README.md) |
+| Older npm CLI archives without the complete offline bundle | [Legacy CLI template](../packages/cli-npm/legacy.md) |
+| `@corint/codel` | [TypeScript SDK](../packages/typescript/README.md) |
+| PyPI `corint-codel` | [Python project description](../packages/python/README.md) |
+
+Run `./scripts/test.sh release` to check the packaged files locally.
+The registry checks also compare the installed npm READMEs and Python
+project description with the release checkout.
+
+For a source-only TypeScript tarball, run `npm pack` in
+`packages/codel-sdk-typescript` with lifecycle scripts enabled. The hooks
+temporarily link the central README. Use `scripts/package-bindings.sh`
+for the release tarballs with the native library and offline spec.
+
+Keep integration instructions in the [SDK guides](../sdk/README.md)
+and the [CLI reference](../cli/README.md).
+
 ### Offline specification and toolkit
 
 Build all artifacts from the same checkout. Compare the full
@@ -98,7 +125,10 @@ installation checks compare the files with the checkout byte for byte.
 
 The CLI installer never links skills into an agent directory. Test
 `codel skill --link DIR` only with a disposable skills directory. A
-backfill uses the documents in the original CLI archive, if present.
+backfill takes offline files only from the original CLI archive. If the
+spec index, version manifest or toolkit entry is missing, the npm package
+uses the legacy description with the requested version substituted for
+`VERSION`.
 
 ### Release artifacts
 
@@ -154,22 +184,23 @@ with `codel version --json`. Main may contain a pending release.
 
 ### Existing releases without npm CLI packages
 
-For the first rollout only, use a checkout whose `version.json` matches
-the public release. Reuse its CLI archives without rebuilding the binaries
-or changing the tag. These commands only download, package and test.
+Use current release tools on `main`. Pass the archived version explicitly
+to both packaging and verification. Leave `version.json` and the release
+tag unchanged. These commands only download, package and test.
 
 ```sh
 assets=$(mktemp -d)
 export CODEL_DIST="$(mktemp -d)"
 gh release download v0.1.0 -R corintai/Codel -p 'codel-cli-*.tar.gz' -p SHA256SUMS -D "$assets"
-python3 scripts/release/cli_npm.py --release-dir "$assets"
-./scripts/release/check-cli.sh
+python3 scripts/release/cli_npm.py --version 0.1.0 --release-dir "$assets"
+./scripts/release/check-cli.sh --version 0.1.0
 ```
 
-After approval, use the same command with `--publish` on an npm-authenticated
-machine to publish only the CLI packages. Check with
-`./scripts/release/check-cli.sh --registry`. For subsequent releases use
-the normal release workflow.
+After approval, repeat the packaging command with `--publish` on an
+npm-authenticated machine. Verify with
+`./scripts/release/check-cli.sh --version 0.1.0 --registry`.
+Legacy checks validate the versioned description, launcher and demo.
+Current releases must also pass offline spec and toolkit checks.
 
 ## FAQ
 
@@ -204,6 +235,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-21 | Map package descriptions and verify installed README content. |
 | 2026-12-16 | Verify the offline language specification and opt-in CLI toolkit in release packages. |
 | 2026-12-16 | Separate language version status changes from product releases. |
 | 2026-12-15 | Include the runtime, connectors and inference crates in packaging and consumer checks. |

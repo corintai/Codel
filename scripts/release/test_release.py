@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import artifacts
+import check_bundle
 import github
 import prepare
 import publish
@@ -90,7 +91,10 @@ class Sandbox(unittest.TestCase):
         sdk = version.NODE
         sdk.mkdir(parents=True)
         shutil.copytree(ROOT / "spec", "spec")
-        for filename in ("package.json", "package-lock.json", "index.js", "index.d.ts", "README.md"):
+        readme = Path("docs/packages/typescript/README.md")
+        readme.parent.mkdir(parents=True)
+        shutil.copy(ROOT / readme, readme)
+        for filename in ("package.json", "package-lock.json", "index.js", "index.d.ts"):
             shutil.copy(ROOT / sdk / filename, sdk)
         for filename in ("version.json", "LICENSE"):
             shutil.copy(ROOT / filename, filename)
@@ -109,11 +113,25 @@ class Sandbox(unittest.TestCase):
             main = json.loads((work / "codel/package.json").read_text())
             runtime = json.loads((work / f"codel-{target}/package.json").read_text())
             self.assertEqual(main["name"], "@corint/codel")
+            self.assertNotIn("scripts", main)
             self.assertIn("spec", main["files"])
+            self.assertEqual((work / "codel/README.md").read_bytes(), readme.read_bytes())
             self.assertEqual((work / "codel/spec/versions.json").read_bytes(),
                              Path("spec/versions.json").read_bytes())
             self.assertEqual(main["optionalDependencies"], expected)
             self.assertEqual(runtime["name"], f"@corint/codel-{target}")
+
+    def test_installed_python_description_matches_markdown(self):
+        readme = Path("docs/packages/python/README.md")
+        readme.parent.mkdir(parents=True)
+        shutil.copy(ROOT / readme, readme)
+        data = {"Description-Content-Type": "text/markdown", "Description": readme.read_text()}
+        check_bundle.check_python(data)
+        for key in data:
+            with self.assertRaises(SystemExit):
+                check_bundle.check_python({**data, key: "incorrect"})
+        with self.assertRaises(SystemExit):
+            check_bundle.check_python({})
 
     def test_release_assets(self):
         data = version.metadata("0.2.0", NOTES, 0)

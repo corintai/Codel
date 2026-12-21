@@ -2,14 +2,33 @@
 //! runs before host validation and must never resolve secrets or open resources.
 use super::*;
 
-// Index published assets before opening connectors. The ordered provider list also
-// defines fan-out order. Only this private representation retains physical IDs.
+// Index contracts and ordered delivery routes before opening connectors.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Bindings {
     #[serde(deserialize_with = "providers")]
     provider: Vec<ProviderDeclaration>,
+    #[serde(deserialize_with = "destinations")]
+    destinations: Map<Destination>,
     freshness: Map<freshness::Freshness>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Destination {
+    description: String,
+    params: Map<V>,
+    providers: Vec<String>,
+}
+
+fn destinations<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Map<Destination>, D::Error> {
+    let entries = Map::<Destination>::deserialize(d)?;
+    if entries.is_empty() {
+        return Err(serde::de::Error::custom("empty destinations map"));
+    }
+    Ok(entries)
 }
 
 fn providers<'de, D: serde::Deserializer<'de>>(
@@ -32,7 +51,7 @@ struct ProviderDeclaration {
 pub(crate) struct Index {
     provider: Map<V>,
     resources: Map<routing::Resource>,
-    actions: Map<Vec<String>>,
+    destinations: Map<Vec<String>>,
     freshness: Map<freshness::Freshness>,
     contracts: Map<V>,
 }
@@ -69,7 +88,6 @@ fn contract(kind: &str, options: &mut V) -> Result<V> {
         "state" => &["description", "key_types", "value_types"],
         "graph" => &["description", "start", "relation", "target", "max_hops"],
         "model" => &["description", "inputs", "outputs"],
-        "action" => &["description", "params"],
         "service" => &["description"],
         _ => return Err(invalid()),
     };
@@ -232,24 +250,13 @@ impl Bindings {
                 ));
             }
             let mut files = json!({});
-            if let Some(values) = settings.remove("destinations") {
-                for (name, mut options) in definitions(values)? {
-                    asset_id(&name)?;
-                    // An empty map subscribes to a contract declared on another provider.
-                    if options != json!({}) {
-                        let c = contract("action", &mut options)?;
-                        if options != json!({}) || b.contracts.insert(name.clone(), c).is_some() {
-                            return Err(err(
-                                "E_BINDING",
-                                format!("invalid or duplicate Action definition {name}"),
-                            ));
-                        }
-                    }
-                    b.actions.entry(name).or_default().push(id.clone());
-                }
+            if settings.contains_key("destinations") {
+                return Err(err(
+                    "E_BINDING",
+                    format!("provider {id}: declare destinations at the top level with providers"),
+                ));
             }
             for (field, kind) in catalog::GROUPS {
-                // Destinations can have multiple subscribers.
                 if kind == "action" {
                     continue;
                 }
@@ -338,12 +345,27 @@ impl Bindings {
             }
             b.provider.insert(id, V::Object(settings));
         }
+        for (id, destination) in self.destinations {
+            asset_id(&id)?;
+            let signature = json!({
+                "type": "action", "description": destination.description, "params": destination.params
+            });
+            if b.contracts.insert(id.clone(), signature).is_some() {
+                return Err(err("E_BINDING", format!("duplicate logical asset {id}")));
+            }
+            b.destinations.insert(id, destination.providers);
+        }
         Ok(b)
     }
 }
 impl Index {
     pub(crate) fn host_document(&self) -> V {
-        json!({"providers":self.provider,"resources":self.resources,"actions":self.actions,"freshness":self.freshness})
+        let destinations: Map<_> = self
+            .destinations
+            .iter()
+            .map(|(id, providers)| (id.clone(), json!({"providers": providers})))
+            .collect();
+        json!({"providers":self.provider,"resources":self.resources,"destinations":destinations,"freshness":self.freshness})
     }
 }
 fn decode<T: serde::de::DeserializeOwned>(v: V) -> Result<T> {
@@ -361,7 +383,7 @@ impl TryFrom<Index> for RuntimeConfig {
     fn try_from(b: Index) -> Result<Self> {
         let mut config = Self {
             resources: b.resources,
-            deliveries: b.actions,
+            deliveries: b.destinations,
             freshness: b.freshness,
             contracts: b.contracts,
             ..Default::default()
@@ -667,6 +689,29 @@ impl RuntimeConfig {
                 file.directory = root;
                 self.list_files.insert(key, file);
                 Route::File
+            }
+            "graph" if driver == "neo4j" => {
+                v.as_object_mut().ok_or_else(invalid)?.remove("driver");
+                let db: codel_connectors::Neo4j = decode(v)?;
+                db.validate()?;
+                let mapped: BTreeSet<_> = db.assets().collect();
+                let published: BTreeSet<_> = self
+                    .resources
+                    .iter()
+                    .filter(|(_, r)| r.provider == name)
+                    .filter_map(|(id, _)| id.strip_prefix("graph."))
+                    .collect();
+                if mapped != published
+                    || mapped.iter().any(|id| {
+                        self.contracts[*id]["max_hops"]
+                            .as_u64()
+                            .is_none_or(|h| !(1..=64).contains(&h))
+                    })
+                {
+                    return Err(err("E_BINDING", "invalid Neo4j graph mappings or depth"));
+                }
+                self.neo4j.insert(key, db);
+                Route::Neo4j
             }
             "memory" => {
                 #[derive(Deserialize)]

@@ -325,6 +325,34 @@
           }
         ]
       }
+    },
+    {
+      "name": "empty customer_id",
+      "facts": {"customer_id": ""},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INELIGIBLE", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "blank customer_id",
+      "facts": {"customer_id": "  "},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INELIGIBLE", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "nonpositive limit",
+      "facts": {"requested_cents": 0},
+      "calls": [],
+      "expected": {"outcome": "DECLINE", "reasons": [{"code": "INELIGIBLE", "visibility": "INTERNAL"}], "actions": []}
+    },
+    {
+      "name": "report returned without a credit score",
+      "responses": {"service.borrower_records.credit": {"status": 200, "body": {"overdue": false}}},
+      "calls": ["service.borrower_records.credit", "service.borrower_records.income"],
+      "expected": {
+        "outcome": "REVIEW",
+        "reasons": [{"code": "RECORDS_INCOMPLETE", "visibility": "INTERNAL"}],
+        "actions": [{"action": "VERIFY_DOCUMENTS"}]
+      }
     }
   ]
 }

@@ -16,9 +16,29 @@ if [[ ${1:-} = --registry ]]; then
   "$py" -m pip install --only-binary=:all: "corint-codel==$version"
   (cd "$work/app" && npm install --no-audit --no-fund "@corint/codel@$version")
 else
+  # Exercise direct npm pack separately from the release staging script.
+  sdk="$work/source/packages/codel-sdk-typescript"
+  mkdir -p "$sdk" "$work/source/docs/packages/typescript" "$work/source/scripts/release"
+  cp packages/codel-sdk-typescript/{package.json,index.js,index.d.ts} "$sdk/"
+  cp docs/packages/typescript/README.md "$work/source/docs/packages/typescript/"
+  cp scripts/release/npm-readme.cjs "$work/source/scripts/release/"
+  (cd "$sdk" && npm pack --ignore-scripts=false --offline --silent)
+  tar -xOzf "$sdk"/corint-codel-"$version".tgz package/README.md | cmp - docs/packages/typescript/README.md
+  test ! -e "$sdk/README.md"
+  # Simulate an interrupted prepack. A retry must reclaim its own link.
+  ln "$work/source/docs/packages/typescript/README.md" "$sdk/README.md"
+  (cd "$sdk" && npm pack --ignore-scripts=false --offline --silent)
+  test ! -e "$sdk/README.md"
+  echo local > "$sdk/README.md"
+  if (cd "$sdk" && npm pack --ignore-scripts=false --offline --silent); then
+    echo "Direct pack did not protect the existing README" >&2
+    exit 1
+  fi
+  test "$(cat "$sdk/README.md")" = local
   dest=$(cd "${CODEL_DIST:-dist}" && pwd)
   tar -xzf "$dest"/codel-cli-"$version"-*.tar.gz -C "$work"
   cli=("$work"/codel-cli-*/codel)
+  cmp docs/packages/cli/README.md "$(dirname "${cli[0]}")/README.md"
   python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
   python3 - "${cli[0]}" <<'PYTHON'
 import json
@@ -45,7 +65,8 @@ PYTHON
   (cd "$work/app" && npm install --no-audit --no-fund "$dest/corint-codel-$version.tgz" \
     "$dest/corint-codel-$(node -p 'process.platform + "-" + process.arch')-$version.tgz")
 fi
-python3 scripts/release/check_bundle.py "$work/app/node_modules/@corint/codel" \
+cmp docs/packages/typescript/README.md "$work/app/node_modules/@corint/codel/README.md"
+"$py" -I scripts/release/check_bundle.py --python "$work/app/node_modules/@corint/codel" \
   "$("$py" -I -c 'from importlib.resources import files; print(files("corint_codel"))')"
 "$py" -I tests/bindings/contract.py > "$work/python"
 CODEL_TEST_INSTALLED=1 node "$work/app/contract.js" > "$work/node"

@@ -33,9 +33,18 @@ pipeline:
         reasons: [{code: DEBT_EXCESSIVE, visibility: INTERNAL}]
 
     - when:
+        all:
+          - results.affordability_risk.status == "COMPLETED"
+          - any:
+              - model.affordability_risk.probability < 0
+              - model.affordability_risk.probability > 1
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVALID_MODEL_OUTPUT, visibility: INTERNAL}]
+
+    - when:
         any:
           - results.affordability_risk.status != "COMPLETED"
-          - model.affordability_risk.probability < 0
           - model.affordability_risk.probability >= 0.2
       results:
         outcome: REVIEW

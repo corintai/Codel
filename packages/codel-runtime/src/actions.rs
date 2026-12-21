@@ -441,6 +441,32 @@ impl RuntimeConfig {
 }
 
 impl Runtime {
+    /// One-shot delivery for a host that already committed this decision.
+    /// The host owns scheduling and confirmation. Never evaluate or commit again.
+    pub async fn deliver_committed_actions(
+        &self,
+        p: &Program,
+        decision: &V,
+        request_id: &str,
+    ) -> Result<()> {
+        if request_id.is_empty() {
+            return Err(invalid());
+        }
+        let receipts = self.config.plan(p, decision, request_id)?;
+        for receipt in receipts {
+            let provider = self.config.pending_provider(&receipt)?;
+            let body = message(request_id, decision, &receipt, provider)?;
+            let send = provider.live()?.send(&receipt.delivery_id, &body);
+            tokio::time::timeout(
+                Duration::from_millis(provider.timeout_ms.unwrap_or(10000)),
+                send,
+            )
+            .await
+            .map_err(|_| err("E_DELIVERY_UNKNOWN", "delivery timed out"))??;
+        }
+        Ok(())
+    }
+
     /// A journal belongs to a single trusted deployment and State namespace.
     /// Only explicitly opted-in callers use this path.
     pub fn dispatch_actions(

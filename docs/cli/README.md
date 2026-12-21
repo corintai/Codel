@@ -365,6 +365,28 @@ for the build ID and `codel version --json` for metadata including the changelog
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 
+## Validate a repository
+
+Run these commands from the Codel checkout to check all policy sets, including
+sets you have not selected for testing.
+
+```sh
+codel repo validate examples
+codel repo list examples
+```
+
+A repository contains `config/`, a nonempty `policies/` and optionally `test/`.
+Each `policies/<id>/` directory needs one Registry (`registry.yaml`,
+`registry.yml` or `registry.cdl`) and `input-schema.yaml`. Use up to 64 ASCII
+letters, digits, underscores or hyphens for the ID. Keep these trees free of
+symbolic links. Place optional bindings in `config/<id>/bindings.yaml` and
+test groups in `test/<id>/cases.json`.
+
+The Rust SDK exposes the same checks through `codel::PolicyRepository::open`
+with the runtime feature enabled. Validation compiles each set and checks
+local resource catalogs offline. The list command emits the validated paths
+as JSON. Individual authoring commands still accept a policy directory.
+
 ## Run an offline provider example
 
 `test` checks the baseline and named cases in `fixtures.json` next to the

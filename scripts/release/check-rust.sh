@@ -23,6 +23,7 @@ if [[ ${1:-} != --registry ]]; then
     # Crates normalize mtimes. Use extraction time so Cargo rebuilds changed
     # sources when we verify an unreleased version again in the shared target.
     tar -xmzf "${CODEL_DIST:-dist}/$name-$version.crate" -C "$work"
+    cmp docs/packages/README.md "$work/$name-$version/README.md"
     if [[ $name = codel ]]; then
       python3 scripts/release/check_bundle.py "$work/$name-$version"
     fi

@@ -645,7 +645,7 @@ and the external calls made during evaluation.
 | A first State operation sets an unread key, then a concurrent writer changes it | Compare against the first observed revision or absence. Return `E_STATE_CONFLICT` without publishing the decision. |
 | A required string array contains `["admin"]`, `[]` or `[1]` | `facts.roles contains "admin"` and `"admin" in facts.roles` are true, false or rejected with `E_INPUT_SCHEMA` respectively. |
 | A Feature row filter uses `in` with an empty fact array | No rows match. An absent required array fails before any query. |
-| A null Feature is read in `all: [feature.score != null, feature.score >= 70]` | Return false. A score of 70 returns true. Each request computes the Feature once. |
+| A null Feature is read in `feature.score >= 70` | Return false. A score of 70 returns true. Each request computes the Feature once. |
 | A declared variable is unassigned, explicitly null or zero | `vars.limit == null` is true for the first two. `exists(vars.limit)` is true for the last two. |
 | A conditional Rule writes a positive limit | Allow `all: [vars.limit != null, vars.limit > 0]` even when the Rule can miss. Reject a comparison with an undeclared variable. |
 | A Service call is bypassed | Reject an unproven output or status read, even inside a null comparison. |
@@ -666,7 +666,7 @@ and the external calls made during evaluation.
 | A branch with any external operation is skipped | Evaluation performs no lookup or invocation for the skipped operation. |
 | A reached branch evaluates a Feature, a List and a Service | Evaluation applies the declared dependencies, membership rules, parameters and response contracts using the supplied bindings. |
 | A dynamic Service field used as a Boolean contains the string `"false"` | Raise `E_TYPE` when evaluating that condition. Never parse the string or select the default row. |
-| A null Feature result is compared with a number in a Rule | Raise `E_TYPE` on evaluation. A short-circuited comparison performs no read. |
+| A null Feature result is compared with a number in a Rule | Ordering and equality return false. Inequality returns true. Arithmetic propagates null, so `facts.amount >= feature.mean * 5` is also false when the mean is null. |
 | A Lookup succeeds with no row, an absent member or a SQL NULL | Return null in all three cases. |
 | Two Lookups select the same field and value using different providers or different key columns | Keep their cache entries separate. |
 | Three matching rows have only nulls in the selected field | Return 3 for `COUNT`, 0 for `DISTINCT` and null for every numeric aggregate. |

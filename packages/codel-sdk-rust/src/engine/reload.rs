@@ -211,25 +211,45 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
                     .parent()
                     .ok_or_else(|| err("E_RELOAD_WATCH", "missing parent"))?
             };
+            // An optional input can be absent together with its parent (e.g.
+            // config/<set>/bindings.yaml). Keep tracking the file's digest, but
+            // subscribe to its nearest existing ancestor so a later creation
+            // and subsequent edits are visible even between polling intervals.
+            let mut roots = BTreeMap::from([(root, recursive)]);
+            for input in inputs.keys().filter(|path| !path.starts_with(root)) {
+                let Some(parent) = input.parent() else {
+                    continue;
+                };
+                for directory in parent.ancestors() {
+                    match directory.try_exists() {
+                        Ok(false) => continue,
+                        Ok(true) if directory.is_dir() => {
+                            let nested = directory != parent;
+                            // Avoid recursively monitoring the whole filesystem.
+                            // Digest polling still covers this exceptional case.
+                            if nested && directory.parent().is_none() {
+                                break;
+                            }
+                            roots
+                                .entry(directory)
+                                .and_modify(|r| *r |= nested)
+                                .or_insert(nested);
+                            break;
+                        }
+                        _ => return Err(err("E_RELOAD_WATCH", "invalid input directory")),
+                    }
+                }
+            }
             // Install all roots in one transaction. On macOS each separate
             // watch() would stop, join and restart the FSEvents stream.
             let mut paths = notify.paths_mut();
-            paths
-                .add(
-                    root,
-                    if recursive {
-                        RecursiveMode::Recursive
-                    } else {
-                        RecursiveMode::NonRecursive
-                    },
-                )
-                .map_err(error)?;
-            for input in inputs.keys().filter(|path| !path.starts_with(root)) {
-                if let Some(parent) = input.parent() {
-                    paths
-                        .add(parent, RecursiveMode::NonRecursive)
-                        .map_err(error)?;
-                }
+            for (directory, recursive) in roots {
+                let mode = if recursive {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                paths.add(directory, mode).map_err(error)?;
             }
             paths.commit().map_err(error)?;
             watcher = Some(notify);

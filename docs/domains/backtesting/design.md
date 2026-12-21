@@ -971,7 +971,6 @@ decides whether exclusions make a completed run unsuitable for analysis.
 
 The SDK owns execution and statistics. The CLI owns the versioned file
 protocol. Keep existing `replay`, `diff`, `test` and SDK behavior compatible.
-The [archived proposals](../../archive/backtesting/implementation-options.md) explain earlier alternatives.
 
 | Phase | Delivery boundary |
 |---|---|

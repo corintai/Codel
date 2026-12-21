@@ -21,7 +21,9 @@ a known starting point when the end is uncertain.
 ## Authoring warnings
 
 `W_NULLABLE_FEATURE` identifies a [potentially null Feature](feature.md#guarding-nullable-values)
-at its use. Include the Feature ID, possible causes and a suggested guard.
+at a use requiring a non-null value or a potentially null output.
+Arithmetic can propagate null into a comparison without a guard.
+Include the Feature ID, possible causes and a suggested guard.
 A warning alone does not invalidate the policy. A successful query with
 no value remains distinct from a failed query.
 

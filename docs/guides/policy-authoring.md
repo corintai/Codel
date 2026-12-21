@@ -512,7 +512,7 @@ For example, in `!facts.active == facts.pending` the
 negation applies to one operand. Wrapping the comparison in a new group
 would change which expression is negated.
 
-Write a positive condition directly. For example, the [payment velocity Rule](../../examples/policies/fraud/rules/payment-velocity.yaml)
+Write a positive condition directly. For example, the [fraud Registry](../../examples/policies/fraud/registry.yaml)
 checks `facts.type == "payment"`. If a policy wraps `facts.type != "payment"`
 in a YAML `not` group, both `codel compile` and `codel lint` include a warning
 like this one in `warnings`.
@@ -520,15 +520,15 @@ like this one in `warnings`.
 ```json
 {
   "code": "double_negation",
-  "source": "rules/payment-velocity.yaml",
-  "field": "/rule/payment_velocity/when/all/3",
+  "source": "registry.yaml",
+  "field": "/registry/9/when/all/6",
   "message": "Remove the redundant negations from this condition.",
   "suggestion": "facts.type == \"payment\""
 }
 ```
 
 Locate the resource by kind and ID in `source`. List indices start at zero,
-so `all/3` selects the fourth condition. Replace the entire selected condition,
+so `all/6` selects the seventh condition. Replace the entire selected condition,
 including its outer `not`, with the suggested expression or group. Keep scalar
 expressions as YAML strings. Recompile and test the affected decisions.
 
@@ -537,6 +537,15 @@ tests. When two negations cancel, `double_negation` takes precedence over
 the style warnings. Compilation leaves
 the source and execution order unchanged. A successful `compile` omits
 `warnings` when there are no findings.
+
+`W_REDUNDANT_GUARD` marks a Pipeline or Rule condition already guaranteed by
+every incoming path. For example, the [risk Registry](../../examples/policies/risk/registry.yaml)
+checks monthly income before selecting `underwrite`. Repeating `facts.income > 0`
+in the Pipeline would trigger this warning. The compiler compares parsed
+predicates on immutable facts and checks individual conjuncts. It does not
+infer arbitrary inequalities or rewrite a guard. Inspect `condition`, `source`,
+`field` and `span` before editing. Verify other callers and preserve the
+difference between an unmatched route and a skipped Pipeline.
 
 For [nullable Features](../../spec/0.1/feature.md#guarding-nullable-values),
 inspect the reported `causes` and the first unguarded use. In the

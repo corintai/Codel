@@ -1,0 +1,16 @@
+{
+  "outcome": "APPROVE",
+  "set": {
+    "risk": 0.08
+  },
+  "actions": [
+    {
+      "action": "LOG_TOOL_CALL",
+      "params": {
+        "agent_id": "assistant",
+        "tool": "send_summary",
+        "risk": 0.08
+      }
+    }
+  ]
+}

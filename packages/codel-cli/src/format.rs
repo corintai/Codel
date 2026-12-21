@@ -42,10 +42,10 @@ impl Section {
             (Root, "rule") => CompactResource,
             (Resource | CompactResource | Entry, "when") | (Guard, "all" | "any" | "not") => Guard,
             (Bindings, "provider") => Provider,
+            (Bindings | Catalog, "destinations") => Assets,
             (
                 Catalog | Provider,
-                "feature_sources" | "lists" | "models" | "graphs" | "services" | "state_stores"
-                | "destinations",
+                "feature_sources" | "lists" | "models" | "graphs" | "services" | "state_stores",
             ) => Assets,
             (Assets | Contract | Provider, _) => Contract,
             (Root, "ruleset") => Ruleset,

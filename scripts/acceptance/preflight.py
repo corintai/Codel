@@ -16,7 +16,7 @@ def requirements(jobs):
     for job in jobs:
         if job.name == "example_databases":
             tools.update(prerequisites(job.required_bindings, "--configured" in job.command))
-    if names.intersection({"databases", "state_databases", "action_brokers",
+    if names.intersection({"neo4j", "databases", "state_databases", "action_brokers",
                            "agent_actions"}) or any(name.startswith("sql-") for name in names):
         tools.add("docker")
     if names.intersection({"sql-postgres", "sql-risingwave"}):

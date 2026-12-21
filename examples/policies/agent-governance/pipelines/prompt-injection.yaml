@@ -61,8 +61,8 @@ pipeline:
           - model.prompt_injection_risk.probability < 0
           - model.prompt_injection_risk.probability > 1
       results:
-        outcome: DECLINE
-        reasons: [{code: CONTENT_CHECK_FAILED, visibility: INTERNAL}]
+        outcome: REVIEW
+        reasons: [{code: INVALID_MODEL_OUTPUT, visibility: INTERNAL}]
         actions:
           - action: ISOLATE_CONTENT
 

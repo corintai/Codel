@@ -9,6 +9,7 @@ pub(super) struct Analysis {
     // Actual numeric operands, excluding dependencies declared solely for ordering.
     inputs: BTreeMap<String, BTreeSet<String>>,
     own_null: BTreeSet<String>,
+    null_literals: BTreeSet<String>,
     // A direct divisor can be proven nonzero in a caller even if not globally.
     divisors: BTreeMap<String, BTreeSet<String>>,
     seen: BTreeSet<(String, String, String, String)>,
@@ -28,6 +29,10 @@ impl Analysis {
             let mut pending = vec![&p.expressions[source]];
             while let Some(e) = pending.pop() {
                 match e {
+                    E::Literal(V::Null) => {
+                        self.null_literals.insert(id.to_owned());
+                        own = true;
+                    }
                     E::Binary(a, op, b) => {
                         if matches!(op, Op::Div | Op::Mod) && !nonzero(b) {
                             if let E::FieldAccess(a) = b.as_ref() {
@@ -115,6 +120,8 @@ impl Analysis {
                 let d = &p.resources["feature"][x];
                 let reason = if d["enabled"] == false {
                     "disabled"
+                } else if self.null_literals.contains(x) {
+                    "null_literal"
                 } else if d["type"] == "EXPRESSION" {
                     "possible_zero_divisor"
                 } else if d["type"] == "LOOKUP" {

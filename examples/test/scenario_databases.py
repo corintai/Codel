@@ -1,4 +1,4 @@
-"""Provision just the SQL fixtures used by the selected business scenarios."""
+"""Provision just the database fixtures used by the selected business scenarios."""
 from contextlib import contextmanager, ExitStack
 import getpass
 import os
@@ -13,15 +13,19 @@ from urllib.parse import unquote, urlsplit
 import warnings
 
 if __package__:
+    from .scenario_graph import URL as NEO4J
     from .resources import container, defer_interrupts, handle_termination
 else:
+    from scenario_graph import URL as NEO4J
     from resources import container, defer_interrupts, handle_termination
 
 MYSQL = "CORINT_SCENARIO_MYSQL_URL"
 POSTGRES = "CORINT_SCENARIO_POSTGRES_URL"
 RISINGWAVE = "CORINT_SCENARIO_RISINGWAVE_URL"
-DRIVERS = {MYSQL: "mysql", POSTGRES: "postgres", RISINGWAVE: "risingwave"}
-PROVIDERS = {MYSQL: "bureau_mysql", POSTGRES: "card_postgres", RISINGWAVE: "payments_risingwave"}
+# Ephemeral tests need no disk compactor, which can fail to start on small Docker VMs.
+RISINGWAVE_ENV = {"ENABLE_TELEMETRY": "false", "RW_SINGLE_NODE_IN_MEMORY": "true"}
+DRIVERS = {NEO4J: "neo4j", MYSQL: "mysql", POSTGRES: "postgres", RISINGWAVE: "risingwave"}
+PROVIDERS = {NEO4J: "scenario_neo4j", MYSQL: "bureau_mysql", POSTGRES: "card_postgres", RISINGWAVE: "payments_risingwave"}
 
 
 def required(groups):
@@ -38,7 +42,7 @@ def required(groups):
 
 def prerequisites(keys, configured):
     tools = set()
-    if keys and not configured:
+    if NEO4J in keys or (keys and not configured):
         tools.add("docker")
     if configured and MYSQL in keys:
         tools.add("mysql")
@@ -53,13 +57,14 @@ def check_tools(keys, configured):
         raise RuntimeError("Missing database tools: " + ", ".join(missing))
     if configured:
         tls = ("PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGSSLCRL", "PGSSLCRLDIR")
-        if any(k != MYSQL for k in keys) and any(os.environ.get(k) for k in tls):
+        if any(k in (POSTGRES, RISINGWAVE) for k in keys) and any(os.environ.get(k) for k in tls):
             raise ValueError("Custom PostgreSQL TLS settings are unsupported for test fixtures. Use Docker.")
 
 
 def configuration(keys, interactive):
     """Never read a secret from a redirected stream or fall back to echoed input."""
-    keys = tuple(keys)
+    # Neo4j seeds are restricted to disposable Docker instances.
+    keys = tuple(key for key in keys if key != NEO4J)
     if any(key not in PROVIDERS for key in keys):
         raise ValueError("Unsupported scenario binding. Check the case definition.")
     urls = {key: os.environ.get(key, "").strip() for key in keys}
@@ -144,19 +149,19 @@ def sql(session, statement, timeout=30):
     return result.returncode == 0
 
 
-def disposable(stack, key):
-    password = secrets.token_hex(16)
+def disposable(stack, key, *, host_port="", password=None):
+    password = password or secrets.token_hex(16)
     if key == MYSQL:
-        cid, host = container(stack, "mysql:8.4", 3306, {"MYSQL_DATABASE": "bureau", "MYSQL_ROOT_PASSWORD": password})
+        cid, host = container(stack, "mysql:8.4", 3306, {"MYSQL_DATABASE": "bureau", "MYSQL_ROOT_PASSWORD": password}, host_port)
         url = f"mysql://root:{password}@{host}/bureau"
         session = (["docker", "exec", "-i", cid, "sh", "-c",
                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=tcp -h127.0.0.1 -uroot bureau'], {})
     else:
         if key == POSTGRES:
-            _, host = container(stack, "postgres:18-alpine", 5432, {"POSTGRES_PASSWORD": password})
+            _, host = container(stack, "postgres:18-alpine", 5432, {"POSTGRES_PASSWORD": password}, host_port)
             url = f"postgres://postgres:{password}@{host}/postgres"
         else:
-            _, host = container(stack, "ghcr.io/risingwavelabs/risingwave:v3.0.4", 4566, {"ENABLE_TELEMETRY": "false"})
+            _, host = container(stack, "ghcr.io/risingwavelabs/risingwave:v3.0.4", 4566, RISINGWAVE_ENV, host_port)
             url = f"postgres://root@{host}/dev"
         session = client(key, url)
     deadline = time.monotonic() + 90
@@ -229,15 +234,15 @@ def fixture_stack():
 
 
 @contextmanager
-def databases(keys, configured=None):
+def databases(keys, configured=None, *, disposable_options=None):
     """None selects disposable containers. A supplied mapping always uses isolated databases."""
     with fixture_stack() as stack:
         env = {}
         for key in dict.fromkeys(keys):
-            if key not in PROVIDERS:
-                raise ValueError(f"Unknown test binding {key}.")
+            if key not in PROVIDERS or key == NEO4J:
+                raise ValueError(f"Unknown SQL test binding {key}.")
             if configured is None:
-                url, session = disposable(stack, key)
+                url, session = disposable(stack, key, **(disposable_options or {}).get(key, {}))
             else:
                 url, session = isolated(stack, key, configured[key])
             try:

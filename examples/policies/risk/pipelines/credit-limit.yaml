@@ -8,6 +8,10 @@ pipeline:
 
   step:
     - id: fetch
+      when:
+        all:
+          - trim(facts.customer_id) != ""
+          - facts.requested_cents > 0
       parallel:
         - id: bureau
           service: borrower_records.credit
@@ -25,6 +29,7 @@ pipeline:
       table: limit_cents_bands
       when:
         all:
+          - results.fetch.status == "COMPLETED"
           - service.bureau.overdue != null
           - service.bureau.overdue == false
           - service.bureau.score != null
@@ -34,7 +39,7 @@ pipeline:
   decision:
     - when:
         any:
-          - facts.requested_cents <= 0
+          - results.fetch.status == "SKIPPED"
           - all:
               - service.bureau.overdue != null
               - service.bureau.overdue == true

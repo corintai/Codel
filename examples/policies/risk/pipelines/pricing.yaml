@@ -7,11 +7,6 @@ pipeline:
   id: pricing
   name: "贷款风险定价"
 
-  when:
-    all:
-      - exists(facts.term_months)
-      - exists(facts.autopay)
-
   step:
     - id: base
       table: base_price

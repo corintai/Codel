@@ -5,6 +5,11 @@ pipeline:
   step:
     - id: transfer_fraud_risk
       model: transfer_fraud_risk
+      when:
+        all:
+          - trim(facts.transfer_id) != ""
+          - trim(facts.sender_id) != ""
+          - facts.amount_cents > 0
       params:
         sender: "${facts.sender_id}"
         cents: "${facts.amount_cents}"
@@ -25,24 +30,39 @@ pipeline:
       next: end
 
   decision:
+    - when: results.transfer_fraud_risk.status == "SKIPPED"
+      results:
+        outcome: DECLINE
+        reasons: [{code: INVALID_TRANSFER, visibility: INTERNAL}]
+
     - when: results.transfer_fraud_risk.status != "COMPLETED"
       results:
         outcome: REVIEW
 
     - when:
-        any:
-          - model.transfer_fraud_risk.probability < 0
-          - model.transfer_fraud_risk.probability >= 0.95
+        all:
+          - results.transfer_fraud_risk.status == "COMPLETED"
+          - any:
+              - model.transfer_fraud_risk.probability < 0
+              - model.transfer_fraud_risk.probability > 1
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVALID_MODEL_OUTPUT, visibility: INTERNAL}]
+
+    - when: model.transfer_fraud_risk.probability >= 0.95
       results:
         outcome: DECLINE
         reasons: [{code: TRANSFER_RISK_HIGH, visibility: INTERNAL}]
 
+    - when: model.transfer_fraud_risk.probability < 0.8
+      results:
+        outcome: APPROVE
+        reasons: [{code: TRANSFER_LOW_RISK, visibility: INTERNAL}]
+
     - when:
-        any:
-          - model.transfer_fraud_risk.probability < 0.8
-          - all:
-              - vars.proof.status != null
-              - vars.proof.status == "verified"
+        all:
+          - vars.proof.status != null
+          - vars.proof.status == "verified"
       results:
         outcome: APPROVE
         reasons: [{code: TRANSFER_VERIFIED, visibility: INTERNAL}]

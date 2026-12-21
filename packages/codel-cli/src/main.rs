@@ -68,6 +68,13 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Validate a complete repository or list its validated policy sets.
+    Repo {
+        #[arg(value_parser = ["validate", "list"])]
+        action: String,
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Serve read-only Model Context Protocol tools on stdio for one policy.
     Mcp(protocol::Options),
     /// Serve editor diagnostics, completion, hover and definitions on stdio.
@@ -163,6 +170,18 @@ enum Command {
     Test {
         #[command(flatten)]
         evaluation: Evaluation,
+        /// Run a trusted examples directory's test/run.py with live, disposable providers.
+        /// Set --policy to the domain name, e.g. fraud.
+        #[arg(long, value_name = "DIR", requires = "root",
+              conflicts_with_all = ["offline", "fixture", "expected", "catalog", "coverage", "entry",
+                                    "input", "facts", "as_of", "evidence", "with_revision", "home"])]
+        examples: Option<PathBuf>,
+        /// Select an example Pipeline (repeatable).
+        #[arg(long, requires = "examples", value_name = "PIPELINE")]
+        group: Vec<String>,
+        /// Run through a named case of the selected example Pipeline.
+        #[arg(long, requires = "group", value_name = "NAME")]
+        case: Option<String>,
         /// Expected decision or array of decisions, relative to the policy root.
         #[arg(long, default_value = "expected.json")]
         expected: PathBuf,
@@ -486,6 +505,67 @@ fn main() -> std::io::Result<()> {
         }
         e.exit()
     });
+    // Never infer an executable from a policy or forward a local script to the daemon.
+    if let Command::Test {
+        examples: Some(root),
+        evaluation,
+        group,
+        case,
+        ..
+    } = &command
+    {
+        let repo = codel::PolicyRepository::open(root).unwrap_or_else(|e| {
+            eprintln!("{}", json!({"error":e.to_string()}));
+            std::process::exit(1)
+        });
+        let runner = repo.root.join("test/run.py");
+        let domain = &evaluation.policy.source.root;
+        if !runner.is_file()
+            || domain.file_name() != Some(domain.as_os_str())
+            || !repo.policy_sets.contains_key(domain.to_str().unwrap_or(""))
+        {
+            eprintln!(
+                "{}",
+                json!({"code":"E_USAGE","message":"provide a trusted --examples directory and a domain name such as --policy fraud"})
+            );
+            std::process::exit(2);
+        }
+        let mut cmd = std::process::Command::new("python3");
+        cmd.arg("-B")
+            .arg(runner)
+            .args(["test", "--docker", "--codel"])
+            .arg(std::env::current_exe()?)
+            .arg("--policy")
+            .arg(domain);
+        for id in group {
+            cmd.arg("--group").arg(id);
+        }
+        if let Some(name) = case {
+            cmd.arg("--case").arg(name);
+        }
+        // Let the runner receive cancellation directly so it can tear down its containers.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            return Err(cmd.exec());
+        }
+        #[cfg(not(unix))]
+        std::process::exit(cmd.status()?.code().unwrap_or(1));
+    }
+    if let Command::Repo { action, root } = &command {
+        match codel::PolicyRepository::open(root) {
+            Ok(repo) if action == "list" => println!("{}", json!(repo)),
+            Ok(repo) => println!(
+                "{}",
+                json!({"valid":true,"policy_sets":repo.policy_sets.keys().collect::<Vec<_>>()})
+            ),
+            Err(e) => {
+                eprintln!("{}", json!({"valid":false,"error":e.to_string()}));
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     if offline
         && !matches!(
             &command,
@@ -682,6 +762,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Migrate(p) => agent::migrate(p),
         Command::Daemon(_) => unreachable!("handled by the daemon client"),
         Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
+        Command::Repo { .. } => unreachable!("handled before daemon dispatch"),
         Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
@@ -798,6 +879,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             fixture,
             coverage,
             catalog,
+            ..
         } => {
             let (mut policy, facts, time) = evaluation.load(identity)?;
             let checked = if let Some(path) = catalog {

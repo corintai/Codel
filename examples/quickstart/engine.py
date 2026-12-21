@@ -6,8 +6,10 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from examples.test.fixtures import fixture_directory, reset_tables
 from examples.test.run import ROOT, policy_command, providers
 from examples.test.scenario_databases import databases
+from examples.test import scenario_graph
 
 
 def invoke(cmd, env):
@@ -37,30 +39,36 @@ def build():
 
 
 @contextmanager
-def session(keys, configured):
-    with TemporaryDirectory(prefix="codel-tour-") as tmp, providers(Path(tmp)) as env:
+def session(keys, configured, domain, group, graph=None):
+    with TemporaryDirectory(prefix="codel-tour-") as tmp, fixture_directory() as directory, providers(directory) as env:
         for key in list(env):
             if key.startswith(("CODEL_", "CORINT_SCENARIO_")) and key not in (
                 "CORINT_SCENARIO_DB", "CORINT_SCENARIO_QUOTA", "CORINT_SCENARIO_CHECKS"
             ):
                 del env[key]
         env.update(CODEL_HOME=tmp, CODEL_NO_DAEMON="1")
-        if keys:
+        sql = [key for key in keys if key != scenario_graph.URL]
+        if sql:
             target = "Docker containers" if configured is None else "isolated test databases"
             print(f"Preparing synthetic data in {target}...", flush=True)
-        with databases(keys, configured) as urls:
+        with databases(sql, configured) as urls:
+            if scenario_graph.URL in keys:
+                if graph is None:
+                    raise ValueError("Neo4j requires a disposable fixture.")
+                graph.seed(domain, group["fixtures"]["neo4j"])
+                env.update(graph.env)
             yield {**env, **urls}
-        if keys:
+        if sql:
             print("Removed temporary databases.")
 
 
 def explain(cli, domain, env, requests):
-    # Replay the prefix into a fresh store on edits, including any State commits.
+    # Reset the fixture-owned State tables before replay, including on edits.
     with TemporaryDirectory(dir=env["CODEL_HOME"]) as work:
         facts = Path(work) / "request.json"
         cmd = policy_command(cli, "explain", domain) + ["--facts", str(facts), "--no-daemon"]
-        local = dict(env, CORINT_SCENARIO_QUOTA=str(Path(work) / "quota.sqlite"))
-        return [evaluate(cmd, facts, local, request) for request in requests]
+        reset_tables(Path(env["CORINT_SCENARIO_QUOTA"]))
+        return [evaluate(cmd, facts, env, request) for request in requests]
 
 
 def evaluate(cmd, facts, env, request):

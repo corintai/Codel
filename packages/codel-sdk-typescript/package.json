@@ -3,6 +3,10 @@
   "version": "0.1.2",
   "main": "index.js",
   "types": "index.d.ts",
+  "scripts": {
+    "prepack": "node ../../scripts/release/npm-readme.cjs",
+    "postpack": "node ../../scripts/release/npm-readme.cjs"
+  },
   "files": [
     "index.js",
     "index.d.ts"

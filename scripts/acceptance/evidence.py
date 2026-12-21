@@ -3,9 +3,14 @@ import csv
 import json
 import re
 
+from suite import inventory, scenario_groups
+from examples.test.contracts import SEQUENCES
+
+_, LOCAL, EXTERNAL = inventory()
+
 # Each line is emitted after the final assertion in the corresponding script.
 MARKERS = {
-    "quickstart": ["104 passed, 0 failed, 8 skipped", "Quickstart editing, trace and State isolation passed"],
+    "quickstart": [f"{LOCAL} passed, 0 failed, {EXTERNAL} skipped", "Quickstart editing, trace and State isolation passed"],
     "models": [f"{driver} predictions and artifact pin passed" for driver in ("lightgbm", "xgboost")],
     "model_http": ["HTTP model identity, typed inputs, batching, deadline and failure checks passed"],
     "snapshots": ["SQL aggregation, temporal, list and dimension checks passed"],
@@ -20,7 +25,7 @@ MARKERS = {
     "files": ["Local, S3, GCS and OSS snapshots, caching and integrity passed"],
     "packages": ["CLI, SDK installers and Rust consumer passed"],
 }
-MIN_TESTS = {"unit-release": 15, "unit-runtime": 19, "unit-acceptance": 29, "unit-semantics": 8,
+MIN_TESTS = {"neo4j": 2, "unit-release": 28, "unit-runtime": 23, "unit-acceptance": 29, "unit-semantics": 8,
              "unit-benches": 7, "negative-controls": 2, "workspace": 507, "core": 119,
              "preserve-order": 23}
 LANGUAGE = ("generated_expressions_match_reference_and_replay",
@@ -87,6 +92,26 @@ def validate(check, log):
 
 
 def artifact_summary(check, data):
+    if check.name in ("example_databases", "examples"):
+        selected = {check.command[i + 1] for i, flag in enumerate(check.command) if flag == "--group"}
+        groups = {f"{domain}/{g['pipeline']}": g for domain in check.expected_cases for g in scenario_groups(domain)
+                  if not selected or g["pipeline"] in selected}
+        if data.keys() != groups.keys():
+            raise ValueError("incomplete scenario coverage")
+        for label, group in groups.items():
+            row = data[label]
+            if row.get("missing") or len(row["cases"]) != len(group["examples"]):
+                raise ValueError(f"{label}: skipped or missing cases")
+            probes = row.get("state_probes", [])
+            if (len(probes) != SEQUENCES.get(group["pipeline"], 0)
+                    or any("writes" not in probe["asserted"] or not probe["decision_rows"] for probe in probes)):
+                raise ValueError(f"{label}: incomplete State sequence")
+            for case, example in zip(row["cases"], group["examples"], strict=True):
+                if (not case["decision_rows"] or case["name"] != example.get("id", example["name_en"])
+                        or case["outcome"] != example["expected"]["outcome"]
+                        or not {"outcome", "actions", "reasons", "writes", "models"}.issubset(case["asserted"])):
+                    raise ValueError(f"{label}: incomplete decision evidence")
+        return f"{sum(check.expected_cases.values())} cases, {len(groups)} pipelines"
     if check.name == "matrix":
         kind = "ok" if "--cargo-log" in check.command else "mapped"
         if (not data["tests"] or not data["topics"] or data["unmapped"] or data["issues"]

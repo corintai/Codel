@@ -27,6 +27,44 @@ fn expected() -> Value {
 }
 
 #[test]
+fn table_conditions_retain_their_own_scope_and_evaluated_inputs() {
+    let p = compile(ENTRY, LIMITS).unwrap();
+    let (record, details) = p.record_detailed(input(), 0, &|call: &Call| {
+        Ok(wire(call.args["operation"].as_str().unwrap()))
+    });
+    assert_eq!(record.result, Ok(expected()));
+    assert_eq!(record.observations.len(), 2);
+    let steps = &details.pipeline["steps"];
+    assert_eq!(steps[0]["route"]["next"], "collect");
+    assert_eq!(steps[0]["route"]["conditions"][0]["result"], true);
+    assert_eq!(steps[1]["members"][0]["status"], "COMPLETED");
+    let table = &steps[2]["table"];
+    assert_eq!(table["id"], "limits");
+    assert_eq!(table["row"], 0);
+    let score = &table["conditions"][0]["conditions"][0];
+    assert_eq!(score["expression"], "service.bureau.score >= 750");
+    assert_eq!(score["left"], 750);
+    assert_eq!(score["right"], 750);
+    assert_eq!(details.pipeline["decision"]["outcome"], "APPROVE");
+
+    let (record, details) = p.record_detailed(input(), 0, &|call: &Call| {
+        if call.args["operation"] == "credit" {
+            Err(err("E_TIMEOUT", "slow"))
+        } else {
+            Ok(wire("income"))
+        }
+    });
+    assert_eq!(record.result.unwrap()["outcome"], "REVIEW");
+    let steps = &details.pipeline["steps"];
+    assert_eq!(steps[1]["status"], "FAILED");
+    assert_eq!(steps[1]["members"][0]["status"], "FAILED");
+    assert_eq!(steps[1]["members"][1]["status"], "COMPLETED");
+    assert_eq!(steps[2]["status"], "SKIPPED");
+    assert!(steps[2].get("table").is_none());
+    assert_eq!(details.pipeline["decision"]["default"], true);
+}
+
+#[test]
 fn first_match_and_ordered_parallel_replay() {
     let p = compile(ENTRY, LIMITS).unwrap();
     assert!(p

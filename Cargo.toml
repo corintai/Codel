@@ -19,6 +19,7 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 repository = "https://github.com/corintai/Codel"
+readme = "docs/packages/README.md"
 
 [workspace.dependencies]
 codel-connectors = { version = "=0.1.2", path = "packages/codel-connectors" }

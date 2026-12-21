@@ -2,11 +2,6 @@ pipeline:
   id: agent_tool
   name: "代理工具委托与外发内容审查"
 
-  when:
-    all:
-      - exists(facts.tool)
-      - exists(facts.text)
-
   step:
     - id: permission
       service: tool_authorization.grant
@@ -89,6 +84,16 @@ pipeline:
     - when: results.disclosure_risk.status != "COMPLETED"
       results:
         outcome: REVIEW
+
+    - when:
+        all:
+          - results.disclosure_risk.status == "COMPLETED"
+          - any:
+              - model.disclosure_risk.risk < 0
+              - model.disclosure_risk.risk > 1
+      results:
+        outcome: REVIEW
+        reasons: [{code: INVALID_MODEL_OUTPUT, visibility: INTERNAL}]
 
     - when: model.disclosure_risk.risk >= 0.7
       results:

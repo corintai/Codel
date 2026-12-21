@@ -4,6 +4,7 @@ import shlex
 
 from reporting import duration, estimate
 from suite import DOMAINS, MODES, groups
+from examples.test.scenario_databases import NEO4J, prerequisites, required
 
 PRIMARY = {
     "fast": "Quick Test",
@@ -72,23 +73,27 @@ def scenarios():
             return None
         key = domain[0]
         if key == "all":
-            print("SQL cases use disposable Docker databases by default.")
+            print("SQL uses disposable Docker databases by default. Neo4j always needs Docker.")
             return ["scenario"], True
         rows = domains[key]
         choices = {}
         for name, row in rows.items():
             count = len(row["examples"])
             label = f"{row['title_en']} ({name}) - {count} {'case' if count == 1 else 'cases'}"
-            choices[name] = label + (" (SQL)" if row.get("requires_env") else "")
+            choices[name] = label + (" (Neo4j)" if row.get("fixtures", {}).get("neo4j") else " (SQL)" if row.get("requires_env") else "")
         selected = select(f"{DOMAINS[key]} - Choose scenario groups", choices, multiple=True,
                           aliases={row["title"]: name for name, row in rows.items()})
         if selected is None:
             continue
         chosen = [rows[name] for name in selected] if selected else rows.values()
         print(f"Selected {inventory(chosen)}.")
-        uses_sql = any(g.get("requires_env") for g in chosen)
+        keys = required(chosen)
+        uses_sql = any(key != NEO4J for key in keys)
+        if NEO4J in keys:
+            print("Neo4j always runs in a disposable Docker container.")
         if uses_sql:
-            print("Docker will start temporary databases by default." + (" This also requires psql." if key == "fraud" else ""))
+            print("Docker will start temporary databases by default." +
+                  (" This also requires psql." if "psql" in prerequisites(keys, False) else ""))
         args = ["scenario", "--domain", key]
         for name in selected:
             args.extend(["--group", name])

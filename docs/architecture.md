@@ -3,10 +3,9 @@
 ## Background
 
 The [specification](../spec/README.md) defines the language. The
-[Rust packages](../packages/README.md) implement the compiler, evaluation,
-replay, embedded API and command-line tool. The design also describes release
-requirements and language bindings. The project
-uses the [Apache License, Version 2.0](../LICENSE).
+[published Rust crates](packages/README.md) compile and evaluate policies
+and support replay. The [CLI](cli/README.md) and [C ABI](sdk/ffi.md) use
+the same Rust SDK and ship separately from crates.io. The project uses the [Apache License, Version 2.0](../LICENSE).
 
 ### Why use a declarative decision language?
 
@@ -89,10 +88,24 @@ and diagnostics for the same policy, facts and provider responses.
 
 ## Proposal
 
-The [Cargo workspace](../Cargo.toml) includes the C ABI and a separate scenario test package.
+The [Cargo workspace](../Cargo.toml) includes the [C ABI](sdk/ffi.md)
+and a [scenario test package](runbooks/testing.md).
 `codel-lang` supplies the syntax tree and shared types to `codel-compiler`
 and `codel-engine`. The Rust SDK coordinates compilation and execution.
 The CLI and the other language SDKs call that same Rust API.
+
+When changing the frontend, preserve source locations and check
+[scalar spelling and duplicate keys](../spec/0.1/overall.md#yaml-source)
+before decoding loses that information. The compiler then resolves
+[imports](../spec/0.1/import.md) and applies the [static checks](../spec/0.1/overall.md#static-checks).
+The runtime ships its [configuration schemas](../packages/codel-runtime/schema/).
+
+Inspect workspace members and direct dependencies from the repository root.
+
+```sh
+cargo metadata --format-version 1 --no-deps
+cargo tree -p codel-runtime --edges normal --depth 1
+```
 
 ### Deployment options
 
@@ -504,7 +517,8 @@ parameters without knowing which endpoints receive the intent. See
 The host supplies a `provider` list in `bindings.yaml`. Each entry
 defines a connection, its permissions and the assets it publishes.
 Service templates live under `services`, List refresh settings under
-`lists` and subscriptions under `destinations`. Optional `freshness`
+`lists`. The top-level `destinations` map defines the contract and ordered
+`providers` list for each Action destination. Optional `freshness`
 rules at the document root apply to every read of the named feature source.
 The same document can come from an application database. A change of
 endpoint or credentials requires a new runtime snapshot. The policy and
@@ -641,6 +655,7 @@ with valid bindings. Service integration tests are independent of this check.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-21 | Consolidate package responsibilities and dependency inspection. |
 | 2026-12-19 | Clarify Rust provider calls and version selection. Link to the runtime contracts. |
 | 2026-12-18 | Describe direct Catalog calls, State identity and Action routing. |
 | 2026-12-18 | Explain why policy-owned counters use State and ledger balances use Features. |

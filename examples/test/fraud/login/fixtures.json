@@ -1,0 +1,20 @@
+{
+  "as_of": 1767225600,
+  "responses": {
+    "list.blocked_accounts": [
+      "blocked"
+    ]
+  },
+  "calls": [
+    "list.blocked_accounts"
+  ],
+  "cases": [
+    {
+      "name": "incomplete graph cannot clear a login",
+      "facts": {"subject": "normal"},
+      "responses": {"graph.restricted_account_links": {"complete": false}},
+      "calls": ["list.blocked_accounts", "graph.restricted_account_links"],
+      "expected": {"outcome": "HOLD", "actions": [{"action": "VERIFY_DEVICE"}]}
+    }
+  ]
+}

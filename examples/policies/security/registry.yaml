@@ -15,7 +15,7 @@ registry:
       all:
         - facts.operation == "data.export"
         - exists(facts.subject)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
 
   - pipeline: data_export
     when:
@@ -66,6 +66,6 @@ registry:
         - exists(facts.subject)
         - exists(facts.session)
         - exists(facts.download_mb)
-        - facts.subject != ""
+        - trim(facts.subject) != ""
         - trim(facts.session.network) != ""
         - facts.download_mb > 0

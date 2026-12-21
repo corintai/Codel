@@ -32,6 +32,10 @@ and bare expressions for conditions. Follow the [string conventions](../../spec/
 for quoted text and multiline blocks. Keep validation, compilation and execution distinct.
 Respect a request to defer checks and identify unverified work.
 
+When generating or editing policies, [check guards across all callers](references/policy-authoring.md#check-guards-across-callers).
+Keep routing in the Registry. Omit downstream checks already guaranteed on
+every incoming path. Review `W_REDUNDANT_GUARD` before removing a condition.
+
 ## Locate the contract
 
 Find [spec/versions.json](../../spec/versions.json) relative to the real path

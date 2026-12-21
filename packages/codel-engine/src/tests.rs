@@ -54,6 +54,59 @@ fn zero_divisors_are_errors_except_in_feature_formulas() {
 }
 
 #[test]
+fn null_comparisons_are_symmetric_and_still_validate_the_other_operand() {
+    for op in [Lt, Le, Gt, Ge] {
+        for x in [V::Null, json!(0), json!(-1), json!(1.5)] {
+            assert_eq!(apply(&V::Null, op, &x, false).unwrap(), false);
+            assert_eq!(apply(&x, op, &V::Null, false).unwrap(), false);
+        }
+        for x in [
+            json!("1"),
+            json!(false),
+            json!({}),
+            json!([]),
+            json!(MAX_INT + 1),
+        ] {
+            assert_eq!(apply(&V::Null, op, &x, false).unwrap_err().code, "E_TYPE");
+            assert_eq!(apply(&x, op, &V::Null, false).unwrap_err().code, "E_TYPE");
+        }
+    }
+    for x in [V::Null, json!(0), json!(false), json!("")] {
+        assert_eq!(apply(&x, Eq, &V::Null, false).unwrap(), x.is_null());
+        assert_eq!(apply(&V::Null, Ne, &x, false).unwrap(), !x.is_null());
+    }
+}
+
+#[test]
+fn arithmetic_propagates_null_without_masking_invalid_numbers_or_zero_divisors() {
+    for formula in [true, false] {
+        for op in [Add, Sub, Mul, Div, Mod] {
+            for n in [V::Null, json!(3), json!(0.25)] {
+                assert_eq!(apply(&V::Null, op, &n, formula).unwrap(), V::Null);
+                assert_eq!(apply(&n, op, &V::Null, formula).unwrap(), V::Null);
+            }
+            for invalid in [json!(true), json!("1"), json!(MAX_INT + 1), json!([])] {
+                assert_eq!(
+                    apply(&V::Null, op, &invalid, formula).unwrap_err().code,
+                    "E_TYPE"
+                );
+                assert_eq!(
+                    apply(&invalid, op, &V::Null, formula).unwrap_err().code,
+                    "E_TYPE"
+                );
+            }
+        }
+    }
+    for op in [Div, Mod] {
+        assert_eq!(
+            apply(&V::Null, op, &json!(0), false).unwrap_err().code,
+            "E_DIVISION_BY_ZERO"
+        );
+        assert_eq!(apply(&V::Null, op, &json!(0), true).unwrap(), V::Null);
+    }
+}
+
+#[test]
 fn equality_and_membership_never_coerce_strings_or_booleans() {
     for other in [json!("1"), json!(true)] {
         assert_eq!(

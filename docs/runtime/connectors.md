@@ -346,6 +346,58 @@ references for that URL on the first evaluation check or live delivery.
 Restrict `capabilities` to the intended
 operations and authorize each logical destination explicitly.
 
+## Neo4j
+
+Use a read-only database account. The Runtime opens the Bolt pool on the
+first traversal. The logical `graphs` section is portable. Each entry has
+one private `mappings` entry with the same key, as in the
+[Fraud bindings](../../examples/config/fraud/bindings.yaml).
+
+```yaml
+provider:
+  - id: network_neo4j
+    type: graph
+    driver: neo4j
+    url: '${GRAPH_URL}'
+    username: '${GRAPH_USER}'
+    password: '${GRAPH_PASSWORD}'
+    database: neo4j
+    pool_size: 10
+    timeout_ms: 3000
+    mappings:
+      links:
+        start_label: Account
+        start_field: id
+        relationship: SHARES_DEVICE
+        target_label: RestrictedAccount
+        target_field: id
+    graphs:
+      links:
+        description: Accounts linked through shared devices
+        start: {type: STRING, description: Account ID}
+        relation: shares_device
+        target: restricted_account
+        max_hops: 2
+```
+
+Use `bolt://host:7687` on loopback or `bolt+s://host:7687` with certificate
+verification. Keep credentials out of the URL. Supply the database name
+separately. Pool size defaults to 10 and the operation timeout to 3000 ms.
+The earlier decision deadline still applies.
+
+Index the start field and require unique, non-null start IDs. Use stable
+target IDs. Mapping identifiers accept ASCII letters, digits and underscores,
+starting with a letter or underscore. A traversal follows outgoing edges of
+one type at depths 1 through the requested hop count (at most 64 and within
+the published bound). It excludes the starting node, crosses intermediate
+nodes regardless of label and counts distinct target IDs in one Cypher
+query. The start ID is a bound string or integer parameter.
+
+No matches produce a complete zero count. Set the optional provider
+`max_count` to cap the number of distinct IDs. Exceeding the cap or finding
+a target without its key returns `complete: false` and omits the count.
+Connection, authentication and query failures follow the provider error path.
+
 ## Other resources
 
 The following provider settings illustrate connector configuration only.
@@ -353,7 +405,7 @@ They publish no logical assets. To expose a resource, add its
 [route and contract](bindings.md#logical-contracts). A file List uses its binding’s
 `reload_interval` in seconds. A failed refresh fails the read. Graph counts
 distinct target nodes through the specified hop bound, excluding the start
-even on cycles. Use `type: http` for an external graph store. Use an HTTP REST
+even on cycles. Use [Neo4j](#neo4j) for direct Bolt access or `type: http` for a graph service. Use an HTTP REST
 provider for [text inspection](../../spec/0.1/service.md#text-inspection).
 
 ```json

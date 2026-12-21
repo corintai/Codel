@@ -141,6 +141,16 @@
         "reasons": [{"code": "NETWORK_RISK_HIGH", "visibility": "INTERNAL"}],
         "actions": [{"action": "BLOCK_PAYOUT"}]
       }
+    },
+    {
+      "name": "graph timeout skips assessment",
+      "responses": {"graph.fraud_account_links": {"error": "E_TIMEOUT"}},
+      "calls": ["graph.fraud_account_links"],
+      "expected": {
+        "outcome": "REVIEW",
+        "actions": [{"action": "REVIEW_NETWORK"}],
+        "reasons": [{"code": "INVESTIGATION_REQUIRED", "visibility": "INTERNAL"}]
+      }
     }
   ]
 }

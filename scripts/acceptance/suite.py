@@ -1,11 +1,11 @@
 """Ordered, non-overlapping test groups. Cargo commands always run in series."""
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from examples.test.inventory import DOMAINS, inventory, groups as scenario_groups
 from examples.test.scenario_databases import required
 
 
@@ -34,20 +34,13 @@ MODES = {
     "matrix": "Check static Spec mappings only",
     "all": "All suites, including benchmarks and packaging (long run, Docker required)",
 }
-DOMAINS = {"risk": "Credit risk", "fraud": "Fraud prevention", "security": "Data security",
-           "agent-governance": "Agent governance"}
 
 
 def groups(domain):
-    path = Path("examples/test") / domain / "cases.json"
-    rows = json.loads(path.read_text(encoding="utf-8"))["groups"]
-    result = {row["pipeline"]: row for row in rows}
-    if not result or len(result) != len(rows) or any(not row["examples"] for row in rows):
-        raise ValueError(f"{path}: empty or duplicate scenario group")
-    return result
+    return {row["pipeline"]: row for row in scenario_groups(domain)}
 
 
-def business_cases(args):
+def business_cases(args, out):
     filters = ["--policy", args.domain] if args.domain else []
     for key in args.group:
         filters.extend(["--group", key])
@@ -67,7 +60,7 @@ def business_cases(args):
     if external and args.configured:
         filters.insert(0, "--configured")
     return Check("example_databases" if external else "examples",
-                 [sys.executable, "-B", script, *filters], ("build",), expected_cases=counts, required_bindings=tuple(dict.fromkeys(keys)))
+                 [sys.executable, "-B", script, "--coverage", out / "scenarios.json", *filters], ("build",), expected_cases=counts, required_bindings=tuple(dict.fromkeys(keys)))
 
 
 def plan(args, out):
@@ -109,6 +102,7 @@ def plan(args, out):
         yield Check("negative-controls", py + ["-m", "unittest", "discover", "-s", "tests/agent"],
                     ("build",))
     if integration:
+        yield Check("neo4j", py + ["-m", "unittest", "discover", "-s", "tests/runtime", "-p", "test_neo4j.py"], ("build",))
         yield Check("bindings", ["bash", "tests/bindings/run.sh", "--contracts-only"], ("build",))
         yield Check("runtime-home", py + ["packages/codel-sdk-python/examples/runtime-home/decision.py"],
                     ("build",))
@@ -120,7 +114,7 @@ def plan(args, out):
             # files.py runs these only for configured backends. Require proof in its log.
             yield Check(backend.lower(), [], ("files",), optional_env=f"CODEL_TEST_{backend}_URI")
     if integration or mode == "scenario":
-        yield business_cases(args)
+        yield business_cases(args, out)
     if integration or mode == "consistency":
         if not full:
             yield Check("sqlite", tests + ["-p", "codel-runtime", "--lib", "sqlite_"])

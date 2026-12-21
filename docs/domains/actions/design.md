@@ -62,43 +62,42 @@ The output portion of `bindings.yaml` is
 ```yaml
 provider:
   - id: transfer_review_kafka
-    destinations:
-      open_manual_review:
-        description: "Send a transfer to manual review"
-        params:
-          transfer_id: {type: STRING, description: "Transfer ID"}
-          operation: {type: STRING, description: "Operation name"}
-          probability: {type: NUMBER, description: "Estimated fraud probability"}
     type: mq
     driver: kafka
     brokers: ['${CODEL_TRANSFER_KAFKA}']
     topic: risk.manual_review
 
   - id: transfer_audit_http
-    destinations:
-      open_manual_review: {}
     type: http
     url: '${CODEL_TRANSFER_AUDIT}'
     path: /review
     fields: [operation]
 
   - id: transfer_verification_kafka
-    destinations:
-      request_verification:
-        description: "Request identity verification"
-        params:
-          transfer_id: {type: STRING, description: "Transfer ID"}
-          method: {type: STRING, description: "Verification method"}
     type: mq
     driver: kafka
     brokers: ['${CODEL_TRANSFER_KAFKA}']
     topic: risk.verify
+
+destinations:
+  open_manual_review:
+    description: "Send a transfer to manual review"
+    providers: [transfer_review_kafka, transfer_audit_http]
+    params:
+      transfer_id: {type: STRING, description: "Transfer ID"}
+      operation: {type: STRING, description: "Operation name"}
+      probability: {type: NUMBER, description: "Estimated fraud probability"}
+  request_verification:
+    description: "Request identity verification"
+    providers: [transfer_verification_kafka]
+    params:
+      transfer_id: {type: STRING, description: "Transfer ID"}
+      method: {type: STRING, description: "Verification method"}
 ```
 
-The Kafka subscriber defines `open_manual_review`. The HTTP subscriber
-uses `open_manual_review: {}` to share that definition. Either can be
-listed first. An empty parameter list requires an explicit `params: {}`
-on the defining subscriber. For example, the
+The destination lists Kafka first and HTTP second. Reordering the connection
+definitions has no effect on dispatch order. An empty parameter list requires
+`params: {}` on the destination. For example, the
 [identity probe](../../../examples/config/fraud/bindings.yaml) checks the
 service itself. Its Action and intent omit `params`. The receiver gets an
 empty parameter object and no transfer or account details.
@@ -127,7 +126,7 @@ stays in the decision and creates no delivery, even in `DISPATCH`. Before
 evaluation, validate every Action referenced by a decision row, including
 unselected rows. Reject missing bindings, evaluation-only providers,
 unauthorized pairs and unknown projected fields. One intent can produce
-several deliveries, in provider order, without duplicating the intent.
+several deliveries, in the order specified by `providers`, without duplicating the intent.
 
 ### Authorize and limit delivery
 
@@ -141,7 +140,7 @@ may select it before approving a policy. Standalone callers
 using `Runtime::load` or the CLI must trust both the policy and the explicitly
 supplied bindings. Use a host with grants for untrusted repositories.
 
-Configure `fields` per destination to restrict the transmitted
+Configure `fields` per provider to restrict the transmitted
 parameter keys. Omitting it sends all declared arguments. An empty list sends
 no arguments. Never forward facts, reasons, credentials, observations or
 the whole decision implicitly. The receiver gets an envelope like
@@ -414,8 +413,8 @@ For deployments upgrading from separate routing tables, stop new submissions
 and finish outstanding work with the original binary, journal and bindings.
 Archive the journal for status checks with that binary. Use a fresh journal
 and fresh request IDs after cutover. Reusing past IDs in a new journal can
-duplicate effects. Set `to` on each delivery intent and list that logical name in
-`destinations` on its subscribers. Remove the old routing tables. The new receipt format and
+duplicate effects. Set `to` on each delivery intent and declare that logical name under
+the top-level `destinations` map with an explicit `providers` list. Remove the old routing tables. The new receipt format and
 delivery keys are incompatible with the old ones.
 
 ## Verification

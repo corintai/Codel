@@ -860,3 +860,203 @@ fn method_alone_is_not_a_legacy_expression_declaration() {
     assert!(validate(src).is_err());
     assert!(compile(&(BASE.to_owned() + src)).is_err());
 }
+
+#[test]
+fn null_comparisons_accept_literals_and_keep_lookup_errors_visible() {
+    for (expr, expected) in [
+        ("null >= 10000", false),
+        ("0 <= null", false),
+        ("null < null", false),
+        ("null == null", true),
+        ("null != null", false),
+        ("null != 0", true),
+    ] {
+        let policy = compile(&BASE.replace("facts.n > 0", expr)).unwrap();
+        let value = policy.execute(json!({"n":1}), 0, &Unbound).unwrap();
+        assert_eq!(value["outcome"] == "REVIEW", expected, "{expr}");
+    }
+    for expr in ["null > true", "null + true > 0", "null", "null == [1]"] {
+        assert!(
+            compile(&BASE.replace("facts.n > 0", expr)).is_err(),
+            "{expr}"
+        );
+    }
+    let source = format!(
+        "{}\nfeature:\n  - id: x\n    from: orders\n{LOOKUP}\n",
+        BASE.replace("facts.n > 0", "feature.x >= 10000")
+    );
+    let policy = compile(&source).unwrap();
+    let (record, details) =
+        policy.record_detailed(json!({"n":1}), 0, &|_: &Call| Ok(json!({"found":false})));
+    assert_eq!(record.result.as_ref().unwrap()["outcome"], "PASS");
+    assert_eq!(policy.replay(&record).unwrap(), record);
+    let condition = &details.pipeline["steps"][0]["rule"]["conditions"][0];
+    assert_eq!(condition.get("left"), Some(&Value::Null));
+    assert_eq!(condition["result"], false);
+    let policy = compile(&source.replace("feature.x >= 10000", "null >= feature.x")).unwrap();
+    assert_eq!(
+        policy
+            .execute(json!({"n":1}), 0, &|_: &Call| Err(err("E_TIMEOUT", "late")))
+            .unwrap_err()
+            .code,
+        "E_TIMEOUT"
+    );
+}
+
+#[test]
+fn nullable_multiplier_keeps_one_read_and_records_the_computed_threshold() {
+    let source = format!(
+        "{}\nfeature:\n  - id: mean\n    from: orders\n{LOOKUP}\n",
+        BASE.replace("facts.n > 0", "facts.n >= (feature.mean * 5)")
+    );
+    let policy = compile(&source).unwrap();
+    assert!(!policy
+        .warnings()
+        .iter()
+        .any(|w| w["code"] == "W_NULLABLE_FEATURE"));
+    for (mean, expected, hit) in [
+        (Value::Null, Value::Null, false),
+        (json!(2), json!(10), true),
+    ] {
+        let (record, details) = policy.record_detailed(json!({"n":10}), 0, &|_: &Call| {
+            Ok(json!({"found":true,"value":mean}))
+        });
+        assert_eq!(record.result.as_ref().unwrap()["outcome"] == "REVIEW", hit);
+        assert_eq!(record.observations.len(), 1);
+        assert_eq!(policy.replay(&record).unwrap(), record);
+        let guard = &details.pipeline["steps"][0]["rule"]["conditions"][0];
+        assert_eq!(guard.get("right"), Some(&expected));
+        assert_eq!(guard["result"], hit);
+    }
+    let policy = compile(&source.replace("feature.mean * 5", "null * feature.mean")).unwrap();
+    assert_eq!(
+        policy
+            .execute(json!({"n":10}), 0, &|_: &Call| Err(err(
+                "E_TIMEOUT",
+                "late"
+            )))
+            .unwrap_err()
+            .code,
+        "E_TIMEOUT"
+    );
+}
+
+#[test]
+fn detailed_operands_distinguish_null_from_an_omitted_list() {
+    let source = BASE.replace(
+        "facts.n > 0",
+        "{all: [facts.n != null, facts.n in list.blocked]}",
+    );
+    let policy = compile(&source).unwrap();
+    let (record, details) =
+        policy.record_detailed(json!({"n":0}), 0, &|_: &Call| Ok(json!([0, 9])));
+    assert_eq!(record.result.unwrap()["outcome"], "REVIEW");
+    assert_eq!(record.observations.len(), 1);
+    let guards = &details.pipeline["steps"][0]["rule"]["conditions"][0]["conditions"];
+    assert_eq!(guards[0]["left"], 0);
+    assert_eq!(guards[0].get("right"), Some(&Value::Null));
+    assert_eq!(guards[1]["left"], 0);
+    assert!(guards[1].get("right").is_none());
+    assert_eq!(guards[1]["result"], true);
+}
+
+#[test]
+fn detailed_operands_are_bounded_and_do_not_change_the_decision() {
+    let input = "name: demo\nfields: {label: {type: STRING, required: true}}";
+    let source = BASE.replace("facts.n > 0", "facts.label != \"\"");
+    let policy = Policy::compile(&["registry.yaml"], input, |_| Ok(source.clone())).unwrap();
+    let facts = json!({"label":"x".repeat(512 * 1024)});
+    let (record, details) = policy.record_detailed(facts.clone(), 0, &Unbound);
+    assert_eq!(record.result.as_ref().unwrap()["outcome"], "REVIEW");
+    assert_eq!(record.result, policy.record(facts, 0, &Unbound).result);
+    assert!(details.truncated);
+    assert!(details.pipeline.to_string().len() < 512 * 1024);
+}
+
+#[test]
+fn detailed_trace_starts_at_the_entry_guard_and_profile_keeps_routing() {
+    let entry = r#"codel: "0.1"
+import: {pipelines: [child.yaml]}
+registry:
+  - when: {any: ["facts.n == 0", "facts.n == 1"]}
+    pipeline: child
+  - when: {all: ["facts.n >= 2", "facts.n <= 8"]}
+    pipeline: parent
+pipeline:
+  id: parent
+  when: facts.n > 2
+  step: [{id: inspect, pipeline: child, next: end}]
+  decision:
+    - when:
+        all:
+          - results.inspect.status == "COMPLETED"
+          - results.inspect.signal == "REVIEW"
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+"#;
+    let child = r#"pipeline:
+  id: child
+  when: facts.n < 8
+  step: [{id: check, rule: large, next: end}]
+  decision:
+    - when: results.check.matched
+      results: {outcome: REVIEW}
+    - default: true
+      results: {outcome: PASS}
+rule:
+  id: large
+  when: {any: ["facts.n > 4", "facts.n == 3"]}
+  set: {vars.limit: 500}
+"#;
+    let p = Policy::compile(&["registry.yaml"], INPUT, |path| {
+        Ok(if path == "child.yaml" { child } else { entry }.into())
+    })
+    .unwrap();
+    let facts = json!({"n":5});
+    let (record, details) = p.record_detailed(facts.clone(), 0, &Unbound);
+    assert_eq!(record.result.as_ref().unwrap()["outcome"], "REVIEW");
+    assert_eq!(p.replay(&record).unwrap(), record);
+    let parent = &details.pipeline;
+    assert_eq!(parent["id"], "parent");
+    assert_eq!(parent["conditions"].as_array().unwrap().len(), 1);
+    assert_eq!(parent["conditions"][0]["expression"], "facts.n > 2");
+    assert_eq!(parent["decision"]["outcome"], "REVIEW");
+    let child = &parent["steps"][0]["pipeline"];
+    assert_eq!(child["id"], "child");
+    assert_eq!(child["conditions"][0]["expression"], "facts.n < 8");
+    assert_eq!(
+        child["decision"]["conditions"][0]["expression"],
+        "results.check.matched"
+    );
+    let rule = &child["steps"][0]["rule"];
+    assert_eq!(rule["id"], "large");
+    assert_eq!(rule["matched"], true);
+    let any = &rule["conditions"][0];
+    assert_eq!(any["operator"], "any");
+    assert_eq!(any["conditions"].as_array().unwrap().len(), 1);
+    assert_eq!(any["conditions"][0]["left"], 5);
+    assert_eq!(any["conditions"][0]["right"], 4);
+    assert!(!parent.to_string().contains("facts.n == 3"));
+    assert_eq!(parent["decision"]["conditions"][0]["operator"], "all");
+    assert!(record.trace.is_empty());
+
+    let (profile, log) = p.profile(facts, 0, &Unbound, &codel::Metrics::default());
+    assert_eq!(profile.result, record.result);
+    assert_eq!(
+        profile.trace[0],
+        json!({"path":[], "event":"row", "data":1})
+    );
+    assert!(log
+        .iter()
+        .any(|e| e["kind"] == "condition" && e["scope"] == json!([]) && e["source"] == "all"));
+    assert_eq!(p.replay(&profile).unwrap(), profile);
+
+    let (skipped, guard) = p.record_detailed(json!({"n":2}), 0, &Unbound);
+    assert_eq!(skipped.result.unwrap_err().code, "E_PIPELINE_SKIPPED");
+    assert_eq!(guard.pipeline["conditions"][0]["result"], false);
+    assert_eq!(guard.pipeline["status"], "SKIPPED");
+    let (miss, empty) = p.record_detailed(json!({"n":9}), 0, &Unbound);
+    assert_eq!(miss.result.unwrap_err().code, "E_NO_PIPELINE_MATCH");
+    assert!(empty.pipeline.is_null());
+}

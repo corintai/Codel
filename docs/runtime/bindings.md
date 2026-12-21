@@ -106,7 +106,7 @@ An empty list grants nothing. Unknown or unsupported grants fail with
 and enforces the restrictions during dispatch, including direct SDK calls,
 parallel reads, model batches and every member of a State commit.
 
-`type` selects the connection family. Supply `driver` only for SQL, KV,
+`type` selects the connection family. Supply `driver` only for SQL, KV, Graph,
 file and MQ. The referenced resource or Action selects the operation.
 Bindings reject `protocol`, unknown drivers and unsupported combinations.
 
@@ -119,6 +119,7 @@ Bindings reject `protocol`, unknown drivers and unsupported combinations.
 | `file` | `json` | `list.contains` from an array at `path` or a local `root` containing `<list-id>.json` for each List. |
 | `file` | `lightgbm`, `xgboost` | `model.predict` with `path`, `inputs`, `output` and optional `python` and `sha256`. See [local models](connectors.md#local-models). |
 | `mq` | `kafka`, `rabbitmq` | `action.deliver` with a Kafka topic or a RabbitMQ exchange and routing key. See [delivery](../domains/actions/design.md). |
+| `graph` | `neo4j` | Use a [Bolt connection and physical mappings](connectors.md#neo4j) for `graph.traverse`. |
 | `memory` | Omit | Supply `entries` for `list.contains`, `graph` for `graph.traverse`, or both. See [other resources](connectors.md#other-resources). |
 
 For combined reads and State on PostgreSQL or Redis, add
@@ -165,13 +166,14 @@ for a YAML file and a database JSON document.
 | Key | Operator configuration |
 |---|---|
 | `provider` | List of connections with unique `id` and `type`. Omit when unused. |
+| `destinations` | Optional map of Action destinations. Each entry declares `description`, `params` and an ordered `providers` list. |
 | `freshness` | Optional publication requirements keyed by feature source name. All reads from that feature source must supply evidence. |
 
 A provider publishes the assets it serves. Use a unique logical name across
 all kinds. Consult the [language rules](../../spec/0.1/overall.md#external-capabilities)
 for how policies select them. There is no implicit route by policy ID.
 
-| Provider and Resource Catalog group | Inline contract | Policy reference |
+| Binding and Resource Catalog group | Inline contract | Policy reference |
 |---|---|---|
 | `feature_sources` | `lookup`, `aggregate` or `temporal` alongside `fields` or `value` | `feature` |
 | `lists` | `key` and `match_type` | `list.<asset>` |
@@ -188,8 +190,8 @@ feature source to SQL and keep the same `from`. For SQL or Redis lookups, match
 the keys in `lookup.keys` using `lookup.where`. To call an HTTP API
 from a Pipeline, bind a Service operation under `services`.
 
-Several output providers can subscribe to one destination. The dispatcher
-visits them in provider declaration order. See [Action delivery](../domains/actions/design.md).
+Each destination selects its output providers. The dispatcher visits them
+in the order set by `destinations.<id>.providers`. See [Action delivery](../domains/actions/design.md).
 
 A host can evaluate intents with an empty `RuntimeContext.action_grants`.
 During activation the runtime checks parameters against bound destination
@@ -222,10 +224,12 @@ settings. The runtime validates all signatures and routes before activation,
 including unused assets. It rejects the old top-level `contracts` key, lists
 of IDs and explicit resource `type` fields with `E_BINDING`.
 
-For each Action destination, put `description` and `params` on exactly one
-subscriber. Other subscribers use the same key with `{}`. Any provider
-may supply the signature. Missing or duplicate definitions fail even if
-the duplicate signatures match. See [the two-subscriber example](../domains/actions/design.md).
+Declare each Action destination once in the top-level `destinations` map.
+Specify `description`, `params` and an ordered, nonempty `providers` list.
+Each ID must identify a distinct delivery-capable provider. The runtime rejects
+`destinations` inside provider entries. To migrate, collect the IDs of providers
+that used the same destination and list them in their original delivery order.
+See [the two-provider example](../domains/actions/design.md).
 A contract cannot create a route, add a capability
 or override a grant. The bindings schema covers the document envelope and
 logical contracts. The runtime checks driver settings and cross-references.
@@ -252,12 +256,14 @@ provider:
     url: '${REVIEW_URL}'
     path: /review
     fields: [operation]
-    destinations:
-      open_manual_review:
-        description: "Queue a transfer for human review"
-        params:
-          operation: {type: STRING, description: "Transfer identifier"}
-          probability: {type: NUMBER, description: "Estimated risk", required: false}
+
+destinations:
+  open_manual_review:
+    description: "Queue a transfer for human review"
+    providers: [transfer_review_http]
+    params:
+      operation: {type: STRING, description: "Transfer identifier"}
+      probability: {type: NUMBER, description: "Estimated risk", required: false}
 ```
 
 Use [the matching rules](../../spec/0.1/contracts.md) to check a policy.
@@ -333,7 +339,9 @@ Relative binding paths resolve from the containing directory.
 Rust applications can inspect the compiled policy, typed configuration and
 an indexed view before Codel opens resources. In this callback,
 `document["providers"][id]` contains the provider settings with unresolved
-environment references. The SDK also exposes compiled Service operations
+environment references. Read `document["destinations"][id]["providers"]`
+for the ordered delivery targets. This list grants no permissions.
+The SDK also exposes compiled Service operations
 under `service["operations"][id]` for host checks. An absent document
 yields `None`. Validation errors abort activation. Use `config.source(name)` to inspect a query provider and `source.sql_access()`
 for the tables and effective columns of SQL mappings and `source.scope`

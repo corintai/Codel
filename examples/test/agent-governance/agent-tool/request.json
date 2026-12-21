@@ -1,0 +1,6 @@
+{
+  "operation": "agent.invoke",
+  "subject": "assistant",
+  "text": "项目周报摘要",
+  "tool": "send_summary"
+}

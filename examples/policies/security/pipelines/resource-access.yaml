@@ -7,7 +7,9 @@ pipeline:
       service: document_access.grant
       when:
         all:
-          - facts.subject_project != ""
+          - trim(facts.subject_project) != ""
+          - trim(facts.subject) != ""
+          - trim(facts.document) != ""
           - facts.subject_project == facts.resource_project
       params:
         project: ${facts.subject_project}
@@ -17,10 +19,7 @@ pipeline:
       next: end
 
   decision:
-    - when:
-        any:
-          - facts.subject_project == ""
-          - facts.subject_project != facts.resource_project
+    - when: results.grant.status == "SKIPPED"
       results:
         outcome: DECLINE
         reasons: [{code: PROJECT_BOUNDARY, visibility: INTERNAL}]

@@ -15,6 +15,7 @@ ENGINES = {
 
 
 from example_databases import container, handle_termination, wait_for_service
+from scenario_databases import POSTGRES, RISINGWAVE, RISINGWAVE_ENV, client
 
 
 def run(driver):
@@ -24,7 +25,7 @@ def run(driver):
         "postgres": {"POSTGRES_PASSWORD": password},
         "mysql": {"MYSQL_DATABASE": "events", "MYSQL_ROOT_PASSWORD": password},
         "clickhouse": {"CLICKHOUSE_PASSWORD": password},
-        "risingwave": {"ENABLE_TELEMETRY": "false"},
+        "risingwave": RISINGWAVE_ENV,
     }
     with ExitStack() as stack:
         cid, host = container(stack, image, port, settings[driver])
@@ -46,7 +47,6 @@ def run(driver):
         else:
             url = (f"postgres://postgres:{password}@{host}/postgres" if driver == "postgres"
                    else f"postgres://root@{host}/dev")
-            from scenario_databases import client, POSTGRES, RISINGWAVE
             command, settings = client(POSTGRES if driver == "postgres" else RISINGWAVE, url)
             client_env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
             client_env.update(settings)

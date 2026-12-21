@@ -1,6 +1,7 @@
 use super::*;
 use Expression as E;
 use Operator::*;
+
 pub(super) fn scalar(x: &V) -> Result<()> {
     if x.is_null() || x.is_object() || x.is_array() || !matches_type(x, scalar_type(x)) {
         return Err(failure("expected a non-null scalar"));
@@ -57,7 +58,7 @@ fn boolean(x: &V) -> Result<bool> {
     x.as_bool().ok_or_else(|| failure("expected Boolean"))
 }
 // Null suppresses the numeric result, never a type error in another operand.
-fn formula_null(a: &V, b: Option<&V>) -> Result<bool> {
+fn numeric_null(a: &V, b: Option<&V>) -> Result<bool> {
     if !a.is_null() && !b.is_some_and(V::is_null) {
         return Ok(false);
     }
@@ -67,10 +68,15 @@ fn formula_null(a: &V, b: Option<&V>) -> Result<bool> {
     Ok(true)
 }
 pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
-    if formula && formula_null(a, Some(b))? {
-        return Ok(V::Null);
-    }
     match op {
+        Eq | Ne if a.is_null() || b.is_null() => {
+            for value in [a, b] {
+                if !value.is_null() {
+                    scalar(value)?;
+                }
+            }
+            Ok(json!((a == b) == (op == Eq)))
+        }
         Eq | Ne => Ok(json!(equal(a, b)? == (op == Eq))),
         In | NotIn => {
             let array = b.as_array().ok_or_else(|| failure("expected array"))?;
@@ -109,6 +115,9 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
             }))
         }
         Lt | Gt | Le | Ge => {
+            if numeric_null(a, Some(b))? {
+                return Ok(V::Bool(false));
+            }
             let (x, y) = (num(a)?, num(b)?);
             Ok(json!(match op {
                 Lt => x < y,
@@ -118,14 +127,18 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
             }))
         }
         Add | Sub | Mul | Div | Mod => {
-            let (x, y) = (num(a)?, num(b)?);
-            if matches!(op, Div | Mod) && y == 0. {
+            let x = (!a.is_null()).then(|| num(a)).transpose()?;
+            let y = (!b.is_null()).then(|| num(b)).transpose()?;
+            if matches!(op, Div | Mod) && y == Some(0.0) {
                 return if formula {
                     Ok(V::Null)
                 } else {
                     Err(err("E_DIVISION_BY_ZERO", "zero divisor"))
                 };
             }
+            let (Some(x), Some(y)) = (x, y) else {
+                return Ok(V::Null);
+            };
             if op != Div {
                 if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
                     let (x, y) = (x as i128, y as i128);
@@ -185,9 +198,9 @@ fn key(v: &V) -> Key<'_> {
     }
 }
 
-fn builtin(function: Builtin, a: &V, b: Option<&V>, formula: bool) -> Result<V> {
+fn builtin(function: Builtin, a: &V, b: Option<&V>) -> Result<V> {
     use Builtin::*;
-    if formula && formula_null(a, b)? {
+    if function.numeric() && numeric_null(a, b)? {
         return Ok(V::Null);
     }
     let second = || b.expect("arity checked by resolver");
@@ -341,6 +354,9 @@ impl Run<'_> {
         })())
     }
     pub(super) async fn eval(&mut self, e: &E) -> Result<V> {
+        self.eval_with_operands(e, None).await
+    }
+    pub(super) async fn eval_with_operands(&mut self, e: &E, item: Option<&mut V>) -> Result<V> {
         Self::charge(&mut self.remaining.max_evaluations)?;
         match e {
             E::Literal(v) => Ok(v.clone()),
@@ -390,7 +406,7 @@ impl Run<'_> {
                 } else {
                     None
                 };
-                builtin(function, &first, second.as_ref(), self.formula)
+                builtin(function, &first, second.as_ref())
             }
             E::Unary(op, x) => {
                 let v = Box::pin(self.eval(x)).await?;
@@ -400,6 +416,17 @@ impl Run<'_> {
                 }
             }
             E::Binary(l, op, r) => {
+                let capture = |left: &V, right: Option<&V>| {
+                    if let Some(item) = item {
+                        item["operator"] = json!(op.symbol());
+                        // Keep evaluated nulls, but omit whole objects and provider-backed lists.
+                        for (key, value) in [("left", Some(left)), ("right", right)] {
+                            if let Some(value) = value.filter(|v| !v.is_object()) {
+                                item[key] = value.clone();
+                            }
+                        }
+                    }
+                };
                 if let Some(path) = e.variable_null_path() {
                     // Account for both operands even though lookup bypasses ordinary reads.
                     Self::charge(&mut self.remaining.max_evaluations)?;
@@ -417,7 +444,13 @@ impl Run<'_> {
                     if value.is_some_and(|v| v.is_array() || v.is_object() && path.len() != 2) {
                         return Err(failure("null comparison requires scalar"));
                     }
-                    return Ok(json!(value.is_none_or(V::is_null) == (*op == Eq)));
+                    let actual = value.unwrap_or(&V::Null);
+                    if matches!(**l, E::Literal(V::Null)) {
+                        capture(&V::Null, Some(actual));
+                    } else {
+                        capture(actual, Some(&V::Null));
+                    }
+                    return Ok(json!(actual.is_null() == (*op == Eq)));
                 }
                 let a = Box::pin(self.eval(l)).await?;
                 if matches!(op, And | Or) {
@@ -433,19 +466,13 @@ impl Run<'_> {
                     if let E::FieldAccess(path) = &**r {
                         if path[0] == "list" {
                             let hit = self.member(&path[1..].join("."), &a).await?;
+                            capture(&a, None);
                             return Ok(json!(hit == (*op == In)));
                         }
                     }
                 }
                 let b = Box::pin(self.eval(r)).await?;
-                if matches!(op, Eq | Ne)
-                    && (matches!(**l, E::Literal(V::Null)) || matches!(**r, E::Literal(V::Null)))
-                {
-                    if a.is_array() || a.is_object() || b.is_array() || b.is_object() {
-                        return Err(failure("null comparison requires scalar"));
-                    }
-                    return Ok(json!((a == b) == (*op == Eq)));
-                }
+                capture(&a, Some(&b));
                 if *op == Regex {
                     let s = a.as_str().ok_or_else(|| failure("regex requires text"))?;
                     return Ok(json!(self.p.patterns[text(&b)].is_match(s)));

@@ -1,4 +1,4 @@
-"""Run a policy with Codel. SQL tests use isolated synthetic fixtures."""
+"""Run a policy with Codel. Database tests use isolated synthetic fixtures."""
 import argparse
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
@@ -10,14 +10,20 @@ import tempfile
 from threading import Thread
 
 if __package__:
+    from . import scenario_report
+    from .contracts import SEQUENCES, equal, matches, verify, verify_sequence
+    from .inventory import ROOT, DOMAINS, groups, plan
+    from .fixtures import fixture_directory, reset_tables
     from .mock import Mock, seed
-    from . import scenario_databases as db
+    from . import scenario_databases as db, scenario_graph
 else:
+    import scenario_report
+    from contracts import SEQUENCES, equal, matches, verify, verify_sequence
+    from inventory import ROOT, DOMAINS, groups, plan
+    from fixtures import fixture_directory, reset_tables
     from mock import Mock, seed
     import scenario_databases as db
-
-ROOT = Path(__file__).resolve().parent.parent
-DOMAINS = ("risk", "fraud", "security", "agent-governance")
+    import scenario_graph
 
 
 @contextmanager
@@ -28,7 +34,8 @@ def providers(directory):
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
         try:
-            local = {key: value for key, value in os.environ.items() if key not in db.PROVIDERS}
+            local = {key: value for key, value in os.environ.items() if key not in db.PROVIDERS
+                     and key not in (scenario_graph.USER, scenario_graph.PASSWORD)}
             bypass = [entry.strip() for name in ("NO_PROXY", "no_proxy")
                       for entry in local.get(name, "").split(",") if entry.strip()]
             bypass = ",".join(dict.fromkeys([*bypass, "127.0.0.1", "localhost"]))
@@ -40,35 +47,22 @@ def providers(directory):
             thread.join()
 
 
-def groups(domain):
-    data = ROOT / "test" / domain / "cases.json"
-    return json.loads(data.read_text(encoding="utf-8"))["groups"]
-
-
-def equal(actual, expected):
-    if isinstance(expected, dict):
-        return (isinstance(actual, dict) and actual.keys() == expected.keys()
-                and all(equal(actual[k], v) for k, v in expected.items()))
-    if isinstance(expected, list):
-        return isinstance(actual, list) and len(actual) == len(expected) and all(
-            equal(x, y) for x, y in zip(actual, expected))
-    return isinstance(actual, bool) == isinstance(expected, bool) and actual == expected
-
-
-def matches(result, expected):
-    if not expected.get("outcome"):
-        raise ValueError("expected.outcome is required")
-    for key, value in expected.items():
-        if key == "set":
-            fields = result.get("set", {})
-            if not isinstance(fields, dict) or any(k not in fields or not equal(fields[k], v) for k, v in value.items()):
-                return False
-        elif key in ("actions", "reasons"):
-            if not equal(result.get(key, []), value):
-                return False
-        elif key not in result or not equal(result[key], value):
-            return False
-    return True
+def select_groups(suite, names, case=None):
+    """Select scenarios before provisioning. Stateful cases need their preceding requests."""
+    available = {key for group in suite for key in (group["pipeline"], group["title"])}
+    missing = set(names) - available
+    if missing:
+        raise ValueError(f"Unknown scenario groups: {sorted(missing)}")
+    selected = [g for g in suite if g["pipeline"] in names or g["title"] in names]
+    if case is None:
+        return selected
+    if len(selected) != 1:
+        raise ValueError("Ambiguous scenario group")
+    steps = selected[0]["examples"]
+    positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"], item.get("id"))]
+    if len(positions) != 1:
+        raise ValueError("Unknown or ambiguous case in this group")
+    return [dict(selected[0], examples=steps[:positions[0] + 1])]
 
 
 def check_bindings(cli, domain):
@@ -97,6 +91,10 @@ def check_bindings(cli, domain):
                 for pipeline, keys in found.items():
                     if "pipeline." + pipeline in impact["impact"]:
                         keys.add(expected)
+                        if driver == "neo4j":
+                            group = next(g for g in suite if g["pipeline"] == pipeline)
+                            if group.get("fixtures", {}).get("neo4j") != asset:
+                                raise ValueError(f"{domain}/{pipeline}: expected the {asset} graph fixture.")
         actual = endpoint["variable"]
         if actual != expected:
             raise ValueError(f"{path}: {name} expects {expected}, found {actual or 'a literal endpoint'}.")
@@ -116,17 +114,18 @@ def policy_command(cli, command, domain):
             "--bindings", bindings(domain)]
 
 
-def run(args, policy, tmp, env, suite):
-    cmd = policy_command(args.codel, "execute" if args.command == "test" else args.command, policy.name)
+def run(args, policy, tmp, env, suite, graph=None):
+    cmd = policy_command(args.codel, "explain" if args.command == "test" else args.command, policy.name)
     data = ROOT / "test" / policy.name
     if args.facts:
         return subprocess.call(cmd + ["--facts", str(args.facts.resolve())], env=env)
     if args.command != "test":
         return subprocess.call(cmd + ["--facts", str(data / "request.json")], env=env)
     # Verify the actual providers in use, including aliases not read by a request.
-    checks = ["scenario_sqlite"] + [db.PROVIDERS[key] for key in db.required(suite) if key in env]
+    sql = [key for key in db.required(suite) if key != db.NEO4J]
+    checks = ["scenario_sqlite"] + [db.PROVIDERS[key] for key in sql if key in env]
     catalog = [args.codel, "catalog", "check", "--bindings", bindings(policy.name)]
-    if not args.group and len(checks) == 1 + len(db.required(suite)):
+    if not args.group and len(checks) == 1 + len(sql):
         checked = json.loads(subprocess.check_output(catalog, env=env))["checked"]
     else:
         checked = []
@@ -134,57 +133,88 @@ def run(args, policy, tmp, env, suite):
             checked.extend(json.loads(subprocess.check_output(catalog + ["--provider", provider], env=env))["checked"])
     if sorted(checked) != sorted(checks):
         raise SystemExit(f"Expected providers {checks}, checked {checked}")
-    cases = []
-    skipped = 0
+    passed = skipped = 0
+    facts = Path(tmp) / "request.json"
+    cmd += ["--facts", str(facts), "--no-daemon"]
+
+    def evaluate(request):
+        facts.write_text(json.dumps(request, allow_nan=False), encoding="utf-8")
+        return json.loads(subprocess.check_output(cmd, env=env))
+
     for group in suite:
+        pipeline = group["pipeline"]
+        label = f"{policy.name}/{pipeline}"
+        cases = group["examples"]
+        row = scenario_report.declaration(args.codel, policy, pipeline) if args.coverage else None
+        if row is not None:
+            args.report[label] = row
         missing = [key for key in db.required([group]) if key not in env]
         if missing:
-            required = ", ".join(missing)
             if args.group:
-                raise SystemExit(f'{group["title_en"]} requires {required}')
-            print(f'Skip {group["title_en"]} ({required} is unset)')
-            skipped += len(group["examples"])
+                raise ValueError(f"{label} requires {missing}")
+            print(f"Skip {label} ({', '.join(missing)} unset)")
+            skipped += len(cases)
+            if row is not None:
+                row["missing"] = missing
+                scenario_report.finish(row)
             continue
-        cases.extend((group["pipeline"], case) for case in group["examples"])
-    if not cases:
-        raise SystemExit(f"{policy}: cases.json has no examples")
-    facts = Path(tmp) / "request.json"
-    cmd += ["--facts", str(facts)]
-    # Keep one store for the suite so successive authorizations share the same counters.
-    for group, case in cases:
-        name = f'{group} / {case["name_en"]}'
-        facts.write_text(json.dumps(case["request"]))
-        response = subprocess.run(cmd, env=env, stdout=subprocess.PIPE)
-        if response.returncode:
-            raise SystemExit(f"{name}: Codel exited with {response.returncode}")
-        result = json.loads(response.stdout)
-        expected = case["expected"]
-        if not matches(result, expected):
-            raise SystemExit(f"{name}: expected {expected}, received {result}")
-        print(name, result["outcome"])
-    print(f"{policy.name}: {len(cases)} cases passed, {skipped} skipped")
+        state = Path(env["CORINT_SCENARIO_QUOTA"])
+        reset_tables(state)
+        if "neo4j" in group.get("fixtures", {}):
+            graph.seed(policy.name, group["fixtures"]["neo4j"])
+        for case in cases:
+            name = f'{pipeline} / {case["name_en"]}'
+            record = evaluate(case["request"])
+            try:
+                verify(record, case)
+            except ValueError as error:
+                raise ValueError(f"{name}: {error}") from error
+            if row is not None:
+                scenario_report.record_case(row, pipeline, case, record)
+            print(name, record["result"]["Ok"]["outcome"])
+            passed += 1
+        if args.case is None and pipeline in SEQUENCES:
+            reset_tables(state)
+            probes = verify_sequence(pipeline, cases, evaluate)
+            if row is not None:
+                row["state_probes"] = [scenario_report.observation(pipeline, rec, fields)
+                                       for rec, fields in probes]
+            print(f"{label} State sequence passed")
+        if row is not None:
+            scenario_report.finish(row)
+    if not passed:
+        raise ValueError(f"{policy}: no runnable examples")
+    print(f"{policy.name}: {passed} cases passed, {skipped} skipped")
     return 0
 
 
 def main(docker=False):
     parser = argparse.ArgumentParser(description=__doc__)
     local = ROOT.parent / "target/debug/codel"
-    parser.add_argument("command", nargs="?", default="test", choices=["execute", "explain", "test"])
+    parser.add_argument("command", nargs="?", default="test", choices=["execute", "explain", "test"],
+                        help="test skips SQL servers and Neo4j unless you select a group, --docker or --configured")
     parser.add_argument("--codel", default=os.environ.get("CODEL_BIN") or (str(local) if local.is_file() else "codel"))
     parser.add_argument("-p", "--policy", choices=DOMAINS, help="Business domain under examples/policies/")
     parser.add_argument("--group", action="append", help="Pipeline ID in this policy (repeatable)")
+    parser.add_argument("--case", help="Run a named case and its preceding steps in one selected group")
     parser.add_argument("-f", "--facts", type=Path, help="Request JSON relative to the current directory")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--configured", action="store_true", help="Create and remove temporary databases on test servers")
+    mode.add_argument("--configured", action="store_true", help="Use temporary SQL databases on test servers and Docker for Neo4j")
     mode.add_argument("--docker", action="store_true", help="Create disposable Docker containers")
     mode.add_argument("--external", action="store_true", help="Retired. Select --docker or --configured")
+    parser.add_argument("--coverage", type=Path, help="Write per-case step, call and assertion coverage for test")
     args = parser.parse_args()
+    args.report = {}
+    if args.coverage and args.command != "test":
+        parser.error("--coverage requires test")
     if args.external:
         parser.error("--external was retired. Use test --docker or test --configured (creates and drops test databases).")
     if args.command != "test" and (args.configured or args.docker or docker):
         parser.error("Database options require test. Single requests use local fixtures only.")
     if args.group and (args.command != "test" or not args.policy):
         parser.error("--group requires test and --policy")
+    if args.case is not None and len(args.group or []) != 1:
+        parser.error("--case requires exactly one --group")
     if args.command == "test" and args.facts:
         parser.error("test uses its own inputs")
     if args.command != "test" and not args.policy:
@@ -192,28 +222,33 @@ def main(docker=False):
     domains = [args.policy] if args.policy else DOMAINS
     suites = {domain: groups(domain) for domain in domains}
     if args.group:
-        suite = suites[args.policy]
-        available = {key for group in suite for key in (group["pipeline"], group["title"])}
-        missing = set(args.group) - available
-        if missing:
-            parser.error(f"Unknown scenario groups: {sorted(missing)}")
-        suites[args.policy] = [g for g in suite if g["pipeline"] in args.group or g["title"] in args.group]
+        try:
+            suites[args.policy] = select_groups(suites[args.policy], args.group, args.case)
+        except ValueError as error:
+            parser.error(str(error))
     try:
         selected = db.required(g for suite in suites.values() for g in suite)
-        keys = selected if (docker or args.docker or args.configured) else []
-        if selected and not keys and args.group:
-            parser.error("Selected SQL scenarios require --docker or --configured.")
+        external = bool(docker or args.docker or args.configured or args.group)
+        if args.command == "test":
+            print(plan(suites, external, args.configured), flush=True)
+        needs_graph = external and db.NEO4J in selected
+        keys = [key for key in selected if key != db.NEO4J] if external else []
         for domain in domains:
             check_bindings(args.codel, domain)
-        db.check_tools(keys, args.configured)
+        db.check_tools(keys + ([db.NEO4J] if needs_graph else []), args.configured)
         configured = db.configuration(keys, interactive=True) if args.configured else None
         with db.handle_termination(), tempfile.TemporaryDirectory(prefix="codel-examples-") as tmp, \
-                providers(Path(tmp)) as env, db.databases(keys, configured) as urls:
+                fixture_directory() as directory, providers(directory) as env, \
+                db.databases(keys, configured) as urls, scenario_graph.database(needs_graph) as graph:
+            if graph:
+                env.update(graph.env)
             env.update(urls, CODEL_NO_DAEMON="1", CODEL_HOME=tmp)
             for name in domains:
-                status = run(args, ROOT / "policies" / name, tmp, env, suites[name])
+                status = run(args, ROOT / "policies" / name, tmp, env, suites[name], graph)
                 if status:
                     return status
+        if args.coverage:
+            args.coverage.write_text(json.dumps(args.report, indent=2) + "\n", encoding="utf-8")
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         raise SystemExit(f"Scenario setup or execution failed: {error}") from None
     except (EOFError, KeyboardInterrupt):

@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "corint-codel"
 version = "0.1.2"
 requires-python = ">=3.9"
+dynamic = ["readme"]
 
 [tool.setuptools]
 packages = ["corint_codel"]

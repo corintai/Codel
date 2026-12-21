@@ -4,41 +4,51 @@
   "responses": {
     "list.suspended_tenants": {"match_type": "PREFIX", "entries": ["suspended/"]},
     "list.text_models": {"match_type": "REGEX", "entries": ["^text-(small|large)$"]},
-    "service.compute_pool.health": {
-      "status": 200,
-      "body": {
-        "online": true
-      }
-    },
-    "service.compute_pool.capacity": {
-      "status": 200,
-      "body": {
-        "free": 4000
-      }
-    },
+    "service.compute_pool.health": {"status": 200, "body": {"online": true}},
+    "service.compute_pool.capacity": {"status": 200, "body": {"free": 4000}},
     "feature.request_count": [
-      {
-        "subject": "assistant",
-        "tokens": 6000,
-        "occurred_at": "2025-12-31T10:00:00Z",
-        "posted_at": "2025-12-31T10:00:30Z"
-      }
+      {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
     ],
     "feature.usage_days": [
-      {
-        "subject": "assistant",
-        "tokens": 6000,
-        "occurred_at": "2025-12-31T10:00:00Z",
-        "posted_at": "2025-12-31T10:00:30Z"
-      }
+      {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
     ],
     "feature.used_tokens": [
-      {
-        "subject": "assistant",
-        "tokens": 6000,
-        "occurred_at": "2025-12-31T10:00:00Z",
-        "posted_at": "2025-12-31T10:00:30Z"
-      }
+      {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+    ],
+    "feature.p95_tokens": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+    ],
+    "feature.token_spread": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+    ],
+    "feature.average_tokens": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+    ],
+    "feature.model_count": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+    ],
+    "feature.min_tokens": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+    ],
+    "feature.peak_tokens": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+    ],
+    "feature.typical_tokens": [
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
     ]
   },
   "calls": [
@@ -47,6 +57,18 @@
     "service.compute_pool.health",
     "service.compute_pool.capacity"
   ],
+  "check_args": {
+    "service.compute_pool.health": {
+      "params": {
+        "model": "text-large"
+      }
+    },
+    "service.compute_pool.capacity": {
+      "params": {
+        "model": "text-large"
+      }
+    }
+  },
   "cases": [
     {
       "name": "tenant suspended before model lookup",
@@ -220,18 +242,60 @@
           }
         ]
       }
-    }
-  ],
-  "check_args": {
-    "service.compute_pool.health": {
-      "params": {
-        "model": "text-large"
+    },
+    {
+      "name": "text-large with 13 days of history",
+      "facts": {"requested_tokens": 1500},
+      "responses": {
+        "feature.usage_days": [{"subject": "assistant", "occurred_at": "2025-12-19T00:00:00Z", "posted_at": "2025-12-19T00:00:30Z"}],
+        "feature.request_count": [
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+        ],
+        "feature.used_tokens": [
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+        ],
+        "lookup.weekly_tokens": {"found": true, "value": 10000}
+      },
+      "calls": [
+        "list.suspended_tenants", "list.text_models", "service.compute_pool.health",
+        "service.compute_pool.capacity", "lookup.weekly_tokens", "feature.request_count",
+        "feature.usage_days", "feature.used_tokens", "feature.p95_tokens", "feature.token_spread",
+        "feature.average_tokens", "feature.model_count", "feature.min_tokens", "feature.peak_tokens",
+        "feature.typical_tokens"
+      ],
+      "expected": {
+        "outcome": "REVIEW",
+        "set": {"smaller_model_suggested": true, "above_p95": false, "minimum": 1000, "peak": 3000, "typical": 2000}
       }
     },
-    "service.compute_pool.capacity": {
-      "params": {
-        "model": "text-large"
-      }
+    {
+      "name": "text-large with 14 days of history",
+      "facts": {"requested_tokens": 1500},
+      "responses": {
+        "feature.usage_days": [{"subject": "assistant", "occurred_at": "2025-12-18T00:00:00Z", "posted_at": "2025-12-18T00:00:30Z"}],
+        "feature.request_count": [
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+        ],
+        "feature.used_tokens": [
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+        ],
+        "lookup.weekly_tokens": {"found": true, "value": 10000}
+      },
+      "calls": [
+        "list.suspended_tenants", "list.text_models", "service.compute_pool.health",
+        "service.compute_pool.capacity", "lookup.weekly_tokens", "feature.request_count",
+        "feature.usage_days", "feature.used_tokens", "feature.p95_tokens", "feature.token_spread",
+        "feature.average_tokens", "feature.model_count"
+      ],
+      "expected": {"outcome": "APPROVE", "set": {"projected": 7500}}
     }
-  }
+  ]
 }

@@ -7,11 +7,6 @@ pipeline:
   id: transfer
   name: "转账行为与收款人风险"
 
-  when:
-    all:
-      - exists(facts.amount)
-      - exists(facts.new_payee)
-
   step:
     - id: score
       ruleset: transfer_score

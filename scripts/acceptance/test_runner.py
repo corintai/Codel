@@ -52,14 +52,31 @@ class AcceptanceTests(unittest.TestCase):
                          "state_databases", "stress", "packages", "matrix"} <= all_jobs)
         self.assertEqual(sum(j.startswith("sql-") for j in all_jobs), 4)
 
+    def test_reject_incomplete_scenario_coverage(self):
+        from evidence import artifact_summary
+        from suite import groups
+
+        job = list(plan(options(["scenario", "--domain", "risk", "--group", "credit_limit"]), self.out))[-1]
+        self.assertIn("--coverage", job.command)
+        case = groups("risk")["credit_limit"]["examples"][0]
+        row = dict(name=case["name_en"], outcome="APPROVE", decision_rows=[3],
+                   asserted=["actions", "reasons", "models", "outcome", "writes"])
+        data = {"risk/credit_limit": {"cases": [row]}}
+        self.assertIn("1 cases", artifact_summary(job, data))
+        for broken in ({}, {"risk/credit_limit": {"cases": []}},
+                       {"risk/credit_limit": {"cases": [dict(row, asserted=["outcome"])]}},
+                       {"risk/credit_limit": {"cases": [dict(row, decision_rows=[])]}}):
+            with self.assertRaises(ValueError):
+                artifact_summary(job, broken)
+
     def test_quickstart_requires_batch_and_interactive_results(self):
         for mode in ("full", "all"):
             check = next(j for j in plan(options([mode]), self.out) if j.name == "quickstart")
             self.assertEqual(check.needs, ("build",))
-            batch = "104 passed, 0 failed, 8 skipped"
+            batch = "80 passed, 0 failed, 32 skipped"
             navigation = "Quickstart editing, trace and State isolation passed"
             validate(check, batch + "\n" + navigation)
-            for partial in (batch, navigation, "103 passed, 1 failed, 8 skipped\n" + navigation):
+            for partial in (batch, navigation, "79 passed, 1 failed, 32 skipped\n" + navigation):
                 with self.assertRaises(ValueError):
                     validate(check, partial)
 

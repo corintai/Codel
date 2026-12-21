@@ -19,6 +19,7 @@ const FILE: &[u8] =
 #[test]
 fn no_connector_or_secret_access_for_offline_catalog() {
     let cfg = Bindings::from_value(&json!({
+            "destinations": {"review":{"description":"Review","params":{},"providers":["queue"]}},
             "provider": [
                 {
                     "id": "events",
@@ -90,7 +91,6 @@ fn no_connector_or_secret_access_for_offline_catalog() {
                 },
                 {
                     "id": "queue",
-                    "destinations": {"review":{"description":"Review","params":{}}},
                     "type": "mq",
                     "driver": "kafka",
                     "brokers": ["private:9000"],
@@ -310,6 +310,7 @@ fn policy_and_bindings_in_memory_reload_together_or_keep_the_old_pair() {
 #[test]
 fn host_restrictions_and_grants_are_applied_before_publication() {
     let data = json!({
+        "destinations": {"BLOCK":{"description":"Review","params":{},"providers":["queue"]}},
         "provider": [
             {
                 "id": "source",
@@ -325,7 +326,6 @@ fn host_restrictions_and_grants_are_applied_before_publication() {
             },
             {
                 "id": "queue",
-                "destinations": {"BLOCK":{"description":"Review","params":{}}},
                 "type": "http",
                 "url": "https://private.test",
                 "capabilities": ["action.deliver"]
@@ -395,9 +395,7 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
                     "url":"https://private.test","access":{"operations":["clearance"]}}]});
                 config = Bindings::from_value(&narrow).unwrap();
             }
-            "fraud" => config
-                .restrict_capabilities("device_links_memory", &[])
-                .unwrap(),
+            "fraud" => config.restrict_capabilities("scenario_neo4j", &[]).unwrap(),
             "agent-governance" => {
                 let balances = &snapshot["feature_sources"]["purchase_balances"];
                 assert_eq!(balances["lookup"]["keys"], json!(["budget_id"]));

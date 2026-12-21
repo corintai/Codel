@@ -271,7 +271,7 @@ impl Code {
                 }
                 self.collect(g, f, x, formula)?
             }
-            E::Literal(v) if formula.is_some() && !v.is_number() => {
+            E::Literal(v) if formula.is_some() && !v.is_number() && !v.is_null() => {
                 return Err(ty("numeric literal required"))
             }
             _ => (),
@@ -654,10 +654,10 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     p.templates = c.tpl;
     p.patterns = c.patterns;
     p.dependencies = c.deps;
-    let (types, nulls, scopes) = super::flow::verify(p, None)?;
-    p.step_scopes = scopes;
-    p.feature_types = types;
-    p.nullable_features = nulls.nullable;
-    p.warnings.extend(nulls.warnings);
+    let verified = super::flow::verify(p, None)?;
+    p.step_scopes = verified.scopes;
+    p.feature_types = verified.feature_types;
+    p.nullable_features = verified.nullable_features;
+    p.warnings.extend(verified.warnings);
     Ok(())
 }

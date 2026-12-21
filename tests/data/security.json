@@ -7,6 +7,7 @@
   ],
   "privileged-operation": [
     {"name":"blank_approver","changes":{"approver_id":"　 ","mfa_age_seconds":1},"expected":{"outcome":"DECLINE","reasons":[{"code":"CHANGE_UNAUTHORIZED","visibility":"INTERNAL"}],"actions":[]}},
+    {"name":"same_reviewer_after_trim","changes":{"approver_id":" admin_a ","mfa_age_seconds":1},"expected":{"outcome":"DECLINE","reasons":[{"code":"CHANGE_UNAUTHORIZED","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"fresh_mfa","changes":{"mfa_age_seconds":299},"expected":{"outcome":"APPROVE","reasons":[{"code":"CHANGE_AUTHORIZED","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"negative_age","changes":{"mfa_age_seconds":-1},"expected":{"outcome":"DECLINE","reasons":[{"code":"INVALID_AUTH_TIME","visibility":"INTERNAL"}],"actions":[]}},
     {"name":"no_mfa","changes":{"mfa_verified":false,"mfa_age_seconds":0},"expected":{"outcome":"HOLD","reasons":[{"code":"REAUTHENTICATION_REQUIRED","visibility":"INTERNAL"}],"actions":[{"action": "REQUIRE_MFA"}]}},

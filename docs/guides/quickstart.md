@@ -28,6 +28,36 @@ The English menus show what each scenario checks and which Pipeline runs.
 
 Choose `a` in a domain to run its scenarios or `5` on the main menu
 to run all available scenarios. Pick a single scenario to edit its cases.
+Press Enter in a domain to open its recommended local comparison.
+
+| Question | Run from the checkout | Change to try |
+|---|---|---|
+| Can I afford the installment? | `./quickstart.sh -p risk --group underwrite` | With monthly debt of 2,000 and income of 10,000 CNY, try 2,000, 2,001 and 4,000. |
+| Can this order be refunded? | `./quickstart.sh -p fraud --group refund` | Compare 600 with 601 CNY and change the refund destination. |
+| May this device export data? | `./quickstart.sh -p security --group export_data` | Compare the masking and audit actions with device verification. |
+| Can the agent reserve another call? | `./quickstart.sh -p agent-governance --group quota` | Watch the count move from 0 to 1 to 2 and stay at 2 on the third request. |
+
+Each single-case group shows a named **offline comparison** with changed facts
+or provider responses and its expected decision. This preview links to the
+existing fixture or fact variation. It adds no live requests to the group.
+The [matrix tests](../runbooks/testing.md#business-cases) execute the variations.
+
+To run one scenario without the menu, specify the domain and Pipeline.
+Add a case name in either language to replay only the steps through that case.
+For renewal, prefer `--case missing-payroll` or `--case missing-guarantor-consent`.
+The previously reversed English labels now select the condition they describe.
+
+```sh
+./quickstart.sh -p risk --group monitor --case 反复逾期
+./quickstart.sh -p agent-governance --group quota --case "Quota exhausted"
+```
+
+Quickstart reuses `target/example-tests/scenario.sqlite` and `quota.sqlite`.
+The script locks these dedicated files, clears their tables and views before
+and after each group, and starts and stops the loopback Mock for the group. A group selected with
+`--group` automatically uses disposable Docker containers for external SQL
+dependencies unless you specify `--configured`. A selected graph group needs Docker in either mode. The CLI receives the prepared
+bindings and evaluates requests. It does not install test data.
 
 ## Inputs and Outputs
 
@@ -38,11 +68,15 @@ Try **Agent Governance → Invocation quota** and change the third request's
 
 Each case shows the actual outcome alongside the expected outcome.
 Details include returned fields, reasons and requested Actions when present.
-The CLI uses a temporary home, SQLite and local Service and Model responses.
+The CLI uses a temporary home, the prepared SQLite files and local Service and Model responses.
 It never delivers Actions. Source YAML and sample values retain their
 original language.
 
 ## Test database bindings
+
+For `[Neo4j]`, choose `d` to start Docker or `s` to skip. Batch runs share one
+disposable graph and replace its data before each group. The fixture loader
+never writes to a configured graph server.
 
 For scenarios marked `[SQL]`, choose `d` for disposable Docker containers,
 `c` for your own test servers or `s` to skip. The default is skip.
@@ -82,14 +116,14 @@ Batch runs report missing names and exit without prompting.
 
 ## FAQ
 
-**How do I run without prompts?** Use `./quickstart.sh --all` for 104 local
-cases. The summary lists 8 skipped cases across three database scenarios.
+**How do I run without prompts?** Use `./quickstart.sh --all` for 80 local
+cases. It skips 24 Neo4j and 8 external SQL cases before provisioning.
 A baseline mismatch or execution error returns a nonzero exit code.
 
 **How do I run database scenarios with Docker?** Start Docker and install `psql`.
 Use `./quickstart.sh --docker` for the menu or `./quickstart.sh --all --docker`
-for all 112 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL and
-RisingWave containers as needed and removes them on exit. It ignores
+for all 112 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL, RisingWave and
+Neo4j containers as needed and removes them on exit. It ignores
 existing scenario database URLs.
 
 **Can I reuse a build?** Pass `--cli ./target/debug/codel` for a CLI

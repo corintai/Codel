@@ -2,6 +2,8 @@
 mod datasource;
 pub mod files;
 mod http;
+mod neo4j;
+pub use neo4j::Neo4j;
 mod state;
 pub use state::RemoteStore;
 

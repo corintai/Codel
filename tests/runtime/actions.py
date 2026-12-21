@@ -41,12 +41,14 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     journal = path / "delivery.db"
     bindings = path / "bindings.json"
     bindings.write_text(json.dumps({
+        "destinations": {
+            "QUEUE_REVIEW": dict(CONTRACTS["QUEUE_REVIEW"], providers=["cases", "audit"]),
+            "NOTIFY_SUPERVISOR": dict(CONTRACTS["NOTIFY_SUPERVISOR"], providers=["alerts"]),
+        },
         "provider": [
             {"type": "sql", "driver": "sqlite",
              "id": "case_store", "state_stores": {"case_state": CONTRACTS["case_state"]}, "path": "state.db"},
             *[{"type": "http", "id": name,
-               "destinations": ({"NOTIFY_SUPERVISOR": CONTRACTS["NOTIFY_SUPERVISOR"]} if name == "alerts"
-                                else {"QUEUE_REVIEW": CONTRACTS["QUEUE_REVIEW"] if name == "cases" else {}}),
                "url": f"http://127.0.0.1:{server.server_port}", "path": endpoint}
               for name, endpoint in [("cases", "/cases"), ("audit", "/audit"), ("alerts", "/alert")]],
         ],

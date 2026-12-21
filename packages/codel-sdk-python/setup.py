@@ -23,4 +23,14 @@ class NativeWheel(bdist_wheel):
         return "py3", "none", self.plat_name.replace("-", "_").replace(".", "_")
 
 
-setup(distclass=NativeDistribution, cmdclass={"bdist_wheel": NativeWheel})
+root = Path(__file__).resolve().parent
+readme = root / "README.md"
+if not readme.is_file():
+    readme = root.parents[1] / "docs/packages/python/README.md"
+
+setup(
+    distclass=NativeDistribution,
+    cmdclass={"bdist_wheel": NativeWheel},
+    long_description=readme.read_text(encoding="utf-8"),
+    long_description_content_type="text/markdown",
+)

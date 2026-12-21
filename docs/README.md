@@ -19,15 +19,17 @@
 ## Maintain Codel
 
 - [Agent tooling plan](agent-plan.md) · [CLI contracts](cli/agent-tools.md) · [Agent benchmark](runbooks/agent-benchmark.md)
-- [Architecture](architecture.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
-- [Tests and benchmarks](runbooks/testing.md) · [Semantic coverage](runbooks/semantic-coverage.md) · [Release procedure](runbooks/releasing.md)
+- [Architecture](architecture.md) · [Rust packages](packages/README.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
+- [Tests and benchmarks](runbooks/testing.md) · [Semantic coverage](runbooks/semantic-coverage.md)
+- [Release procedure](runbooks/releasing.md) · [Package READMEs](runbooks/releasing.md#package-readmes)
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-21 | Index the Rust packages and release README sources. |
 | 2026-12-20 | Link language rules to their regression tests. |
-| 2026-12-19 | Organize documentation by task and separate current behavior from archived proposals. |
+| 2026-12-19 | Organize documentation by task. |
 | 2026-12-18 | Link the Resource Bindings definition and its relationship to the Resource Catalog. |
 | 2026-12-18 | Index Resource Catalog generation and policy authoring. |
 | 2026-12-18 | Index policy generation from required external contracts. |
@@ -35,10 +37,7 @@
 | 2026-12-17 | Index runtime configuration and catalog generation. |
 | 2026-12-17 | Link the rationale for declarative policies and host-supplied facts. |
 | 2026-12-17 | Link the final backtesting design and phased acceptance criteria. |
-| 2026-12-17 | Compare two SDK backtesting designs and their acceptance cases. |
 | 2026-12-17 | Document typed Actions and reliable dispatch. |
-| 2026-12-16 | Index the five backtesting alternatives and their comparison. |
-| 2026-12-16 | Link the offline backtesting proposal. |
 | 2026-12-15 | Link the release runbook. |
 | 2026-12-14 | Link the Codel Toolkit skill for language, SDK and CLI tasks. |
 | 2026-12-14 | Separate the developer tutorial and agent skill. |

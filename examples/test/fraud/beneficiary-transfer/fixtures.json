@@ -163,9 +163,12 @@
           "payee_challenges": 2
         }
       }
+    },
+    {
+      "name": "no settled history cannot classify a transfer",
+      "responses": {"feature.typical_transfer": []},
+      "calls": ["service.applicant_verification.identity", "service.applicant_verification.identity", "list.blocked_payees", "feature.typical_transfer"],
+      "expected": {"outcome": "HOLD", "actions": [{"action": "VERIFY_FIRST_TRANSFER"}]}
     }
-  ],
-  "check_args": {
-    "state.payee_challenges": "regular"
-  }
+  ]
 }
