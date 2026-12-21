@@ -5,18 +5,8 @@ pipeline:
   id: underwrite
   name: "贷前审批与偿债能力"
 
-  when:
-    all:
-      - exists(facts.income)
-      - facts.income > 0
-      - exists(facts.monthly_debt)
-      - exists(facts.installment)
-
   decision:
-    - when:
-        all:
-          - feature.max_days_late != null
-          - feature.max_days_late >= 30
+    - when: feature.max_days_late >= 30
       results:
         outcome: DECLINE
         reasons: [{code: RECENT_ARREARS, visibility: PUBLIC}]

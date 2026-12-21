@@ -12,6 +12,27 @@ existing resources, callers, variable writers and readers. For new work, use
 the selected version's minimal example. Match the scope of the request, from
 a standalone Rule to a complete decision.
 
+## Check guards across callers
+
+Before adding or changing a condition, follow every Registry entry, parent
+Pipeline, call step and Ruleset that reaches the resource. Keep routing tests
+in the Registry, execution prerequisites on the Pipeline and business outcomes
+in the decision. Check for repeated, contradictory and unreachable conditions.
+
+- Remove a downstream conjunct only when every incoming path guarantees it
+  on the same immutable facts. For example, if every route requires
+  `exists(facts.income)` and `facts.income > 0`, omit both from the entry
+  Pipeline. Preserve any independent checks in their original order.
+- Keep guards needed by another caller. A single branch of `any`, an earlier
+  variable value or a similar threshold is insufficient proof. Preserve
+  short-circuit checks protecting optional fields, divisors and call outputs.
+- Review `W_REDUNDANT_GUARD` at the reported source and field. Remove an empty
+  optional Pipeline `when`. A Rule still requires a condition. Recompile and
+  test valid, missing and boundary inputs through each caller. Verify fallback,
+  skip and error behavior as well as decisions and actions. Moving tests between
+  layers can change `E_NO_PIPELINE_MATCH`, `E_PIPELINE_SKIPPED` or a child's
+  `SKIPPED` status.
+
 ## Reuse data and resources
 
 For a historical metric, compare declared facts, existing Features and any
@@ -63,7 +84,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   types and handle empty arrays. Use `in` or `not in` for literal sets and
   external Lists. Keep provider columns first in Feature filters such as
   `status in facts.statuses`.
-- Use `all: [feature.score != null, feature.score >= 70]` for a nullable value.
+- Use `feature.score >= 70` directly. Null scores fail this test. Arithmetic propagates null, so `facts.amount >= feature.mean * 5` also needs no guard. Keep explicit tests for missing-data decisions.
   Prove the call ran before reading a Service output. A null test cannot
   handle an absent input, a bypass or an unhandled provider failure.
 - Use `ALL` for ordered assignments and local scoring, `VETO` for first-hit

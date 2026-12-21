@@ -137,11 +137,11 @@ brackets mean an optional element. Quoted punctuation is literal.
 ```text
 expression = and { "||" and }
 and        = equality { "&&" equality }
-equality   = relation [ ("==" | "!=") (relation | "null") ]
-           | "null" ("==" | "!=") relation
-relation   = sum [ compare sum | containment sum | membership collection | "regex" string ]
+equality   = relation [ ("==" | "!=") relation ]
+relation   = sum [ ordering sum | prefix sum | containment sum | membership collection | "regex" string ]
            | array containment sum
-compare    = "<" | "<=" | ">" | ">=" | "starts_with" | "ends_with"
+ordering   = "<" | "<=" | ">" | ">="
+prefix     = "starts_with" | "ends_with"
 containment = "contains" | "not contains"
 membership = "in" | "not in" | "not_in"
 collection = array | "facts." path | "list." path
@@ -150,7 +150,7 @@ item       = ["-"] number | string | boolean
 sum        = product { ("+" | "-") product }
 product    = unary { ("*" | "/" | "%") unary }
 unary      = ("!" | "-") unary | primary
-primary    = number | string | boolean | path | "(" expression ")"
+primary    = number | string | boolean | "null" | path | "(" expression ")"
            | "exists" "(" ("facts." | "vars.") path ")"
            | function "(" argument ["," argument] ")"
 argument   = expression | array
@@ -163,13 +163,13 @@ number     = ("0" | nonzero {digit}) ["." digits] [("e" | "E") ["+" | "-"] digit
 `digit` is ASCII 0–9, `nonzero` is 1–9 and `digits` is one or more digits.
 A decimal point or exponent denotes binary64, otherwise the literal is
 an exact integer. Reject leading zeroes, chained comparisons at the same
-level, bare `null` and `null == null`. Use separate comparisons in an
+level and bare `null`. Use separate comparisons in an
 `all` group, or explicit parentheses for a Boolean comparison. An `identifier` matches
 `^[A-Za-z_][A-Za-z0-9_]*$`. Paths are case-sensitive and must resolve in
 scope. Only a scored Ruleset conclusion can use the bare name `total_score`.
 Other bare field names are invalid. `exists` tests one declared fact path
-or defined variable for presence. The unquoted token `null` is reserved
-for [null comparisons](#null-comparisons).
+or defined variable for presence. Use the unquoted token `null` only in
+[numeric operations](#null-arithmetic) and [comparisons](#null-comparisons).
 
 [External reads](context.md#external-reads) follow the same path and
 short-circuit rules. Require a presence or coverage guard where applicable.
@@ -200,8 +200,8 @@ Check every call at compilation, including skipped branches. Report
 Report `E_TYPE` for incorrect arity or known incompatible argument types.
 Check dynamic values at execution. Evaluate arguments once, left to right,
 before applying the function. A skipped call evaluates no arguments.
-A failed argument stops evaluation and propagates its error. Ordinary
-value arguments reject null with `E_TYPE`. No call catches a missing
+A failed argument stops evaluation and propagates its error. Numeric
+functions propagate null. Other value arguments reject null with `E_TYPE`. No call catches a missing
 value, a provider failure or an arithmetic error.
 
 ### Presence
@@ -224,7 +224,8 @@ when:
 
 ### Numeric functions
 
-Each argument must be an `INTEGER` or a finite `NUMBER`. For `min` and
+Each non-null argument must be an `INTEGER` or a finite `NUMBER`. A null
+argument makes the result null, including for `min` and `max`. For `min` and
 `max` both integer operands give an integer. Any `NUMBER` operand gives
 a `NUMBER`, even when the selected operand is an integer or the two
 values compare equal. The sign of floating zero is normalized to positive
@@ -306,7 +307,7 @@ same arithmetic or comparison because every allowed integer is exactly
 representable in binary64. Evaluate binary operands left to right.
 
 - `!`, `&&` and `||` require Booleans. Equality compares compatible scalars.
-  Ordering, unary minus and arithmetic require numeric operands and follow
+  Ordering, unary minus and arithmetic require numbers for non-null operands and follow
   the [numeric rules](context.md#numeric-values).
 - Division yields a binary64 number. Nonfinite arithmetic results raise
   `E_NUMBER_OVERFLOW`. Division or remainder by zero raises `E_DIVISION_BY_ZERO`.
@@ -317,15 +318,29 @@ has the dividend’s sign or is zero, so `-7 % 3` is `-1`. Round binary64
 results to nearest, ties to even, after each operation. Reject nonfinite
 values. An integer result outside the exact range fails before conversion.
 
+### Null arithmetic
+
+In any expression, unary minus, `+`, `-`, `*`, `/`, `%` and
+[numeric functions](#numeric-functions) produce null if any operand or
+argument is null. For example, `null * 5`, `100 - null`, `null / 5`,
+`5 / null` and `round(null)` all produce null.
+
+Evaluate each operand once, left to right, and validate every non-null
+operand. Null does not suppress a type error, a missing input, a failed
+query or an error evaluating a nested expression. In ordinary expressions
+a zero divisor still raises `E_DIVISION_BY_ZERO`, even in `null / 0` or
+`null % 0`. In a [Feature formula](feature.md#expression), division or
+remainder by zero produces null.
+
 ### Operand and result types
 
 | Operators | Operands | Result |
 |---|---|---|
 | `!`, `&&`, logical OR | Boolean | Boolean |
 | `==`, `!=` | Compatible scalars or a [null comparison](#null-comparisons) | Boolean |
-| `<`, `<=`, `>`, `>=` | Compatible numbers | Boolean |
-| Unary `-` and binary `+`, `-`, `*`, `%` | Numeric | Integer for integer operands, otherwise number |
-| `/` | Numeric | Number |
+| `<`, `<=`, `>`, `>=` | Numbers or [null](#null-comparisons) | Boolean |
+| Unary `-` and binary `+`, `-`, `*`, `%` | Numeric or null | Null on null input, otherwise integer for integer operands and number for other inputs |
+| `/` | Numeric or null | Number or null |
 | `contains`, `not contains` | String and substring, or scalar array and compatible scalar | Boolean |
 | `starts_with`, `ends_with`, `regex` | Strings, with a literal pattern for `regex` | Boolean |
 | `in`, `not in`, `not_in` | Compatible literal array, declared fact array or named [List](list.md) on the right | Boolean |
@@ -366,26 +381,37 @@ matching rules. Negation applies only after a successful lookup.
 
 ### Null comparisons
 
-Use `== null` or `!= null` to test the value of an evaluated operand.
-Either side may be the null literal. The other side must be a value
-expression. A successful read of null compares equal to null. Every
-non-null scalar, including zero, `false`, `""` and the string `"null"`,
-compares unequal. Reject arrays and objects except for a direct [Service output guard](service.md#typed-response-fields). No conversion applies.
+A comparison accepts a null literal or a value that evaluated to null on
+either side. Evaluate both operands in source order. A null operand cannot
+suppress a failed read or a type error in the other operand.
+
+| Operands | `==` | `!=` | `<`, `<=`, `>`, `>=` |
+|---|---|---|---|
+| Both null | true | false | false |
+| One null and one number | false | true | false |
+| One null and a string or Boolean | false | true | Type error |
+
+For example, `null == null` is true. No conversion to zero, an empty
+string or a Boolean occurs. With a null score, both `feature.score >= 70`
+and `feature.score < 70` are false. Negating one test therefore differs
+from using the opposite ordering operator. Use `feature.score == null`
+when absence needs its own outcome.
 
 ```yaml
-when:
-  all:
-    - feature.credit_score != null
-    - feature.credit_score >= 700
+when: feature.credit_score >= 700
 ```
 
-A null score skips the ordering comparison. Both reads use the same
-Feature observation. For [Service, Model or Graph outputs](service.md#typed-response-fields),
-a direct null comparison also permits the whole response object.
+In `facts.amount >= feature.mean * 5`, a null mean makes the product null
+and the comparison false. Use an explicit null test if missing history
+requires a separate business outcome. Arrays and objects
+remain invalid comparison operands except for the whole-output check below.
+
+For [Service, Model or Graph outputs](service.md#typed-response-fields),
+a direct `== null` or `!= null` test also permits the whole response object.
 `service.check.score == null` succeeds when the reached call failed.
 A successful call must satisfy its response contract.
 
-A declared `vars` path compared directly with the null literal may be
+A declared `vars` path tested with `== null` or `!= null` may be
 unassigned. A missing path segment or out-of-range index also counts as
 absent. The result is the same with the operands reversed.
 
@@ -413,17 +439,17 @@ value of the wrong type still raises `E_TYPE`. Guard optional facts with
 `exists`. Other namespaces retain their scope, presence and completion
 requirements. Unhandled provider errors still propagate.
 
-The literal cannot stand alone, enter a literal array, serve as an arithmetic
-operand or be assigned or returned. In YAML, `when: null` is invalid.
-Comparing two dynamic operands without a null literal still requires
-compatible scalars. Feature formulas use their own null propagation rules.
+The null literal cannot stand alone, enter a literal array or serve as a
+direct assignment or return value. In YAML, `when: null` is invalid.
+A computed null may flow to a destination that permits null. Two non-null
+dynamic operands still require compatible scalar types.
 
 ### Missing and dynamic values
 
 Check statically known types during compilation. When a binding supplies
 a value of unknown type, check it at the operation that consumes it.
-A null, object or array in a scalar-only position raises `E_TYPE`.
-In particular, `feature.customer_score >= 80` fails on a null score.
+A null in a position that requires a non-null value raises `E_TYPE`.
+For example, `length(feature.customer_name)` fails on a null name.
 No implicit zero, false or empty string is substituted. The explicit
 null rules for [Feature formulas](feature.md#expression), [List queries](list.md#matching)
 and [Service parameters](service.md#parameters) apply in those contexts.

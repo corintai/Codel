@@ -48,11 +48,16 @@ Lookup, Temporal and numeric field aggregates can return null. Enabled
 through an operand or a zero divisor. A dependency used only for ordering
 does not propagate null.
 
-Test the value before a use that requires a non-null operand. For example,
-`all: [feature.spent != null, feature.spent > 100]` skips the comparison
-on null. An earlier decision row that handles `feature.spent == null`
-also guards later rows. A positive row count does not prove a non-null
-`SUM`, since every matching row can have a null amount.
+Use `feature.spent > 100` directly. A null value makes this comparison
+false. See [null comparisons](expression.md#null-comparisons). An ordering
+comparison that succeeds proves both operands non-null. A failed one
+provides no such proof.
+
+[Arithmetic propagates null](expression.md#null-arithmetic), so
+`feature.spent + facts.amount > 100` also returns false on a null sum.
+Guard a consumer that needs a concrete value, such as a membership test,
+or handle missing data in an earlier decision row. A positive row count
+does not prove a non-null `SUM`, since every matching row can have a null amount.
 
 An analyzer may report [`W_NULLABLE_FEATURE`](errors.md#authoring-warnings)
 when it cannot prove safety at a use. Analysis does not evaluate Features,
@@ -378,10 +383,11 @@ for numbers, identifiers and paths.
 ```text
 formula = term { ("+" | "-") term }
 term    = factor { ("*" | "/" | "%") factor }
-factor  = number | ["feature."] identifier | "facts." path
+factor  = number | "null" | ["feature."] identifier | "facts." path
         | "-" factor | "(" formula ")" | function "(" formula ["," formula] ")"
 ```
 
+A literal `null` must be an operand of arithmetic or a numeric function.
 Bare Feature IDs and `feature.<id>` create dependencies. `facts.path`
 reads a numeric input. Only the [numeric functions](expression.md#numeric-functions)
 are valid here. Their signatures, rounding and overflow rules apply to

@@ -76,7 +76,8 @@ fn static_failures_include_skipped_calls() {
         ("size(facts.amount)", "E_TYPE"),
         ("length(facts.roles)", "E_TYPE"),
         ("abs(true)", "E_TYPE"),
-        ("abs(null)", "E_TYPE"),
+        ("min(null, true)", "E_TYPE"),
+        ("length(null)", "E_TYPE"),
         ("min(1)", "E_TYPE"),
         ("exists()", "E_TYPE"),
         ("max(1, 2, 3)", "E_TYPE"),
@@ -124,9 +125,40 @@ fn numeric_limits_and_nulls_are_context_specific() {
         feature("max(1 / 0, 2)", "feature.score == null").unwrap()["set"]["value"],
         true
     );
+    for expr in [
+        "-null",
+        "null * 5",
+        "facts.amount / null",
+        "floor(-null + 3)",
+        "abs(null)",
+        "sqrt(null)",
+        "min(1, null)",
+        "max(null, 1)",
+        "round(null)",
+        "trunc(null)",
+        "ceil(null)",
+        "null % 3",
+    ] {
+        assert_eq!(run(&format!("({expr}) == null")).unwrap(), true, "{expr}");
+        assert_eq!(
+            feature(expr, "feature.score == null").unwrap()["set"]["value"],
+            true,
+            "{expr}"
+        );
+    }
     assert_eq!(
-        feature("1 / 0", "max(feature.score, 2)").unwrap_err().code,
-        "E_TYPE"
+        feature("1 / 0", "max(feature.score, 2) == null").unwrap()["set"]["value"],
+        true
+    );
+    // A null expression cannot populate a required scalar output.
+    assert_eq!(run("null * 5").unwrap_err().code, "E_TYPE");
+    assert_eq!(
+        run("null * (1 / 0)").unwrap_err().code,
+        "E_DIVISION_BY_ZERO"
+    );
+    assert_eq!(
+        run("max(null, sqrt(-1))").unwrap_err().code,
+        "E_NUMBER_OVERFLOW"
     );
     for expr in [
         "length(facts.label)",

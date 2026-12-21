@@ -813,6 +813,60 @@ pipeline:
 }
 
 #[test]
+fn repeated_guard_is_advisory_and_preserves_route_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: loan\nfields: {income: {type: INTEGER, required: false}}\n",
+    )
+    .unwrap();
+    let source = r#"codel: "0.1"
+registry:
+  - pipeline: underwrite
+    when: {all: [exists(facts.income), facts.income > 0]}
+pipeline:
+  id: underwrite
+  when: {all: [exists(facts.income), facts.income > 0, facts.income >= 10]}
+  decision: [{default: true, results: {outcome: PASS}}]
+"#;
+    let path = root.join("registry.yaml");
+    let clean = source.replace(
+        "{all: [exists(facts.income), facts.income > 0, facts.income >= 10]}",
+        "facts.income >= 10",
+    );
+    for (yaml, count) in [(source, 2), (clean.as_str(), 0)] {
+        fs::write(&path, yaml).unwrap();
+        let report = cli(root, &["compile", "--offline"], true);
+        let lint = cli(root, &["lint", "--offline"], true);
+        let warnings = lint["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), count);
+        if count > 0 {
+            assert_eq!(report["warnings"], lint["warnings"]);
+            assert!(warnings.iter().all(|w| w["code"] == "W_REDUNDANT_GUARD"));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), yaml);
+        for (facts, expected) in [
+            ("{}", "E_NO_PIPELINE_MATCH"),
+            (r#"{"income":0}"#, "E_NO_PIPELINE_MATCH"),
+            (r#"{"income":9}"#, "E_PIPELINE_SKIPPED"),
+            (r#"{"income":10}"#, "PASS"),
+        ] {
+            fs::write(root.join("request.json"), facts).unwrap();
+            let result = cli(root, &["execute", "--offline"], expected == "PASS");
+            assert_eq!(
+                result[if expected == "PASS" {
+                    "outcome"
+                } else {
+                    "code"
+                }],
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn compile_and_lint_return_actionable_double_negation_warnings() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

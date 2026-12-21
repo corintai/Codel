@@ -23,6 +23,33 @@ pub enum Operator {
     EndsWith,
     Regex,
 }
+impl Operator {
+    pub fn symbol(self) -> &'static str {
+        use Operator::*;
+        match self {
+            Add => "+",
+            Sub => "-",
+            Mul => "*",
+            Div => "/",
+            Mod => "%",
+            Eq => "==",
+            Ne => "!=",
+            Lt => "<",
+            Le => "<=",
+            Gt => ">",
+            Ge => ">=",
+            And => "&&",
+            Or => "||",
+            In => "in",
+            NotIn => "not in",
+            Contains => "contains",
+            NotContains => "not contains",
+            StartsWith => "starts_with",
+            EndsWith => "ends_with",
+            Regex => "regex",
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UnaryOperator {
     Not,
@@ -93,7 +120,42 @@ pub enum Expression {
     Binary(Box<Self>, Operator, Box<Self>),
     Unary(UnaryOperator, Box<Self>),
 }
+fn render(expr: &Expression, nested: bool) -> String {
+    use Expression as E;
+    use UnaryOperator::{Negate, Not};
+    match expr {
+        E::Literal(v) => v.to_string(),
+        E::FieldAccess(parts) => parts.join(".").replace(".[", "["),
+        E::Call(name, args) => {
+            let args = args
+                .iter()
+                .map(|arg| render(arg, false))
+                .collect::<Vec<_>>();
+            format!("{name}({})", args.join(", "))
+        }
+        E::Unary(op, arg) => {
+            let op = match op {
+                Not => "!",
+                Negate => "-",
+            };
+            format!("{op}{}", render(arg, true))
+        }
+        E::Binary(l, op, r) => {
+            let text = format!("{} {} {}", render(l, true), op.symbol(), render(r, true));
+            if nested {
+                format!("({text})")
+            } else {
+                text
+            }
+        }
+    }
+}
 impl Expression {
+    /// Canonical policy syntax for compiler suggestions and runtime operands.
+    pub fn render(&self) -> String {
+        render(self, false)
+    }
+
     /// Direct null guards on request variables and Service results.
     pub fn variable_null_path(&self) -> Option<&[String]> {
         let Self::Binary(left, Operator::Eq | Operator::Ne, right) = self else {

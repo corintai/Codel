@@ -53,9 +53,91 @@ fn diagnostics(p: &Program) -> Vec<&V> {
         .collect()
 }
 
+fn repeated(source: &str) -> Vec<V> {
+    policy(source)
+        .unwrap()
+        .warnings
+        .into_iter()
+        .filter(|w| w["code"] == "W_REDUNDANT_GUARD")
+        .collect()
+}
+
+#[test]
+fn only_common_entry_guards_are_redundant() {
+    let source = r#"codel: "0.1"
+registry:
+  - pipeline: review
+    when: {all: [facts.amount > 0, facts.amount < 10]}
+  - pipeline: review
+    when: facts.amount > 0
+pipeline:
+  id: review
+  when:
+    all:
+      - (facts.amount>0)
+      - facts.amount < 10
+      - any: [facts.amount > 0, facts.amount == -1]
+  decision: [{default: true, results: {outcome: PASS}}]
+"#;
+    let notes = repeated(source);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0]["source"], "main.yaml");
+    assert_eq!(notes[0]["field"], "/pipeline/when/all/0");
+    assert_eq!(notes[0]["condition"], "facts.amount > 0");
+    assert_eq!(notes[0]["span"]["line"], 11);
+    // Neither arm of an upstream disjunction is guaranteed on its own.
+    let alternative = source.replace(
+        "when: facts.amount > 0",
+        "when: {any: [facts.amount > 0, facts.amount == 0]}",
+    );
+    assert!(repeated(&alternative).is_empty());
+}
+
+#[test]
+fn child_and_rule_guards_are_checked_across_all_calls() {
+    let source = r#"codel: "0.1"
+registry: [{pipeline: parent, when: "true"}]
+---
+pipeline:
+  id: parent
+  step:
+    - {id: first, pipeline: child, when: facts.amount > 0, next: second}
+    - {id: second, pipeline: child, next: end}
+  decision: [{default: true, results: {outcome: PASS}}]
+---
+pipeline:
+  id: child
+  when: facts.amount > 0
+  step: [{id: apply, rule: large, next: end}]
+  decision: [{default: true, results: {outcome: PASS}}]
+---
+rule:
+  id: large
+  when: facts.amount > 0 && facts.amount >= 100
+"#;
+    let notes = repeated(source);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0]["id"], "large");
+    assert_eq!(notes[0]["condition"], "facts.amount > 0");
+    let guarded = source.replace(
+        "pipeline: child, next",
+        "pipeline: child, when: facts.amount > 0, next",
+    );
+    let notes = repeated(&guarded);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes.iter().any(|w| w["id"] == "child"));
+    let direct = source.replace("pipeline: child, next", "rule: large, next");
+    let notes = repeated(&direct);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0]["id"], "child");
+}
+
 #[test]
 fn count_does_not_prove_sum_or_its_dependents_non_null() {
-    let source = POLICY.replace("CONDITION", "{all: [feature.rows > 0, feature.half > 100]}");
+    let source = POLICY.replace(
+        "CONDITION",
+        "{all: [feature.rows > 0, 'feature.half * 2 in [100]']}",
+    );
     let p = policy(&source).unwrap();
     let notes = diagnostics(&p);
     assert_eq!(notes.len(), 1, "{notes:?}");
@@ -72,7 +154,7 @@ fn count_does_not_prove_sum_or_its_dependents_non_null() {
         .unwrap();
     let start = note["span"]["column"].as_u64().unwrap() as usize - 1;
     let end = note["span"]["end_column"].as_u64().unwrap() as usize - 1;
-    assert_eq!(&line[start..end], "feature.half > 100");
+    assert_eq!(&line[start..end], "'feature.half * 2 in [100]'");
     assert!(note["message"]
         .as_str()
         .unwrap()
@@ -98,12 +180,39 @@ fn count_does_not_prove_sum_or_its_dependents_non_null() {
 }
 
 #[test]
+fn nullable_arithmetic_is_safe_in_comparisons_but_membership_requires_a_scalar() {
+    for test in [
+        "feature.spent >= feature.budget",
+        "facts.amount >= (feature.spent * 5)",
+        "max(-feature.spent, 1) >= round(feature.budget / 2)",
+        "feature.spent + 1 >= feature.budget",
+        "feature.spent == feature.budget",
+        "feature.budget != 0",
+        "feature.spent >= 0 && feature.spent + 1 > 1",
+        "0 < feature.spent && feature.spent + 1 > 1",
+        "feature.spent == 0 && feature.spent + 1 > 1",
+    ] {
+        let p = policy(&POLICY.replace("CONDITION", test)).unwrap();
+        assert!(diagnostics(&p).is_empty(), "{test}: {:?}", p.warnings);
+    }
+    for test in [
+        "feature.spent + 1 in [1]",
+        "feature.spent >= 0 || feature.spent + 1 in [1]",
+        "feature.spent != 0 && feature.spent + 1 in [1]",
+        "length(feature.budget) * 2 > 0",
+    ] {
+        let p = policy(&POLICY.replace("CONDITION", test)).unwrap();
+        assert_eq!(diagnostics(&p).len(), 1, "{test}");
+    }
+}
+
+#[test]
 fn guard_proofs_include_short_circuit_and_early_exit() {
     for condition in [
-        "{all: [feature.spent != null, feature.half > 0]}",
-        "{any: [feature.budget == null, feature.budget > 0]}",
-        "feature.half != null && feature.spent > 0",
-        "feature.disabled == null || feature.disabled > 0",
+        "{all: [feature.spent != null, 'feature.half * 2 in [1]']}",
+        "{any: [feature.budget == null, 'feature.budget + 1 in [1]']}",
+        "feature.half != null && feature.spent + 1 in [1]",
+        "feature.disabled == null || feature.disabled + 1 in [1]",
         "feature.fixed + feature.rows + feature.distinct > 0",
     ] {
         let p = policy(&POLICY.replace("CONDITION", condition)).unwrap();
@@ -167,7 +276,10 @@ fn diagnostics_keep_document_path_stage_and_scalar_span() {
 
 #[test]
 fn divisor_guards_are_contextual_and_literal_bounds_still_propagate_null() {
-    let guarded = POLICY.replace("CONDITION", "{all: [facts.amount > 0, feature.ratio > 1]}");
+    let guarded = POLICY.replace(
+        "CONDITION",
+        "{all: [facts.amount > 0, 'feature.ratio * 2 in [1]']}",
+    );
     assert!(diagnostics(&policy(&guarded).unwrap()).is_empty());
     assert_eq!(
         diagnostics(&policy(&guarded.replace("amount > 0", "amount >= 0")).unwrap()).len(),
@@ -180,7 +292,7 @@ fn divisor_guards_are_contextual_and_literal_bounds_still_propagate_null() {
         )
         .replace(
             "CONDITION",
-            "{all: [feature.age != null, feature.ratio > 1]}",
+            "{all: [feature.age != null, 'feature.ratio * 2 in [1]']}",
         );
     assert!(diagnostics(&policy(&bounded).unwrap()).is_empty());
     let p = policy(&bounded.replace("feature.age != null, ", "")).unwrap();

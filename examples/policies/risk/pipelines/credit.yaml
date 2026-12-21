@@ -6,8 +6,6 @@ pipeline:
   id: credit
   name: "查询征信分并确定试算额度"
 
-  when: exists(facts.income)
-
   step:
     - id: offer
       table: limits

@@ -187,7 +187,7 @@ pub fn prefer_not(text: &str) -> Option<V> {
 }
 
 fn scalar(expr: &E) -> Option<V> {
-    let text = render(expr, false);
+    let text = expr.render();
     // Never emit an expression that parses differently, including its grouping.
     (ExpressionParser::parse(&text).as_ref() == Ok(expr)).then_some(V::String(text))
 }
@@ -255,57 +255,5 @@ fn simplify(expr: E) -> E {
             Err(right) => E::Binary(l, Op::Eq, Box::new(right)),
         },
         other => other,
-    }
-}
-
-fn render(expr: &E, nested: bool) -> String {
-    match expr {
-        E::Literal(v) => v.to_string(),
-        E::FieldAccess(parts) => parts.join(".").replace(".[", "["),
-        E::Call(name, args) => {
-            let args = args
-                .iter()
-                .map(|arg| render(arg, false))
-                .collect::<Vec<_>>();
-            format!("{name}({})", args.join(", "))
-        }
-        E::Unary(op, arg) => {
-            let op = match op {
-                Not => "!",
-                Negate => "-",
-            };
-            format!("{op}{}", render(arg, true))
-        }
-        E::Binary(l, op, r) => {
-            use Op::*;
-            let op = match op {
-                Add => "+",
-                Sub => "-",
-                Mul => "*",
-                Div => "/",
-                Mod => "%",
-                Eq => "==",
-                Ne => "!=",
-                Lt => "<",
-                Le => "<=",
-                Gt => ">",
-                Ge => ">=",
-                And => "&&",
-                Or => "||",
-                In => "in",
-                NotIn => "not in",
-                Contains => "contains",
-                NotContains => "not contains",
-                StartsWith => "starts_with",
-                EndsWith => "ends_with",
-                Regex => "regex",
-            };
-            let text = format!("{} {op} {}", render(l, true), render(r, true));
-            if nested {
-                format!("({text})")
-            } else {
-                text
-            }
-        }
     }
 }

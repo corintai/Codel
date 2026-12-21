@@ -6,17 +6,13 @@ rule:
     name: "过去一小时累计转出至少一万元且涉及至少三名收款人"
     when:
       all:
-        - feature.sent_hour != null
         - feature.sent_hour >= 10000
         - feature.payees_hour >= 3
     score: 55
 
   - id: unusual_amount
     name: "单笔金额达到过去三十天均额的五倍"
-    when:
-      all:
-        - feature.mean_transfer != null
-        - facts.amount >= (feature.mean_transfer * 5)
+    when: facts.amount >= (feature.mean_transfer * 5)
     score: 45
 
   - id: first_payee

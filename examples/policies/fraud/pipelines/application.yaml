@@ -7,8 +7,6 @@ pipeline:
   id: application
   name: "申请反欺诈与身份核验"
 
-  when: exists(facts.signals)
-
   step:
     - id: screening
       ruleset: applicant_veto

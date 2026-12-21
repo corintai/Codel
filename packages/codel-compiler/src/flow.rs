@@ -34,6 +34,38 @@ fn immutable(e: &E) -> bool {
     }
 }
 impl Proof {
+    // A true immutable predicate excludes its inverse (see prove). Split
+    // conjunctions only. A branch of an OR is not independently required.
+    fn repeated_terms(&self, expr: &E, path: &str, out: &mut BTreeSet<(String, String)>) {
+        if let E::Binary(l, Op::And, r) = expr {
+            self.repeated_terms(l, path, out);
+            self.repeated_terms(r, path, out);
+            return;
+        }
+        if self.excluded.iter().any(|excluded| match expr {
+            E::Unary(UnaryOperator::Not, inner) => excluded.as_ref() == inner.as_ref(),
+            _ => matches!(excluded.as_ref(), E::Unary(UnaryOperator::Not, inner) if inner.as_ref() == expr),
+        }) {
+            out.insert((path.into(), expr.render()));
+        }
+    }
+
+    fn repeated_guards(
+        &self,
+        p: &Program,
+        w: &V,
+        path: &str,
+        out: &mut BTreeSet<(String, String)>,
+    ) {
+        if let Some(all) = w.get("all") {
+            for (i, child) in items(all).iter().enumerate() {
+                self.repeated_guards(p, child, &format!("{path}/all/{i}"), out);
+            }
+        } else if let Some(expr) = guard_expr(p, w) {
+            self.repeated_terms(&expr, path, out);
+        }
+    }
+
     fn present(&mut self, path: &[String]) {
         for i in 2..=path.len() {
             self.insert(path[..i].join("."));
@@ -101,6 +133,15 @@ fn require(t: &str, want: &str) -> Result<()> {
     } else {
         Err(ty(&format!("expected {want}, found {t}")))
     }
+}
+// A null literal is permitted inside a numeric operation. Its result
+// still has a numeric type, so it cannot be used as a Boolean or string.
+fn numeric_type(t: &str) -> Result<&str> {
+    if t == "null" {
+        return Ok("NUMBER");
+    }
+    require(t, "NUMBER")?;
+    Ok(t)
 }
 fn scalar(t: &str) -> Result<()> {
     if matches!(t, "OBJECT" | "null") || t.starts_with("ARRAY") {
@@ -188,7 +229,7 @@ impl ContractTypes {
             return Ok(p.feature_types.clone());
         }
         verify(p, Some(self))
-            .map(|(types, _, _)| types)
+            .map(|verified| verified.feature_types)
             .map_err(|mut e| {
                 e.code = "E_BINDING".into();
                 e
@@ -209,6 +250,7 @@ struct Check<'a> {
     anonymous: bool,
     nulls: nullability::Analysis,
     scopes: StepScopes,
+    repeated: BTreeMap<(String, String), BTreeSet<(String, String)>>,
 }
 impl Check<'_> {
     fn state_type<'a>(&'a self, id: &str, v: &'a V) -> &'a str {
@@ -338,6 +380,16 @@ impl Check<'_> {
                     }
                 }
             }
+            E::Binary(l, Op::Lt | Op::Le | Op::Gt | Op::Ge, r) if yes => {
+                // A failed ordering test can mean either operand was null.
+                for operand in [l, r] {
+                    if let E::FieldAccess(a) = operand.as_ref() {
+                        if a.len() == 2 && a[0] == "feature" {
+                            self.nulls.prove(b, &a[1]);
+                        }
+                    }
+                }
+            }
             E::Binary(l, op, r) if matches!(op, Op::Eq | Op::Ne) => {
                 if let Some(path) = e.variable_null_path() {
                     if yes == (*op == Op::Ne) {
@@ -350,7 +402,7 @@ impl Check<'_> {
                     if let E::FieldAccess(a) = &**x {
                         let eq = yes == (*op == Op::Eq);
                         if let E::Literal(v) = &**y {
-                            if v.is_null() && !eq && a.len() == 2 && a[0] == "feature" {
+                            if v.is_null() != eq && a.len() == 2 && a[0] == "feature" {
                                 self.nulls.prove(b, &a[1]);
                             }
                             if a.len() == 3 && a[0] == "results" && a[2] == "status" {
@@ -611,10 +663,9 @@ impl Check<'_> {
                 match function {
                     Exists => unreachable!(),
                     Min | Max => {
-                        require(&first, "NUMBER")?;
+                        let first = numeric_type(&first)?;
                         let other = second()?;
-                        require(&other, "NUMBER")?;
-                        match (first.as_str(), other.as_str()) {
+                        match (first, numeric_type(&other)?) {
                             ("INTEGER", "INTEGER") => "INTEGER",
                             ("NUMBER", _) | (_, "NUMBER") => "NUMBER",
                             _ => "?",
@@ -622,9 +673,9 @@ impl Check<'_> {
                         .into()
                     }
                     Abs | Sqrt | Ceil | Floor | Round | Trunc => {
-                        require(&first, "NUMBER")?;
+                        let first = numeric_type(&first)?;
                         match function {
-                            Abs => first,
+                            Abs => first.into(),
                             Sqrt => "NUMBER".into(),
                             _ => "INTEGER".into(),
                         }
@@ -650,15 +701,12 @@ impl Check<'_> {
             }
             E::Unary(op, x) => {
                 let t = self.expression(x, b)?;
-                require(
-                    &t,
-                    if *op == UnaryOperator::Not {
-                        "BOOLEAN"
-                    } else {
-                        "NUMBER"
-                    },
-                )?;
-                t
+                if *op == UnaryOperator::Negate {
+                    numeric_type(&t)?.into()
+                } else {
+                    require(&t, "BOOLEAN")?;
+                    t
+                }
             }
             E::Binary(l, op, r) => {
                 if let Some(path) = e.variable_null_path() {
@@ -728,33 +776,35 @@ impl Check<'_> {
                             require(&right, "STRING")?
                         }
                         Op::Eq | Op::Ne => {
-                            if left == "null" {
-                                scalar(&right)?
-                            } else if right == "null" {
-                                scalar(&left)?
-                            } else {
+                            if left != "null" {
                                 scalar(&left)?;
+                            }
+                            if right != "null" {
                                 scalar(&right)?;
+                            }
+                            if left != "null" && right != "null" {
                                 compatible(&left, &right)?
                             }
                         }
-                        _ => {
-                            require(&left, "NUMBER")?;
-                            require(&right, "NUMBER")?;
-                            if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Mod | Op::Div) {
-                                return Ok(if left == "INTEGER"
-                                    && right == "INTEGER"
-                                    && *op != Op::Div
-                                {
+                        Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                            numeric_type(&left)?;
+                            numeric_type(&right)?;
+                        }
+                        Op::Add | Op::Sub | Op::Mul | Op::Mod | Op::Div => {
+                            let left = numeric_type(&left)?;
+                            let right = numeric_type(&right)?;
+                            return Ok(
+                                if left == "INTEGER" && right == "INTEGER" && *op != Op::Div {
                                     "INTEGER"
                                 } else if *op != Op::Div && (left == "?" || right == "?") {
                                     "?"
                                 } else {
                                     "NUMBER"
                                 }
-                                .into());
-                            }
+                                .into(),
+                            );
                         }
+                        Op::In | Op::NotIn => unreachable!("membership checked above"),
                     }
                 }
                 // Patterns and substrings are not whole status or signal values.
@@ -808,38 +858,40 @@ impl Check<'_> {
             }
         })
     }
-    fn check_nulls(&mut self, e: &E, b: &Proof, site: (&str, &str, &str)) {
+    fn check_nulls(&mut self, e: &E, b: &Proof, site: (&str, &str, &str), accepts_null: bool) {
         if self.contracts.is_some() || self.nulls.nullable.is_empty() {
             return;
         }
         match e {
-            E::FieldAccess(a) if a.len() == 2 && a[0] == "feature" => {
+            E::FieldAccess(a) if !accepts_null && a.len() == 2 && a[0] == "feature" => {
                 self.nulls.read(self.p.unwrap(), site, b, &a[1])
             }
-            E::Unary(_, x) => self.check_nulls(x, b, site),
-            E::Call(_, args) => {
+            E::Unary(op, x) => {
+                self.check_nulls(x, b, site, accepts_null && *op == UnaryOperator::Negate)
+            }
+            E::Call(name, args) => {
+                let propagate =
+                    accepts_null && Builtin::resolve(name, args.len()).is_ok_and(|f| f.numeric());
                 for x in args {
-                    self.check_nulls(x, b, site);
+                    self.check_nulls(x, b, site, propagate);
                 }
             }
+            E::Binary(l, op @ (Op::And | Op::Or), r) => {
+                self.check_nulls(l, b, site, false);
+                let mut right = b.clone();
+                self.prove(&mut right, l, *op == Op::And);
+                self.check_nulls(r, &right, site, false);
+            }
             E::Binary(l, op, r) => {
-                if matches!(op, Op::Eq | Op::Ne)
-                    && matches!(
-                        (l.as_ref(), r.as_ref()),
-                        (E::FieldAccess(_), E::Literal(V::Null))
-                            | (E::Literal(V::Null), E::FieldAccess(_))
-                    )
-                {
-                    return;
-                }
-                self.check_nulls(l, b, site);
-                if matches!(op, Op::And | Op::Or) {
-                    let mut right = b.clone();
-                    self.prove(&mut right, l, *op == Op::And);
-                    self.check_nulls(r, &right, site);
-                } else {
-                    self.check_nulls(r, b, site);
-                }
+                // Follow null propagation through arithmetic, but never through
+                // a function that requires a concrete value, such as length().
+                let safe = match op {
+                    Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => true,
+                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Mod => accepts_null,
+                    _ => false,
+                };
+                self.check_nulls(l, b, site, safe);
+                self.check_nulls(r, b, site, safe);
             }
             _ => (),
         }
@@ -859,19 +911,33 @@ impl Check<'_> {
         if let Some(parts) = x.as_str().and_then(|key| p.templates.get(key)) {
             for part in parts {
                 if let Part::Expr(key) = part {
-                    self.check_nulls(&p.expressions[key], b, (kind, id, path));
+                    self.check_nulls(&p.expressions[key], b, (kind, id, path), false);
                 }
             }
         }
         Ok(ty)
     }
     fn cond(&mut self, w: &V, b: &Proof, kind: &str, id: &str, path: &str) -> Result<()> {
+        // Inspect the incoming proof before the guard refines it. A shared
+        // resource can only lose candidates on subsequent visits.
+        if self.contracts.is_none()
+            && path == "/when"
+            && !w.is_null()
+            && matches!(kind, "pipeline" | "rule")
+        {
+            let mut terms = BTreeSet::new();
+            b.repeated_guards(self.p.unwrap(), w, path, &mut terms);
+            self.repeated
+                .entry((kind.into(), id.into()))
+                .and_modify(|common| common.retain(|term| terms.contains(term)))
+                .or_insert(terms);
+        }
         if let Some(s) = w.as_str() {
             let p = self.p.unwrap();
             let expr = &p.expressions[s];
             let locate = |e| p.locate_source(e, kind, id, path);
             require(&self.expression(expr, b).map_err(locate)?, "BOOLEAN").map_err(locate)?;
-            self.check_nulls(expr, b, (kind, id, path));
+            self.check_nulls(expr, b, (kind, id, path), false);
         }
         for (k, xs) in pairs(w) {
             let mut env = b.clone();
@@ -1501,10 +1567,14 @@ fn dependency_depth<'a>(
     depths.insert(id, depth);
     Ok(depth)
 }
-pub(super) fn verify(
-    p: &Program,
-    contracts: Option<&ContractTypes>,
-) -> Result<(BTreeMap<String, String>, nullability::Analysis, StepScopes)> {
+pub(super) struct Verified {
+    pub feature_types: BTreeMap<String, String>,
+    pub nullable_features: BTreeSet<String>,
+    pub scopes: StepScopes,
+    pub warnings: Vec<V>,
+}
+
+pub(super) fn verify(p: &Program, contracts: Option<&ContractTypes>) -> Result<Verified> {
     let mut c = Check {
         contracts,
         p: Some(p),
@@ -1583,5 +1653,21 @@ pub(super) fn verify(
             }
         }
     }
-    Ok((c.feature_types, c.nulls, c.scopes))
+    let mut warnings = c.nulls.warnings;
+    for ((kind, id), terms) in c.repeated {
+        for (path, condition) in terms {
+            let location = p.locate_source(err("W_REDUNDANT_GUARD", ""), &kind, &id, &path);
+            warnings.push(json!({
+                "code": location.code, "source": location.source, "field": location.field,
+                "span": location.span, "kind": kind, "id": id, "condition": condition,
+                "message": format!("Every path to {kind} {id} already guarantees {condition}. Review this repeated guard.")
+            }));
+        }
+    }
+    Ok(Verified {
+        feature_types: c.feature_types,
+        nullable_features: c.nulls.nullable,
+        scopes: c.scopes,
+        warnings,
+    })
 }

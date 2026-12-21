@@ -9,9 +9,7 @@ rule:
       - facts.customer.email not in list.blocked_emails
       - facts.customer.id in list.trusted_customers
       - facts.customer.email ends_with "@example.test"
-      - feature.account_age_days != null
       - feature.account_age_days >= 365
-      - feature.customer_trust_score != null
       - feature.customer_trust_score >= 80
   set:
     vars.loyal_customer: true

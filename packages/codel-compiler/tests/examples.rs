@@ -74,15 +74,14 @@ fn inference_budget_needs_a_sum_guard_even_after_a_positive_count() {
             .collect::<Vec<_>>()
     };
     let before = at_risk(&compile(false));
-    assert!(
-        before
-            .iter()
-            .any(|w| w["feature"] == "projected_tokens"
-                && w["field"] == "/pipeline/step/2/when/all/1")
-    );
     assert!(before
         .iter()
-        .any(|w| w["feature"] == "used_tokens" && w["field"] == "/pipeline/decision/3/when"));
+        .all(|w| !w["field"].as_str().unwrap().contains("/when")));
+    assert!(
+        before.iter().any(|w| w["feature"] == "used_tokens"
+            && w["field"].as_str().unwrap().ends_with("/max_tokens")),
+        "{before:?}"
+    );
     assert!(at_risk(&compile(true)).is_empty());
 }
 
@@ -92,9 +91,6 @@ fn expected_warnings(domain: &str) -> &'static [&'static str] {
             "pipelines/inference.yaml/pipeline/decision/5/results/set/minimum min_tokens",
             "pipelines/inference.yaml/pipeline/decision/5/results/set/peak peak_tokens",
             "pipelines/inference.yaml/pipeline/decision/5/results/set/typical typical_tokens",
-            "rules/inference.yaml/rule/0/when p95_tokens",
-            "rules/inference.yaml/rule/1/when/any/0 average_tokens",
-            "rules/inference.yaml/rule/1/when/any/0 token_spread",
         ],
         "fraud" => &[
             "pipelines/beneficiary-transfer.yaml/pipeline/decision/3/results/set/largest_30d largest_transfer",
@@ -107,8 +103,6 @@ fn expected_warnings(domain: &str) -> &'static [&'static str] {
             "pipelines/monitor.yaml/pipeline/decision/2/results/set/median_days_late median_days_late",
             "pipelines/monitor.yaml/pipeline/decision/2/results/set/min_days_late min_days_late",
             "pipelines/renewal.yaml/pipeline/decision/3/results/set/payroll_p25_cents payroll_p25",
-            "pipelines/renewal.yaml/pipeline/step/3/route/2/when/any/3 mean_pay",
-            "pipelines/renewal.yaml/pipeline/step/3/route/2/when/any/3 payroll_spread",
         ],
         "security" => &[
             "pipelines/download.yaml/pipeline/decision/2/results/set/average_mb average_mb",
@@ -116,7 +110,6 @@ fn expected_warnings(domain: &str) -> &'static [&'static str] {
             "pipelines/download.yaml/pipeline/decision/2/results/set/median_mb median_mb",
             "pipelines/download.yaml/pipeline/decision/2/results/set/min_mb min_mb",
             "pipelines/download.yaml/pipeline/decision/2/results/set/spread_mb spread_mb",
-            "rules/download.yaml/rule/1/when/any/0 p95_mb",
         ],
         _ => &[],
     }
