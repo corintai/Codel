@@ -354,6 +354,11 @@ Without `--catalog`, compilation and fixture tests work without a runtime home.
 
 ## Start a policy
 
+The commands below use the CLI built from this checkout. If `codel init --help`
+lists `--root` (release v0.1.1), use `codel init --root my-policy` and
+`codel test --root my-policy`. The [first decision](../../README.md#run-your-first-decision)
+walkthrough works with both versions.
+
 ```sh
 codel init --policy ./my-policy
 codel test --policy ./my-policy
