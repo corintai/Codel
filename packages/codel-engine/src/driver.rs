@@ -186,7 +186,7 @@ pub fn evaluate_event(
         None,
     );
     let result = {
-        let mut task = std::pin::pin!(run.decision());
+        let mut task = std::pin::pin!(run.decision(None));
         let mut cx = Context::from_waker(Waker::noop());
         loop {
             if let Poll::Ready(result) = task.as_mut().poll(&mut cx) {

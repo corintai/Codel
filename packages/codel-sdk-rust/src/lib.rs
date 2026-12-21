@@ -29,8 +29,8 @@ pub use codel_compiler::{
     structured_condition, validate,
 };
 pub use codel_engine::{
-    BatchReader, Call, Continuation, ExecutionLimits, Metrics, Observation, OrderedProvider,
-    Progress, Provider, Record, StaticList, Unbound,
+    BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, Metrics, Observation,
+    OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
 };
 pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
@@ -737,6 +737,16 @@ impl Policy {
     ) -> Result<usize> {
         self.replay(&saved.record)?;
         runtime.reverify_models(saved, atol, rtol)
+    }
+    /// Capture events, conditions and features starting at the selected Pipeline guard.
+    /// The returned record remains untraced for deterministic replay.
+    pub fn record_detailed(
+        &self,
+        facts: Value,
+        as_of: i64,
+        provider: &dyn Provider,
+    ) -> (Record, ExecutionDetails) {
+        codel_engine::record_detailed(&self.0, provider, facts, as_of)
     }
     /// Capture provider observations for deterministic replay, optionally with step events.
     pub fn record_with(

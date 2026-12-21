@@ -128,7 +128,11 @@ fn record_catalog<'de, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<Option<String>, D::Error> {
     String::deserialize(d).map(Some)
 }
+mod trace;
+pub use trace::ExecutionDetails;
+
 struct Run<'a> {
+    details: Option<&'a mut trace::Tree>,
     diagnostics: Option<&'a mut Vec<V>>,
     p: &'a Program,
     provider: driver::Driver<'a>,
@@ -248,6 +252,38 @@ pub fn execute_with(
         None,
     ))
 }
+/// Capture the selected Pipeline's execution separately from the replayable record.
+/// Registry selection still runs normally, without creating diagnostic entries.
+pub fn record_detailed(
+    p: &Program,
+    provider: &dyn Provider,
+    facts: V,
+    as_of: i64,
+) -> (Record, ExecutionDetails) {
+    let request = provider.begin_request();
+    let mut details = trace::Tree::default();
+    let mut run = new_run(
+        p,
+        driver::Driver::Inline(request.as_deref().unwrap_or(provider)),
+        facts,
+        as_of,
+        ExecutionLimits::default(),
+        true,
+        false,
+        None,
+    );
+    let result = driver::complete(run.decision(Some(&mut details)));
+    let cache = std::mem::take(&mut run.cache);
+    let record = run.finish(result);
+    let mut details = details.finish();
+    for (key, value) in cache {
+        if let Some(id) = key.strip_prefix("feature.") {
+            details.features.insert(id.to_owned(), value);
+        }
+    }
+    (record, details)
+}
+
 /// Internal commit boundary for a durable coordinator. Never expose the tentative
 /// response to a caller until the exact returned batch has committed.
 pub fn prepare(
@@ -267,7 +303,7 @@ pub fn prepare(
         false,
         None,
     );
-    driver::complete(run.prepare_decision())
+    driver::complete(run.prepare_decision(None))
 }
 /// Evaluate a named projection using a single request clock, budget and feature cache.
 pub fn feature_values(
@@ -310,6 +346,7 @@ fn new_run<'a>(
     diagnostics: Option<&'a mut Vec<V>>,
 ) -> Run<'a> {
     Run {
+        details: None,
         diagnostics,
         collect,
         remaining: limits.clone(),
@@ -360,7 +397,7 @@ async fn run_policy(
         trace,
         diagnostics,
     );
-    let result = run.decision().await;
+    let result = run.decision(None).await;
     run.finish(result)
 }
 impl Run<'_> {
@@ -444,7 +481,7 @@ fn verify_record(
     }
     Ok(actual)
 }
-impl Run<'_> {
+impl<'a> Run<'a> {
     fn event(&mut self, kind: &str, data: V) {
         if self.trace {
             self.record
@@ -486,15 +523,21 @@ impl Run<'_> {
         decode_request(&self.p.input["fields"], &mut self.record.facts);
         check_fields(&self.p.input["fields"], &self.record.facts)
     }
-    async fn prepare_decision(&mut self) -> Result<(V, Option<Call>)> {
+    async fn prepare_decision(
+        &mut self,
+        details: Option<&'a mut trace::Tree>,
+    ) -> Result<(V, Option<Call>)> {
         self.validate_facts()?;
         let p = self.p;
         let row = self
             .choose(items(&p.registry))
             .await?
             .ok_or_else(|| err("E_NO_PIPELINE_MATCH", "no Registry route"))?;
+        let entry = text(&row["pipeline"]);
+        // Registry selection is complete. CLI recording uses its independent event stream.
+        self.details = details;
         let result = self
-            .pipeline(text(&row["pipeline"]))
+            .pipeline(entry)
             .await?
             .ok_or_else(|| err("E_PIPELINE_SKIPPED", "entry guard failed"))?;
         if !self.writes.is_empty() {
@@ -516,8 +559,8 @@ impl Run<'_> {
         }
         Ok((result, None))
     }
-    async fn decision(&mut self) -> Result<V> {
-        let (result, commit) = self.prepare_decision().await?;
+    async fn decision(&mut self, details: Option<&'a mut trace::Tree>) -> Result<V> {
+        let (result, commit) = self.prepare_decision(details).await?;
         if let Some(call) = commit {
             let result = self.provider.invoke(&call).await;
             self.record_reply(call, &result);
@@ -554,7 +597,28 @@ impl Run<'_> {
         if v.is_null() {
             return Ok(true);
         }
-        let result = self.condition(v).await;
+        let mut operands = None;
+        if let Some(tree) = &mut self.details {
+            let node = if v.is_string() {
+                json!({"expression":v})
+            } else {
+                json!({"operator":pairs(v).next().map(|(op, _)| op)})
+            };
+            tree.open("conditions", node);
+            if v.is_string() && tree.recording() {
+                operands = Some(json!({}));
+            }
+        }
+        let result = self.condition(v, operands.as_mut()).await;
+        if let (Some(tree), Ok(hit)) = (&mut self.details, &result) {
+            if let Some(V::Object(fields)) = operands {
+                for (key, value) in fields {
+                    tree.set(&key, value);
+                }
+            }
+            tree.set("result", json!(hit));
+            tree.close();
+        }
         if let Some(log) = self.diagnostics.as_mut() {
             let source = v
                 .as_str()
@@ -565,19 +629,19 @@ impl Run<'_> {
         }
         result
     }
-    async fn condition(&mut self, v: &V) -> Result<bool> {
+    async fn condition(&mut self, v: &V, item: Option<&mut V>) -> Result<bool> {
         if v.is_null() {
             return Ok(true);
         }
         if let Some(s) = v.as_str() {
             let expr = &self.p.expressions[s];
-            if self.diagnostics.is_none() {
+            if self.diagnostics.is_none() && item.is_none() {
                 if let Some(result) = self.simple_guard(expr) {
                     return result;
                 }
             }
             return self
-                .eval(expr)
+                .eval_with_operands(expr, item)
                 .await?
                 .as_bool()
                 .ok_or_else(|| failure("expected Boolean condition"));
@@ -602,6 +666,12 @@ impl Run<'_> {
     async fn choose<'b>(&mut self, rows: &'b [V]) -> Result<Option<&'b V>> {
         for (i, r) in rows.iter().enumerate() {
             if self.when(&r["when"]).await? {
+                if let Some(tree) = &mut self.details {
+                    tree.set("row", json!(i));
+                    if r.get("when").is_none() {
+                        tree.set("default", json!(true));
+                    }
+                }
                 if self.trace {
                     self.event("row", json!(i));
                 }
@@ -630,13 +700,23 @@ impl Run<'_> {
         Ok(())
     }
     async fn table(&mut self, id: &str) -> Result<V> {
-        let rows = &self.p.table_rows[id];
+        if let Some(tree) = &mut self.details {
+            tree.open(
+                "table",
+                trace::resource(id, self.p.get("table", id).unwrap_or(&V::Null)),
+            );
+        }
         let row = self
-            .choose(rows)
+            .choose(&self.p.table_rows[id])
             .await?
             .ok_or_else(|| failure("missing table default"))?;
         self.assign(row, None).await?;
-        Ok(row.get("signal").cloned().unwrap_or_else(|| json!("PASS")))
+        let signal = row.get("signal").cloned().unwrap_or_else(|| json!("PASS"));
+        if let Some(tree) = &mut self.details {
+            tree.set("signal", signal.clone());
+            tree.close();
+        }
+        Ok(signal)
     }
     async fn rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let timer = self.diagnostics.as_ref().map(|_| std::time::Instant::now());
@@ -651,6 +731,12 @@ impl Run<'_> {
     }
     async fn evaluate_rule(&mut self, id: &str, scored: bool) -> Result<bool> {
         let r = self.p.get("rule", id)?;
+        if let Some(tree) = &mut self.details {
+            tree.open(
+                if tree.in_ruleset() { "rules" } else { "rule" },
+                trace::resource(id, r),
+            );
+        }
         let matched = self
             .when(&r["when"])
             .await
@@ -658,12 +744,18 @@ impl Run<'_> {
         if self.trace {
             self.event("rule", json!({"id":id,"matched":matched}));
         }
+        let score = if matched && scored {
+            r["score"].as_f64().unwrap_or_default() as i32
+        } else {
+            0
+        };
+        if let Some(tree) = &mut self.details {
+            tree.rule_result(id, r, matched);
+            if scored {
+                tree.set("score", json!(score));
+            }
+        }
         if matched {
-            let score = if scored {
-                r["score"].as_f64().unwrap_or_default() as i32
-            } else {
-                0
-            };
             let total = self.total.checked_add(score).ok_or_else(|| {
                 self.p.locate(
                     err("E_SCORE_OVERFLOW", "Ruleset total overflow"),
@@ -678,33 +770,68 @@ impl Run<'_> {
             }
             self.total = total;
         }
+        if let Some(tree) = &mut self.details {
+            tree.close();
+        }
         Ok(matched)
     }
     async fn ruleset(&mut self, id: &str) -> Result<V> {
         let rs = self.p.get("ruleset", id)?;
         let veto = rs["mode"] == "VETO";
+        if let Some(tree) = &mut self.details {
+            let mut node = trace::resource(id, rs);
+            node["mode"] = json!(if veto { "VETO" } else { "ALL" });
+            node["rules"] = json!([]);
+            tree.open("ruleset", node);
+        }
+        let mut vetoed_by = None;
         self.total = 0;
         for name in items(&rs["rules"]) {
             if self.rule(text(name), !veto).await? && veto {
                 if self.trace {
                     self.event("veto", name.clone());
                 }
-                return Ok(json!("DECLINE"));
+                vetoed_by = Some(name);
+                break;
             }
         }
-        if veto {
-            return Ok(json!("PASS"));
+        if let Some(tree) = &mut self.details {
+            if !veto {
+                tree.set("total_score", json!(self.total));
+            }
+            tree.open("conclusion", json!({}));
+            if let Some(rule) = vetoed_by {
+                tree.set("vetoed_by", rule.clone());
+            }
         }
-        Ok(self
-            .choose(items(&rs["conclusion"]))
-            .await?
-            .ok_or_else(|| failure("missing conclusion"))?["signal"]
-            .clone())
+        let signal = if veto {
+            json!(if vetoed_by.is_some() {
+                "DECLINE"
+            } else {
+                "PASS"
+            })
+        } else {
+            self.choose(items(&rs["conclusion"]))
+                .await?
+                .ok_or_else(|| failure("missing conclusion"))?["signal"]
+                .clone()
+        };
+        if let Some(tree) = &mut self.details {
+            tree.set("signal", signal.clone());
+            tree.close();
+            tree.close();
+        }
+        Ok(signal)
     }
     async fn pipeline(&mut self, id: &str) -> Result<Option<V>> {
         let p = self.p.get("pipeline", id)?;
         let old_outputs = std::mem::replace(&mut self.outputs, json!({}));
         let old_results = std::mem::replace(&mut self.results, json!({}));
+        if let Some(tree) = &mut self.details {
+            let mut node = trace::resource(id, p);
+            node["steps"] = json!([]);
+            tree.open("pipeline", node);
+        }
         self.stack.push(id.into());
         let result = self.run_steps(id, p).await.map_err(|e| {
             e.at(
@@ -715,6 +842,17 @@ impl Run<'_> {
         self.stack.pop();
         self.outputs = old_outputs;
         self.results = old_results;
+        if let (Some(tree), Ok(output)) = (&mut self.details, &result) {
+            tree.set(
+                "status",
+                json!(if output.is_some() {
+                    "COMPLETED"
+                } else {
+                    "SKIPPED"
+                }),
+            );
+            tree.close();
+        }
         result
     }
     async fn run_steps(&mut self, pipeline: &str, p: &V) -> Result<Option<V>> {
@@ -740,6 +878,13 @@ impl Run<'_> {
             let timer = self.diagnostics.as_ref().map(|_| std::time::Instant::now());
             let kind = step_kind(step)?;
             let id = text(&step[kind]);
+            if let Some(tree) = &mut self.details {
+                let mut node = json!({"id":next,"kind":kind});
+                if !id.is_empty() {
+                    node["target"] = json!(id);
+                }
+                tree.open("steps", node);
+            }
             let run = self.when(&step["when"]).await?;
             if self.trace {
                 self.event(if run { "step" } else { "skipped" }, json!(next));
@@ -753,12 +898,24 @@ impl Run<'_> {
                 let (fallback, routes) = items(&step["route"])
                     .split_last()
                     .ok_or_else(|| failure("missing default route"))?;
+                if let Some(tree) = &mut self.details {
+                    tree.open("route", json!({}));
+                }
                 let selected = if run {
                     self.choose(routes).await?
                 } else {
                     None
                 };
                 next = text(&selected.unwrap_or(fallback)["next"]);
+                if let Some(tree) = &mut self.details {
+                    if selected.is_none() {
+                        tree.set("default", json!(true));
+                    }
+                    tree.set("next", json!(next));
+                    tree.close();
+                    tree.set("status", json!(if run { "COMPLETED" } else { "SKIPPED" }));
+                    tree.close();
+                }
                 if self.trace {
                     self.event("edge", json!(next));
                 }
@@ -836,9 +993,25 @@ impl Run<'_> {
                     self.results[text(&step["id"])] = res;
                 }
             }
+            if let Some(tree) = &mut self.details {
+                let status = self.results[text(&step["id"])]["status"]
+                    .as_str()
+                    .unwrap_or(if run { "COMPLETED" } else { "SKIPPED" });
+                tree.set("status", json!(status));
+                if kind == "parallel" {
+                    let members: Vec<_> = items(&step["parallel"]).iter().map(|m| {
+                        json!({"id":m["id"], "kind":step_kind(m).ok(), "status":self.results[text(&m["id"])]["status"]})
+                    }).collect();
+                    tree.set("members", V::Array(members));
+                }
+                tree.close();
+            }
             if let Some(start) = timer {
                 self.timing("step", text(&step["id"]), start);
             }
+        }
+        if let Some(tree) = &mut self.details {
+            tree.open("decision", json!({}));
         }
         let row = self
             .choose(items(&p["decision"]))
@@ -865,6 +1038,10 @@ impl Run<'_> {
                     }
                 }
             }
+        }
+        if let Some(tree) = &mut self.details {
+            tree.set("outcome", response["outcome"].clone());
+            tree.close();
         }
         Ok(Some(response))
     }
