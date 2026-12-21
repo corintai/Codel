@@ -35,6 +35,7 @@ def build(work, dest):
         shutil.copy(source, py / "corint_codel")
     shutil.copytree("spec", py / "corint_codel/spec", ignore=shutil.ignore_patterns(".*"))
     shutil.copy("LICENSE", py)
+    shutil.copy("docs/packages/python/README.md", py)
     wheels = work / "wheels" if os_name == "linux" else dest
     cmd = [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", wheels, py]
     if os_name == "darwin":
@@ -67,8 +68,13 @@ def pack_npm(work, dest, version, target, lib):
     meta = json.loads((ts / "package.json").read_text())
     if meta["version"] != version:
         raise SystemExit("npm and product versions differ")
+    # The official tarball is staged here and has no checkout-only npm hooks.
+    meta.pop("scripts", None)
     meta["files"].extend(["version.json", "spec"])
-    sources = [ts / "index.js", ts / "index.d.ts", ts / "README.md", Path("version.json"), Path("spec")]
+    sources = [
+        ts / "index.js", ts / "index.d.ts", Path("docs/packages/typescript/README.md"),
+        Path("version.json"), Path("spec"),
+    ]
     pack_node_packages(work, dest, meta, sources, target, lib)
 
 

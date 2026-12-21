@@ -20,7 +20,7 @@ MARKERS = {
     "files": ["Local, S3, GCS and OSS snapshots, caching and integrity passed"],
     "packages": ["CLI, SDK installers and Rust consumer passed"],
 }
-MIN_TESTS = {"unit-release": 15, "unit-runtime": 19, "unit-acceptance": 29, "unit-semantics": 8,
+MIN_TESTS = {"unit-release": 25, "unit-runtime": 23, "unit-acceptance": 29, "unit-semantics": 8,
              "unit-benches": 7, "negative-controls": 2, "workspace": 507, "core": 119,
              "preserve-order": 23}
 LANGUAGE = ("generated_expressions_match_reference_and_replay",

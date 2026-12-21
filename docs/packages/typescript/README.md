@@ -12,6 +12,6 @@ try {
 }
 ```
 
-Create `demo` with `codel init --policy demo`. See the [type declarations](index.d.ts) for the public API.
+Create `demo` with `codel init --policy demo`. See the bundled `index.d.ts` for the public API.
 
-[Current documentation](https://github.com/corintai/Codel/tree/main/docs) · [Source repository](https://github.com/corintai/Codel)
+[TypeScript SDK](https://github.com/corintai/Codel/blob/main/docs/sdk/typescript.md) · [Source repository](https://github.com/corintai/Codel)

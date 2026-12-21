@@ -22,7 +22,7 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 dest=${CODEL_DIST:-dist}
 mkdir -p "$work/$name" "$dest"
-cp "$cli" version.json LICENSE packages/codel-cli/README.md "$work/$name/"
+cp "$cli" version.json LICENSE docs/packages/cli/README.md "$work/$name/"
 "$cli" spec --export "$work/$name/spec" >/dev/null
 "$cli" skill --export "$work/$name/skills/codel-toolkit" >/dev/null
 COPYFILE_DISABLE=1 tar -C "$work" -czf "$dest/$name.tar.gz" "$name"

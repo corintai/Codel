@@ -9,13 +9,28 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from release.check_bundle import check as check_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 FENCE = re.compile(r"^ *(```|~~~)([^\n]*)\n(.*?)^ *\1 *$", re.M | re.S)
-LINK = re.compile(r'\]\(([^)\s]+)\)|<img [^>]*src="([^"]+)"')
+LINK = re.compile(
+    r"""\]\(\s*<?([^\s)>]+)>?(?:[ \t]+["'][^\n]*?["'])?\s*\)"""
+    r"""|^ {0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)"""
+    r"""|<(?:a|img)\s+[^>]*?(?:href|src)=["']([^"']+)["']"""
+    r"""|<(https?://[^>\s]+)>""", re.M | re.I
+)
+GITHUB_MAIN = re.compile(
+    r"/corintai/Codel/(blob|tree|raw)/(?:refs/heads/)?(?:main|HEAD)(?:/(.*))?", re.I
+)
+DOC_SUFFIXES = {".md", ".mdx", ".markdown", ".mdown", ".mkd", ".rst", ".adoc", ".asciidoc"}
+CLI_README = "docs/packages/cli/README.md"
+PACKAGE_DOCS = {
+    CLI_README, "docs/packages/README.md", "docs/packages/cli-npm/README.md",
+    "docs/packages/cli-npm/legacy.md", "docs/packages/typescript/README.md",
+    "docs/packages/python/README.md",
+}
 COMMAND = re.compile(
     r"^ *(?:\(cd \S+ && )?(?:\.\./)*(?:target/(?:debug|release)/)?"
     r"codel (?:--home \S+ )?([a-z][\w-]*)(.*)", re.M
@@ -27,7 +42,6 @@ def prose(text):
     return FENCE.sub(lambda m: "\n" * m[0].count("\n"), text)
 
 
-@lru_cache(None)
 def headings(path):
     body = prose(path.read_text())
     result = set(re.findall(r'<a (?:id|name)="([^"]+)"', body))
@@ -37,19 +51,88 @@ def headings(path):
     return result
 
 
-def links(path, boundary):
+def documents(root):
+    """Check both the proposed Git tree and new, unignored files."""
+    def listed(*args):
+        raw = subprocess.check_output(["git", "ls-files", "-z", *args], cwd=root)
+        return {os.fsdecode(item) for item in raw.split(b"\0") if item}
+
+    tracked = listed("--cached")
+    missing = sorted(PACKAGE_DOCS - tracked)
+    if missing:
+        raise ValueError("Package documentation missing from the Git index: " + ", ".join(missing))
+    for name in sorted(tracked | listed("--others", "--exclude-standard")):
+        path = root / name
+        if path.suffix.lower() not in DOC_SUFFIXES and path.name.lower() != "readme":
+            continue
+        if path.is_symlink():
+            raise ValueError(f"{name}: documentation must be a regular file")
+        if name not in ("README.md", "AGENTS.md") and not name.startswith(("docs/", "spec/", "skills/")):
+            raise ValueError(f"{name}: keep project documentation under docs/ and stage the removal")
+        if not path.is_file():
+            raise ValueError(f"{name}: missing documentation file (stage deletions with git add -u)")
+        yield name
+
+
+def repository_link(url, name, fragment):
+    if url.hostname == "raw.githubusercontent.com":
+        name = re.sub(r"^(/corintai/Codel/)", r"\1raw/", name, count=1, flags=re.I)
+    elif url.hostname != "github.com":
+        return True
+    main = GITHUB_MAIN.fullmatch(name)
+    if not main:
+        return True
+    kind, name = main.groups()
+    name = (name or "").rstrip("/")
+    if kind.lower() == "tree" and fragment:
+        name = (name + "/" if name else "") + "README.md"
+    # Git's path spelling is authoritative even on case-insensitive filesystems.
+    tracked = set(os.fsdecode(p) for p in subprocess.check_output(
+        ["git", "ls-files", "--cached", "-z"], cwd=ROOT).split(b"\0") if p)
+    target = (ROOT / name).resolve()
+    if not target.is_relative_to(ROOT):
+        return False
+    if kind.lower() == "tree" and not fragment:
+        return target.is_dir() and (not name or any(p.startswith(name + "/") for p in tracked))
+    return (name in tracked and target.is_file() and
+            (not fragment or target.suffix.lower() not in DOC_SUFFIXES or fragment in headings(target)))
+
+
+def valid_link(path, href, boundary, *, standalone=False, offline=False):
+    url = urlsplit(href)
+    name, fragment = unquote(url.path), unquote(url.fragment)
+    if url.scheme in ("https", "http", "mailto"):
+        return not offline and repository_link(url, name, fragment)
+    if url.scheme or url.netloc or name.startswith("/") or (standalone and not href.startswith("#")):
+        return False
+    target = (path.parent / name).resolve() if name else path.resolve()
+    if not target.is_relative_to(boundary) or not target.exists():
+        return False
+    if fragment and target.is_dir():
+        target = (target / "README.md").resolve()
+        if not target.is_relative_to(boundary) or not target.is_file():
+            return False
+    return not fragment or target.suffix.lower() not in DOC_SUFFIXES or fragment in headings(target)
+
+
+def links(path, boundary, *, standalone=False, offline=False):
     body = prose(path.read_text())
     for match in LINK.finditer(body):
-        href = match[1] or match[2]
-        if re.match(r"^(https?://|mailto:)", href):
-            continue
-        name, _, fragment = unquote(href).partition("#")
-        target = (path.parent / name).resolve() if name else path.resolve()
-        if not target.is_relative_to(boundary) or not target.exists() or (
-            fragment and target.suffix == ".md" and fragment not in headings(target)
-        ):
+        href = next(value for value in match.groups() if value)
+        if not valid_link(path, href, boundary, standalone=standalone, offline=offline):
             line = body.count("\n", 0, match.start()) + 1
             raise ValueError(f"{path}:{line}: unresolved link {href}")
+
+
+def check_document(name, bundle):
+    path = ROOT / name
+    if name == CLI_README:
+        # The archive README can address the exported spec and toolkit.
+        readme = bundle / "README.md"
+        shutil.copyfile(path, readme)
+        links(readme, bundle)
+    else:
+        links(path, ROOT, standalone=name.startswith("docs/packages/"))
 
 
 def schema_refs(path, node, boundary):
@@ -81,8 +164,8 @@ def check(cli, tmp):
     def options(*command):
         return set(OPTIONS.findall(run(*command, "--help")))
 
-    # In an archive the CLI README sits beside the executable. Exported
-    # skills must work with just the matching spec, outside the source tree.
+    # Validate the Git inventory before building the offline layout.
+    names = list(documents(ROOT))
     bundle = tmp / "offline"
     spec = bundle / "spec"
     toolkit = bundle / "skills/codel-toolkit"
@@ -92,18 +175,13 @@ def check(cli, tmp):
         original = ROOT / directory.relative_to(bundle)
         check_bundle(original, directory)
         for path in directory.rglob("*.md"):
-            links(path, spec if directory == spec else bundle)
+            links(path, spec if directory == spec else bundle, offline=True)
     for path in spec.rglob("*.json"):
         schema_refs(path, json.loads(path.read_text()), spec)
-    readme = bundle / "README.md"
-    shutil.copyfile(ROOT / "packages/codel-cli/README.md", readme)
-    links(readme, bundle)
-
     counts = dict(documents=0, commands=0, bindings=0)
-    files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md"], cwd=ROOT)
-    for name in files.decode().strip("\0").split("\0"):
+    for name in names:
         path = ROOT / name
-        links(path, ROOT)
+        check_document(name, bundle)
         counts["documents"] += 1
         if name.startswith(("docs/archive/", "spec/")):
             continue

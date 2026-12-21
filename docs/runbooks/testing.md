@@ -72,7 +72,9 @@ export CODEL_MODEL_PYTHON="$PWD/dist/model-env/bin/python"
 ```
 
 Use temporary databases only. The integration runner creates and removes
-its own containers. For the optional live SFTP and HDFS probes, follow
+its own containers. Both business scenarios and SQL consistency tests run
+disposable RisingWave instances in memory to avoid starting a disk compactor
+on small Docker VMs. For the optional live SFTP and HDFS probes, follow
 [File bindings](#file-bindings) and pass `--require-live-files` to make both
 mandatory. Release checks need npm, pip and Python venv support, plus
 auditwheel and patchelf on Linux. The [acceptance workflow](../../.github/workflows/acceptance.yml)
@@ -145,10 +147,17 @@ cargo build --locked -p codel-cli
 python3 scripts/check_docs.py
 ```
 
-The check includes tracked and unignored Markdown files. It resolves
-local links, checks the exported spec and toolkit in isolation, compares
-command options with CLI help, and builds Catalogs from complete Bindings
-examples. It also compares the risk snapshot with a fresh export.
+Keep project documentation in `docs/`. The root `README.md` and `AGENTS.md`
+are entry points. The language reference stays in `spec/` and the offline
+toolkit in `skills/`. The check scans tracked and unignored files, including
+Markdown variants, reStructuredText and AsciiDoc. Add new
+[package descriptions](releasing.md#package-readmes) to the Git index.
+
+Stage removals as well as additions. The checker matches GitHub file,
+directory and raw links for this repository's `main` or `HEAD` against
+case-sensitive paths in the Git index. It rejects online links in offline
+exports, checks distribution links in their installed layout, compares commands with CLI
+help and validates Bindings examples and the risk Catalog snapshot.
 No live provider credentials are required.
 
 ## Focused regression tests
@@ -381,5 +390,6 @@ cargo bench --locked -p codel-tests --bench engine
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-21 | Explain documentation locations and package link checks. |
 | 2026-12-20 | Add the interactive menu, scenario selection, test modes, coverage evidence, packaging and stability checks. |
 | 2026-12-19 | Collect test commands and the versioned benchmark results. |

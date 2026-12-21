@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
+readme.workspace = true
 description = "Bound SQL, Redis, file and HTTP connectors for Codel"
 exclude = ["tests/"]
 

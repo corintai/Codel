@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
+readme.workspace = true
 description = "Runtime and replay for Codel decision policies"
 exclude = ["tests/"]
 

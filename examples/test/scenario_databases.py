@@ -20,6 +20,8 @@ else:
 MYSQL = "CORINT_SCENARIO_MYSQL_URL"
 POSTGRES = "CORINT_SCENARIO_POSTGRES_URL"
 RISINGWAVE = "CORINT_SCENARIO_RISINGWAVE_URL"
+# Ephemeral tests need no disk compactor, which can fail to start on small Docker VMs.
+RISINGWAVE_ENV = {"ENABLE_TELEMETRY": "false", "RW_SINGLE_NODE_IN_MEMORY": "true"}
 DRIVERS = {MYSQL: "mysql", POSTGRES: "postgres", RISINGWAVE: "risingwave"}
 PROVIDERS = {MYSQL: "bureau_mysql", POSTGRES: "card_postgres", RISINGWAVE: "payments_risingwave"}
 
@@ -156,7 +158,7 @@ def disposable(stack, key):
             _, host = container(stack, "postgres:18-alpine", 5432, {"POSTGRES_PASSWORD": password})
             url = f"postgres://postgres:{password}@{host}/postgres"
         else:
-            _, host = container(stack, "ghcr.io/risingwavelabs/risingwave:v3.0.4", 4566, {"ENABLE_TELEMETRY": "false"})
+            _, host = container(stack, "ghcr.io/risingwavelabs/risingwave:v3.0.4", 4566, RISINGWAVE_ENV)
             url = f"postgres://root@{host}/dev"
         session = client(key, url)
     deadline = time.monotonic() + 90

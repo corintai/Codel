@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import os
 import subprocess
 import tarfile
@@ -93,18 +94,101 @@ cp "$FIXTURE/${3##*/}" "$2"
         self.assertEqual(self.target.read_text(), "previous")
         self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
+    def staged_cli(self, *args):
+        folder = args[-1]
+        if folder.name == "codel-cli":
+            self.packages.append({str(p.relative_to(folder)): p.read_bytes()
+                                  for p in folder.rglob("*") if p.is_file()})
+
     def test_cli_npm_metadata_and_checksums(self):
+        self.packages = []
         out = self.base / "dist"
-        with patch.object(cli_npm, "pack_node_packages") as pack:
+        with patch("bindings.run", side_effect=self.staged_cli):
             cli_npm.build(self.base, out, "1.2.3", PLATFORMS, self.sums)
-            self.assertEqual(len(pack.call_args_list), 4)
-            for call, platform in zip(pack.call_args_list, PLATFORMS):
-                self.assertEqual(call.args[2]["name"], "@corint/codel-cli")
-                self.assertEqual(call.args[2]["bin"], {"codel": "codel.cjs"})
-                self.assertEqual(call.args[4], platform)
+            self.assertEqual(len(self.packages), 4)
+            for files in self.packages:
+                meta = json.loads(files["package.json"])
+                self.assertEqual(meta["name"], "@corint/codel-cli")
+                self.assertEqual(meta["bin"], {"codel": "codel.cjs"})
+                self.assertEqual(meta["files"], ["codel.cjs", "README.md"])
+                self.assertIn(b"@corint/codel-cli@1.2.3", files["README.md"])
+                self.assertNotIn(b"codel spec", files["README.md"])
+                self.assertNotIn(b"codel skill", files["README.md"])
             self.sums.write_text(self.sums.read_text() * 2)
             with self.assertRaises(SystemExit):
                 cli_npm.build(self.base, out, "1.2.3", PLATFORMS, self.sums)
+
+    def test_cli_npm_stages_verified_archive_assets_and_readme(self):
+        self.packages = []
+        name = "codel-cli-1.2.3-linux-x64"
+        archive = self.base / (name + ".tar.gz")
+        assets = ["spec/versions.json", "spec/README.md", "skills/codel-toolkit/SKILL.md"]
+        for count in (1, 2, 3):
+            with tarfile.open(archive, "w:gz") as tar:
+                for filename in ["codel", *assets[:count]]:
+                    entry = tarfile.TarInfo(name + "/" + filename)
+                    entry.size = 3
+                    tar.addfile(entry, io.BytesIO(b"old"))
+            with patch("bindings.run", side_effect=self.staged_cli):
+                cli_npm.pack(archive, self.base, "1.2.3", "linux-x64")
+            files = self.packages[-1]
+            for filename in assets[:count]:
+                self.assertEqual(files[filename], b"old")
+            if count == 3:
+                self.assertEqual(files["README.md"], (ROOT / "docs/packages/cli-npm/README.md").read_bytes())
+            else:
+                self.assertNotIn(b"codel skill", files["README.md"])
+                self.assertNotIn(assets[-1], files)
+        with patch.object(cli_npm, "DOCS", self.base / "missing"), patch("bindings.run"), self.assertRaises(FileNotFoundError):
+            cli_npm.pack(archive, self.base, "1.2.3", "linux-x64")
+
+    def test_legacy_verification_in_both_install_modes(self):
+        # Simulate only npm installation. Execute the actual verifier against a
+        # launcher that understands --root and has no spec or skill commands.
+        npm = self.base / "npm"
+        npm.write_text("""#!/bin/sh
+set -eu
+while [ "$1" != --prefix ]; do shift; done
+prefix=$2
+pkg=$prefix/lib/node_modules/@corint/codel-cli
+mkdir -p "$prefix/bin" "$pkg"
+cp "$FIXTURE/readme" "$pkg/README.md"
+cp "$FIXTURE/cli" "$prefix/bin/codel"
+""")
+        cli = self.base / "cli"
+        cli.write_text("""#!/bin/sh
+set -eu
+case "$1" in
+  --version) echo "codel-cli 0.0.1" ;;
+  init) test "$2" = --root; mkdir "$3" ;;
+  test|execute) echo "$1" >> "$FIXTURE/calls" ;;
+  *) exit 1 ;;
+esac
+""")
+        node = self.base / "node"
+        node.write_text("""#!/bin/sh
+case "$2" in
+  *version*) echo 0.1.2 ;;
+  *) echo linux-x64 ;;
+esac
+""")
+        for tool in (cli, npm, node):
+            tool.chmod(0o755)
+        readme = self.base / "readme"
+        readme.write_text(cli_npm.legacy_readme("0.0.1"))
+        env = dict(os.environ, PATH=f"{self.base}:{os.environ['PATH']}",
+                   CODEL_DIST=str(self.base), FIXTURE=str(self.base))
+        command = ["bash", ROOT / "scripts/release/check-cli.sh", "--version", "0.0.1"]
+        for extra in ([], ["--registry"]):
+            subprocess.run([*command, *extra], env=env, check=True, capture_output=True)
+        self.assertEqual((self.base / "calls").read_text().splitlines(), ["test", "execute"] * 2)
+        readme.write_text("wrong")
+        self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+
+    def test_modern_package_must_not_fall_back_to_legacy(self):
+        (self.base / "README.md").write_text(cli_npm.legacy_readme("0.1.2"))
+        with self.assertRaisesRegex(SystemExit, "Missing CLI offline bundle"):
+            cli_npm.verify_installed(self.base, "0.1.2", "0.1.2")
 
     def test_npm_cli_upload_order(self):
         names = [f"corint-codel-cli-{p}-1.2.3.tgz" for p in PLATFORMS]

@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import io
 import os
+from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,19 @@ from examples.test.run import groups
 
 class BindingTests(unittest.TestCase):
     url = "postgres://tester:secret@localhost:5432/keep"
+
+    def test_disposable_risingwave_uses_memory_in_both_suites(self):
+        with patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
+            import events
+
+        for module, start in [(db, lambda: db.disposable(None, db.RISINGWAVE)),
+                              (events, lambda: events.run("risingwave"))]:
+            with self.subTest(module=module.__name__), patch.object(
+                module, "container", side_effect=RuntimeError("stop before Docker")
+            ) as launch:
+                with self.assertRaisesRegex(RuntimeError, "stop before Docker"):
+                    start()
+                self.assertEqual(launch.call_args.args[3]["RW_SINGLE_NODE_IN_MEMORY"], "true")
 
     def test_only_selected_keys_are_requested_and_not_saved(self):
         selected = [g for g in groups("fraud") if g["pipeline"] in ("card_velocity", "transfer")]

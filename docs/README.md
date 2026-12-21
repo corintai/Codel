@@ -19,13 +19,15 @@
 ## Maintain Codel
 
 - [Agent tooling plan](agent-plan.md) · [CLI contracts](cli/agent-tools.md) · [Agent benchmark](runbooks/agent-benchmark.md)
-- [Architecture](architecture.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
-- [Tests and benchmarks](runbooks/testing.md) · [Semantic coverage](runbooks/semantic-coverage.md) · [Release procedure](runbooks/releasing.md)
+- [Architecture](architecture.md) · [Rust packages](packages/README.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
+- [Tests and benchmarks](runbooks/testing.md) · [Semantic coverage](runbooks/semantic-coverage.md)
+- [Release procedure](runbooks/releasing.md) · [Package READMEs](runbooks/releasing.md#package-readmes)
 
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-21 | Index the Rust packages and release README sources. |
 | 2026-12-20 | Link language rules to their regression tests. |
 | 2026-12-19 | Organize documentation by task and separate current behavior from archived proposals. |
 | 2026-12-18 | Link the Resource Bindings definition and its relationship to the Resource Catalog. |

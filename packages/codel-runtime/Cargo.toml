@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = ["crates-io"]
 repository.workspace = true
+readme.workspace = true
 description = "Configurable resource bindings for the Codel SDK"
 exclude = ["tests/"]
 
