@@ -71,6 +71,10 @@ pub use codel_runtime::{
 };
 
 #[cfg(feature = "runtime")]
+mod policy_repository;
+#[cfg(feature = "runtime")]
+pub use policy_repository::{PolicyRepository, PolicySetPaths};
+#[cfg(feature = "runtime")]
 mod repository;
 #[cfg(feature = "runtime")]
 pub use repository::Repository;
@@ -205,6 +209,20 @@ impl Policy {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
+    /// Send the approved intents from a previously committed host result once.
+    /// The caller supplies the original request ID and owns confirmation and retries.
+    #[cfg(feature = "runtime")]
+    pub async fn deliver_committed_actions(
+        &self,
+        runtime: &Runtime,
+        decision: &Value,
+        request_id: &str,
+    ) -> Result<()> {
+        runtime
+            .deliver_committed_actions(self.original(), decision, request_id)
+            .await
+    }
+
     /// Plan routes for an offline result. No provider is opened or invoked.
     #[cfg(feature = "runtime")]
     pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {

@@ -939,6 +939,7 @@
       "title": "转账核验",
       "title_en": "Transfer verification",
       "pipeline": "transfer_verification",
+      "fixtures": {"kafka": true},
       "hint_en": "Cents. Below 0.80 skips verification. From 0.80 to below 0.95 verify the sender. At 0.95 decline.",
       "category": "反欺诈",
       "hint": "金额以分计。风险低于 0.80 免验，达到 0.95 拒绝，中间区间核验发送人。",

@@ -310,33 +310,18 @@ provider:
     driver: kafka
     brokers: ['${CODEL_TRANSFER_KAFKA}']
     topic: risk.manual_review
-    destinations:
-      open_manual_review:
-        description: "发起转账人工审核"
-        params:
-          transfer_id: {type: STRING, description: "待审核的转账编号"}
-          operation: {type: STRING, description: "操作编号"}
-          probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
 
   - id: transfer_audit_http
     type: http
     url: '${CODEL_TRANSFER_AUDIT}'
     path: /review
     fields: [operation]
-    destinations:
-      open_manual_review: {}
 
   - id: transfer_verification_kafka
     type: mq
     driver: kafka
     brokers: ['${CODEL_TRANSFER_KAFKA}']
     topic: risk.verify
-    destinations:
-      request_verification:
-        description: "请求转账核验"
-        params:
-          transfer_id: {type: STRING, description: "待核验的转账编号"}
-          method: {type: STRING, description: "核验方式"}
 
   - id: transfer_risk_http
     type: http
@@ -375,7 +360,22 @@ provider:
     type: http
     url: '${CORINT_SCENARIO_CHECKS}'
     path: /probes/identity
-    destinations:
-      identity_probe:
-        description: "触发身份核验服务健康检查，不重放转账请求。"
-        params: {}
+
+destinations:
+  open_manual_review:
+    description: "发起转账人工审核"
+    providers: [transfer_review_kafka, transfer_audit_http]
+    params:
+      transfer_id: {type: STRING, description: "待审核的转账编号"}
+      operation: {type: STRING, description: "操作编号"}
+      probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
+  request_verification:
+    description: "请求转账核验"
+    providers: [transfer_verification_kafka]
+    params:
+      transfer_id: {type: STRING, description: "待核验的转账编号"}
+      method: {type: STRING, description: "核验方式"}
+  identity_probe:
+    description: "触发身份核验服务健康检查，不重放转账请求。"
+    providers: [identity_probe_http]
+    params: {}

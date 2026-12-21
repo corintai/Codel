@@ -287,3 +287,38 @@ fn external_bindings_are_watched_without_recompiling_the_program() {
     assert!(!Arc::ptr_eq(&first, &current));
     assert!(Arc::ptr_eq(&first.policy.0, &current.policy.0));
 }
+
+#[test]
+fn watch_optional_input_before_its_directory_exists() {
+    let fixture = Fixture::new();
+    let root = fixture.0.canonicalize().unwrap();
+    let source = root.join("policies");
+    let config = root.join("config");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(&config).unwrap();
+    let binding = config.join("demo/bindings.yaml");
+    let file = binding.clone();
+    let engine = Engine::with_loader(move |cache| {
+        cache.track_file(&file);
+        Ok::<_, std::io::Error>(fs::read_to_string(&file).ok())
+    })
+    .unwrap()
+    .with_reload(
+        ReloadConfig {
+            mode: ReloadMode::Watch,
+            debounce_ms: 40,
+            poll_interval_ms: 60_000,
+        },
+        &source,
+    )
+    .unwrap();
+    assert!(engine.snapshot().is_none());
+    assert!(!binding.parent().unwrap().exists());
+    fs::create_dir(binding.parent().unwrap()).unwrap();
+    fs::write(&binding, "first").unwrap();
+    wait_until(|| engine.snapshot().as_deref() == Some("first"));
+    fs::write(&binding, "second").unwrap();
+    wait_until(|| engine.snapshot().as_deref() == Some("second"));
+    fs::remove_file(binding).unwrap();
+    wait_until(|| engine.snapshot().is_none());
+}

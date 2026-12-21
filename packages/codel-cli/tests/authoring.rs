@@ -706,8 +706,8 @@ fn fmt_standalone_runtime_yaml_needs_no_registry_or_provider() {
          "revision: v1\nlists: {a: {description: A}, b: {description: B}}\nschema_version: 12\n",
          "schema_version: 12\nrevision: v1\n\nlists:\n  a:\n    description: \"A\"\n\n  b:\n    description: \"B\"\n"),
         ("--bindings", "bindings.yaml",
-         "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: 'It''s a review'\n        params: {}\n      metric: {}\n",
-         "provider:\n  - id: api\n    url: '${UNSET_URL}'\n    destinations:\n      review:\n        description: \"It's a review\"\n        params: {}\n\n      metric: {}\n"),
+         "provider:\n  - id: api\n    url: '${UNSET_URL}'\ndestinations:\n  review:\n    description: 'It''s a review'\n    providers: [api]\n    params: {}\n",
+         "provider:\n  - id: api\n    url: '${UNSET_URL}'\ndestinations:\n  review:\n    description: \"It's a review\"\n    providers: [api]\n    params: {}\n"),
     ] {
         let path = root.join(name);
         fs::write(&path, src).unwrap();

@@ -89,8 +89,17 @@ def _remove(cid):
             time.sleep(delay)
             try:
                 result = subprocess.run(["docker", "rm", "-fv", cid], capture_output=True,
-                                        text=True, timeout=10, start_new_session=True)
-                if result.returncode == 0 or "No such container" in result.stderr:
+                                        text=True, timeout=30, start_new_session=True)
+                if result.returncode == 0:
+                    return
+            except subprocess.TimeoutExpired:
+                pass
+            # Removal can finish after the client timed out. Verify absence by
+            # immutable ID without depending on Docker's localized error text.
+            try:
+                listed = subprocess.run(["docker", "ps", "-aq", "--no-trunc", "--filter", "id=" + cid],
+                                        capture_output=True, text=True, timeout=10, start_new_session=True)
+                if listed.returncode == 0 and not listed.stdout.strip():
                     return
             except subprocess.TimeoutExpired:
                 pass

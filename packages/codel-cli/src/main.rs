@@ -68,6 +68,13 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Validate a complete repository or list its validated policy sets.
+    Repo {
+        #[arg(value_parser = ["validate", "list"])]
+        action: String,
+        #[arg(default_value = ".")]
+        root: PathBuf,
+    },
     /// Serve read-only Model Context Protocol tools on stdio for one policy.
     Mcp(protocol::Options),
     /// Serve editor diagnostics, completion, hover and definitions on stdio.
@@ -507,11 +514,15 @@ fn main() -> std::io::Result<()> {
         ..
     } = &command
     {
-        let runner = root.join("test/run.py");
+        let repo = codel::PolicyRepository::open(root).unwrap_or_else(|e| {
+            eprintln!("{}", json!({"error":e.to_string()}));
+            std::process::exit(1)
+        });
+        let runner = repo.root.join("test/run.py");
         let domain = &evaluation.policy.source.root;
         if !runner.is_file()
             || domain.file_name() != Some(domain.as_os_str())
-            || !root.join("policies").join(domain).is_dir()
+            || !repo.policy_sets.contains_key(domain.to_str().unwrap_or(""))
         {
             eprintln!(
                 "{}",
@@ -540,6 +551,20 @@ fn main() -> std::io::Result<()> {
         }
         #[cfg(not(unix))]
         std::process::exit(cmd.status()?.code().unwrap_or(1));
+    }
+    if let Command::Repo { action, root } = &command {
+        match codel::PolicyRepository::open(root) {
+            Ok(repo) if action == "list" => println!("{}", json!(repo)),
+            Ok(repo) => println!(
+                "{}",
+                json!({"valid":true,"policy_sets":repo.policy_sets.keys().collect::<Vec<_>>()})
+            ),
+            Err(e) => {
+                eprintln!("{}", json!({"valid":false,"error":e.to_string()}));
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
     }
     if offline
         && !matches!(
@@ -737,6 +762,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Migrate(p) => agent::migrate(p),
         Command::Daemon(_) => unreachable!("handled by the daemon client"),
         Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
+        Command::Repo { .. } => unreachable!("handled before daemon dispatch"),
         Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),

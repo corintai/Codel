@@ -112,14 +112,6 @@ provider:
     topic: agent.disclosure.review
     partition: 0
     fields: [agent_id, tool, risk]
-    destinations:
-      request_human_confirmation:
-        description: "请求人工审核"
-        params:
-          agent_id: {type: STRING, description: "智能体编号"}
-          tool: {type: STRING, description: "工具标识"}
-          risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
-          queue: {type: STRING, description: "审核队列"}
 
   - id: agent_review_http
     type: http
@@ -127,8 +119,6 @@ provider:
     method: POST
     path: /webhooks/review
     fields: [agent_id, tool, queue]
-    destinations:
-      request_human_confirmation: {}
 
   - id: reviewer_sms_http
     type: http
@@ -137,66 +127,18 @@ provider:
     path: /v1/sms
     fields: [recipient_group, template_id]
     max_attempts: 1
-    destinations:
-      notify_reviewer:
-        description: "通知值班审核人"
-        params:
-          recipient_group: {type: STRING, description: "接收人组"}
-          template_id: {type: STRING, description: "通知模板编号"}
 
   - id: tool_events_kafka
     type: mq
     driver: kafka
     brokers: ['${CODEL_AGENT_KAFKA}']
     topic: agent.tool.events
-    destinations:
-      deny_tool_call:
-        description: "拒绝未授权工具调用"
-        params:
-          agent_id: {type: STRING, description: "智能体编号"}
-          tool: {type: STRING, description: "工具标识"}
-
-      log_tool_call:
-        description: "记录已授权的调用"
-        params:
-          agent_id: {type: STRING, description: "智能体编号"}
-          tool: {type: STRING, description: "工具标识"}
-          risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
-
-      redact_content:
-        description: "请求脱敏"
-        params:
-          agent_id: {type: STRING, description: "智能体编号"}
-          tool: {type: STRING, description: "工具标识"}
-
-      request_inspection:
-        description: "请求重新检查待发内容"
-        params:
-          agent_id: {type: STRING, description: "智能体编号"}
-          tool: {type: STRING, description: "工具标识"}
-
-      retry_authorization:
-        description: "重新检查工具授权"
-        params:
-          agent_id: {type: STRING, description: "智能体编号"}
-          tool: {type: STRING, description: "工具标识"}
 
   - id: quota_events_kafka
     type: mq
     driver: kafka
     brokers: ['${CODEL_AGENT_KAFKA}']
     topic: agent.quota.events
-    destinations:
-      request_more_quota:
-        description: "申请更多配额"
-        params:
-          task_id: {type: STRING, description: "任务编号"}
-
-      reserve_call:
-        description: "通知调用方本次授权已消耗配额，工具执行失败也不退还。"
-        params:
-          task_id: {type: STRING, description: "任务编号"}
-          reserved: {type: INTEGER, description: "本任务累计获准调用的次数"}
 
   - id: vendors_memory
     type: memory
@@ -330,7 +272,65 @@ provider:
     type: http
     url: '${CORINT_SCENARIO_CHECKS}'
     path: /probes/inference-pool
-    destinations:
-      inference_pool_probe:
-        description: "触发推理池健康和空闲容量巡检，不发送租户或推理内容。"
-        params: {}
+
+destinations:
+  request_human_confirmation:
+    description: "请求人工审核"
+    providers: [agent_review_kafka, agent_review_http]
+    params:
+      agent_id: {type: STRING, description: "智能体编号"}
+      tool: {type: STRING, description: "工具标识"}
+      risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+      queue: {type: STRING, description: "审核队列"}
+  notify_reviewer:
+    description: "通知值班审核人"
+    providers: [reviewer_sms_http]
+    params:
+      recipient_group: {type: STRING, description: "接收人组"}
+      template_id: {type: STRING, description: "通知模板编号"}
+  deny_tool_call:
+    description: "拒绝未授权工具调用"
+    providers: [tool_events_kafka]
+    params:
+      agent_id: {type: STRING, description: "智能体编号"}
+      tool: {type: STRING, description: "工具标识"}
+  log_tool_call:
+    description: "记录已授权的调用"
+    providers: [tool_events_kafka]
+    params:
+      agent_id: {type: STRING, description: "智能体编号"}
+      tool: {type: STRING, description: "工具标识"}
+      risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+  redact_content:
+    description: "请求脱敏"
+    providers: [tool_events_kafka]
+    params:
+      agent_id: {type: STRING, description: "智能体编号"}
+      tool: {type: STRING, description: "工具标识"}
+  request_inspection:
+    description: "请求重新检查待发内容"
+    providers: [tool_events_kafka]
+    params:
+      agent_id: {type: STRING, description: "智能体编号"}
+      tool: {type: STRING, description: "工具标识"}
+  retry_authorization:
+    description: "重新检查工具授权"
+    providers: [tool_events_kafka]
+    params:
+      agent_id: {type: STRING, description: "智能体编号"}
+      tool: {type: STRING, description: "工具标识"}
+  request_more_quota:
+    description: "申请更多配额"
+    providers: [quota_events_kafka]
+    params:
+      task_id: {type: STRING, description: "任务编号"}
+  reserve_call:
+    description: "通知调用方本次授权已消耗配额，工具执行失败也不退还。"
+    providers: [quota_events_kafka]
+    params:
+      task_id: {type: STRING, description: "任务编号"}
+      reserved: {type: INTEGER, description: "本任务累计获准调用的次数"}
+  inference_pool_probe:
+    description: "触发推理池健康和空闲容量巡检，不发送租户或推理内容。"
+    providers: [inference_pool_probe_http]
+    params: {}

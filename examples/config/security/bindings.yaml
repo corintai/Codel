@@ -172,19 +172,21 @@ provider:
     type: http
     url: '${CORINT_SCENARIO_CHECKS}'
     path: /reviews/download
-    destinations:
-      download_review:
-        description: "安全团队下载复核队列"
-        params:
-          subject: {type: STRING, description: "下载账号"}
-          size_mb: {type: INTEGER, description: "请求下载量（MB）"}
-          escalate: {type: BOOLEAN, description: "同一账号连续两次或以上触发告警时升级处理"}
 
   - id: isolated_download_counter_http
     type: http
     url: '${CORINT_SCENARIO_CHECKS}'
     path: /metrics/isolated-download
-    destinations:
-      isolated_download_counter:
-        description: "统计因会话隔离被阻止的下载，不发送主体或设备信息。"
-        params: {}
+
+destinations:
+  download_review:
+    description: "安全团队下载复核队列"
+    providers: [download_review_http]
+    params:
+      subject: {type: STRING, description: "下载账号"}
+      size_mb: {type: INTEGER, description: "请求下载量（MB）"}
+      escalate: {type: BOOLEAN, description: "同一账号连续两次或以上触发告警时升级处理"}
+  isolated_download_counter:
+    description: "统计因会话隔离被阻止的下载，不发送主体或设备信息。"
+    providers: [isolated_download_counter_http]
+    params: {}

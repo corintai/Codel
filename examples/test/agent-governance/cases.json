@@ -6,8 +6,9 @@
       "title": "代理外发",
       "title_en": "Outbound agent messages",
       "pipeline": "agent_tool",
+      "fixtures": {"kafka": true},
       "hint_en": "Compare a routine message with one that triggers a model alert.",
-      "hint": "选择「模型预警」查看人工审核和短信通知。Web 仅返回动作，从 Action ID 可跳转到 bindings.yaml 的 Kafka、Webhook 和短信网关配置。",
+      "hint": "选择「模型预警」查看人工审核和短信通知。Web 隔离测试会启动临时 Kafka，并通过本机 Mock 接收 Webhook 和短信请求。",
       "examples": [
         {
           "name": "正常摘要",
@@ -188,6 +189,7 @@
       "title": "调用配额",
       "title_en": "Invocation quota",
       "pipeline": "quota",
+      "fixtures": {"kafka": true},
       "hint_en": "Task reservations go from 0 to 1 to 2. The third request holds at 2 without another write.",
       "hint": "同一任务的授权计数从 0 到 1、2，再次申请仍为 2。第三次不预留调用。",
       "examples": [

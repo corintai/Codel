@@ -129,6 +129,13 @@ fn endpoint_plan(source: &Path) -> Report {
         _ => serde_json::from_slice(&bytes).map_err(|_| "invalid bindings JSON")?,
     };
     Bindings::from_value(&value)?;
+    let targets: std::collections::BTreeSet<_> = value["destinations"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .flat_map(|d| d["providers"].as_array().into_iter().flatten())
+        .filter_map(|id| id.as_str())
+        .collect();
     let mut endpoints = Vec::new();
     for p in value["provider"].as_array().into_iter().flatten() {
         if !matches!(p["type"].as_str(), Some("sql" | "http" | "graph")) {
@@ -152,7 +159,7 @@ fn endpoint_plan(source: &Path) -> Report {
                 .collect();
         endpoints.push(json!({
             "id": p["id"], "type": p["type"], "driver": p["driver"], "field": field,
-            "variable": variable, "sources": sources, "delivery_only": p.get("destinations").is_some()
+            "variable": variable, "sources": sources, "delivery_only": p["id"].as_str().is_some_and(|id| targets.contains(id))
                 && ["services", "models", "feature_sources", "state_stores", "lists", "graphs"]
                     .iter().all(|key| p.get(key).is_none()),
         }));

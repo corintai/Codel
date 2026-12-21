@@ -657,33 +657,33 @@ fn redis_members_and_sql_columns_use_declared_keys() {
 #[test]
 fn optional_arguments_and_subscriber_projections_must_agree() {
     let mut doc = json!({
+        "destinations": {
+            "review": {
+                "providers": ["sink", "audit"],
+                "description": "Review case",
+                "params": {
+                    "id": {"type":"STRING","description":"Case"},
+                    "reason": {"type":"STRING","description":"Reason","required":false}
+                }
+            }
+        },
         "provider": [
             {
                 "id": "sink",
                 "type": "http",
                 "url": "https://unused.test",
-                "fields": ["id"],
-                "destinations": {
-                    "review": {
-                        "description": "Review case",
-                        "params": {
-                            "id": {"type":"STRING","description":"Case"},
-                            "reason": {"type":"STRING","description":"Reason","required":false}
-                        }
-                    }
-                }
+                "fields": ["id"]
             },
             {
                 "id": "audit",
                 "type": "http",
                 "url": "https://unused.test",
-                "fields": ["reason"],
-                "destinations": {"review":{}}
+                "fields": ["reason"]
             }
         ]
     });
     bad_binding(doc.clone());
-    doc["provider"].as_array_mut().unwrap().pop();
+    doc["destinations"]["review"]["providers"] = json!(["sink"]);
     let c = Bindings::from_value(&doc).unwrap().catalog();
     let p = policy(
         "",
@@ -728,6 +728,11 @@ fn missing_service_contract_inputs_and_unknown_outputs_fail() {
 fn all_published_assets_require_contracts_before_authorization() {
     for domain in ["risk", "fraud", "security", "agent-governance"] {
         let doc = Bindings::decode_yaml(&std::fs::read(file(domain)).unwrap()).unwrap();
+        for id in doc["destinations"].as_object().unwrap().keys() {
+            let mut missing = doc.clone();
+            missing["destinations"][id] = json!({});
+            bad_binding(missing);
+        }
         for (i, provider) in doc["provider"].as_array().unwrap().iter().enumerate() {
             for group in [
                 "feature_sources",
@@ -736,7 +741,6 @@ fn all_published_assets_require_contracts_before_authorization() {
                 "services",
                 "models",
                 "state_stores",
-                "destinations",
             ] {
                 let Some(definitions) = provider[group].as_object() else {
                     continue;
@@ -818,22 +822,35 @@ fn model_paths_are_private_and_independent_of_the_logical_signature() {
 }
 
 #[test]
-fn action_subscribers_share_one_definition_in_either_order() {
+fn destinations_require_explicit_delivery_providers_and_keep_routes_private() {
     let mut doc = json!({"provider":[
-        {"id":"audit","type":"http","url":"https://unused.test","destinations":{"review":{}}},
-        {"id":"sink","type":"http","url":"https://unused.test","destinations":{"review":{}}}
-    ]});
-    bad_binding(doc.clone());
-    let definition = json!({"description":"Review","params":{}});
-    doc["provider"][1]["destinations"]["review"] = definition.clone();
-    let before = Bindings::from_value(&doc).unwrap().catalog();
+        {"id":"audit","type":"http","url":"https://unused.test"},
+        {"id":"sink","type":"http","url":"https://unused.test"},
+        {"id":"blocked","type":"memory","entries":["x"]}
+    ],"destinations":{"review":{"description":"Review","params":{},"providers":["sink","audit"]}}});
+    let snapshot = |v: &Value| Bindings::from_value(v).unwrap().catalog();
+    let before = snapshot(&doc);
     assert_eq!(before.search(""), ["review"]);
     doc["provider"].as_array_mut().unwrap().reverse();
-    assert_eq!(
-        before.revision(),
-        Bindings::from_value(&doc).unwrap().catalog().revision()
-    );
-    doc["provider"][1]["destinations"]["review"] = definition;
+    doc["destinations"]["review"]["providers"] = json!(["audit", "sink"]);
+    assert_eq!(before.revision(), snapshot(&doc).revision());
+    for providers in [
+        json!([]),
+        json!(["sink", "sink"]),
+        json!(["unknown"]),
+        json!(["blocked"]),
+        json!(null),
+    ] {
+        doc["destinations"]["review"]["providers"] = providers;
+        bad_binding(doc.clone());
+    }
+    doc["destinations"]["review"]
+        .as_object_mut()
+        .unwrap()
+        .remove("providers");
+    bad_binding(doc.clone());
+    let legacy = doc.as_object_mut().unwrap().remove("destinations").unwrap();
+    doc["provider"][1]["destinations"] = legacy;
     bad_binding(doc);
 }
 

@@ -517,7 +517,8 @@ parameters without knowing which endpoints receive the intent. See
 The host supplies a `provider` list in `bindings.yaml`. Each entry
 defines a connection, its permissions and the assets it publishes.
 Service templates live under `services`, List refresh settings under
-`lists` and subscriptions under `destinations`. Optional `freshness`
+`lists`. The top-level `destinations` map defines the contract and ordered
+`providers` list for each Action destination. Optional `freshness`
 rules at the document root apply to every read of the named feature source.
 The same document can come from an application database. A change of
 endpoint or credentials requires a new runtime snapshot. The policy and

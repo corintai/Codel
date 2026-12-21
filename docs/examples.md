@@ -235,7 +235,7 @@ ID to find it under `feature_sources` in [the Risk bindings](../examples/config/
 
 To inspect an Action with two subscribers, follow `to: open_manual_review` in
 [the transfer Pipeline](../examples/policies/fraud/pipelines/transfer-verification.yaml)
-and switch between the two binding locations. The host determines which
+and inspect the two IDs in the destination’s `providers` list. The host determines which
 configured capabilities are available at execution time.
 
 The four Registries route 42 operations, including all 31 focused scenarios

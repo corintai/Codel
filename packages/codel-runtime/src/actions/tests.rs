@@ -32,6 +32,16 @@ fn compile(doc: &str) -> Program {
 }
 fn config(url: &str) -> V {
     json!({
+        "destinations": {
+            "open_case": {
+                "providers": ["web", "audit"],
+                "description": "Review",
+                "params": {
+                    "count": {"type":"INTEGER","description":"count"},
+                    "internal": {"type":"STRING","description":"internal"}
+                }
+            }
+        },
         "provider": [
             {
                 "type": "sql",
@@ -43,22 +53,12 @@ fn config(url: &str) -> V {
             {
                 "type": "http",
                 "id": "web",
-                "destinations": {
-                    "open_case": {
-                        "description": "Review",
-                        "params": {
-                            "count": {"type":"INTEGER","description":"count"},
-                            "internal": {"type":"STRING","description":"internal"}
-                        }
-                    }
-                },
                 "url": url,
                 "path": "/case"
             },
             {
                 "type": "http",
                 "id": "audit",
-                "destinations": {"open_case":{}},
                 "url": url,
                 "path": "/audit",
                 "fields": ["count"]
@@ -149,7 +149,10 @@ fn recover_only_failed_provider_after_restart() {
     let (url, worker) = receiver(vec!["OK", "FAILED", "OK"]);
     let mut cfg = config(&url);
     let facts = json!({"id":"A"});
-    let first = runtime(path, &cfg)
+    // Only the destination's providers list determines the delivery order.
+    let mut reordered = cfg.clone();
+    reordered["provider"].as_array_mut().unwrap().swap(1, 2);
+    let first = runtime(path, &reordered)
         .dispatch_actions(&p, facts.clone(), 10, "d1", &db)
         .unwrap();
     assert_eq!(first["complete"], false);
@@ -220,10 +223,7 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
     let db = path.join("journal.db");
     let (url, worker) = receiver(vec!["DROP", "OK"]);
     let mut cfg = config(&url);
-    cfg["provider"][2]
-        .as_object_mut()
-        .unwrap()
-        .remove("destinations");
+    cfg["destinations"]["open_case"]["providers"] = json!(["web"]);
     let p = compile(SOURCE);
     cfg["provider"][1]["max_attempts"] = json!(2);
     {
@@ -310,11 +310,9 @@ fn rabbitmq_requires_positive_routing_ack() {
     let dir = tempdir().unwrap();
     let (url, worker) = receiver(vec![r#"{"routed":false}"#, r#"{"routed":true}"#]);
     let mut cfg = config(&url);
-    cfg["provider"][1] = json!({"id":"web","destinations":cfg["provider"][1]["destinations"],"type":"mq","driver":"rabbitmq","url":url,"routing_key":"cases"});
-    cfg["provider"][2]
-        .as_object_mut()
-        .unwrap()
-        .remove("destinations");
+    cfg["provider"][1] =
+        json!({"id":"web","type":"mq","driver":"rabbitmq","url":url,"routing_key":"cases"});
+    cfg["destinations"]["open_case"]["providers"] = json!(["web"]);
     let p = compile(SOURCE);
     let rt = runtime(dir.path(), &cfg);
     let path = dir.path().join("j.db");
@@ -333,10 +331,7 @@ fn only_bound_actions_create_receipts() {
     let db = dir.path().join("j");
     let (url, worker) = receiver(vec!["OK"]);
     let mut cfg = config(&url);
-    cfg["provider"][2]
-        .as_object_mut()
-        .unwrap()
-        .remove("destinations");
+    cfg["destinations"]["open_case"]["providers"] = json!(["web"]);
     cfg["provider"][2]["url"] = json!("${CODEL_TEST_UNUSED_AUDIT}");
     let rt = Runtime::from_repository(dir.path(), Some(&cfg.to_string()), |_, _| {
         Ok(RuntimeContext {
@@ -405,7 +400,7 @@ fn repository_authorization_and_projection_checked_before_evaluation() {
     cfg["provider"][2]["fields"] = json!(["missing"]);
     assert_eq!(Bindings::from_value(&cfg).err().unwrap().code, "E_BINDING");
     // A valid route still checks every declaration, including unreachable rows.
-    cfg["provider"][1]["destinations"]["open_case"]["params"]["missing"] =
+    cfg["destinations"]["open_case"]["params"]["missing"] =
         json!({"type":"INTEGER","description":"Required field"});
     let p = compile(&SOURCE.replace(
         "    - default: true",
@@ -436,7 +431,6 @@ fn missing_or_duplicate_providers_fail_before_evaluation() {
     cfg["provider"][2]["id"] = json!("web");
     assert!(Runtime::from_json(cfg.to_string().as_bytes(), dir.path()).is_err());
     cfg["provider"].as_array_mut().unwrap().pop();
-    cfg["provider"][1]["destinations"] = json!(["open_case", "open_case"]);
     assert!(Runtime::from_json(cfg.to_string().as_bytes(), dir.path()).is_err());
     assert!(!dir.path().join("state.db").exists());
 }
