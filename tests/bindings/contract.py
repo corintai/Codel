@@ -12,9 +12,26 @@ with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy") as i
 with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy",
                   bindings=json.loads(Path("tests/bindings/devices.json").read_text())) as managed:
     catalog = managed.catalog()
-    record = managed.record({"device": "device-7"}, 0)
+    assert catalog["lists"]["flagged_devices"]["match_type"] == "EXACT"
+    assert managed.check_catalog(catalog) == catalog["revision"]
+    detailed = managed.record_detailed({"device": "device-7"}, 0)
+    assert detailed["details"]["pipeline"]["id"] == "screen"
+    record = detailed["record"]
+    assert record["observations"] == managed.record({"device": "device-7"}, 0)["observations"]
     record["catalog_revision"] = catalog["revision"]
     assert managed.replay(record, catalog=catalog)["outcome"] == "REVIEW"
+    assert managed.simulate(record, catalog=catalog) == record["result"]["Ok"]
+    observation, = record["observations"]
+    conflicting = dict(observation, response={"Ok": False})
+    for tape, supplied, reason in [
+        (record, None, "original Catalog"),
+        (dict(record, observations=[observation, conflicting]), catalog, "ambiguous_observation"),
+    ]:
+        try:
+            managed.simulate(tape, catalog=supplied)
+            raise AssertionError("accepted incomplete or ambiguous evidence")
+        except codel.CodelError as error:
+            assert error.diagnostic["code"] == "E_INCOMPARABLE" and reason in str(error)
     for supplied in [None, dict(catalog, revision="0" * 64)]:
         try:
             managed.replay(record, catalog=supplied)

@@ -85,6 +85,11 @@ func checkReload(root string) {
 	}
 }
 
+func incomparable(err error, reason string) bool {
+	d, ok := err.(*codel.Diagnostic)
+	return ok && d.Code == "E_INCOMPARABLE" && strings.Contains(d.Message, reason)
+}
+
 func main() {
 	{
 		root := "packages/codel-sdk-python/examples/runtime-home/policy"
@@ -124,6 +129,37 @@ func main() {
 		check(err)
 		if string(replayed) != string(decision) {
 			panic("catalog replay")
+		}
+		raw, err := fixed.RecordDetailed(map[string]string{"device": "device-7"}, 0)
+		check(err)
+		var detailed struct {
+			Record struct {
+				Observations []map[string]json.RawMessage
+			}
+			Details struct {
+				Pipeline struct{ ID string }
+			}
+		}
+		check(json.Unmarshal(raw, &detailed))
+		observations := detailed.Record.Observations
+		if detailed.Details.Pipeline.ID != "screen" || len(observations) != 1 || string(observations[0]["response"]) != `{"Ok":true}` {
+			panic("managed detailed record")
+		}
+		simulated, err := fixed.SimulateWithCatalog(tape, catalog)
+		check(err)
+		if string(simulated) != string(decision) {
+			panic("catalog simulation")
+		}
+		if _, err = fixed.Simulate(tape); !incomparable(err, "original Catalog") {
+			panic("simulation requires the original Catalog")
+		}
+		conflict := map[string]json.RawMessage{"call": observations[0]["call"], "response": json.RawMessage(`{"Ok":false}`)}
+		pinned["observations"], err = json.Marshal(append(observations, conflict))
+		check(err)
+		tape, err = json.Marshal(pinned)
+		check(err)
+		if _, err = fixed.SimulateWithCatalog(tape, catalog); !incomparable(err, "ambiguous_observation") {
+			panic(fmt.Sprintf("expected ambiguous evidence, got %v", err))
 		}
 		var snapshot struct {
 			Revision string

@@ -741,14 +741,16 @@ format. It is expanded for readability. Store it on one line on disk.
   },
   "diff": {"changed": true, "outcome_changed": false, "fields": ["set"],
            "output_fields": ["rate_bps"], "path_changed": false, "hits_changed": false,
-           "observations_changed": false, "source_substituted": false}
+           "observations_changed": false, "destinations_changed": false, "source_substituted": false}
 }
 ```
 
-The row flag `destinations_changed` compares the ordered logical destinations
-of emitted Actions, including changes that leave the returned decision
-unchanged. The summary counts comparable rows with this flag. The existing
-`changed` count continues to measure decision differences.
+The row flag `diff.destinations_changed` compares the ordered logical
+destinations of emitted Actions. The summary counts comparable rows with
+this flag under `destinations_changed`. The corresponding count in
+[`diff --records`](../../cli/backtesting.md#compare-action-destinations)
+is `effects.fields.destinations`. A routing change alone leaves `changed`
+at zero. Neither command verifies physical delivery.
 
 Use the engine decision verbatim. Share structural equality with
 [historical diff](../../../packages/codel-cli/src/history.rs). Object key
@@ -1019,6 +1021,7 @@ See the [acceptance criteria](acceptance.md) and [P3 cases](roadmap.md#p3-contin
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Map the destination flag and counts to historical diff reports. |
 | 2026-12-22 | Share ambiguity checks with strict SDK and CLI operations. |
 | 2026-12-22 | Report logical Action destination changes separately from decision changes. |
 | 2026-12-19 | Separate runnable checks from proposed continuous simulation. |

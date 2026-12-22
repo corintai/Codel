@@ -16,6 +16,16 @@ const assert = require('node:assert/strict')
       assert.throws(() => p.replay(pinned), e => e.diagnostic.code === 'E_REPLAY')
       assert.equal(p.replay(JSON.stringify(pinned), catalog).outcome, 'REVIEW')
       assert.throws(() => p.replay(pinned, { ...catalog, revision: '0'.repeat(64) }))
+      const detailed = p.recordDetailed({ device: 'device-7' }, 0)
+      assert.equal(detailed.details.pipeline.id, 'screen')
+      const tape = JSON.parse(detailed.record.raw)
+      assert.deepEqual(tape.observations, pinned.observations)
+      tape.catalog_revision = catalog.revision
+      assert.deepEqual(p.simulate(tape, catalog), pinned.result.Ok)
+      assert.throws(() => p.simulate(tape), e => e.diagnostic.code === 'E_INCOMPARABLE')
+      tape.observations.push({ ...tape.observations[0], response: { Ok: false } })
+      assert.throws(() => p.simulate(tape, catalog), e =>
+        e.diagnostic.code === 'E_INCOMPARABLE' && e.diagnostic.message.includes('ambiguous_observation'))
       assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }

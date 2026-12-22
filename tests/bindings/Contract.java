@@ -15,7 +15,14 @@ public class Contract {
             if (Policy.capabilities().get("catalog_version").getAsInt() != 12 ||
                     !fixed.inspect("pipeline.screen").getAsJsonArray("impact").contains(new JsonPrimitive("registry.0")))
                 throw new AssertionError("policy inspection");
-            var pinnedRecord = fixed.record(request, 0);
+            var catalog = live.catalog();
+            if (!catalog.getAsJsonObject("lists").has("flagged_devices"))
+                throw new AssertionError("empty list Catalog");
+            var detailed = fixed.recordDetailed(request, 0);
+            var pinnedRecord = detailed.getAsJsonObject("record");
+            if (!"screen".equals(detailed.getAsJsonObject("details").getAsJsonObject("pipeline").get("id").getAsString())
+                    || !pinnedRecord.get("observations").equals(fixed.record(request, 0).get("observations")))
+                throw new AssertionError("managed detailed record");
             pinnedRecord.add("catalog_revision", live.catalog().get("revision"));
             if (!fixed.replay(pinnedRecord, live.catalog()).get("outcome").getAsString().equals("REVIEW"))
                 throw new AssertionError("catalog replay");
@@ -24,6 +31,25 @@ public class Contract {
                 throw new AssertionError("missing Catalog");
             } catch (RuntimeException expected) {
                 if (!expected.getMessage().contains("E_REPLAY")) throw expected;
+            }
+            if (!fixed.simulate(pinnedRecord, catalog).equals(pinnedRecord.getAsJsonObject("result").get("Ok")))
+                throw new AssertionError("catalog simulation");
+            try {
+                fixed.simulate(pinnedRecord);
+                throw new AssertionError("simulation requires the original Catalog");
+            } catch (RuntimeException expected) {
+                if (!expected.getMessage().contains("E_INCOMPARABLE")) throw expected;
+            }
+            var observations = pinnedRecord.getAsJsonArray("observations");
+            var conflict = observations.get(0).getAsJsonObject().deepCopy();
+            conflict.getAsJsonObject("response").addProperty("Ok", false);
+            observations.add(conflict);
+            try {
+                fixed.simulate(pinnedRecord, catalog);
+                throw new AssertionError("accepted ambiguous evidence");
+            } catch (RuntimeException expected) {
+                if (!expected.getMessage().contains("E_INCOMPARABLE")
+                        || !expected.getMessage().contains("ambiguous_observation")) throw expected;
             }
             if (!fixed.checkCatalog(live.catalog()).equals(fixed.catalog().get("revision").getAsString()) ||
                     !fixed.catalog().equals(live.catalog()) ||
