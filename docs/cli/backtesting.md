@@ -56,6 +56,22 @@ go to stderr. Exit 1 reports a run failure, 2 invalid arguments and 130
 cancellation. Failures before publication leave the destination untouched.
 See the [result contract](../domains/backtesting/design.md#result-files).
 
+### Compare Action destinations
+
+Both commands compare the ordered logical destinations of emitted Actions.
+For example, removing `to: notify` while returning the same Action and
+parameters leaves `changed` at zero for a single comparable request.
+
+| Report | Where the routing change appears |
+|---|---|
+| `backtest` | `diff.destinations_changed` is true in `decisions.jsonl`. The `destinations_changed` count in `summary.json` is 1. |
+| `diff --records` | `effects.fields.destinations` is 1. The field is absent at zero. The first 100 requests with effect changes appear in `effects.samples` with their indices and changed fields. |
+
+Each comparable request counts once for destinations even if several
+Actions move. A single-policy backtest has no comparison and reports a
+null destination count. Neither report verifies physical delivery.
+Add `--check-effects` to `diff --records` to reject routing changes.
+
 ### Supplement candidate reads
 
 If a new branch needs data absent from a Record, prepare a separate
@@ -156,6 +172,15 @@ parameters. Unneeded observations may be skipped. A new or changed call
 is incomparable, even if it could otherwise fall back. Commits are matched
 as data. Neither operation contacts providers or persists State.
 
+Add `--strict-evidence` to `diff --records` to reject ambiguous matches
+using the [backtest rules](../domains/backtesting/design.md#repeated-calls).
+An identical verified policy can reuse the positional replay result. With
+a changed policy, conflicting replies for indistinguishable calls can make
+a row incomparable. By default the candidate takes the first matching
+reply. The same flag works with observation arrays passed to
+`execute --fixture` and `explain --fixture`. Named fixture cases use their
+own call expectations.
+
 For a Record with `catalog_revision`, supply the original snapshot with
 `--catalog FILE` to `replay` and `diff --records`. Group records by revision.
 Missing or mismatched snapshots prevent replay. Older records without
@@ -210,4 +235,6 @@ unlabelled decision change alone does not fail the gate.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Explain destination changes in both comparison reports. |
+| 2026-12-22 | Document optional strict evidence matching. |
 | 2026-12-19 | Separate supported commands from historical proposals. |

@@ -228,6 +228,15 @@ pub struct Compare {
     /// Freeze an additional input relative to both policy roots. Use / between components.
     #[arg(long, value_name = "PATH")]
     protect_file: Vec<String>,
+    /// Probe integer thresholds in both policies using a seed JSON request.
+    #[arg(long, value_name = "FILE")]
+    probe_boundaries: Option<PathBuf>,
+    /// Fail if probes differ, cannot execute or exceed the sample budget.
+    #[arg(long, requires = "probe_boundaries")]
+    deny_counterexamples: bool,
+    /// Frozen evaluation time for boundary probes, in Unix seconds.
+    #[arg(long, requires = "probe_boundaries", default_value_t = 0)]
+    probe_as_of: i64,
 }
 
 fn protected_digest(root: &Path, path: &str) -> std::io::Result<Option<[u8; 32]>> {
@@ -259,6 +268,58 @@ fn protected_digest(root: &Path, path: &str) -> std::io::Result<Option<[u8; 32]>
     let mut hash = Sha256::new();
     std::io::copy(&mut fs::File::open(file)?, &mut hash)?;
     Ok(Some(hash.finalize().into()))
+}
+
+fn probe_boundaries(base: &Policy, candidate: &Policy, path: &Path, as_of: i64) -> Report {
+    let seed: Value = codel::strict_json(&fs::read(path)?)?;
+    if !seed.is_object() {
+        return Err("boundary probe seed must be a JSON object".into());
+    }
+    if base.needs_bindings() || candidate.needs_bindings() {
+        return Err(
+            "boundary probes require self-contained policies. Use backtest for frozen observations"
+                .into(),
+        );
+    }
+    let mut cases = BTreeSet::new();
+    for (name, n) in base
+        .integer_thresholds()
+        .into_iter()
+        .chain(candidate.integer_thresholds())
+    {
+        for value in [n - 1, n, n + 1] {
+            if value.unsigned_abs() <= codel_lang::MAX_INT as u64 {
+                cases.insert((name.clone(), value));
+            }
+        }
+    }
+    const LIMIT: usize = 128;
+    let mut examples = vec![];
+    let mut excluded = vec![];
+    let tested = cases.len().min(LIMIT);
+    for (field, value) in cases.iter().take(LIMIT) {
+        let mut facts = seed.clone();
+        facts[field] = json!(value);
+        let left = base.record_with(facts.clone(), as_of, &Unbound, Default::default(), false);
+        let right = candidate.record_with(facts, as_of, &Unbound, Default::default(), false);
+        match (&left.result, &right.result) {
+            (Ok(a), Ok(b)) => {
+                let effects = base.changed_effects(candidate, &left, &right);
+                if a != b || !effects.is_empty() {
+                    let (fields, outputs) = codel::backtest::changed_fields(a, b);
+                    examples.push(json!({"field":field,"value":value,"changed_fields":fields,
+                        "output_fields":outputs,"effects":effects,"before":a["outcome"],"after":b["outcome"]}));
+                }
+            }
+            (a, b) => excluded.push(json!({"field":field,"value":value,
+                "baseline_error":a.as_ref().err().map(|e| &e.code),
+                "candidate_error":b.as_ref().err().map(|e| &e.code)})),
+        }
+    }
+    Ok(
+        json!({"as_of":as_of,"tested":tested,"truncated":cases.len()>LIMIT,
+        "counterexamples":examples,"excluded":excluded}),
+    )
 }
 
 pub fn changes(args: Compare) -> Report {
@@ -312,6 +373,18 @@ pub fn changes(args: Compare) -> Report {
                 }
             }
         }
+    }
+    if let Some(path) = args.probe_boundaries {
+        let probes = probe_boundaries(&base, &candidate, &path, args.probe_as_of)?;
+        if args.deny_counterexamples
+            && (probes["tested"] == 0
+                || probes["truncated"] == true
+                || !codel_lang::items(&probes["excluded"]).is_empty()
+                || !codel_lang::items(&probes["counterexamples"]).is_empty())
+        {
+            unexpected.push(json!("boundary_probes"));
+        }
+        report["boundary_probes"] = probes;
     }
     if !unexpected.is_empty() {
         report["unexpected"] = json!(unexpected);

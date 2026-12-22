@@ -150,7 +150,7 @@ def main():
     parser.add_argument("--all", action="store_true", help="run local scenarios without prompts, skipping external databases unless requested")
     parser.add_argument("-p", "--policy", choices=DOMAINS, help="Run a scenario in this domain without the menu")
     parser.add_argument("--group", help="Select a Pipeline ID in the chosen domain")
-    parser.add_argument("--case", help="Run through a named case in the selected group")
+    parser.add_argument("--case", help="Run through a case ID or display name in the selected group")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--configured", action="store_true", help="use temporary SQL databases on test servers and Docker for Neo4j")
     mode.add_argument("--docker", "--external", action="store_true", help="include disposable SQL and Neo4j databases (Docker and psql)")

@@ -26,9 +26,49 @@ pub struct Plan<'a> {
 }
 
 // Identical source may resolve to different calls under different snapshots.
-fn same_policy(baseline: &Policy, candidate: &Policy) -> bool {
+fn same_policy(baseline: &Policy, candidate: &Policy, record: &Record) -> bool {
     baseline.revision() == candidate.revision()
         && baseline.0.catalog_revision == candidate.0.catalog_revision
+        && baseline.0.resources.get("action") == candidate.0.resources.get("action")
+        // A plain baseline may have recovered additional types from the tape.
+        && record.action_types.iter().all(|(id, fields)| {
+            candidate.0.get("action", id).is_ok_and(|decl| {
+                fields.iter().all(|(key, ty)| decl["params"][key] == *ty)
+            })
+        })
+}
+
+impl Plan<'_> {
+    /// Verify one baseline and compare against frozen observations, without
+    /// cloning the tape or constructing aggregate coverage and distributions.
+    pub fn compare_record(
+        &self,
+        record: &Record,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Comparison> {
+        self.compare_at(0, String::new(), record, &cancelled)
+    }
+
+    fn compare_at(
+        &self,
+        index: usize,
+        id: String,
+        record: &Record,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Comparison> {
+        check(cancelled)?;
+        let (before, after) =
+            tape::compare(self.baseline, self.candidate, record, None, cancelled)?;
+        check(cancelled)?;
+        Ok(Comparison::new(
+            *self,
+            index,
+            id,
+            record.as_of,
+            before,
+            after,
+        ))
+    }
 }
 
 pub struct Row {
@@ -202,6 +242,7 @@ pub fn changed_fields(old: &Value, new: &Value) -> (Vec<&'static str>, Vec<Strin
 pub struct Diff {
     pub changed: bool,
     pub outcome_changed: bool,
+    pub destinations_changed: bool,
     pub fields: Vec<&'static str>,
     pub output_fields: Vec<String>,
     pub path_changed: bool,
@@ -223,8 +264,15 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    fn new(index: usize, id: String, as_of: i64, baseline: Side, candidate: Side) -> Self {
-        let (status, diff) = compare_sides(&baseline, &candidate);
+    fn new(
+        plan: Plan<'_>,
+        index: usize,
+        id: String,
+        as_of: i64,
+        baseline: Side,
+        candidate: Side,
+    ) -> Self {
+        let (status, diff) = compare_sides(plan, &baseline, &candidate);
         Self {
             schema_version: SCHEMA_VERSION,
             index,
@@ -238,7 +286,11 @@ impl Comparison {
     }
 }
 
-fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Diff>) {
+fn compare_sides(
+    plan: Plan<'_>,
+    baseline: &Side,
+    candidate: &Side,
+) -> (&'static str, Option<Diff>) {
     match (&baseline.decision, &candidate.decision) {
         (Some(old), Some(new)) => {
             let (fields, output_fields) = changed_fields(old, new);
@@ -246,6 +298,8 @@ fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Dif
                 "comparable",
                 Some(Diff {
                     changed: old != new,
+                    destinations_changed: plan.baseline.destinations(old)
+                        != plan.candidate.destinations(new),
                     outcome_changed: old["outcome"] != new["outcome"],
                     fields,
                     output_fields,
@@ -299,10 +353,7 @@ pub fn run(
         check(&cancelled)?;
         let Some(row) = rows.next() else { break };
         let Row { id, record } = row?;
-        let (base, candidate) =
-            tape::compare(plan.baseline, plan.candidate, &record, None, &cancelled)?;
-        check(&cancelled)?;
-        let row = Comparison::new(count, id, record.as_of, base, candidate);
+        let row = plan.compare_at(count, id, &record, &cancelled)?;
         sink(&row)?;
         stats.add(&row);
         count += 1;

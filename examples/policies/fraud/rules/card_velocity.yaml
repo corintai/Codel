@@ -3,6 +3,6 @@ import:
 
 rule:
   - id: frequent_declines
-    name: "十分钟内至少三次交易被拒"
+    name: "At least three declined transactions in ten minutes"
     when: feature.declines_10m >= 3
     score: 1

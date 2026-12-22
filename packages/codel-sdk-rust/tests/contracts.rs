@@ -691,6 +691,13 @@ fn optional_arguments_and_subscriber_projections_must_agree() {
         "actions: [{action: a, to: review, params: {id: case1}}]",
     );
     p.check_catalog(&c).unwrap();
+    let runtime = Runtime::from_json(&serde_json::to_vec(&doc).unwrap(), Path::new(".")).unwrap();
+    let record = p
+        .record_runtime(json!({"subject":"abc","n":1}), 10, &runtime)
+        .record;
+    assert!(record.result.is_ok());
+    assert_eq!(record.action_types["a"]["id"], "STRING");
+    assert_eq!(p.with_catalog(&c).unwrap().replay(&record).unwrap(), record);
     doc["provider"][0]["fields"] = json!(["missing"]);
     bad_binding(doc);
 }
@@ -1478,4 +1485,113 @@ fn dotted_list_names_keep_case_and_binding_during_replay() {
     let mut changed = saved;
     changed.observations[0].call.binding = "fraud.Emails".into();
     assert_eq!(bound.replay(&changed).unwrap_err().code, "E_REPLAY");
+}
+
+#[test]
+fn runtime_contract_errors_replay_and_candidates_check_their_own_types() {
+    use codel::{
+        backtest::{Plan, Status},
+        Call, Provider,
+    };
+    let src = r#"codel: "0.1"
+registry: [{when: "true", pipeline: check}]
+pipeline:
+  id: check
+  step: [{id: lookup, service: scoring.lookup, next: end}]
+  decision:
+    - when: service.lookup.score == null
+      results: {outcome: REVIEW}
+    - default: true
+      results:
+        outcome: APPROVE
+        actions:
+          - action: open_case
+            to: inbox
+            params: {score: "${service.lookup.score}"}
+"#;
+    let p = Policy::compile(
+        &["registry.yaml"],
+        "name: test\nfields: {id: {type: STRING, required: true}}",
+        |_| Ok(src.into()),
+    )
+    .unwrap();
+    let runtime = |ty| {
+        let config = json!({
+          "destinations":{"inbox":{"providers":["web"],"description":"Review",
+            "params":{"score":{"type":ty,"description":"Risk score"}}}},
+          "provider":[{"type":"http","id":"web","url":"http://127.0.0.1:1","path":"/case"}]
+        });
+        let mut rt =
+            Runtime::from_json(&serde_json::to_vec(&config).unwrap(), Path::new(".")).unwrap();
+        rt.register(
+            "scoring",
+            std::sync::Arc::new(|_: &Call| Ok(json!({"status":200,"body":{"score":7}}))),
+        )
+        .unwrap();
+        rt
+    };
+    let integer = runtime("INTEGER");
+    let string = runtime("STRING");
+    let base = p.with_runtime(&integer).unwrap();
+    let candidate = base.with_runtime(&string).unwrap();
+    let facts = json!({"id":"A"});
+    let good = base.record_runtime(facts.clone(), 10, &integer).record;
+    assert_eq!(good.result.as_ref().unwrap()["outcome"], "APPROVE");
+    let row = Plan {
+        baseline: &base,
+        candidate: &candidate,
+    }
+    .compare_record(&good, || false)
+    .unwrap();
+    assert_eq!(row.candidate.status, Status::Error);
+    assert_eq!(row.candidate.diagnostic.unwrap().code, "E_TYPE");
+    assert_eq!(
+        base.compare_record_strict(&candidate, &good)
+            .unwrap()
+            .result
+            .unwrap_err()
+            .code,
+        "E_TYPE"
+    );
+    let wrapped = |c: &Call| string.call(c);
+    let live = p.record_runtime(facts.clone(), 10, &string).record;
+    let detailed = p.record_detailed(facts.clone(), 10, &string).0;
+    for record in [
+        live,
+        detailed,
+        candidate.record(facts.clone(), 10, &wrapped),
+    ] {
+        assert_eq!(record.result.as_ref().unwrap_err().code, "E_TYPE");
+        let wire = serde_json::to_vec(&record).unwrap();
+        let saved = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(p.replay(&saved).unwrap(), record);
+        assert_eq!(candidate.replay(&saved).unwrap(), record);
+        assert_eq!(base.replay(&saved).unwrap_err().code, "E_REPLAY");
+        let backtest = Plan {
+            baseline: &candidate,
+            candidate: &base,
+        }
+        .compare_record(&saved, || false)
+        .unwrap();
+        assert_eq!(backtest.baseline.status, Status::Error);
+        assert_eq!(backtest.candidate.status, Status::Ok);
+        let mut changed = saved;
+        changed
+            .action_types
+            .get_mut("open_case")
+            .unwrap()
+            .insert("score".into(), "INTEGER".into());
+        assert_eq!(p.replay(&changed).unwrap_err().code, "E_REPLAY");
+    }
+    let task =
+        candidate.execute_with_async_provider(facts, 10, |call| std::future::ready(wrapped(&call)));
+    let mut task = std::pin::pin!(task);
+    let poll = std::future::Future::poll(
+        task.as_mut(),
+        &mut std::task::Context::from_waker(std::task::Waker::noop()),
+    );
+    let std::task::Poll::Ready(Err(error)) = poll else {
+        panic!("expected a type error")
+    };
+    assert_eq!(error.code, "E_TYPE");
 }

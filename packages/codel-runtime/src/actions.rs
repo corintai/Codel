@@ -480,15 +480,28 @@ impl Runtime {
         if !valid(request_id) || request_id.len() > 256 {
             return Err(binding("invalid request ID"));
         }
-        let request_hash = digest(&json!([
-            self.config.state_namespace,
-            p.revision,
-            facts,
-            as_of
-        ]));
+        let mut request = json!([self.config.state_namespace, p.revision, facts, as_of]);
+        // Object insertion order is not part of request identity, even if a
+        // downstream crate enables serde_json/preserve_order.
+        request.sort_all_objects();
+        let request_hash = format!("v2:{}", digest(&request));
         let journal = Journal::open(path, true)?;
         if let Some(mut entry) = journal.get(request_id)? {
-            if entry.request_hash != request_hash {
+            // Older journals used the original serialization. Keep their
+            // transaction IDs intact when the original bytes are retried.
+            let matches = if entry.request_hash.starts_with("v2:") {
+                entry.request_hash == request_hash
+            } else {
+                entry.request_hash == digest(&request)
+                    || entry.request_hash
+                        == digest(&json!([
+                            self.config.state_namespace,
+                            p.revision,
+                            facts,
+                            as_of
+                        ]))
+            };
+            if !matches {
                 return Err(err(
                     "E_REQUEST_ID",
                     "request ID already used for different input",
@@ -604,6 +617,13 @@ impl Runtime {
         }
         for r in &entry.receipts {
             if r.status != Status::Succeeded {
+                // An unchanged endpoint does not guarantee an unchanged
+                // contract. Recheck every frozen intent before any State I/O.
+                let intent = items(&entry.decision["actions"])
+                    .iter()
+                    .find(|a| a["action"] == r.action)
+                    .ok_or_else(invalid)?;
+                self.config.validate_intent(&r.to, intent)?;
                 self.config
                     .pending_provider(r)?
                     .live()?

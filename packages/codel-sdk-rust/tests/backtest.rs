@@ -85,6 +85,21 @@ fn run(a: &Policy, b: &Policy, records: Vec<Record>) -> (Vec<Value>, RunSummary)
 }
 
 #[test]
+fn destination_change_is_reported_separately_from_decision() {
+    let doc = LOOKUP.replace(
+        "outcome: APPROVE",
+        "outcome: APPROVE, actions: [{action: ticket, to: cases}]",
+    );
+    let a = policy(&doc);
+    let b = policy(&doc.replace("to: cases", "to: alerts"));
+    let (rows, report) = run(&a, &b, vec![record(&a, false, Some(7))]);
+    assert_eq!(rows[0]["diff"]["changed"], false);
+    assert_eq!(rows[0]["diff"]["destinations_changed"], true);
+    assert_eq!(report.summary["changed"], 0);
+    assert_eq!(report.summary["destinations_changed"], 1);
+}
+
+#[test]
 fn r0_record_once_replay_without_state_io() {
     let p = policy(STATE);
     let calls = AtomicUsize::new(0);
@@ -221,6 +236,30 @@ fn r5_r6_ambiguous_responses_equal_replies_and_parallel_bounds() {
             records.push(record(&base, trace, v));
         }
     }
+    let plan = Plan {
+        baseline: &base,
+        candidate: &one,
+    };
+    let single = plan.compare_record(&records[0], || false).unwrap();
+    assert_eq!(single.status, "missing");
+    assert_eq!(
+        single.candidate.diagnostic.unwrap().candidate_indices,
+        vec![0, 1]
+    );
+    assert_eq!(
+        plan.compare_record(&records[0], || true).unwrap_err().code,
+        "E_CANCELLED"
+    );
+    let e = base.compare_record_strict(&one, &records[0]).unwrap_err();
+    assert_eq!(e.code, "E_INCOMPARABLE");
+    assert!(e.message.contains("ambiguous_observation"));
+    assert!(base.compare_record_strict(&base, &records[0]).is_ok());
+    let mut forged = records[0].clone();
+    forged.result = Ok(json!({"outcome":"APPROVE", "set":{"x":1}}));
+    assert_eq!(
+        base.compare_record_strict(&one, &forged).unwrap_err().code,
+        "E_REPLAY"
+    );
     // Historical diff keeps its first-match behavior.
     assert_eq!(
         base.compare_record(&one, &records[0])

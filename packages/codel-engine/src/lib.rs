@@ -27,6 +27,14 @@ pub type BatchReader<'a> = dyn Fn(&[Call]) -> Vec<Result<V>> + Send + Sync + 'a;
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
     fn call(&self, call: &Call) -> Result<V>;
+    /// Return a trusted scalar signature without exposing the delivery configuration.
+    fn action_parameter_type(&self, _destination: &str, _key: &str) -> Option<&str> {
+        None
+    }
+    /// Check resolved parameters before State commit, without delivering the Action.
+    fn validate_action(&self, _destination: &str, _intent: &V) -> Result<()> {
+        Ok(())
+    }
     /// Bind clocks and other per-request resources once, before any provider I/O.
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         None
@@ -102,8 +110,12 @@ impl Default for ExecutionLimits {
         }
     }
 }
+type ActionTypes = BTreeMap<String, BTreeMap<String, String>>;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Record {
+    /// Only types actually checked for routed intents. Never include credentials or endpoints.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub action_types: ActionTypes,
     pub limits: ExecutionLimits,
     pub revision: String,
     /// Absent for historical records and policies evaluated without an offline Catalog.
@@ -139,6 +151,7 @@ struct Run<'a> {
     record: Record,
     trace: bool,
     collect: bool,
+    replay_types: Option<&'a ActionTypes>,
     remaining: ExecutionLimits,
     vars: V,
     outputs: V,
@@ -349,6 +362,7 @@ fn new_run<'a>(
         details: None,
         diagnostics,
         collect,
+        replay_types: None,
         remaining: limits.clone(),
         p,
         provider,
@@ -364,6 +378,7 @@ fn new_run<'a>(
         baseline: BTreeMap::new(),
         formula: false,
         record: Record {
+            action_types: Default::default(),
             limits,
             revision: p.revision.clone(),
             catalog_revision: p.catalog_revision.clone(),
@@ -445,23 +460,36 @@ fn verify_record(
     }
     let reproduce = |trace| {
         let mut tape = rec.observations.iter();
-        let actual = evaluate_tape(p, rec, trace, |calls| {
-            if cancelled() {
-                return Err(err("E_CANCELLED", "replay cancelled").stage("replay"));
-            }
-            calls
-                .iter()
-                .map(|call| {
-                    tape.next()
-                        .filter(|o| o.call == *call)
-                        .map(|o| o.response.clone())
-                        .ok_or_else(mismatch)
-                })
-                .collect()
-        })
+        let mut actual = driver::evaluate_frozen(
+            p,
+            rec.facts.clone(),
+            rec.as_of,
+            rec.limits.clone(),
+            trace,
+            Some(&rec.action_types),
+            |calls| {
+                if cancelled() {
+                    return Err(err("E_CANCELLED", "replay cancelled").stage("replay"));
+                }
+                calls
+                    .iter()
+                    .map(|call| {
+                        tape.next()
+                            .filter(|o| o.call == *call)
+                            .map(|o| o.response.clone())
+                            .ok_or_else(mismatch)
+                    })
+                    .collect()
+            },
+        )
         .map_err(|(error, _)| *error)?;
         if tape.len() != 0 {
             return Err(mismatch());
+        }
+        // Older recordings did not carry dynamic signatures. A bound program
+        // still validates them, but the returned wire representation stays intact.
+        if rec.action_types.is_empty() {
+            actual.action_types.clear();
         }
         Ok(actual)
     };
@@ -482,6 +510,47 @@ fn verify_record(
     Ok(actual)
 }
 impl<'a> Run<'a> {
+    fn check_action_parameter(&mut self, decl: &V, key: &str, value: &V) -> Result<()> {
+        eval::scalar(value)?;
+        let id = text(&decl["id"]);
+        let destination = decl["to"].as_str();
+        let declared = decl["params"][key].as_str();
+        // Only baseline replay can supply a missing live signature. A bound
+        // declaration or an offline Catalog always takes precedence.
+        let ty = declared.or_else(|| {
+            let to = destination?;
+            match &self.provider {
+                driver::Driver::Inline(provider) => provider.action_parameter_type(to, key),
+                driver::Driver::Deferred(_)
+                    if self.p.catalog_revision.is_none() && decl.get("params").is_none() =>
+                {
+                    let ty = self.replay_types?.get(id)?.get(key)?.as_str();
+                    matches!(ty, "STRING" | "BOOLEAN" | "NUMBER" | "INTEGER").then_some(ty)
+                }
+                _ => None,
+            }
+        });
+        if let Some(ty) = ty {
+            // A live Record can also be verified against a matching offline
+            // Catalog. Preserve its original projection in that case.
+            if self.collect
+                && destination.is_some()
+                && (self.p.catalog_revision.is_none()
+                    || self.replay_types.is_some_and(|types| !types.is_empty()))
+            {
+                self.record
+                    .action_types
+                    .entry(id.to_owned())
+                    .or_default()
+                    .insert(key.to_owned(), ty.to_owned());
+            }
+            if !matches_type(value, ty) {
+                return Err(failure("invalid Action parameter type"));
+            }
+        }
+        Ok(())
+    }
+
     fn event(&mut self, kind: &str, data: V) {
         if self.trace {
             self.record
@@ -1028,14 +1097,13 @@ impl<'a> Run<'a> {
                 if let Some(params) = intent.get_mut("params") {
                     *params = self.values(params).await?;
                     for (key, value) in pairs(params) {
-                        eval::scalar(value)?;
-                        if decl["params"][key]
-                            .as_str()
-                            .is_some_and(|t| !matches_type(value, t))
-                        {
-                            return Err(failure("invalid Action parameter type"));
-                        }
+                        self.check_action_parameter(decl, key, value)?;
                     }
+                }
+                if let (Some(to), driver::Driver::Inline(provider)) =
+                    (decl["to"].as_str(), &self.provider)
+                {
+                    provider.validate_action(to, intent)?;
                 }
             }
         }

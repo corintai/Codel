@@ -158,6 +158,7 @@ impl RuntimeConfig {
         let c = self
             .contracts
             .get(to)
+            .filter(|contract| contract["type"] == "action" && self.deliveries.contains_key(to))
             .ok_or_else(|| mismatch(to, "unknown Action destination"))?;
         check_names(to, &c["params"], pairs(&decl["params"]).map(|(k, _)| k))
     }

@@ -353,12 +353,28 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             journal,
         );
     }
-    if op == "replay" {
+    if op == "check_catalog" {
+        let catalog = codel::ResourceCatalog::try_from(req["catalog"].take())?;
+        policy.check_catalog(&catalog)?;
+        return Ok(json!(catalog.revision()));
+    }
+    if matches!(op.as_str(), "replay" | "simulate") {
         let tape: Record = match req["record"].take() {
             Value::String(raw) => codel::strict_json(raw.as_bytes()).map_err(|_| bad())?,
             value => serde_json::from_value(value).map_err(|_| bad())?,
         };
-        return policy.replay(&tape)?.result;
+        let bound;
+        let policy = if let Some(catalog) = req.get_mut("catalog").filter(|c| !c.is_null()) {
+            bound = policy.with_catalog(&codel::ResourceCatalog::try_from(catalog.take())?)?;
+            &bound
+        } else {
+            policy
+        };
+        return if op == "simulate" {
+            policy.simulate_record(&tape)?.result
+        } else {
+            policy.replay(&tape)?.result
+        };
     }
     let as_of = req["as_of"].as_i64().ok_or_else(bad)?;
     let provider = |call: &Call| {
@@ -409,6 +425,37 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
                 .map(Value::Array)
         }
         "execute" => policy.execute(facts, as_of, provider),
+        "record_detailed" => {
+            let (record, details) = match runtime.as_ref() {
+                Some(rt) => {
+                    let proofs = codel::Proofs::default();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    let (record, details) = policy.record_detailed(
+                        facts,
+                        as_of,
+                        &rt.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
+                    );
+                    (
+                        rt.attach_evidence(record, proofs.into_inner().map_err(|_| bad())?),
+                        details,
+                    )
+                }
+                None => {
+                    let (record, details) = policy.record_detailed(facts, as_of, provider);
+                    (record.into(), details)
+                }
+            };
+            // JavaScript needs the raw tape to preserve numeric wire types.
+            let tape = if req["raw"] == true {
+                Value::String(serde_json::to_string(&record).map_err(|_| bad())?)
+            } else {
+                json!(record)
+            };
+            Ok(json!({"record": tape, "details": {
+                "pipeline": details.pipeline, "features": details.features,
+                "summary": details.summary, "truncated": details.truncated
+            }}))
+        }
         "record" | "record_json" => {
             let tape = match runtime.as_ref() {
                 Some(rt) => policy.record_runtime(facts, as_of, rt),

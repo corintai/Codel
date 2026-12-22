@@ -176,7 +176,15 @@ class Policy {
   record(facts, asOf) {
     return new CodelRecord(request({ op: 'record_json', handle: this.handle, facts, as_of: asOf }, this.provider))
   }
-  replay(record) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record }) }
+  recordDetailed(facts, asOf) {
+    const { record, details } = request({ op: 'record_detailed', raw: true, handle: this.handle, facts, as_of: asOf }, this.provider)
+    return { record: new CodelRecord(record), details }
+  }
+  checkCatalog(catalog) { return request({ op: 'check_catalog', handle: this.handle, catalog }) }
+  simulate(record, catalog) {
+    return request({ op: 'simulate', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record, catalog })
+  }
+  replay(record, catalog) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record, catalog }) }
   close() { request({ op: 'close', handle: this.handle }); this.handle = 0 }
 }
 class Engine extends Policy {

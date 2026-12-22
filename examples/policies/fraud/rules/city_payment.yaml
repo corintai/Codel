@@ -3,6 +3,6 @@ import:
 
 rule:
   - id: unfamiliar_city
-    name: "近七天在该城市无成功支付"
+    name: "No successful payments in this city in the past seven days"
     when: feature.city_payments_7d == 0
     score: 1

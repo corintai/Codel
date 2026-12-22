@@ -23,6 +23,7 @@ from bindings import PLATFORMS, pack_npm
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTES = "## Changes\n\n- Example\n- 包含中文"
+PUBLISHER = {"permissions": {"push": True}}
 INITIAL = {"version": "0.2.0", "build": 0, "date": None, "changelog": []}
 
 
@@ -57,6 +58,36 @@ class Metadata(unittest.TestCase):
                 self.assertRaises(SystemExit),
             ):
                 github.green("sha")
+
+    def test_main_hint_reads_the_advertised_commit_without_fetch(self):
+        remote = {"version": "0.3.0", "build": 17}
+        blob = {"encoding": "base64", "content": base64.b64encode(json.dumps(remote).encode()).decode()}
+        with patch.object(prepare, "git", return_value="abc refs/heads/main") as git, \
+                patch.object(prepare, "api", return_value=blob) as api, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            prepare.show_main("def", INITIAL)
+            git.assert_called_once_with("ls-remote", "--refs", "origin", "refs/heads/main")
+            api.assert_called_once_with("contents/version.json?ref=abc")
+            self.assertIn("v0.3.0 (build 17)", output.getvalue())
+            self.assertIn("HEAD differs", output.getvalue())
+
+    def test_release_slot_requires_confirmed_push_access_before_listing_drafts(self):
+        for repo in ({}, {"permissions": None}, {"permissions": {}},
+                     {"permissions": {"push": False}}, {"permissions": {"push": "false"}}):
+            with self.subTest(repo=repo), patch.object(github, "output", return_value=json.dumps(repo)) as call:
+                with self.assertRaisesRegex(SystemExit, "push access"):
+                    prepare.check_release_slot("v0.3.1")
+                call.assert_called_once_with("gh", "api", f"repos/{version.REPO}")
+
+    def test_release_slot_checks_later_pages_and_propagates_failure(self):
+        page = [{"tag_name": "v0.3.10", "draft": True}] * 100
+        with patch.object(prepare, "api", side_effect=[PUBLISHER, page, [{"tag_name": "v0.3.1", "draft": True}]]) as api:
+            with self.assertRaisesRegex(SystemExit, "GitHub draft"):
+                prepare.check_release_slot("v0.3.1")
+            api.assert_called_with("releases?per_page=100&page=2")
+        with patch.object(prepare, "api", side_effect=[PUBLISHER, subprocess.CalledProcessError(1, "gh")]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                prepare.check_release_slot("v0.3.1")
 
     def test_registry_collision(self):
         p = Path("file.tgz")
@@ -314,7 +345,7 @@ class Sandbox(unittest.TestCase):
         latest = self.enterContext(patch.object(prepare, "latest", return_value=None))
         self.enterContext(patch.object(prepare, "green"))
         dispatch = self.enterContext(patch.object(prepare, "dispatch"))
-        self.enterContext(patch.object(prepare, "api", return_value=[]))
+        self.enterContext(patch.object(prepare, "api", side_effect=lambda endpoint="": [] if endpoint else PUBLISHER))
         self.enterContext(
             patch.object(prepare, "check", side_effect=lambda: json.loads(version.VERSION.read_text()))
         )
@@ -376,3 +407,105 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(dispatch.call_args.args[0], "v0.3.0")
         self.assertIn('version = "=0.3.0"', Path("Cargo.toml").read_text())
         self.assertEqual(json.loads((version.NODE / "package.json").read_text())["version"], "0.3.0")
+
+        # An untagged metadata bump must never silently skip a version or
+        # overwrite any already published artifact.
+        latest.return_value = "v0.3.0"
+        prepared = {**data, "version": "0.3.1", "build": 209912010831, "date": "2099-12-01"}
+        for path, text in version.replacements(prepared).items():
+            path.write_text(text)
+        git("commit", "-qam", "prepare release")
+        git("push", "-q", "origin", "main")
+        head = git("rev-parse", "HEAD")
+        dispatch.reset_mock()
+        with patch.object(publish, "fetch", return_value=None) as fetch:
+            draft = {"tag_name": "v0.3.1", "draft": True}
+            for mode in ("--preflight", "--tag-prepared"):
+                with patch.object(prepare, "api", return_value={"permissions": {"push": False}}):
+                    with self.assertRaisesRegex(SystemExit, "push access"):
+                        invoke(mode)
+                with patch.object(prepare, "api", side_effect=[PUBLISHER, [draft]]):
+                    with self.assertRaisesRegex(SystemExit, "GitHub draft"):
+                        invoke(mode)
+            fetch.assert_not_called()
+            with patch.object(prepare, "api", side_effect=[PUBLISHER, [], PUBLISHER, [draft]]):
+                with self.assertRaisesRegex(SystemExit, "GitHub draft"):
+                    invoke("--tag-prepared", answers=["v0.3.1"])
+            with patch.object(prepare, "api", side_effect=[PUBLISHER, [], {}]):
+                with self.assertRaisesRegex(SystemExit, "push access"):
+                    invoke("--tag-prepared", answers=["v0.3.1"])
+
+            # Main advances while reading the second page after confirmation.
+            with patch.object(prepare, "remote_main", return_value=head) as remote_main:
+                pages = iter([[], [{"tag_name": "v0.2.0", "draft": False}] * 100, []])
+
+                def scan(endpoint=""):
+                    if not endpoint:
+                        return PUBLISHER
+                    if endpoint.endswith("page=2"):
+                        remote_main.return_value = "new-head"
+                    return next(pages)
+
+                with patch.object(prepare, "api", side_effect=scan):
+                    with self.assertRaisesRegex(SystemExit, "Main changed"):
+                        invoke("--tag-prepared", answers=["v0.3.1"])
+            self.assertEqual(git("tag", "--list", "v0.3.1"), "")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                invoke("--preflight")
+            self.assertIn(f"origin/main at {head} has v0.3.1", output.getvalue())
+            self.assertNotIn("HEAD differs", output.getvalue())
+            invoke("--tag-prepared", answers=["no"])
+            fetch.side_effect = lambda url: {"versions":{"0.3.1":{}}} if "npmjs" in url else None
+            with self.assertRaisesRegex(SystemExit, "existing uploads"):
+                invoke("--tag-prepared")
+            self.assertEqual(git("tag", "--list", "v0.3.1"), "")
+            dispatch.assert_not_called()
+            fetch.side_effect = None
+            tag = "v0.3.1"
+            for args in [(tag, head), ("-a", tag, "-m", "wrong commit", start)]:
+                git("tag", *args)
+                with self.assertRaisesRegex(SystemExit, "annotated tag at the prepared commit"):
+                    invoke("--preflight")
+                git("tag", "-d", tag)
+
+            def interrupt(*args):
+                if args[0] == "push":
+                    raise subprocess.CalledProcessError(1, args)
+                return git(*args)
+
+            with patch.object(prepare, "git", side_effect=interrupt):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    invoke("--tag-prepared", answers=["v0.3.1"])
+            local = git("rev-parse", f"refs/tags/{tag}")
+            with self.assertRaisesRegex(SystemExit, "missing on origin"):
+                invoke("--resume", answers=["y"])
+            dispatch.assert_not_called()
+            invoke("--preflight")
+            invoke("--tag-prepared", answers=["v0.3.1"])
+            self.assertEqual(prepare.tag_objects(tag), (local, local))
+            dispatch.assert_called_once_with(tag, head, prepared)
+            git("tag", "-d", tag)
+            invoke("--resume", answers=["y"])
+            self.assertEqual(prepare.tag_objects(tag), (local, local))
+            git("tag", "-f", "-a", tag, "-m", "conflict", head)
+            with self.assertRaisesRegex(SystemExit, "conflicts"):
+                invoke("--preflight")
+            git("tag", "-d", tag)
+            git("fetch", "origin", "--tags")
+            with self.assertRaisesRegex(SystemExit, "exists"):
+                invoke("--tag-prepared")
+
+            # A concurrent update during push leaves a recoverable tag but must
+            # not trigger the release workflow automatically.
+            dispatch.reset_mock()
+            next_build = {**prepared, "version": "0.3.2", "build": 209912010832}
+            for path, text in version.replacements(next_build).items():
+                path.write_text(text)
+            git("commit", "-qam", "prepare next build")
+            git("push", "-q", "origin", "main")
+            head = git("rev-parse", "HEAD")
+            with patch.object(prepare, "remote_main", side_effect=[head, "new-head"]):
+                with self.assertRaisesRegex(SystemExit, "Main changed while pushing"):
+                    invoke("--tag-prepared", answers=["v0.3.2"])
+            self.assertEqual(prepare.published_tag("v0.3.2"), head)
+            dispatch.assert_not_called()

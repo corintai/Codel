@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: login
-  name: "登录名单、设备关联及短时行为筛查"
+  name: "Check login lists, device links and recent activity"
 
   step:
     - id: restricted_account_links

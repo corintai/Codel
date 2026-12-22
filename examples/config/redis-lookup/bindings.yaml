@@ -6,12 +6,12 @@ provider:
     key_prefix: "balance:"
     feature_sources:
       account_balances:
-        description: "按租户和账户查询余额信息"
+        description: "Look up balances by tenant and account"
         lookup:
           keys: [tenant_id, account_id]
         format: hash
         fields:
-          outstanding: {type: INTEGER, description: "未结清金额，单位为分"}
+          outstanding: {type: INTEGER, description: "Outstanding amount in cents"}
 
   - id: limits_redis
     type: kv
@@ -20,10 +20,10 @@ provider:
     key_prefix: "limit:"
     feature_sources:
       account_limits:
-        description: "按租户和账户查询额度"
+        description: "Look up credit limits by tenant and account"
         lookup:
           keys: [tenant_id, account_id]
-        value: {type: INTEGER, description: "账户额度，单位为分"}
+        value: {type: INTEGER, description: "Account credit limit in cents"}
 
   - id: accounts_redis
     type: kv
@@ -32,9 +32,9 @@ provider:
     key_prefix: "account:"
     feature_sources:
       account_profiles:
-        description: "账户状态，存储为 JSON 对象"
+        description: "Account status stored as a JSON object"
         lookup:
           keys: [tenant_id, account_id]
         format: json
         fields:
-          active: {type: BOOLEAN, description: "账户是否可用"}
+          active: {type: BOOLEAN, description: "Whether the account is active"}

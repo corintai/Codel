@@ -28,6 +28,42 @@ publish. A tag push alone does not start it.
   for every package, including the SDK and CLI platform packages. Keep
   credentials out of the checkout and release notes.
 
+## Recover a prepared version with no tag
+
+If main already contains a newer version and build than the latest stable
+release, run `./scripts/release.sh --preflight` from a clean checkout with
+the previous stable tag available. It prints the commit, version and build
+on `origin/main` without fetching into the checkout. If HEAD differs, the
+check still examines the local candidate. Repeat it on synchronized main
+before tagging.
+
+Authenticate `gh` with repository write access so GitHub includes draft
+releases. Before each scan, the script checks that GitHub reports
+`permissions.push` as true for the identity used by `gh`. Missing or
+insufficient permissions stop the scan even if Git can push.
+The check stops on a matching release tag, including a draft or
+prerelease, or an existing package in a public registry. Inspect the
+existing artifacts and recover the original release before proceeding.
+GitHub and registry query failures stop the check. Preflight publishes
+nothing.
+
+After verifying the committed notes and source, use
+`./scripts/release.sh --tag-prepared` to repeat the checks on green main
+and confirm the exact tag. This reuses the existing version and build.
+After confirmation the script repeats the release scan, then checks
+local and remote main against the approved commit before tagging.
+If remote main changes during the push, the tag stays on origin and
+the script stops before triggering the workflow. Inspect both commits
+and the tag before deciding whether to resume.
+
+If the tag push was interrupted, run `--preflight` again. A local-only
+annotated tag pointing at the prepared commit can be reused by
+`--tag-prepared` after the usual checks and confirmation. The script pushes
+the same tag object without forcing an update. If origin already has the
+matching tag, use `--resume`. A fresh checkout can fetch it during sync.
+Conflicting tag objects, including different annotations for the same
+commit, require manual inspection. Never dispatch from a local-only tag.
+
 ## Steps
 
 1. Merge the feature PRs and wait for main CI. Run `git switch main`.
@@ -76,7 +112,7 @@ manifest still identifies the intended supported versions.
 The workflow tests the unpacked CLI, Python wheels and npm packages on
 Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
-consumer. Java and Go stay in source contract tests.
+consumer. Java and Go stay in source contract tests. The Java Maven project version is local to those tests and is outside the published package version checks.
 
 ### Package READMEs
 
@@ -235,6 +271,10 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Verify draft visibility and recheck main around prepared tag pushes. |
+| 2026-12-22 | Check for GitHub drafts and display the remote main version during preflight. |
+| 2026-12-22 | Explain how to retry an interrupted prepared tag push. |
+| 2026-12-22 | Check for existing packages before tagging an already prepared version. |
 | 2026-12-21 | Map package descriptions and verify installed README content. |
 | 2026-12-16 | Verify the offline language specification and opt-in CLI toolkit in release packages. |
 | 2026-12-16 | Separate language version status changes from product releases. |

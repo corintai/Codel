@@ -11,7 +11,7 @@ to apply and what action to request. Run the same policy in the CLI and
 your application to decide whether to approve a loan, challenge a login
 or let an agent spend a budget.
 
-[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [Interactive examples](#try-codel-in-your-terminal) · [Documentation](docs/README.md) · [Specification](spec/README.md)
+[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [Interactive examples](#try-codel-in-your-terminal) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [中文说明](#中文说明)
 
 ## Why Codel?
 
@@ -172,6 +172,34 @@ proposed threshold against recorded requests.
 - [Write a policy](docs/guides/policy-authoring.md) · [Explore the examples](docs/examples.md) · [Model business decisions](docs/domain-modeling.md)
 - [CLI reference](docs/cli/README.md) · [Runtime configuration](docs/runtime/README.md) · [Architecture](docs/architecture.md)
 - [Performance](docs/runbooks/testing.md#performance) · [Release runbook](docs/runbooks/releasing.md)
+
+## 中文说明
+
+Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你可以自己编写 YAML 策略，也可以让 AI 智能体协助起草。策略定义要查询的数据、判断条件和后续动作。执行策略无需调用大语言模型，同一份策略可以在命令行和应用中运行。
+
+### 从贷款审批开始
+
+准备好 Bash、Python 3.11 或更高版本，以及带 Cargo 的稳定版 Rust。在仓库根目录运行以下命令，首次运行时脚本会从源码构建命令行工具。
+
+```sh
+./quickstart.sh -p risk --group underwrite
+```
+
+在这组[贷款审批用例](examples/test/risk/cases.json)中，申请人月收入为 10,000 元，已有月还款额为 2,000 元。[审批策略](examples/policies/risk/pipelines/underwrite.yaml)将已有月还款额与新增月供相加，再除以月收入。保持其他条件不变，新增月供只差 1 元就可能改变审批结果。
+
+| 新增月供 | 月还款总额占收入的比例 | 审批结果 |
+|---:|---:|---|
+| 2,000 元 | 40% | 通过（`APPROVE`） |
+| 2,001 元 | 40.01% | 人工复核（`REVIEW`） |
+| 4,000 元 | 60% | 拒绝（`DECLINE`） |
+
+### 浏览其他示例
+
+运行 `./quickstart.sh`，从英文菜单中选择信贷风控、反欺诈、数据安全或智能体治理场景。示例使用合成数据，只展示策略返回的动作，不实际发送通知或发起交易。
+
+- [策略](examples/policies/)定义如何决策，[资源绑定](examples/config/)指定数据和服务的来源，[测试用例](examples/test/)给出请求和预期结果。
+- 使用 `--group` 指定流程 ID，使用 `--case` 指定用例 ID 或唯一的英文名称。脚本中建议使用稳定的用例 ID。运行 `./quickstart.sh -p agent-governance --group quota --case quota-exhausted`，可以看到同一任务的第三次工具调用申请为何被暂缓。
+- 运行 `./quickstart.sh --all` 可验证全部 80 个本地用例。要运行包含数据库场景的全部 112 个用例，请参阅[数据库测试指南](docs/guides/quickstart.md#test-database-bindings)。
 
 ## License
 

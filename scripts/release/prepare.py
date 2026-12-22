@@ -1,6 +1,7 @@
 """Run locally after a merge. Only an explicit confirmation can change main."""
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -150,10 +151,27 @@ def sync():
     return git("rev-parse", "HEAD")
 
 
+def tag_objects(tag):
+    """Compare tag object IDs, so two annotations of one commit cannot be confused."""
+    ref = f"refs/tags/{tag}"
+    local = git("rev-parse", ref) if git("tag", "--list", tag) else None
+    listing = git("ls-remote", "--refs", "origin", ref)
+    remote = listing.split()[0] if listing else None
+    require(not (local and remote and local != remote), f"{tag} conflicts with origin. Inspect both tags.")
+    return local, remote
+
+
+def published_tag(tag):
+    local, remote = tag_objects(tag)
+    require(remote, f"{tag} is missing on origin. Verify main and retry --tag-prepared for a local-only tag.")
+    require(local == remote, f"Fetch {tag} from origin before resuming.")
+    return git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+
+
 def dispatch(tag, sha, data, *, workflow_ref=None):
     print(f"Waiting for CI on {sha}. After an interruption run ./scripts/release.sh --resume")
     green(sha, wait=True)
-    require(git("rev-parse", f"refs/tags/{tag}^{{commit}}") == sha, "Tag moved")
+    require(published_tag(tag) == sha, "Tag moved")
     subprocess.run(
         [
             "gh",
@@ -175,11 +193,84 @@ def dispatch(tag, sha, data, *, workflow_ref=None):
     )
 
 
+def remote_main():
+    listing = git("ls-remote", "--refs", "origin", "refs/heads/main")
+    require(listing, "Missing origin/main")
+    return listing.split()[0]
+
+
+def show_main(sha, current):
+    remote = remote_main()
+    data = current
+    if remote != sha:
+        # Read the exact advertised commit even on a shallow or stale checkout.
+        blob = api(f"contents/version.json?ref={remote}")
+        require(blob["encoding"] == "base64", "Unexpected origin/main version encoding")
+        data = json.loads(base64.b64decode(blob["content"]))
+    print(f"origin/main at {remote} has v{data['version']} (build {data['build']}).")
+    if remote != sha:
+        print("Warning: HEAD differs from origin/main. Recheck on synchronized main before tagging.")
+
+
+def check_release_slot(tag):
+    # Git and gh can use different identities. A successful read can omit drafts.
+    permissions = api().get("permissions")
+    require(isinstance(permissions, dict) and permissions.get("push") is True,
+            f"Cannot verify draft releases. Authenticate gh with push access to {REPO}.")
+    # The by-tag endpoint misses drafts. Inspect every page visible to the publisher.
+    page = 1
+    while True:
+        releases = api(f"releases?per_page=100&page={page}")
+        for release in releases:
+            if release["tag_name"] == tag:
+                kind = "draft" if release["draft"] else "published release"
+                raise SystemExit(f"GitHub {kind} already exists for {tag}. Inspect it before tagging.")
+        if len(releases) < 100:
+            return
+        page += 1
+
+
+def check_prepared(current, previous):
+    """Validate an already committed version without modifying Git or any registry."""
+    from bindings import PLATFORMS
+    from publish import fetch
+    from version import CRATES
+
+    validate(current)
+    version = current["version"]
+    tag = "v" + version
+    require(previous and parse(version) > parse(previous["version"])
+            and current["build"] > previous["build"], "Expected a newer prepared release")
+    local, remote = tag_objects(tag)
+    require(not remote, f"{tag} exists on origin. Inspect the tag and use --resume.")
+    if local:
+        require(git("cat-file", "-t", local) == "tag"
+                and git("rev-parse", f"{local}^{{commit}}") == git("rev-parse", "HEAD"),
+                f"{tag} must be an annotated tag at the prepared commit")
+        print(f"Reusing local-only annotated tag {tag} ({local}).")
+    check_release_slot(tag)
+    published = []
+    for name in CRATES:
+        if fetch(f"https://crates.io/api/v1/crates/{name}/{version}") is not None:
+            published.append(f"crates.io/{name}")
+    if fetch(f"https://pypi.org/pypi/corint-codel/{version}/json") is not None:
+        published.append("PyPI/corint-codel")
+    for name in ("codel", "codel-cli"):
+        for suffix in ("", *(f"-{platform}" for platform in PLATFORMS)):
+            info = fetch(f"https://registry.npmjs.org/@corint%2f{name}{suffix}")
+            if info is not None and version in info["versions"]:
+                published.append(f"npm/@corint/{name}{suffix}")
+    require(not published, f"Inspect existing uploads and their source before tagging {tag}: {published}")
+    return tag, local
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--preview", action="store_true", help="generate notes and a recommendation")
     modes.add_argument("--dry-run", action="store_true", help="review the plan without committing")
+    modes.add_argument("--preflight", action="store_true", help="check an untagged prepared release without writes")
+    modes.add_argument("--tag-prepared", action="store_true", help="confirm and tag a verified prepared release")
     modes.add_argument("--resume", action="store_true", help="retry the pending tagged release")
     parser.add_argument(
         "--use-main-workflow", action="store_true",
@@ -194,15 +285,45 @@ def main():
             re.search(r"[:/]" + re.escape(REPO) + r"(\.git)?$", remote, re.IGNORECASE),
             f"Unexpected origin for {REPO}",
         )
-    sha = sync()
+    if args.preflight:
+        sha = git("rev-parse", "HEAD")
+        require(not git("status", "--porcelain"), "Preflight requires a clean checkout")
+    else:
+        sha = sync()
     current = check()
+    if args.preflight:
+        show_main(sha, current)
     last = latest()
     previous = baseline(last, sha)
+    if args.preflight or args.tag_prepared:
+        tag, existing = check_prepared(current, previous)
+        print(f"Prepared {tag} at {sha} after {last}. No remote tag or public package found.")
+        print("\n".join(current["changelog"]))
+        if args.preflight:
+            return
+        green(sha)
+        if input(f"Type {tag} to publish the existing build at {sha}: ").strip() != tag:
+            return
+        check_release_slot(tag)
+        require(latest() == last, "Release changed during review")
+        require(tag_objects(tag) == (existing, None), "Tag changed during review")
+        clean()
+        require(git("rev-parse", "HEAD") == sha and remote_main() == sha,
+                "Main changed during review. Restart from synchronized main.")
+        if not existing:
+            git("tag", "-a", tag, "-m", f"Codel {tag}", sha)
+            existing = git("rev-parse", f"refs/tags/{tag}")
+        git("push", "origin", f"{existing}:refs/tags/{tag}")
+        require(published_tag(tag) == sha, "Tag moved")
+        require(remote_main() == sha,
+                f"Main changed while pushing {tag}. Inspect the published tag before using --resume.")
+        dispatch(tag, sha, current)
+        return
     if args.resume:
         validate(current)
         tag = "v" + current["version"]
         require(tag != last, "Already released")
-        ref = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+        ref = published_tag(tag)
         git("merge-base", "--is-ancestor", ref, sha)
         require(json.loads(git("show", f"{ref}:version.json")) == current, "Tag metadata mismatch")
         source = ""
@@ -214,7 +335,7 @@ def main():
         return
     require(
         current == previous if last else current["build"] == 0,
-        "An unpublished release or metadata drift exists. Inspect it or use --resume.",
+        "An unpublished release or metadata drift exists. Use --preflight for a prepared version or --resume for an existing tag.",
     )
     if last and not git("diff", "--name-only", last, sha):
         print(f"No changes since {last}")

@@ -159,7 +159,9 @@ reconstructs missing traces only after verification. The
 [offline driver](../../../packages/codel-engine/src/driver.rs) suspends
 at each call or parallel group. The [SDK matcher](../../../packages/codel-sdk-rust/src/backtest/tape.rs)
 uses the exact `Call` equality and ordering of `Policy::simulate`. Apply the
-[ambiguity check](#repeated-calls) only in `backtest`. Capture consumed
+[ambiguity check](#repeated-calls) in `backtest`, single-row
+`Plan::compare_record`, strict simulation and strict comparison.
+Capture consumed
 indices and the first unresolved call outside the policy's error handling.
 Stop serving calls at that point, suppress any subsequent commit and retain
 only the trace prefix before the gap. A fallback cannot turn missing
@@ -365,7 +367,8 @@ This conservative rule can exclude a changed policy that would eventually
 make both sequential calls. It prevents the first guessed reply from
 determining which calls appear later. Step names, source lines and trace
 availability never decide a match. Legacy `simulate`, `compare_record` and
-`diff --records` keep their existing first-match behavior.
+`diff --records` keep their existing first-match behavior by default.
+Use `--strict-evidence` to opt in when comparing Records with the CLI.
 
 ### P2-A supplemented Records
 
@@ -738,9 +741,16 @@ format. It is expanded for readability. Store it on one line on disk.
   },
   "diff": {"changed": true, "outcome_changed": false, "fields": ["set"],
            "output_fields": ["rate_bps"], "path_changed": false, "hits_changed": false,
-           "observations_changed": false, "source_substituted": false}
+           "observations_changed": false, "destinations_changed": false, "source_substituted": false}
 }
 ```
+
+The row flag `diff.destinations_changed` compares the ordered logical
+destinations of emitted Actions. The summary counts comparable rows with
+this flag under `destinations_changed`. The corresponding count in
+[`diff --records`](../../cli/backtesting.md#compare-action-destinations)
+is `effects.fields.destinations`. A routing change alone leaves `changed`
+at zero. Neither command verifies physical delivery.
 
 Use the engine decision verbatim. Share structural equality with
 [historical diff](../../../packages/codel-cli/src/history.rs). Object key
@@ -1011,6 +1021,9 @@ See the [acceptance criteria](acceptance.md) and [P3 cases](roadmap.md#p3-contin
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Map the destination flag and counts to historical diff reports. |
+| 2026-12-22 | Share ambiguity checks with strict SDK and CLI operations. |
+| 2026-12-22 | Report logical Action destination changes separately from decision changes. |
 | 2026-12-19 | Separate runnable checks from proposed continuous simulation. |
 | 2026-12-18 | Require a compiled parallel read for Service snapshots and supplements. |
 | 2026-12-18 | Distinguish Model deployments by logical asset in the paired example. |

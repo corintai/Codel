@@ -51,10 +51,10 @@ class MenuTests(unittest.TestCase):
                 for case in group["examples"]:
                     self.assertTrue(case["name_en"] and case["name_en"].isascii())
 
-    def test_legacy_title_and_id_select_the_same_group(self):
+    def test_title_and_id_select_the_same_group(self):
         args = ["scenario", "--domain", "risk", "--group", "underwrite"]
-        self.assertEqual(self.select("scenario", "risk", "贷前审批", ""), args)
-        self.assertEqual(options([*args, "--group", "贷前审批"]).group, ["underwrite"])
+        self.assertEqual(self.select("scenario", "risk", "Loan underwriting", ""), args)
+        self.assertEqual(options([*args, "--group", "Loan underwriting"]).group, ["underwrite"])
 
     def test_invalid_selection_back_and_group_order(self):
         args = self.select("?", "scenario", "risk", "0", "0", "all", "0",

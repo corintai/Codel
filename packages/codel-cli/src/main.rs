@@ -138,6 +138,9 @@ enum Command {
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
+        /// Reject conflicting replies for identical calls in an observation array.
+        #[arg(long, requires = "fixture", conflicts_with = "fixture_case")]
+        strict_evidence: bool,
         /// Load trusted Resource Bindings from a YAML or JSON file.
         #[arg(long)]
         bindings: Option<PathBuf>,
@@ -179,8 +182,8 @@ enum Command {
         /// Select an example Pipeline (repeatable).
         #[arg(long, requires = "examples", value_name = "PIPELINE")]
         group: Vec<String>,
-        /// Run through a named case of the selected example Pipeline.
-        #[arg(long, requires = "group", value_name = "NAME")]
+        /// Run through a case ID or display name in the selected example Pipeline.
+        #[arg(long, requires = "group", value_name = "ID_OR_NAME")]
         case: Option<String>,
         /// Expected decision or array of decisions, relative to the policy root.
         #[arg(long, default_value = "expected.json")]
@@ -214,6 +217,9 @@ enum Command {
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
+        /// Reject conflicting replies for identical calls in an observation array.
+        #[arg(long, requires = "fixture", conflicts_with = "fixture_case")]
+        strict_evidence: bool,
         /// Load trusted Resource Bindings from a YAML or JSON file.
         #[arg(long, conflicts_with = "fixture")]
         bindings: Option<PathBuf>,
@@ -302,6 +308,9 @@ enum Command {
         /// Reject changed effects, unresolved evidence and compatibility review flags.
         #[arg(long, requires = "records")]
         check_effects: bool,
+        /// Apply Backtest ambiguity checks to historical observations.
+        #[arg(long, requires = "records")]
+        strict_evidence: bool,
         /// Validate candidate Resource Bindings and run configured activation samples.
         #[arg(long, requires = "records")]
         target_bindings: Option<PathBuf>,
@@ -807,6 +816,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             evaluation,
             fixture,
             fixture_case,
+            strict_evidence,
             catalog,
             bindings,
             action_mode,
@@ -846,6 +856,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                         &time,
                         &path,
                         fixture_case.as_deref(),
+                        strict_evidence,
                         identity,
                     )?;
                     identity["as_of"] = json!(rec.as_of);
@@ -916,6 +927,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             record,
             fixture,
             fixture_case,
+            strict_evidence,
             catalog,
             bindings,
             profile,
@@ -943,6 +955,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     &time,
                     &path,
                     fixture_case.as_deref(),
+                    strict_evidence,
                     identity,
                 )?
                 .into()
@@ -1065,6 +1078,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             catalog,
             gate,
             check_effects,
+            strict_evidence,
             target_bindings,
             report,
         } => {
@@ -1076,7 +1090,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     base = base.with_catalog(c)?;
                     candidate = candidate.with_catalog(c)?;
                 }
-                let mut report = history::compare(&base, &candidate, &path)?;
+                let mut report = history::compare(&base, &candidate, &path, strict_evidence)?;
                 if let Some(c) = snapshot {
                     report["catalog_revision"] = json!(c.revision());
                 }

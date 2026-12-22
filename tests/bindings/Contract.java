@@ -15,7 +15,44 @@ public class Contract {
             if (Policy.capabilities().get("catalog_version").getAsInt() != 12 ||
                     !fixed.inspect("pipeline.screen").getAsJsonArray("impact").contains(new JsonPrimitive("registry.0")))
                 throw new AssertionError("policy inspection");
-            if (!fixed.catalog().equals(live.catalog()) ||
+            var catalog = live.catalog();
+            if (!catalog.getAsJsonObject("lists").has("flagged_devices"))
+                throw new AssertionError("empty list Catalog");
+            var detailed = fixed.recordDetailed(request, 0);
+            var pinnedRecord = detailed.getAsJsonObject("record");
+            if (!"screen".equals(detailed.getAsJsonObject("details").getAsJsonObject("pipeline").get("id").getAsString())
+                    || !pinnedRecord.get("observations").equals(fixed.record(request, 0).get("observations")))
+                throw new AssertionError("managed detailed record");
+            pinnedRecord.add("catalog_revision", live.catalog().get("revision"));
+            if (!fixed.replay(pinnedRecord, live.catalog()).get("outcome").getAsString().equals("REVIEW"))
+                throw new AssertionError("catalog replay");
+            try {
+                fixed.replay(pinnedRecord);
+                throw new AssertionError("missing Catalog");
+            } catch (RuntimeException expected) {
+                if (!expected.getMessage().contains("E_REPLAY")) throw expected;
+            }
+            if (!fixed.simulate(pinnedRecord, catalog).equals(pinnedRecord.getAsJsonObject("result").get("Ok")))
+                throw new AssertionError("catalog simulation");
+            try {
+                fixed.simulate(pinnedRecord);
+                throw new AssertionError("simulation requires the original Catalog");
+            } catch (RuntimeException expected) {
+                if (!expected.getMessage().contains("E_INCOMPARABLE")) throw expected;
+            }
+            var observations = pinnedRecord.getAsJsonArray("observations");
+            var conflict = observations.get(0).getAsJsonObject().deepCopy();
+            conflict.getAsJsonObject("response").addProperty("Ok", false);
+            observations.add(conflict);
+            try {
+                fixed.simulate(pinnedRecord, catalog);
+                throw new AssertionError("accepted ambiguous evidence");
+            } catch (RuntimeException expected) {
+                if (!expected.getMessage().contains("E_INCOMPARABLE")
+                        || !expected.getMessage().contains("ambiguous_observation")) throw expected;
+            }
+            if (!fixed.checkCatalog(live.catalog()).equals(fixed.catalog().get("revision").getAsString()) ||
+                    !fixed.catalog().equals(live.catalog()) ||
                     !"REVIEW".equals(live.execute(request, 0).get("outcome").getAsString()))
                 throw new AssertionError("in-memory bindings");
         }
@@ -78,6 +115,16 @@ public class Contract {
                 JsonObject input = new JsonObject();
                 input.addProperty("user_id", "alice");
                 var value = bound.execute(input, 120);
+                var tape = bound.record(input, 120);
+                var saved = bound.recordDetailed(input, 120).getAsJsonObject("record");
+                var evidence = saved.getAsJsonArray("evidence");
+                var freshness = saved.getAsJsonObject("feature_freshness");
+                if (evidence.size() != 1 ||
+                    !"transaction_count_5m".equals(evidence.get(0).getAsJsonObject().get("id").getAsString()) ||
+                    freshness.getAsJsonObject("transaction_count_5m").get("watermark").getAsInt() != 115 ||
+                    !evidence.equals(tape.get("evidence")) || !freshness.equals(tape.get("feature_freshness")) ||
+                    !bound.replay(saved).equals(value))
+                    throw new AssertionError("managed lookup evidence");
                 if (System.getenv("CODEL_TAPES") != null) {
                     String journal = Path.of(System.getenv("CODEL_TAPES"), "actions.sqlite").toString();
                     var report = bound.dispatch(input, 120, "rq_shared", journal);
@@ -136,7 +183,7 @@ public class Contract {
             }
             JsonObject result = p.execute(facts, 0);
             JsonObject tape = p.record(facts, 0);
-            if (!result.equals(p.replay(tape)) || tape.getAsJsonArray("trace").size() == 0
+            if (!result.equals(p.replay(tape)) || !result.equals(p.simulate(tape)) || tape.getAsJsonArray("trace").size() == 0
                 || !result.equals(JsonParser.parseString("{\"outcome\":\"APPROVE\",\"actions\":[{\"action\":\"QUEUE_REVIEW\"}]}"))
                 || !calls.equals(List.of("state", "state", "commit", "state", "state", "commit"))) {
                 throw new AssertionError();
@@ -185,12 +232,17 @@ public class Contract {
             if (System.getenv("CODEL_VERIFY_TAPES") != null) {
                 for (String name : List.of("python","java","node","go")) {
                     JsonObject tape = JsonParser.parseString(Files.readString(Path.of(folder,name+".json"))).getAsJsonObject();
-                    if (!p.replay(tape).equals(expected.get("numeric"))) throw new AssertionError();
+                    if (!p.replay(tape).equals(expected.get("numeric")) || !p.simulate(tape).equals(expected.get("numeric")))
+                        throw new AssertionError();
                 }
             } else {
                 JsonObject input = new JsonObject();
                 input.addProperty("amount",650);
                 input.addProperty("label","审批");
+                JsonObject detailed = p.recordDetailed(input, 0);
+                if (!detailed.getAsJsonObject("details").has("pipeline") ||
+                    !p.replay(detailed.getAsJsonObject("record")).equals(expected.get("numeric")))
+                    throw new AssertionError("invalid detailed record");
                 Files.writeString(Path.of(folder,"java.json"),p.record(input,0).toString());
             }
         }

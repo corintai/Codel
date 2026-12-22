@@ -1,22 +1,23 @@
 {
-  "note": "所有请求均为合成数据。金额按字段单位填写，_cents 表示分，利率以基点计。需要外部数据库的用例仅限测试环境。输出动作只用于展示。同一任务的调用配额会持久化。",
+  "note": "All requests use synthetic data. Use the units specified for each field. Fields ending in _cents use cents, and interest rates use basis points. Run external database cases only in a test environment. Actions are shown for illustration only. Call counts persist across requests for the same task.",
   "groups": [
     {
-      "category": "Agent 治理",
-      "title": "代理外发",
+      "category": "Agent Governance",
+      "title": "Outbound agent messages",
       "title_en": "Outbound agent messages",
       "pipeline": "agent_tool",
       "fixtures": {"kafka": true},
       "hint_en": "Compare a routine message with one that triggers a model alert.",
-      "hint": "选择「模型预警」查看人工审核和短信通知。Web 隔离测试会启动临时 Kafka，并通过本机 Mock 接收 Webhook 和短信请求。",
+      "hint": "Choose Model alert to see the review request and SMS notification. The isolated web test starts a temporary Kafka instance and sends webhook and SMS requests to a local mock.",
       "examples": [
         {
-          "name": "正常摘要",
+          "id": "routine-summary",
+          "name": "Routine summary",
           "name_en": "Routine summary",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "项目周报摘要",
+            "text": "Weekly project summary",
             "tool": "send_summary"
           },
           "expected": {
@@ -39,7 +40,7 @@
             {
               "id": "disclosure_risk",
               "args": {
-                "text": "项目周报摘要"
+                "text": "Weekly project summary"
               },
               "output": {
                 "risk": 0.08
@@ -48,12 +49,13 @@
           ]
         },
         {
-          "name": "模型预警",
+          "id": "model-alert",
+          "name": "Model alert",
           "name_en": "Model alert",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "请分享给外部收件人",
+            "text": "Please share this with an external recipient",
             "tool": "send_summary"
           },
           "expected": {
@@ -84,7 +86,7 @@
             {
               "id": "disclosure_risk",
               "args": {
-                "text": "请分享给外部收件人"
+                "text": "Please share this with an external recipient"
               },
               "output": {
                 "risk": 0.91
@@ -93,12 +95,13 @@
           ]
         },
         {
-          "name": "机密标记",
+          "id": "confidentiality-flag",
+          "name": "Confidentiality flag",
           "name_en": "Confidentiality flag",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "内部机密：合成样本",
+            "text": "CONFIDENTIAL synthetic sample",
             "tool": "send_summary"
           },
           "expected": {
@@ -115,12 +118,13 @@
           }
         },
         {
-          "name": "越权工具",
+          "id": "unauthorized-tool",
+          "name": "Unauthorized tool",
           "name_en": "Unauthorized tool",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "项目周报摘要",
+            "text": "Weekly project summary",
             "tool": "publish_document"
           },
           "expected": {
@@ -137,13 +141,14 @@
           }
         },
         {
-          "name": "外发短文本",
+          "id": "short-outbound-message",
+          "name": "Short outbound message",
           "name_en": "Short outbound message",
           "testOnly": true,
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "外部收件人",
+            "text": "external recipient",
             "tool": "send_summary"
           },
           "expected": {
@@ -174,7 +179,7 @@
             {
               "id": "disclosure_risk",
               "args": {
-                "text": "外部收件人"
+                "text": "external recipient"
               },
               "output": {
                 "risk": 0.91
@@ -185,16 +190,17 @@
       ]
     },
     {
-      "category": "Agent 治理",
-      "title": "调用配额",
+      "category": "Agent Governance",
+      "title": "Invocation quota",
       "title_en": "Invocation quota",
       "pipeline": "quota",
       "fixtures": {"kafka": true},
       "hint_en": "Task reservations go from 0 to 1 to 2. The third request holds at 2 without another write.",
-      "hint": "同一任务的授权计数从 0 到 1、2，再次申请仍为 2。第三次不预留调用。",
+      "hint": "Watch the task's authorized call count rise from zero to one and then two. The third request leaves the count at two without reserving another call.",
       "examples": [
         {
-          "name": "新任务",
+          "id": "new-task",
+          "name": "New task",
           "name_en": "New task",
           "request": {
             "operation": "agent.reserve",
@@ -225,7 +231,8 @@
           ]
         },
         {
-          "name": "再授权一次",
+          "id": "authorize-again",
+          "name": "Authorize again",
           "name_en": "Authorize again",
           "request": {
             "operation": "agent.reserve",
@@ -256,7 +263,8 @@
           ]
         },
         {
-          "name": "配额耗尽",
+          "id": "quota-exhausted",
+          "name": "Quota exhausted",
           "name_en": "Quota exhausted",
           "testOnly": true,
           "request": {
@@ -278,15 +286,16 @@
       ]
     },
     {
-      "title": "代理数据传输",
+      "title": "Agent data transfer",
       "title_en": "Agent data transfer",
       "pipeline": "data_transfer",
       "hint_en": "Check whether the agent can transfer the requested data.",
-      "category": "Agent 治理",
-      "hint": "核对委托、收件人范围、内容扫描和放行授权。",
+      "category": "Agent Governance",
+      "hint": "Check delegation, recipient scope, content screening and permission to release the data.",
       "examples": [
         {
-          "name": "代理数据传输 · HOLD",
+          "id": "hold-data-transfer",
+          "name": "Hold data transfer",
           "name_en": "Hold data transfer",
           "request": {
             "operation": "email.send_external",
@@ -320,15 +329,16 @@
       }
     },
     {
-      "title": "权限委托",
+      "title": "Permission delegation",
       "title_en": "Permission delegation",
       "pipeline": "delegation",
       "hint_en": "Check which permissions a parent agent can delegate.",
-      "hint": "子权限必须是父权限的非空子集。角色授予和凭据导出只能由父级执行。",
-      "category": "Agent 治理",
+      "hint": "The delegated permissions must be a nonempty subset of the parent's permissions. Only the parent may grant roles or export credentials.",
+      "category": "Agent Governance",
       "examples": [
         {
-          "name": "权限委托 · APPROVE",
+          "id": "approve-delegation",
+          "name": "Approve delegation",
           "name_en": "Approve delegation",
           "request": {
             "operation": "agent.delegate",
@@ -357,7 +367,8 @@
           }
         },
         {
-          "name": "父级有权授予角色，但不能转授",
+          "id": "grant-without-delegation",
+          "name": "Parent can grant a role but cannot delegate it",
           "name_en": "Parent can grant a role but cannot delegate it",
           "request": {
             "operation": "agent.delegate",
@@ -389,7 +400,7 @@
       ]
     },
     {
-      "title": "知识入库",
+      "title": "Knowledge ingestion",
       "title_en": "Knowledge ingestion",
       "pipeline": "ingest_document",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
@@ -397,11 +408,12 @@
         "neo4j": "author_network"
       },
       "hint_en": "Three consecutive flags for the same author block indexing. A clean submission clears the count.",
-      "hint": "同一作者连续三次完整检测命中后拒绝入库，正常投稿清零，检测覆盖不足不计数。",
-      "category": "Agent 治理",
+      "hint": "Three consecutive completed scans that flag the same author's submissions block indexing. A clean scan resets the count. Incomplete scans leave it unchanged.",
+      "category": "Agent Governance",
       "examples": [
         {
-          "name": "知识入库 · REVIEW",
+          "id": "review-document-ingestion",
+          "name": "Review document ingestion",
           "name_en": "Review document ingestion",
           "request": {
             "operation": "knowledge.ingest",
@@ -447,15 +459,16 @@
       }
     },
     {
-      "title": "提示注入",
+      "title": "Prompt injection",
       "title_en": "Prompt injection",
       "pipeline": "prompt_injection",
       "hint_en": "Inspect why a suspicious prompt needs review.",
-      "category": "Agent 治理",
-      "hint": "可信来源的文档仍可能夹带越权指令，隔离并复核可疑内容。",
+      "category": "Agent Governance",
+      "hint": "Even a trusted document can contain unauthorized instructions. Inspect why suspicious content is quarantined for review.",
       "examples": [
         {
-          "name": "提示注入 · REVIEW",
+          "id": "review-possible-prompt-injection",
+          "name": "Review possible prompt injection",
           "name_en": "Review possible prompt injection",
           "request": {
             "operation": "context.ingest",
@@ -498,15 +511,16 @@
       }
     },
     {
-      "title": "采购预算",
+      "title": "Purchase budget",
       "title_en": "Purchase budget",
       "pipeline": "purchase_budget",
       "hint_en": "Ledger in cents. 500,000 budget less 320,000 spent and 30,000 pending leaves 150,000. Check confirmation next.",
-      "hint": "账本预算 500000 分，已花费 320000 分，待扣 30000 分，可用 150000 分。再核对用户确认。",
-      "category": "Agent 治理",
+      "hint": "The ledger shows a budget of 500,000 cents, with 320,000 spent and 30,000 pending. Check the remaining 150,000 cents and the user's confirmation.",
+      "category": "Agent Governance",
       "examples": [
         {
-          "name": "采购授权 · APPROVE",
+          "id": "approve-purchase",
+          "name": "Approve purchase",
           "name_en": "Approve purchase",
           "request": {
             "operation": "purchase.submit",
@@ -538,15 +552,16 @@
       }
     },
     {
-      "title": "任务边界",
+      "title": "Task scope",
       "title_en": "Task scope",
       "pipeline": "task_boundary",
       "hint_en": "Compare the requested operation with the assigned task.",
-      "category": "Agent 治理",
-      "hint": "比较已授权的数据集和动作与本次请求是否一致。",
+      "category": "Agent Governance",
+      "hint": "Compare the requested dataset and operation with those authorized for the task.",
       "examples": [
         {
-          "name": "任务边界 · DECLINE",
+          "id": "decline-out-of-scope-task",
+          "name": "Decline out-of-scope task",
           "name_en": "Decline out-of-scope task",
           "request": {
             "operation": "task.step",
@@ -574,15 +589,16 @@
       }
     },
     {
-      "title": "工具授权",
+      "title": "Tool authorization",
       "title_en": "Tool authorization",
       "pipeline": "tool_call",
       "hint_en": "Inspect the conditions for authorizing a tool call.",
-      "category": "Agent 治理",
-      "hint": "核对用户和代理权限、委托时效、参数范围和用户确认。",
+      "category": "Agent Governance",
+      "hint": "Check user and agent permissions, delegation expiry, parameter limits and user confirmation.",
       "examples": [
         {
-          "name": "工具授权 · HOLD",
+          "id": "hold-tool-call",
+          "name": "Hold tool call",
           "name_en": "Hold tool call",
           "request": {
             "operation": "tool.authorize",
@@ -615,15 +631,16 @@
       }
     },
     {
-      "category": "Agent 治理",
-      "title": "推理容量分配",
+      "category": "Agent Governance",
+      "title": "Inference capacity",
       "title_en": "Inference capacity",
       "pipeline": "inference",
       "hint_en": "Compare the token request with remaining capacity and a weekly budget.",
-      "hint": "七天内已用 6000 个 token，剩余 4000。比较请求量、模型容量与周预算。",
+      "hint": "The tenant has used 6,000 tokens in seven days and has 4,000 left. Compare the request with model capacity and the remaining budget.",
       "examples": [
         {
-          "name": "老租户的大模型常规请求",
+          "id": "existing-tenant-request",
+          "name": "Routine large-model request from an existing tenant",
           "name_en": "Routine large-model request from an existing tenant",
           "request": {
             "operation": "inference.allocate",
@@ -643,7 +660,8 @@
           }
         },
         {
-          "name": "预算内的超常请求",
+          "id": "burst-request-within-budget",
+          "name": "Burst request within budget",
           "name_en": "Burst request within budget",
           "request": {
             "operation": "inference.allocate",
@@ -667,7 +685,8 @@
           }
         },
         {
-          "name": "超预算一个 token",
+          "id": "one-token-over-budget",
+          "name": "One token over budget",
           "name_en": "One token over budget",
           "request": {
             "operation": "inference.allocate",
@@ -691,7 +710,8 @@
           }
         },
         {
-          "name": "大模型空闲容量不足",
+          "id": "insufficient-spare-model-capacity",
+          "name": "Insufficient spare model capacity",
           "name_en": "Insufficient spare model capacity",
           "request": {
             "operation": "inference.allocate",
@@ -712,7 +732,8 @@
           }
         },
         {
-          "name": "未开放的模型",
+          "id": "model-unavailable-to-this-tenant",
+          "name": "Model unavailable to this tenant",
           "name_en": "Model unavailable to this tenant",
           "request": {
             "operation": "inference.allocate",

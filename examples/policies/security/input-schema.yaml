@@ -1,5 +1,5 @@
 name: security
-description: 安全。subject 是主体或交易编号。
+description: Data security. The subject field identifies the principal or transaction.
 
 fields:
   operation:

@@ -73,7 +73,10 @@ Both yield null in the policy.
 | reload_status | Engine handle | Active revision, worker mode and most recent reload result |
 | execute | handle, facts, as_of | Decision |
 | record | handle, facts, as_of | Record with result, trace and observations |
-| replay | handle, record | Reproduced decision without live callbacks |
+| record_detailed | handle, facts, as_of, optional raw | Record and details. Set raw to true for a serialized Record |
+| check_catalog | handle, catalog | Compatible Catalog revision |
+| replay | handle, record, optional catalog | Reproduced decision without live callbacks |
+| simulate | handle, record, optional catalog | Candidate decision from frozen inputs with strict observation matching |
 | close | handle | null |
 
 A `resume` request consumes its pending token once. Supply exactly one
@@ -144,4 +147,5 @@ Synchronous ABI callbacks stay on the calling thread and run serially.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Document strict simulation, Catalog checks and detailed recording. |
 | 2026-12-19 | Centralize the Embedded Codel bindings reference. |

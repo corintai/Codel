@@ -196,16 +196,16 @@ In `corint/risk`, open `features/balances.yaml`. Command-click or Ctrl-click
 ```yaml
 feature_sources:
   fund_reservations:
-    description: "账户资金预占记录，每条记录代表一次资金预占。"
+    description: "Account holds with one record per hold."
     timestamp: event_timestamp
     aggregate:
       dimensions: [account_id]
       methods: [SUM]
     fields:
-      account_id: {type: STRING, description: "资金所属账户的唯一标识"}
-      amount_cents: {type: INTEGER, description: "本次预占金额，单位为分"}
-      status: {type: STRING, description: "预占状态，pending 表示预占中，released 表示已释放"}
-      event_timestamp: {type: INTEGER, description: "预占发生时间，UTC Unix 时间戳，单位为秒"}
+      account_id: {type: STRING, description: "Unique ID of the account holding the funds"}
+      amount_cents: {type: INTEGER, description: "Hold amount in cents"}
+      status: {type: STRING, description: "Hold status (pending or released)"}
+      event_timestamp: {type: INTEGER, description: "Time the hold was placed in Unix seconds (UTC)"}
 ```
 
 The [`pending` Feature](../examples/policies/risk/features/balances.yaml)
@@ -217,7 +217,7 @@ the checkout root.
 ```sh
 home=$(mktemp -d)
 codel catalog refresh --home "$home" --bindings examples/config/risk/bindings.yaml
-codel catalog search --home "$home" "本次预占金额"
+codel catalog search --home "$home" "Hold amount"
 codel catalog describe --home "$home" fund_reservations
 codel --home "$home" compile -p examples/policies/risk --catalog "$home/catalog.json"
 ```
@@ -257,19 +257,27 @@ then `codel` on your path.
 ```sh
 python3 -B examples/test/run.py test
 python3 -B examples/test/run.py test -p fraud
-python3 -B examples/test/run.py test -p fraud --group city_payment --case '陌生城市'
+python3 -B examples/test/run.py test -p fraud --group city_payment --case unfamiliar-city
 python3 -B examples/test/run.py explain -p risk
 ```
 
-Select one Pipeline with `--group` and a case by its `name` or `name_en` with
-`--case`. The runner first replays earlier steps in that group to rebuild
-state. Selecting a group that needs an external SQL database automatically
+For scripts, use the domain, Pipeline ID (`--group`) and case ID (`--case`).
+Find the IDs in each domain's [case inventory](runbooks/testing.md#business-cases).
+Keep each `id` stable when revising a label or reordering examples. Case IDs
+are unique within a Pipeline and use lowercase letters and digits separated
+by optional hyphens. The runner checks the ID first and also accepts a
+unique `name` or `name_en`. Loading fails if either name matches another
+case's ID in the same Pipeline. Coverage checks require both the ID and the
+legacy report label (`coverage_name` when present, otherwise `name_en`).
+Earlier steps in the group run first to rebuild state.
+
+Selecting a group that needs an external SQL database automatically
 starts a disposable Docker container unless you choose `--configured`.
 Without database flags a full domain skips SQL and graph groups.
 Graph groups automatically use a disposable Neo4j Community container, even
 with `--configured`. Start Docker before selecting these groups. For example,
 run `codel test --examples ./examples -p fraud --group login` from the
-checkout root. Add `--case 'Linked device'` to stop after that case.
+checkout root. Add `--case linked-device` to stop after that case.
 Only supply a trusted directory. This mode executes its `test/run.py`
 with the current CLI binary and Docker, bypassing the daemon. Ordinary
 offline `codel test --fixture` runs remain independent of Docker. The runner
@@ -433,7 +441,7 @@ a local object storage fixture.
 
 ## Kafka, Webhook and SMS delivery
 
-In Decision, choose `corint / agent-governance` and **模型预警**. The
+In Decision, choose `corint / agent-governance` and **Model alert**. The
 [agent pipeline](../examples/policies/agent-governance/pipelines/agent.yaml) returns `REVIEW`
 at a risk score of 0.91. Open [the review decision](../examples/policies/agent-governance/pipelines/agent.yaml)
 to see the two intents and [the delivery configuration](../examples/config/agent-governance/bindings.yaml)
@@ -760,6 +768,8 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-22 | Document case ID conflicts and validation of legacy coverage labels. |
+| 2026-12-22 | Describe stable case IDs for scenario scripts and coverage. |
 | 2026-12-20 | Describe isolated database modes and migration. |
 | 2026-12-19 | Reference the object storage List directly in the membership test. |
 | 2026-12-18 | Use direct List membership, Model and Graph steps, and inline destination intents. |

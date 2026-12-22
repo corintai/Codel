@@ -193,8 +193,21 @@ class Policy:
     def record(self, facts, as_of):
         return _invoke("record", self.provider, handle=self._handle, facts=facts, as_of=as_of)
 
-    def replay(self, record):
-        return _invoke("replay", handle=self._handle, record=record)
+    def record_detailed(self, facts, as_of):
+        """Evaluate once and return a replayable record and separate trace details."""
+        return _invoke("record_detailed", self.provider, handle=self._handle, facts=facts, as_of=as_of)
+
+    def check_catalog(self, catalog):
+        """Return the compatible Catalog revision without opening providers."""
+        return _invoke("check_catalog", handle=self._handle, catalog=catalog)
+
+    def simulate(self, record, *, catalog=None):
+        """Simulate the current policy using only unambiguous frozen observations."""
+        return _invoke("simulate", handle=self._handle, record=record, catalog=catalog)
+
+    def replay(self, record, *, catalog=None):
+        """Verify a recorded decision with its original offline Catalog, when pinned."""
+        return _invoke("replay", handle=self._handle, record=record, catalog=catalog)
 
     def close(self):
         _invoke("close", handle=self._handle)

@@ -132,3 +132,69 @@ fn preview_standalone_catalog_without_loading_a_policy() {
     );
     assert_eq!(fs::read_to_string(path).unwrap(), src);
 }
+
+#[test]
+fn formatting_preserves_lookup_results_errors_and_short_circuiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("input-schema.yaml"),
+        "name: demo\nfields: {active: {type: BOOLEAN, required: true}}",
+    )
+    .unwrap();
+    for guard in [
+        "feature.verified != false",
+        "false != feature.verified",
+        "!(feature.verified == false)",
+        "!!(feature.verified != false)",
+    ] {
+        let doc = format!(
+            r#"codel: "0.1"
+registry: [{{pipeline: screen, when: "true"}}]
+feature:
+  - id: verified
+    from: flags
+    lookup:
+      where: id == 'sample'
+pipeline:
+  id: screen
+  decision:
+    - when: facts.active && {guard}
+      results: {{outcome: PASS}}
+    - default: true
+      results: {{outcome: REVIEW}}
+"#
+        );
+        fs::write(root.join("registry.yaml"), doc).unwrap();
+        let original = codel::Policy::load_repository(root).unwrap();
+        ok(root, &["fmt", "--no-daemon"]);
+        let edited = codel::Policy::load_repository(root).unwrap();
+        assert_eq!(
+            ok(root, &["fmt", "--dry-run", "--no-daemon"])["changed"],
+            json!([])
+        );
+        for active in [true, false] {
+            for reply in [
+                json!({"found":true,"value":true}),
+                json!({"found":true,"value":false}),
+                json!({"found":false}),
+                json!({"found":true,"value":{}}),
+            ] {
+                let run = |p: &codel::Policy| {
+                    p.record(json!({"active":active}), 0, &|_: &codel::Call| {
+                        Ok(reply.clone())
+                    })
+                };
+                let before = run(&original);
+                let after = run(&edited);
+                assert_eq!(before.observations, after.observations, "{guard}");
+                assert_eq!(after.observations.len(), usize::from(active));
+                assert_eq!(
+                    before.result.map_err(|e| e.code),
+                    after.result.map_err(|e| e.code),
+                    "{guard}"
+                );
+            }
+        }
+    }
+}

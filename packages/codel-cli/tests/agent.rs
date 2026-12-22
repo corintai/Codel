@@ -184,6 +184,11 @@ fn effects_gate_rejects_lost_delivery_even_when_outcome_is_unchanged() {
     let r = cli(p, &args, true);
     assert_eq!(r["changed"], 0);
     assert_eq!(r["effects"]["fields"]["destinations"], 1);
+    assert_eq!(
+        r["effects"]["samples"][0],
+        json!({"index":0,"fields":["destinations"]})
+    );
+    assert_eq!(r["effects"]["physical_delivery"], "unverified");
     let mut strict = args.to_vec();
     strict.push("--check-effects");
     cli(p, &strict, false);

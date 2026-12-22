@@ -1,5 +1,5 @@
 name: fraud
-description: 反欺诈。subject 是主体或交易编号。
+description: Fraud prevention. The subject field identifies the principal or transaction.
 
 fields:
   operation:
@@ -11,20 +11,20 @@ fields:
   amount:
     type: INTEGER
     required: false
-    description: 本次转账金额（元）
+    description: Current transfer amount in CNY
   new_payee:
     type: BOOLEAN
     required: false
-    description: 是否首次转给该收款人
+    description: Whether this is the first transfer to this recipient
   signals:
     type: ARRAY
     items: STRING
     required: false
-    description: 申请核验的合成风险标记
+    description: Synthetic risk flags for application verification
   refund:
     type: OBJECT
     required: false
-    description: 模拟由订单系统提供的退款上下文，金额单位为元
+    description: Simulated refund details from the order system, with amounts in CNY
     fields:
       order_id:
         type: STRING

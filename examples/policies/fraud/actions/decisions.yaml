@@ -1,6 +1,6 @@
 action:
   - id: REVIEW_RECIPIENT
-    description: "由调用方按指定队列和优先级分配收款人复核任务。"
+    description: "The caller assigns the beneficiary review to the specified queue at the requested priority."
 
     params:
       queue: STRING

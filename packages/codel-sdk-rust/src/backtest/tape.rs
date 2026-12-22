@@ -24,7 +24,7 @@ pub(super) fn compare(
             ..Evidence::default()
         });
     }
-    if super::same_policy(baseline, candidate) {
+    if super::same_policy(baseline, candidate, record) {
         return Ok((before.clone(), before));
     }
     super::check(cancelled)?;
@@ -69,6 +69,98 @@ pub(super) fn compare(
         after.evidence = Some(evidence);
     }
     Ok((before, after))
+}
+
+impl Policy {
+    /// Simulate an observation array with the same ordered group matching as
+    /// Record backtests. Missing or ambiguous responses stop before fallback.
+    pub fn simulate_strict(
+        &self,
+        facts: Value,
+        as_of: i64,
+        limits: crate::ExecutionLimits,
+        observations: &[Observation],
+        trace: bool,
+    ) -> Result<Record> {
+        use std::borrow::Cow;
+        let mut resolved = Cow::Borrowed(observations);
+        for (i, obs) in observations.iter().enumerate() {
+            if let Cow::Owned(call) = self.resolve_observation(obs, false) {
+                resolved.to_mut()[i].call = call;
+            }
+        }
+        self.simulate_resolved(facts, as_of, limits, &resolved, trace)
+    }
+
+    fn simulate_resolved(
+        &self,
+        facts: Value,
+        as_of: i64,
+        limits: crate::ExecutionLimits,
+        observations: &[Observation],
+        trace: bool,
+    ) -> Result<Record> {
+        let mut cursor = Cursor::default();
+        codel_engine::evaluate_event(&self.0, facts, as_of, limits, trace, |calls| {
+            cursor.resolve(observations, None, calls).map_err(|d| {
+                err(
+                    &d.code,
+                    format!(
+                        "{} {} {} at indices {:?}",
+                        d.reason.unwrap_or("missing"),
+                        d.kind,
+                        d.resource_id,
+                        d.candidate_indices
+                    ),
+                )
+                .stage("execute")
+            })
+        })
+        .map_err(|(error, _)| *error)
+    }
+
+    /// Use the frozen inputs of a Record for a candidate without live calls.
+    /// This does not attest to the original decision. Use replay to verify it.
+    pub fn simulate_record(&self, record: &Record) -> Result<Record> {
+        if record.catalog_revision.is_some() && record.catalog_revision != self.0.catalog_revision {
+            return Err(err(
+                "E_INCOMPARABLE",
+                "record requires its original Catalog",
+            ));
+        }
+        let resolved = self.resolved_record(record);
+        self.simulate_resolved(
+            record.facts.clone(),
+            record.as_of,
+            record.limits.clone(),
+            &resolved.observations,
+            false,
+        )
+    }
+
+    /// Verify the historical decision positionally before strict simulation.
+    pub fn compare_record_strict(&self, candidate: &Policy, record: &Record) -> Result<Record> {
+        let verified = self.replay(record)?;
+        if candidate.0.catalog_revision != self.0.catalog_revision {
+            return Err(err(
+                "E_INCOMPARABLE",
+                "baseline and candidate require the same Catalog revision",
+            ));
+        }
+        // A verified identical policy has a unique positional alignment, even
+        // when repeated calls returned different values.
+        if super::same_policy(self, candidate, record) {
+            return Ok(verified);
+        }
+        let resolved = self.resolved_record(record);
+        candidate.simulate_resolved(
+            record.facts.clone(),
+            record.as_of,
+            record.limits.clone(),
+            &resolved.observations,
+            false,
+        )
+    }
 }
 
 enum Pick {

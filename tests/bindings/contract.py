@@ -9,6 +9,36 @@ assert codel.capabilities()["catalog_version"] == 12
 with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy") as inspected:
     assert "registry.0" in inspected.inspect("pipeline.screen")["impact"]
 
+with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy",
+                  bindings=json.loads(Path("tests/bindings/devices.json").read_text())) as managed:
+    catalog = managed.catalog()
+    assert catalog["lists"]["flagged_devices"]["match_type"] == "EXACT"
+    assert managed.check_catalog(catalog) == catalog["revision"]
+    detailed = managed.record_detailed({"device": "device-7"}, 0)
+    assert detailed["details"]["pipeline"]["id"] == "screen"
+    record = detailed["record"]
+    assert record["observations"] == managed.record({"device": "device-7"}, 0)["observations"]
+    record["catalog_revision"] = catalog["revision"]
+    assert managed.replay(record, catalog=catalog)["outcome"] == "REVIEW"
+    assert managed.simulate(record, catalog=catalog) == record["result"]["Ok"]
+    observation, = record["observations"]
+    conflicting = dict(observation, response={"Ok": False})
+    for tape, supplied, reason in [
+        (record, None, "original Catalog"),
+        (dict(record, observations=[observation, conflicting]), catalog, "ambiguous_observation"),
+    ]:
+        try:
+            managed.simulate(tape, catalog=supplied)
+            raise AssertionError("accepted incomplete or ambiguous evidence")
+        except codel.CodelError as error:
+            assert error.diagnostic["code"] == "E_INCOMPARABLE" and reason in str(error)
+    for supplied in [None, dict(catalog, revision="0" * 64)]:
+        try:
+            managed.replay(record, catalog=supplied)
+            raise AssertionError("expected a matching Catalog")
+        except codel.CodelError:
+            pass
+
 if root := os.getenv("CODEL_RELOAD"):
     source = Path(root, "registry.cdl")
     original = source.read_text()
@@ -52,6 +82,13 @@ if os.getenv("CODEL_TEST_BINDINGS"):
         assert native.reload() == native.revision
         info = native.inspect("feature.transaction_count_5m")
         assert info["catalog_revision"] == native.catalog()["revision"]
+        assert native.check_catalog(native.catalog()) == info["catalog_revision"]
+        broken = dict(native.catalog(), revision="invalid")
+        try:
+            native.check_catalog(broken)
+            raise AssertionError("accepted a modified Catalog")
+        except codel.CodelError:
+            pass
         assert info["node"]["input_type"] == info["node"]["type"] == "INTEGER"
         valid = {"user_id": "alice"}
         declined = {"outcome": "DECLINE", "set": {"count": 12}}
@@ -74,6 +111,13 @@ if os.getenv("CODEL_TEST_BINDINGS"):
         tape = native.record(valid, 120)
         assert native.replay(tape) == declined
         assert tape["feature_freshness"]["transaction_count_5m"]["watermark"] == 115
+        detailed = native.record_detailed(valid, 120)["record"]
+        proof, = detailed["evidence"]
+        assert proof["kind"] == "lookup" and proof["id"] == "transaction_count_5m"
+        assert proof["revision"] == detailed["revision"]
+        assert detailed["evidence"] == tape["evidence"]
+        assert detailed["feature_freshness"] == tape["feature_freshness"]
+        assert native.replay(detailed) == declined
         for user, at, code in [("alice", 117, "E_AS_OF_UNAVAILABLE"),
                                ("unknown", 120, "E_AS_OF_UNAVAILABLE"),
                                ("bob", 120, "E_FEATURE_FRESHNESS")]:
@@ -99,6 +143,7 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
     result = policy.execute(facts, 0)
     record = policy.record(facts, 0)
     assert result == policy.replay(record)
+    assert policy.simulate(record) == result
     assert calls == ["state", "state", "commit"] * 2
     assert result == {"outcome": "APPROVE", "actions": [{"action":"QUEUE_REVIEW"}]}
     assert record["trace_enabled"] and record["trace"]
@@ -139,10 +184,13 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
 import os
 if folder := os.getenv("CODEL_TAPES"):
     with codel.Policy("tests/bindings/numeric") as p:
+        detailed = p.record_detailed({"amount": 650, "label": "审批"}, 0)
+        assert detailed["details"]["pipeline"] and not detailed["details"]["truncated"]
+        assert p.replay(detailed["record"]) == expected["numeric"]
         if os.getenv("CODEL_VERIFY_TAPES"):
             for name in ("python","java","go","node"):
                 data=json.loads((Path(folder)/f"{name}.json").read_text())
-                assert p.replay(data) == expected["numeric"], name
+                assert p.replay(data) == p.simulate(data) == expected["numeric"], name
         else:
             tape=p.record({"amount":650,"label":"审批"},0)
             (Path(folder)/"python.json").write_text(json.dumps(tape))

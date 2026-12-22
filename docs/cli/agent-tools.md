@@ -101,6 +101,30 @@ A historical 0.1 label alone cannot identify its source dialect. Review
 the first incompatible declaration and rerun after repair. Explicit
 EXPRESSION selectors have a mechanical removal suggestion.
 
+## Find integer boundary changes
+
+Run this from the repository root with a self-contained candidate policy.
+
+```sh
+codel verify-changes --policy demo --against ../candidate --offline \
+  --probe-boundaries demo/request.json --probe-as-of 1740000000 --deny-counterexamples
+```
+
+Use a JSON object as the seed request. For each direct comparison between
+a top-level integer input and an integer literal in either policy, the
+command tries the threshold and its two neighbors within the supported
+integer range. Each probe replaces one field. Both policies use the same
+time, which defaults to Unix second zero. Policies requiring bindings need
+a [backtest](backtesting.md) with frozen observations instead.
+
+Inspect `boundary_probes` for changed outcomes, output field names, effects
+and excluded cases. Reproduce a reported case by setting the named field
+to its reported value in the seed. The command sorts and deduplicates
+field and value pairs and runs at most 128 probes. With
+`--deny-counterexamples`, any difference, evaluation error, empty sample
+or truncation fails the check. A passing sample covers only the tested
+values. Use a verification suite for combinations of fields.
+
 ## Bounded verification
 
 `codel verify --suite suite.json --candidate ../candidate` runs the baseline
@@ -158,3 +182,9 @@ uses Content-Length framing, full-document changes and UTF-16 positions.
 Open the policy entry or its dependencies. While an expression is incomplete,
 completion can use input fields and the last successfully compiled symbols.
 Navigation requires a compiled policy and an unambiguous identifier.
+
+## Revision History
+
+| Date | Changes |
+| --- | --- |
+| 2026-12-22 | Describe integer threshold probes and the counterexample gate. |

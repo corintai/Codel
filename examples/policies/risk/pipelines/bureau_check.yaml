@@ -4,7 +4,7 @@ import:
 
 pipeline:
   id: bureau_check
-  name: "MySQL · 征信查询"
+  name: "Credit bureau lookup on MySQL"
 
   step:
     - id: evaluate

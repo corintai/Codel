@@ -10,6 +10,22 @@ const assert = require('node:assert/strict')
       assert.ok(p.inspect('pipeline.screen').impact.includes('registry.0'))
       const catalog = p.catalog()
       assert.equal(catalog.schema_version, 12)
+      assert.equal(p.checkCatalog(catalog), catalog.revision)
+      const pinned = JSON.parse(p.record({ device: 'device-7' }, 0).raw)
+      pinned.catalog_revision = catalog.revision
+      assert.throws(() => p.replay(pinned), e => e.diagnostic.code === 'E_REPLAY')
+      assert.equal(p.replay(JSON.stringify(pinned), catalog).outcome, 'REVIEW')
+      assert.throws(() => p.replay(pinned, { ...catalog, revision: '0'.repeat(64) }))
+      const detailed = p.recordDetailed({ device: 'device-7' }, 0)
+      assert.equal(detailed.details.pipeline.id, 'screen')
+      const tape = JSON.parse(detailed.record.raw)
+      assert.deepEqual(tape.observations, pinned.observations)
+      tape.catalog_revision = catalog.revision
+      assert.deepEqual(p.simulate(tape, catalog), pinned.result.Ok)
+      assert.throws(() => p.simulate(tape), e => e.diagnostic.code === 'E_INCOMPARABLE')
+      tape.observations.push({ ...tape.observations[0], response: { Ok: false } })
+      assert.throws(() => p.simulate(tape, catalog), e =>
+        e.diagnostic.code === 'E_INCOMPARABLE' && e.diagnostic.message.includes('ambiguous_observation'))
       assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }
@@ -60,6 +76,7 @@ try {
   const result = policy.execute(facts, 0)
   const record = policy.record(facts, 0)
   assert.deepEqual(policy.replay(record), result)
+  assert.deepEqual(policy.simulate(record), result)
   assert(record.trace_enabled && record.trace.length > 0)
   assert.deepEqual(result, { outcome: 'APPROVE', actions: [{ action: 'QUEUE_REVIEW' }] })
   assert.deepEqual(calls, ['state', 'state', 'commit', 'state', 'state', 'commit'])
@@ -78,12 +95,19 @@ if (process.env.CODEL_TAPES) {
   try {
     const tape = p.record({amount: 650, label: '审批'}, 0)
     const expected = contract.numeric.set
+    const detailed = p.recordDetailed({ amount: 650, label: '审批' }, 0)
+    assert.ok(detailed.details.pipeline && !detailed.details.truncated)
+    assert.deepEqual(p.replay(detailed.record), contract.numeric)
+    assert.deepEqual(p.simulate(detailed.record), contract.numeric)
     assert.deepEqual(p.replay(tape).set, expected)
     assert.deepEqual(p.replay(JSON.parse(JSON.stringify(tape))).set, expected)
     assert.throws(() => p.replay(tape.raw.replace('325.0','326.0')), e => e.diagnostic.code === 'E_REPLAY')
     if (process.env.CODEL_VERIFY_TAPES) {
-      for (const name of ['python','java','go','node'])
-        assert.deepEqual(p.replay(fs.readFileSync(path(name),'utf8')), contract.numeric)
+      for (const name of ['python','java','go','node']) {
+        const raw = fs.readFileSync(path(name),'utf8')
+        assert.deepEqual(p.replay(raw), contract.numeric)
+        assert.deepEqual(p.simulate(raw), contract.numeric)
+      }
     } else fs.writeFileSync(path('node'), tape.raw)
   } finally { p.close() }
 }
@@ -121,6 +145,15 @@ async function checkAsync() {
       const input = {user_id: 'alice'}
       const expected = {outcome: 'DECLINE', set: {count: 12}}
       assert.deepEqual(bound.execute(input, 120), expected)
+      const tape = JSON.parse(bound.record(input, 120).raw)
+      const detailed = bound.recordDetailed(input, 120).record
+      const saved = JSON.parse(detailed.raw)
+      assert.equal(saved.evidence.length, 1)
+      assert.equal(saved.evidence[0].id, 'transaction_count_5m')
+      assert.equal(saved.feature_freshness.transaction_count_5m.watermark, 115)
+      assert.deepEqual(saved.evidence, tape.evidence)
+      assert.deepEqual(saved.feature_freshness, tape.feature_freshness)
+      assert.deepEqual(bound.replay(detailed), expected)
       if (process.env.CODEL_TAPES) {
         const journal = process.env.CODEL_TAPES + '/actions.sqlite'
         const report = bound.dispatch(input, 120, 'rq_shared', journal)

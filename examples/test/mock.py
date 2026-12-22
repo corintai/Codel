@@ -268,7 +268,7 @@ class Mock(BaseHTTPRequestHandler):
                 text = payload["text"]
                 if payload.get("detector") != "confidential_marker" or not isinstance(text, str):
                     return self.reply(400, {})
-                return self.reply(200, {"complete": True, "matched": "内部机密" in text or "CONFIDENTIAL" in text})
+                return self.reply(200, {"complete": True, "matched": "CONFIDENTIAL" in text})
             if self.path == "/grants":
                 allowed = payload["agent"] == "assistant" and payload["tool"] == "send_summary"
                 return self.reply(200, {"available": True, "grant": {"authorized": allowed}})
@@ -278,7 +278,7 @@ class Mock(BaseHTTPRequestHandler):
                 text = payload["text"]
                 if not isinstance(text, str):
                     return self.reply(400, {})
-                return self.reply(200, {"risk": 0.91 if "外部收件人" in text else 0.08})
+                return self.reply(200, {"risk": 0.91 if "external recipient" in text else 0.08})
             self.reply(404, {})
         except (KeyError, ValueError, TypeError):
             self.reply(400, {})

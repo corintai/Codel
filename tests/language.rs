@@ -233,6 +233,21 @@ fn double_negation_suggestions_preserve_decisions_and_short_circuiting() {
 }
 
 #[test]
+fn formatting_preserves_nullable_comparisons() {
+    for comparison in ["feature.verified != false", "false != feature.verified"] {
+        let guard = format!("facts.active && {comparison}");
+        assert_eq!(
+            codel::structured_condition(&guard),
+            Some(json!({"all":["facts.active",comparison]}))
+        );
+    }
+    assert_eq!(
+        codel::structured_condition("!(feature.verified == false)"),
+        Some(json!({"not":["feature.verified == false"]}))
+    );
+}
+
+#[test]
 fn named_negation_literals_and_binary_operators_have_no_suggestion() {
     for guard in [
         "facts.n != 0",

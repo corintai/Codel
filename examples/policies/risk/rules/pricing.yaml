@@ -1,6 +1,6 @@
 rule:
   - id: term_premium
-    name: "超过十二期加收八十个基点"
+    name: "Add 80 basis points for terms longer than 12 months"
     when:
       all:
         - exists(vars.rate)
@@ -9,7 +9,7 @@ rule:
       vars.rate: "${vars.rate + 80}"
 
   - id: autopay_discount
-    name: "自动还款在期限调整后减二十个基点"
+    name: "Deduct 20 basis points for autopay after the term adjustment"
     when:
       all:
         - exists(vars.rate)

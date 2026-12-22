@@ -449,8 +449,29 @@ func (p *runner) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, er
 func (p *runner) Record(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "record", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
 }
+func (p *runner) RecordDetailed(facts any, asOf int64) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "record_detailed", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
+}
+func (p *runner) CheckCatalog(catalog json.RawMessage) (string, error) {
+	data, err := invoke(map[string]any{"op": "check_catalog", "handle": p.handle, "catalog": catalog}, nil)
+	if err != nil {
+		return "", err
+	}
+	var revision string
+	err = json.Unmarshal(data, &revision)
+	return revision, err
+}
+func (p *runner) Simulate(tape json.RawMessage) (json.RawMessage, error) {
+	return p.SimulateWithCatalog(tape, nil)
+}
+func (p *runner) SimulateWithCatalog(tape, catalog json.RawMessage) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "simulate", "handle": p.handle, "record": tape, "catalog": catalog}, nil)
+}
 func (p *runner) Replay(tape json.RawMessage) (json.RawMessage, error) {
-	return invoke(map[string]any{"op": "replay", "handle": p.handle, "record": tape}, nil)
+	return p.ReplayWithCatalog(tape, nil)
+}
+func (p *runner) ReplayWithCatalog(tape, catalog json.RawMessage) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "replay", "handle": p.handle, "record": tape, "catalog": catalog}, nil)
 }
 func (p *runner) Close() error {
 	_, err := invoke(map[string]any{"op": "close", "handle": p.handle}, nil)

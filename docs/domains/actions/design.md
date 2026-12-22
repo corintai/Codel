@@ -354,6 +354,10 @@ cover the full retry and audit horizon. There is no automatic purge.
    Recovery refuses to repeat them with `E_ACTION_INTERRUPTED`. Use a
    fresh ID only after reconciliation.
 2. For `PREPARED`, restore the original State binding and retry recovery.
+   Before checking or submitting a State commit, recovery validates each
+   unfinished Action against the current destination parameter signature.
+   If the signature rejects the frozen intent, restore a compatible binding
+   and retry with the same request ID. Completed receipts stay complete.
    Dispatch with State writes supports SQLite, PostgreSQL and Redis stores
    with durable receipts. Use persistent storage and retain the receipts.
    Keep the original namespace and State destination. SQLite uses the
@@ -437,6 +441,7 @@ of each delivered message.
 
 | Date | Changes |
 |---|---|
+| 2026-12-22 | Explain pending Action validation during recovery. |
 | 2026-12-18 | Move destination selection to each intent and use the Catalog parameter signature. |
 | 2026-12-18 | Distinguish transfer IDs from operation names and document fixed signals. |
 | 2026-12-18 | Share one inline destination signature across subscribers. |

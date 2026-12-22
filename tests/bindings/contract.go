@@ -85,6 +85,11 @@ func checkReload(root string) {
 	}
 }
 
+func incomparable(err error, reason string) bool {
+	d, ok := err.(*codel.Diagnostic)
+	return ok && d.Code == "E_INCOMPARABLE" && strings.Contains(d.Message, reason)
+}
+
 func main() {
 	{
 		root := "packages/codel-sdk-python/examples/runtime-home/policy"
@@ -107,14 +112,64 @@ func main() {
 		check(err)
 		decision, err := fixed.Execute(map[string]string{"device": "device-7"}, 0)
 		check(err)
+		revision, err := fixed.CheckCatalog(catalog)
+		check(err)
+		tape, err := fixed.Record(map[string]string{"device": "device-7"}, 0)
+		check(err)
+		var pinned map[string]json.RawMessage
+		check(json.Unmarshal(tape, &pinned))
+		pinned["catalog_revision"], err = json.Marshal(revision)
+		check(err)
+		tape, err = json.Marshal(pinned)
+		check(err)
+		if _, err := fixed.Replay(tape); err == nil {
+			panic("missing Catalog")
+		}
+		replayed, err := fixed.ReplayWithCatalog(tape, catalog)
+		check(err)
+		if string(replayed) != string(decision) {
+			panic("catalog replay")
+		}
+		raw, err := fixed.RecordDetailed(map[string]string{"device": "device-7"}, 0)
+		check(err)
+		var detailed struct {
+			Record struct {
+				Observations []map[string]json.RawMessage
+			}
+			Details struct {
+				Pipeline struct{ ID string }
+			}
+		}
+		check(json.Unmarshal(raw, &detailed))
+		observations := detailed.Record.Observations
+		if detailed.Details.Pipeline.ID != "screen" || len(observations) != 1 || string(observations[0]["response"]) != `{"Ok":true}` {
+			panic("managed detailed record")
+		}
+		simulated, err := fixed.SimulateWithCatalog(tape, catalog)
+		check(err)
+		if string(simulated) != string(decision) {
+			panic("catalog simulation")
+		}
+		if _, err = fixed.Simulate(tape); !incomparable(err, "original Catalog") {
+			panic("simulation requires the original Catalog")
+		}
+		conflict := map[string]json.RawMessage{"call": observations[0]["call"], "response": json.RawMessage(`{"Ok":false}`)}
+		pinned["observations"], err = json.Marshal(append(observations, conflict))
+		check(err)
+		tape, err = json.Marshal(pinned)
+		check(err)
+		if _, err = fixed.SimulateWithCatalog(tape, catalog); !incomparable(err, "ambiguous_observation") {
+			panic(fmt.Sprintf("expected ambiguous evidence, got %v", err))
+		}
 		var snapshot struct {
-			Version int `json:"schema_version"`
-			Lists   map[string]struct {
+			Revision string
+			Version  int `json:"schema_version"`
+			Lists    map[string]struct {
 				MatchType string `json:"match_type"`
 			} `json:"lists"`
 		}
 		check(json.Unmarshal(catalog, &snapshot))
-		if snapshot.Version != 12 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
+		if snapshot.Revision == "" || snapshot.Revision != revision || snapshot.Version != 12 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
 			!strings.Contains(string(decision), "REVIEW") {
 			panic("in-memory bindings")
 		}
@@ -186,6 +241,28 @@ func main() {
 		decision, err := bound.Execute(input, 120)
 		check(err)
 		assertDecision(decision, json.RawMessage(`{"outcome":"DECLINE","set":{"count":12}}`))
+		tape, err := bound.Record(input, 120)
+		check(err)
+		detailed, err := bound.RecordDetailed(input, 120)
+		check(err)
+		var saved struct{ Record json.RawMessage }
+		check(json.Unmarshal(detailed, &saved))
+		var ordinary, recorded map[string]json.RawMessage
+		check(json.Unmarshal(tape, &ordinary))
+		check(json.Unmarshal(saved.Record, &recorded))
+		for _, field := range []string{"evidence", "feature_freshness"} {
+			assertDecision(recorded[field], ordinary[field])
+		}
+		var evidence []struct{ ID string }
+		var freshness map[string]struct{ Watermark int }
+		check(json.Unmarshal(recorded["evidence"], &evidence))
+		check(json.Unmarshal(recorded["feature_freshness"], &freshness))
+		if len(evidence) != 1 || evidence[0].ID != "transaction_count_5m" || freshness["transaction_count_5m"].Watermark != 115 {
+			panic("managed lookup evidence")
+		}
+		replayed, err := bound.Replay(saved.Record)
+		check(err)
+		assertDecision(replayed, decision)
 		if folder := os.Getenv("CODEL_TAPES"); folder != "" {
 			journal := folder + "/actions.sqlite"
 			report, err := bound.Dispatch(input, 120, "rq_shared", journal)
@@ -263,6 +340,11 @@ func main() {
 	check(e)
 	replayed, e := p.Replay(record)
 	check(e)
+	simulated, e := p.Simulate(record)
+	check(e)
+	if string(simulated) != string(result) {
+		panic("incorrect simulation")
+	}
 	var tape struct{ Trace []any }
 	check(json.Unmarshal(record, &tape))
 	var decision struct {
@@ -320,9 +402,26 @@ func main() {
 				decision, e := q.Replay(raw)
 				check(e)
 				assertDecision(decision, expected.Numeric)
+				simulated, err := q.Simulate(raw)
+				check(err)
+				assertDecision(simulated, expected.Numeric)
 			}
 		} else {
-			raw, e := q.Record(map[string]any{"amount": 650, "label": "审批"}, 0)
+			input := map[string]any{"amount": 650, "label": "审批"}
+			detail, e := q.RecordDetailed(input, 0)
+			check(e)
+			var full struct {
+				Record  json.RawMessage
+				Details struct{ Pipeline json.RawMessage }
+			}
+			check(json.Unmarshal(detail, &full))
+			if len(full.Details.Pipeline) == 0 {
+				panic("missing pipeline")
+			}
+			replayed, e := q.Replay(full.Record)
+			check(e)
+			assertDecision(replayed, expected.Numeric)
+			raw, e := q.Record(input, 0)
 			check(e)
 			check(os.WriteFile(folder+"/go.json", raw, 0600))
 		}

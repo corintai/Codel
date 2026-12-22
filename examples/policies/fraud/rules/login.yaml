@@ -3,17 +3,17 @@ import:
 
 rule:
   - id: rapid_failures
-    name: "近一小时至少五次失败"
+    name: "At least five failed logins in the past hour"
     when: feature.failures >= 5
     score: 40
 
   - id: new_account_pressure
-    name: "短期账户的登录失败集中"
+    name: "Frequent login failures on a new account"
     when: feature.pressure >= 3
     score: 30
 
   - id: linked_accounts
-    name: "两跳内关联至少两个受限账户"
+    name: "Links to at least two restricted accounts within two hops"
     when:
       all:
         - graph.restricted_account_links.complete
