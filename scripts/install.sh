@@ -10,16 +10,22 @@ download() {
 
 main() {
   local releases=https://github.com/corintai/Codel/releases
-  local dir=${CODEL_INSTALL_DIR:-"$HOME/.local/bin"} version="" system arch sums record hash archive actual
+  local dir=${CODEL_INSTALL_DIR:-"${CORINT_INSTALL_PREFIX:-$HOME/.corint}/bin"}
+  local version="" system arch sums record hash archive actual
   while (( $# )); do
     case "$1" in
+      --prefix)
+        [[ $# -ge 2 && $2 = /* ]] || die 'Expected --prefix /absolute/path'
+        dir=${2%/}/bin
+        shift 2 ;;
       --version)
         [[ $# -ge 2 && $2 =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Expected --version X.Y.Z'
         version=${2#v}
         shift 2 ;;
       -h|--help)
-        echo 'Usage: bash install.sh [--version X.Y.Z]'
-        echo 'Set CODEL_INSTALL_DIR to override ~/.local/bin.'
+        echo 'Usage: bash install.sh [--version X.Y.Z] [--prefix /absolute/path]'
+        echo 'Install PREFIX/bin/codel under ~/.corint by default.'
+        echo 'Precedence: --prefix, CODEL_INSTALL_DIR (exact bin directory), CORINT_INSTALL_PREFIX.'
         return ;;
       *) die "Unknown argument: $1" ;;
     esac
@@ -38,7 +44,7 @@ main() {
     arm64|aarch64) arch=arm64 ;;
     *) die 'Supported CPUs are x86_64 and ARM64.' ;;
   esac
-  [[ $dir = /* ]] || die 'CODEL_INSTALL_DIR must be an absolute path.'
+  [[ $dir = /* ]] || die 'Use an absolute path for CODEL_INSTALL_DIR or CORINT_INSTALL_PREFIX.'
   [[ ! -d $dir/codel ]] || die "$dir/codel is a directory."
   mkdir -p "$dir"
   # Place the temporary binary on the destination filesystem for an atomic rename.

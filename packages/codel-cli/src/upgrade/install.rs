@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const SOURCE_GUIDANCE: &str = "Cargo cannot verify ownership of this build. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --force";
+const SOURCE_GUIDANCE: &str = "Cargo cannot verify ownership of this build. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --root \"${CORINT_INSTALL_PREFIX:-$HOME/.corint}\" --force";
 const REPOSITORY: &str = "https://github.com/corintai/Codel.git";
 const FORMULA: &str = "corintai/tap/codel";
 const INSTALLER: &str = include_str!("../../../../scripts/install.sh");

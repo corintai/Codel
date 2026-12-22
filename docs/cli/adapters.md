@@ -6,13 +6,19 @@ with the invoking user's permissions. Only install binaries you trust.
 
 ## Installation
 
-For an adapter named `demo`, use this layout under one installation prefix.
+The [standalone installer](README.md#installation) defaults to `~/.corint/`.
+For an adapter named `demo`, use this layout under that root or the custom
+prefix supplied via `--prefix` or `CORINT_INSTALL_PREFIX`.
 
 ```text
 bin/codel
 bin/adapters/codel-adapter-demo
 config/codel-adapter-demo/demo.yaml
 ```
+
+If you use `CODEL_INSTALL_DIR` to set an exact executable directory, put
+plugins in its `adapters/` subdirectory and configuration in its parent's
+`config/` directory. `CODEL_HOME` controls runtime data only.
 
 Discovery starts at the resolved CLI executable, independent of the current
 directory and PATH. Use regular executable files. IDs contain lowercase ASCII
@@ -109,4 +115,5 @@ artifacts and diagnostics with stable codes and safe messages.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Describe default and custom plugin installation locations. |
 | 2026-12-22 | Document CLI installation, protocol 1 and offline package verification. |
