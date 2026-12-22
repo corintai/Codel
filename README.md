@@ -15,23 +15,34 @@ or let an agent spend a budget.
 
 ## Why Codel?
 
-In this [transfer policy](examples/policies/fraud/pipelines/transfer-verification.yaml),
-a risk score of **0.79** skips identity verification, **0.80** requires it
-and **0.95** declines the transfer. The same policy defines when to call
-the verification service and how to handle its response.
+1. **AI-native.** Codel is designed for LLMs. AI agents use the
+   [language specification](spec/0.1/overall.md), [schemas](spec/0.1/schema/authoring.json)
+   and [toolkit](skills/codel-toolkit/SKILL.md) to generate, edit and test policies.
 
-- **Write with an agent, review in Git.** The [spec](spec/0.1/overall.md),
-  [schemas](spec/0.1/schema/authoring.json) and [toolkit](skills/codel-toolkit/SKILL.md)
-  guide edits. The compiler checks types, references and control flow.
-- **Run without an LLM.** The Rust engine evaluates the policy. You choose
-  where to call a model. [Bindings](docs/runtime/bindings.md) keep database
-  and service configuration separate from the rules.
-- **Test what happened.** A low-risk transfer and a verified transfer can
-  both return `APPROVE`. [Offline tests](examples/test/fraud/transfer-verification/fixtures.json)
-  check the reason and whether the verification service was called.
-- **Reproduce a decision.** Inspect the trace and replay the same policy
-  revision with the recorded facts, evaluation time and provider responses.
-  Replay makes no new provider calls.
+2. **Readable YAML.** You can follow complex business rules directly in the
+   policy. In this [transfer policy](examples/policies/fraud/pipelines/transfer-verification.yaml),
+   a risk score of **0.79** skips identity verification, **0.80** requires it
+   and **0.95** declines the transfer.
+
+3. **End-to-end business decisions.** A single policy can compute features
+   across data sources, call external services and models, evaluate rules and
+   request follow-up actions. Codel supports [seven resource types](docs/guides/policy-authoring.md#choosing-a-resource).
+
+   `Feature` · `List` · `Service` · `Model` · `Graph` · `State` · `Action`
+
+4. **High performance.** The native Rust engine compiles a policy once and
+   shares it across threads. In the [v0.1.0 benchmark](docs/runbooks/testing.md#performance)
+   on an Apple M4, evaluating 100 threshold rules took **11.83 µs** at the
+   median, excluding compilation, tracing and external calls.
+
+5. **Deterministic execution.** Policies run without an LLM. The same policy
+   revision produces the same decision given the same inputs, evaluation
+   time, state and external responses. [Replay](docs/sdk/engine.md#replaying-an-execution)
+   uses recorded responses without calling providers again.
+
+6. **Policy as Code.** Version policies in Git, review diffs, audit changes
+   and roll back to a previous revision. [Offline tests](examples/test/fraud/transfer-verification/fixtures.json)
+   check both the decision and which services the policy called.
 
 ## Install the CLI
 
