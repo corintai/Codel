@@ -107,7 +107,9 @@ def artifact_summary(check, data):
                     or any("writes" not in probe["asserted"] or not probe["decision_rows"] for probe in probes)):
                 raise ValueError(f"{label}: incomplete State sequence")
             for case, example in zip(row["cases"], group["examples"], strict=True):
+                legacy_name = example.get("coverage_name", example["name_en"])
                 if (not case["decision_rows"] or case.get("id") != example["id"]
+                        or not legacy_name or case.get("name") != legacy_name
                         or case["outcome"] != example["expected"]["outcome"]
                         or not {"outcome", "actions", "reasons", "writes", "models"}.issubset(case["asserted"])):
                     raise ValueError(f"{label}: incomplete decision evidence")

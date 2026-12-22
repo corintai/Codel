@@ -198,7 +198,7 @@ Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你�
 运行 `./quickstart.sh`，从英文菜单中选择信贷风控、反欺诈、数据安全或智能体治理场景。示例使用合成数据，只展示策略返回的动作，不实际发送通知或发起交易。
 
 - [策略](examples/policies/)定义如何决策，[资源绑定](examples/config/)指定数据和服务的来源，[测试用例](examples/test/)给出请求和预期结果。
-- 使用 `--group` 指定流程 ID，使用 `--case` 指定英文用例名。例如，运行 `./quickstart.sh -p agent-governance --group quota --case "Quota exhausted"`，可以看到同一任务的第三次工具调用申请为何被暂缓。
+- 使用 `--group` 指定流程 ID，使用 `--case` 指定用例 ID 或唯一的英文名称。脚本中建议使用稳定的用例 ID。运行 `./quickstart.sh -p agent-governance --group quota --case quota-exhausted`，可以看到同一任务的第三次工具调用申请为何被暂缓。
 - 运行 `./quickstart.sh --all` 可验证全部 80 个本地用例。要运行包含数据库场景的全部 112 个用例，请参阅[数据库测试指南](docs/guides/quickstart.md#test-database-bindings)。
 
 ## License

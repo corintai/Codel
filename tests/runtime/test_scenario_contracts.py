@@ -106,9 +106,28 @@ class ScenarioContracts(unittest.TestCase):
                         self.assertEqual(selected["examples"], group["examples"][:n])
                 renamed = deepcopy(group)
                 for case in renamed["examples"]:
-                    case.update(name="Renamed", name_en=group["examples"][0]["id"])
+                    case.update(name="Renamed", name_en="Renamed")
                 selected = select_groups([renamed], pipeline, group["examples"][0]["id"])
                 self.assertEqual(selected[0]["examples"], renamed["examples"][:1])
+                if len(renamed["examples"]) > 1:
+                    with self.assertRaisesRegex(ValueError, "ambiguous case"):
+                        select_groups([renamed], pipeline, "Renamed")
+
+    def test_case_ids_cannot_shadow_other_names_in_the_same_pipeline(self):
+        for field in ("name", "name_en"):
+            for owner, other in ((0, 1), (1, 0)):
+                suite = deepcopy(self.suites["risk"])
+                cases = suite[0]["examples"]
+                key = cases[owner]["id"]
+                cases[other][field] = key
+                with self.subTest(field=field, owner=owner), \
+                        patch("examples.test.inventory.read", return_value={"groups": suite}), \
+                        self.assertRaisesRegex(ValueError, "another case ID"):
+                    groups("risk")
+                cases[other][field] = cases[other]["id"]
+                suite[1]["examples"][0][field] = key
+                with patch("examples.test.inventory.read", return_value={"groups": suite}):
+                    self.assertEqual(groups("risk"), suite)
 
     def test_invalid_or_duplicate_case_ids_rejected_at_load(self):
         suite = self.suites["risk"]

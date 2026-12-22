@@ -30,6 +30,11 @@ def groups(domain):
             if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key) or key in ids:
                 raise ValueError(f"{path}: {group['pipeline']}: invalid or duplicate case ID {key!r}")
             ids.add(key)
+        # An ID must never redirect a script that selects another case by name.
+        for case in group["examples"]:
+            for name in (case["name"], case["name_en"]):
+                if name in ids and name != case["id"]:
+                    raise ValueError(f"{path}: {group['pipeline']}: {case['id']} uses another case ID as a name: {name!r}")
     return rows
 
 

@@ -266,9 +266,12 @@ Find the IDs in each domain's [case inventory](runbooks/testing.md#business-case
 Keep each `id` stable when revising a label or reordering examples. Case IDs
 are unique within a Pipeline and use lowercase letters and digits separated
 by optional hyphens. The runner checks the ID first and also accepts a
-unique `name` or `name_en`. The coverage report exposes `id` separately from
-the legacy `name` field. Earlier steps in the group run first to rebuild
-state. Selecting a group that needs an external SQL database automatically
+unique `name` or `name_en`. Loading fails if either name matches another
+case's ID in the same Pipeline. Coverage checks require both the ID and the
+legacy report label (`coverage_name` when present, otherwise `name_en`).
+Earlier steps in the group run first to rebuild state.
+
+Selecting a group that needs an external SQL database automatically
 starts a disposable Docker container unless you choose `--configured`.
 Without database flags a full domain skips SQL and graph groups.
 Graph groups automatically use a disposable Neo4j Community container, even
@@ -765,6 +768,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-22 | Document case ID conflicts and validation of legacy coverage labels. |
 | 2026-12-22 | Describe stable case IDs for scenario scripts and coverage. |
 | 2026-12-20 | Describe isolated database modes and migration. |
 | 2026-12-19 | Reference the object storage List directly in the membership test. |

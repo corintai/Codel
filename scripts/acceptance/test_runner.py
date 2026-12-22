@@ -65,10 +65,21 @@ class AcceptanceTests(unittest.TestCase):
         self.assertIn("1 cases", artifact_summary(job, data))
         for broken in ({}, {"risk/credit_limit": {"cases": []}},
                        {"risk/credit_limit": {"cases": [dict(row, id="wrong-case")]}},
+                       {"risk/credit_limit": {"cases": [dict(row, name="wrong label")]}},
+                       {"risk/credit_limit": {"cases": [{k: v for k, v in row.items() if k != "name"}]}},
                        {"risk/credit_limit": {"cases": [dict(row, asserted=["outcome"])]}},
                        {"risk/credit_limit": {"cases": [dict(row, decision_rows=[])]}}):
             with self.assertRaises(ValueError):
                 artifact_summary(job, broken)
+
+        # A renamed case can retain a coverage label distinct from its display name.
+        with patch("evidence.scenario_groups", return_value=[
+            dict(pipeline="credit_limit", examples=[dict(case, coverage_name="legacy-limit")])
+        ]):
+            with self.assertRaises(ValueError):
+                artifact_summary(job, data)
+            row["name"] = "legacy-limit"
+            self.assertIn("1 cases", artifact_summary(job, data))
 
     def test_quickstart_requires_batch_and_interactive_results(self):
         for mode in ("full", "all"):
