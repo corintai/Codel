@@ -215,7 +215,7 @@ def check(cli, tmp):
                 continue
             for command, args in COMMAND.findall(content.replace("\\\n", " ")):
                 words = [command]
-                if command in ("catalog", "daemon") and args.strip():
+                if command in ("adapter", "catalog", "daemon") and args.strip():
                     words.append(args.split()[0])
                 flags = set(OPTIONS.findall(args.partition("#")[0]))
                 unknown = flags - options(*words)

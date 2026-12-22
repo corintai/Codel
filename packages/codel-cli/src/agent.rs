@@ -63,6 +63,7 @@ pub fn capabilities() -> Value {
         "backtest",
         "migrate"
     ]);
+    info["adapter"] = json!({"protocol":1,"offline":["list","inspect","export","verify"],"live":["import","publish"]});
     info["offline_flag"] = json!("--offline");
     info["effects"] = json!({"execute":"may call providers, commit State and dispatch when enabled","explain":"may call providers and commit State","recover-actions":"live","execute_with_fixture":"offline","explain_with_fixture":"offline"});
     info

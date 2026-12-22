@@ -1,6 +1,6 @@
 # Codel CLI
 
-[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Agent tools](agent-tools.md)
+[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Adapters](adapters.md) · [Agent tools](agent-tools.md)
 
 ## Installation
 
@@ -473,6 +473,7 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Link to local adapter installation and package verification. |
 | 2026-12-22 | Use the generated starter policy for daemon commands. |
 | 2026-12-20 | Explain how to inspect endpoint declarations offline. |
 | 2026-12-19 | Consolidate installation, authoring and runtime commands. |

@@ -1,0 +1,17 @@
+[package]
+name = "codel-adapter-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Executable adapter discovery and checked package exchange for Codel"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+codel.workspace = true
+codel-adapter-contract = { path = "../codel-adapter-contract" }
+rustix = { version = "1", features = ["fs"] }
+serde_json.workspace = true
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "time", "io-util", "process"] }
