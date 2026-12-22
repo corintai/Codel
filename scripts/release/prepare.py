@@ -193,10 +193,14 @@ def dispatch(tag, sha, data, *, workflow_ref=None):
     )
 
 
-def show_main(sha, current):
+def remote_main():
     listing = git("ls-remote", "--refs", "origin", "refs/heads/main")
     require(listing, "Missing origin/main")
-    remote = listing.split()[0]
+    return listing.split()[0]
+
+
+def show_main(sha, current):
+    remote = remote_main()
     data = current
     if remote != sha:
         # Read the exact advertised commit even on a shallow or stale checkout.
@@ -209,6 +213,10 @@ def show_main(sha, current):
 
 
 def check_release_slot(tag):
+    # Git and gh can use different identities. A successful read can omit drafts.
+    permissions = api().get("permissions")
+    require(isinstance(permissions, dict) and permissions.get("push") is True,
+            f"Cannot verify draft releases. Authenticate gh with push access to {REPO}.")
     # The by-tag endpoint misses drafts. Inspect every page visible to the publisher.
     page = 1
     while True:
@@ -296,17 +304,19 @@ def main():
         green(sha)
         if input(f"Type {tag} to publish the existing build at {sha}: ").strip() != tag:
             return
-        clean()
-        require(git("rev-parse", "HEAD") == sha
-                and git("ls-remote", "origin", "refs/heads/main").split()[0] == sha
-                and latest() == last, "Release changed during review")
-        require(tag_objects(tag) == (existing, None), "Tag changed during review")
         check_release_slot(tag)
+        require(latest() == last, "Release changed during review")
+        require(tag_objects(tag) == (existing, None), "Tag changed during review")
+        clean()
+        require(git("rev-parse", "HEAD") == sha and remote_main() == sha,
+                "Main changed during review. Restart from synchronized main.")
         if not existing:
             git("tag", "-a", tag, "-m", f"Codel {tag}", sha)
             existing = git("rev-parse", f"refs/tags/{tag}")
         git("push", "origin", f"{existing}:refs/tags/{tag}")
         require(published_tag(tag) == sha, "Tag moved")
+        require(remote_main() == sha,
+                f"Main changed while pushing {tag}. Inspect the published tag before using --resume.")
         dispatch(tag, sha, current)
         return
     if args.resume:

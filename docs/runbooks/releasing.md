@@ -38,7 +38,10 @@ check still examines the local candidate. Repeat it on synchronized main
 before tagging.
 
 Authenticate `gh` with repository write access so GitHub includes draft
-releases. The check stops on a matching release tag, including a draft or
+releases. Before each scan, the script checks that GitHub reports
+`permissions.push` as true for the identity used by `gh`. Missing or
+insufficient permissions stop the scan even if Git can push.
+The check stops on a matching release tag, including a draft or
 prerelease, or an existing package in a public registry. Inspect the
 existing artifacts and recover the original release before proceeding.
 GitHub and registry query failures stop the check. Preflight publishes
@@ -47,6 +50,12 @@ nothing.
 After verifying the committed notes and source, use
 `./scripts/release.sh --tag-prepared` to repeat the checks on green main
 and confirm the exact tag. This reuses the existing version and build.
+After confirmation the script repeats the release scan, then checks
+local and remote main against the approved commit before tagging.
+If remote main changes during the push, the tag stays on origin and
+the script stops before triggering the workflow. Inspect both commits
+and the tag before deciding whether to resume.
+
 If the tag push was interrupted, run `--preflight` again. A local-only
 annotated tag pointing at the prepared commit can be reused by
 `--tag-prepared` after the usual checks and confirmation. The script pushes
@@ -262,6 +271,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Verify draft visibility and recheck main around prepared tag pushes. |
 | 2026-12-22 | Check for GitHub drafts and display the remote main version during preflight. |
 | 2026-12-22 | Explain how to retry an interrupted prepared tag push. |
 | 2026-12-22 | Check for existing packages before tagging an already prepared version. |
