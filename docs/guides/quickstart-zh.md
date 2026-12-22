@@ -31,11 +31,11 @@ Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你�
 
 ```sh
 curl -fsSL https://corint.ai/codel/install | bash
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-[安装脚本](../../scripts/install.sh)会核对压缩包的 SHA-256 校验和，并将 `codel` 安装到 `~/.local/bin`。如果 PATH 中没有这个目录，请将上面的 `export` 命令添加到 shell 配置文件中。
+[安装脚本](../../scripts/install.sh)会核对压缩包的 SHA-256 校验和，并将 `codel` 安装到 `~/.corint/bin`。请将上面的 `export` 命令添加到 shell 配置文件中，让新目录排在旧安装之前。自定义根目录时可运行 `bash scripts/install.sh --prefix /opt/corint`，并将 `/opt/corint/bin` 加入 PATH。
 
 也可以运行 `brew install corintai/tap/codel` 或 `npm install -g @corint/codel-cli`（需要 Node.js 18 或更高版本）。如需查看脚本、指定版本或下载压缩包，请参阅[安装指南](../cli/README.md#installation)。
 
@@ -143,6 +143,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-22 | 更新默认安装目录与自定义路径用法。 |
 | 2026-12-22 | 首次决策和 SDK 示例共用 CLI 生成的入门策略。 |
 | 2026-12-22 | 同步英文 README 的章节、示例和链接，按六大核心特点介绍 Codel。 |
 | 2026-12-22 | 将首页的中文说明移至独立指南。 |

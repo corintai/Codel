@@ -51,22 +51,61 @@ cp "$FIXTURE/${3##*/}" "$2"
                     archive.addfile(entry, io.BytesIO(data))
                 print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=checksums)
 
-    def install(self, *args, system="Darwin", cpu="arm64"):
+    def install(self, *args, system="Darwin", cpu="arm64", **overrides):
         return subprocess.run(
             ["bash", "-s", "--", *args],
             env={
                 **os.environ,
                 "PATH": f"{self.base}:{os.environ['PATH']}",
                 "FIXTURE": str(self.base),
+                "HOME": str(self.base),
+                "CORINT_INSTALL_PREFIX": "",
                 "CODEL_INSTALL_DIR": str(self.target.parent),
                 "OS_NAME": system,
                 "CPU": cpu,
+                **overrides,
             },
             check=False,
             input=INSTALL,
             capture_output=True,
             text=True,
         )
+
+    def test_default_prefix_and_custom_paths(self):
+        default = self.base / ".corint/bin"
+        custom = self.base / "custom prefix"
+        explicit = self.base / "explicit prefix"
+        for args, env, directory in [
+            ([], {"CODEL_INSTALL_DIR": ""}, default),
+            ([], {"CODEL_INSTALL_DIR": "", "CORINT_INSTALL_PREFIX": str(custom)}, custom / "bin"),
+            ([], {"CORINT_INSTALL_PREFIX": str(custom)}, self.target.parent),
+            (["--prefix", str(explicit)], {"CORINT_INSTALL_PREFIX": str(custom)}, explicit / "bin"),
+        ]:
+            result = self.install(*args, **env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(os.access(directory / "codel", os.X_OK))
+            self.assertEqual((directory / ".codel-standalone.sha256").read_text().strip(),
+                             hashlib.sha256((directory / "codel").read_bytes()).hexdigest())
+            self.assertIn(str(directory / "codel"), result.stdout)
+        self.assertFalse((self.base / ".local").exists())
+
+    def test_explicit_prefix_does_not_require_home(self):
+        prefix = self.base / "standalone"
+        result = self.install("--prefix", str(prefix), HOME="", CODEL_INSTALL_DIR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.install(HOME="", CODEL_INSTALL_DIR="").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="/").returncode, 0)
+        env = {"PATH": f"{self.base}:{os.environ['PATH']}", "FIXTURE": str(self.base),
+               "OS_NAME": "Darwin", "CPU": "arm64"}
+        subprocess.run(["bash", "-s", "--", "--prefix", str(prefix)], env=env,
+                       check=True, input=INSTALL, text=True, capture_output=True)
+
+    def test_invalid_prefix_stops_before_download(self):
+        self.assertNotEqual(self.install("--prefix").returncode, 0)
+        self.assertNotEqual(self.install("--prefix", "relative").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="relative").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="", CORINT_INSTALL_PREFIX="relative").returncode, 0)
+        self.assertFalse((self.base / "requests").exists())
 
     def test_platforms_and_version(self):
         for platform in PLATFORMS:

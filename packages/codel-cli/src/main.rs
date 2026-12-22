@@ -3,6 +3,7 @@ mod backtest;
 mod bundle;
 mod catalog;
 mod catalog_diff;
+mod check;
 mod daemon;
 mod format;
 mod history;
@@ -68,6 +69,8 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Import, export, verify or publish policies through an installed plugin.
+    Adapter(codel_adapter_host::Options),
     /// Validate a complete repository or list its validated policy sets.
     Repo {
         #[arg(value_parser = ["validate", "list"])]
@@ -115,6 +118,11 @@ enum Command {
     },
     /// Validate the registry file without following imports.
     Validate(Source),
+    /// Check all source files in a policy directory, including incomplete policies.
+    Check {
+        #[arg(short = 'p', long = "policy", value_name = "DIR", default_value = ".")]
+        root: PathBuf,
+    },
     /// Resolve the registry and its imports.
     Resolve(Source),
     /// Compile a policy and print its revision and any authoring warnings.
@@ -575,6 +583,21 @@ fn main() -> std::io::Result<()> {
         }
         return Ok(());
     }
+    if let Command::Adapter(options) = command {
+        if (offline && !options.action.offline()) || evidence || with_revision {
+            eprintln!(
+                "{}",
+                json!({"code":"E_USAGE","message":"unsupported adapter invocation or live operation in offline mode"})
+            );
+            std::process::exit(2);
+        }
+        let (ok, report) = codel_adapter_host::run(options);
+        println!("{report}");
+        if !ok {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if offline
         && !matches!(
             &command,
@@ -589,6 +612,8 @@ fn main() -> std::io::Result<()> {
                 }
                 | Command::Explain { bindings: None, .. }
                 | Command::Validate(_)
+                | Command::Check { .. }
+                | Command::Catalog(catalog::Command::Project)
                 | Command::Resolve(_)
                 | Command::Verify(_)
                 | Command::Inspect(_)
@@ -772,10 +797,12 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Daemon(_) => unreachable!("handled by the daemon client"),
         Command::Spec(_) | Command::Skill(_) => unreachable!("bundled documents use plain text"),
         Command::Repo { .. } => unreachable!("handled before daemon dispatch"),
+        Command::Adapter(_) => unreachable!("local adapter operation"),
         Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
         Command::Init { root } => init(root),
+        Command::Check { root } => check::run(&root),
         Command::Catalog(command) => catalog::run(command, home),
         Command::Validate(source) => {
             let src = codel::read_source(&source.root, source.entry_in(&source.root)?)?;

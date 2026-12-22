@@ -8,6 +8,8 @@ members = [
     "packages/codel-inference",
     "packages/codel-runtime",
     "packages/codel-sdk-rust",
+    "packages/codel-adapter-contract",
+    "packages/codel-adapter-host",
     "packages/codel-cli",
     "packages/codel-ffi",
     "tests",

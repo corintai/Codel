@@ -208,7 +208,7 @@ with `codel version --json`. Main may contain a pending release.
 
 - The [Bash installer](../../scripts/install.sh) reads the latest public
   `SHA256SUMS` and downloads the matching versioned archive. It is available
-  from GitHub Raw after the script reaches `main`.
+  from GitHub Raw after the script reaches `main`. Check the [default and custom installation paths](../cli/README.md#installation) when changing the installer.
 - The [Homebrew tap](https://github.com/corintai/homebrew-tap) tracks
   the latest public release every six hours. Run **Update Codel** in the tap
   to sync immediately. It verifies all four archives and needs write access
@@ -271,6 +271,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Link to the shared installation prefix and overrides. |
 | 2026-12-22 | Verify draft visibility and recheck main around prepared tag pushes. |
 | 2026-12-22 | Check for GitHub drafts and display the remote main version during preflight. |
 | 2026-12-22 | Explain how to retry an interrupted prepared tag push. |

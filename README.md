@@ -51,13 +51,15 @@ support x64 and ARM64. No Rust toolchain is required.
 
 ```sh
 curl -fsSL https://corint.ai/codel/install | bash
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
 The [installer](scripts/install.sh) verifies the archive's SHA-256 checksum
-and installs `codel` in `~/.local/bin`. Add the `export` line to your shell
-profile if that directory is missing from your PATH.
+and installs `codel` in `~/.corint/bin`. Add the `export` line to your shell
+profile so this directory comes before older installations. To choose a
+different root, pass `--prefix /absolute/path` to the installer and use
+that root's `bin` directory in PATH.
 
 You can also use `brew install corintai/tap/codel` or
 `npm install -g @corint/codel-cli` (Node.js 18+).

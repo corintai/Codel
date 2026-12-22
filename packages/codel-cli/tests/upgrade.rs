@@ -327,6 +327,12 @@ fn rollback_is_offline_and_rejects_tampered_backups() {
         "rolled_back"
     );
     assert_eq!(hash(&f.exe), digest);
+    assert_eq!(
+        fs::read_to_string(f.file("user bin/.codel-standalone.sha256"))
+            .unwrap()
+            .trim(),
+        digest
+    );
     assert!(!f.file("requests").exists());
     assert!(!backup.exists());
 }
@@ -502,4 +508,43 @@ esac"#,
     assert_eq!(ok(f.run(&["--yes", "--json"]))["status"], "installed");
     let log = fs::read_to_string(f.file("brew.log")).unwrap();
     assert!(log.contains("update\nupgrade corintai/tap/codel"));
+}
+
+#[test]
+fn shared_prefix_does_not_make_an_unrelated_cargo_tool_own_codel() {
+    let f = Fixture::new(".corint/bin/codel");
+    let metadata = f.file(".corint/.crates2.json");
+    for installs in [
+        json!({}),
+        json!({"other 1.0.0 (path+file:///other)":{"bins":["other"]}}),
+    ] {
+        fs::write(&metadata, json!({"installs":installs}).to_string()).unwrap();
+        assert_eq!(
+            ok(f.run(&["--check", "--json"]))["install_method"],
+            "standalone"
+        );
+    }
+    f.archive(BUILD);
+    assert_eq!(ok(f.run(&["--yes", "--json"]))["status"], "installed");
+    assert_eq!(
+        fs::read_to_string(f.file(".corint/bin/.codel-standalone.sha256"))
+            .unwrap()
+            .trim(),
+        hash(&f.exe)
+    );
+}
+
+#[test]
+fn explicit_standalone_record_overrides_only_for_the_matching_binary() {
+    let f = Fixture::new(".corint/bin/codel");
+    cargo_record(&f, "codel-cli");
+    let record = f.file(".corint/bin/.codel-standalone.sha256");
+    fs::write(&record, "stale").unwrap();
+    assert_eq!(ok(f.run(&["--check", "--json"]))["install_method"], "cargo");
+    fs::write(&record, hash(&f.exe)).unwrap();
+    assert_eq!(
+        ok(f.run(&["--check", "--json"]))["install_method"],
+        "standalone"
+    );
+    error(f.run(&["--rollback", "--json"]), "no standalone backup");
 }

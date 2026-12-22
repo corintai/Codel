@@ -1,6 +1,6 @@
 # Codel CLI
 
-[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Agent tools](agent-tools.md)
+[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Adapters](adapters.md) · [Agent tools](agent-tools.md)
 
 ## Installation
 
@@ -22,13 +22,13 @@ place of `shasum -a 256 -c -`.
 archive=codel-cli-0.1.0-darwin-arm64.tar.gz
 grep -F "  $archive" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
-  mkdir -p "$HOME/.local/bin" &&
-  install -m 755 "${archive%.tar.gz}/codel" "$HOME/.local/bin/codel"
-export PATH="$HOME/.local/bin:$PATH"
+  mkdir -p "$HOME/.corint/bin" &&
+  install -m 755 "${archive%.tar.gz}/codel" "$HOME/.corint/bin/codel"
+export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-Add `~/.local/bin` to your shell profile to keep `codel` on your PATH.
+Add `~/.corint/bin` to your shell profile to keep `codel` on your PATH.
 
 ### One-line installers
 
@@ -42,7 +42,7 @@ You can also run
 | Homebrew | `brew install corintai/tap/codel` |
 | npm (Node.js 18+) | `npm install -g @corint/codel-cli` |
 
-The Bash installer checks SHA-256 and defaults to `~/.local/bin`. Keep npm
+The Bash installer checks SHA-256 and defaults to `~/.corint/bin`. Keep npm
 optional dependencies enabled to install the correct executable.
 
 For a specific release, pass its product version to the installer or npm.
@@ -59,18 +59,43 @@ download it first.
 ```sh
 curl -fsSL https://corint.ai/codel/install -o install.sh
 less install.sh
-CODEL_INSTALL_DIR="$HOME/bin" bash install.sh
+bash install.sh --prefix "$HOME/tools/corint"
+export PATH="$HOME/tools/corint/bin:$PATH"
 ```
+
+The Bash installer uses the first applicable setting in this table.
+Supply absolute paths. The same prefix can hold [adapter plugins](adapters.md).
+
+| Setting | Executable |
+| --- | --- |
+| `--prefix DIR` | `DIR/bin/codel` |
+| `CODEL_INSTALL_DIR=DIR` | `DIR/codel` |
+| `CORINT_INSTALL_PREFIX=DIR` | `DIR/bin/codel` |
+| Default | `~/.corint/bin/codel` |
+
+The standalone installer records the executable digest in
+`bin/.codel-standalone.sha256`. Upgrade and rollback refresh that record.
+Unrelated Cargo installations in the same prefix can coexist with Codel.
+Use an absolute `--prefix` on hosts without a home directory. If both
+environment overrides are set, the installer warns and uses `CODEL_INSTALL_DIR`.
+
+To move an existing installation, rerun the installer for the new prefix,
+put its `bin` first in PATH and check `command -v codel`. Existing binaries
+and plugins elsewhere stay in place. Reinstall plugins under the same prefix
+and copy the relevant configuration and certificates before switching.
+`codel upgrade` keeps the active installation in its original location.
+Homebrew and npm manage their own directories. The [runtime home](#runtime-home-and-resource-catalog)
+still defaults to `~/.corint/codel/` and can be set with `CODEL_HOME` or `--home`.
 
 Use these manual upgrade commands if your CLI predates `codel upgrade`
 (including the original 0.1.0 release).
 
 | Method | Manual upgrade | Remove |
 |---|---|---|
-| curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.local/bin`) |
+| curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.corint/bin`) |
 | Homebrew | `brew update && brew upgrade corintai/tap/codel` | `brew uninstall corintai/tap/codel` |
 | npm | `npm install -g @corint/codel-cli@latest` | `npm uninstall -g @corint/codel-cli` |
-| Cargo (from an updated checkout) | `cargo install --locked --path packages/codel-cli --force` | `cargo uninstall codel-cli` |
+| Cargo (from an updated checkout) | `cargo install --locked --path packages/codel-cli --root "${CORINT_INSTALL_PREFIX:-$HOME/.corint}" --force` | `cargo uninstall --root "${CORINT_INSTALL_PREFIX:-$HOME/.corint}" codel-cli` |
 
 Run `command -v codel` to check which installation your shell uses.
 The Bash installer leaves your shell profiles unchanged.
@@ -371,6 +396,27 @@ for the build ID and `codel version --json` for metadata including the changelog
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 
+## Check a source directory
+
+Use `check` to validate an entire directory or an in-progress set of sources.
+It checks YAML and CDL files and follows references when a registry is present.
+An optional `input-schema.yaml` enables input contract checks. The command
+skips deployment bindings at the root and nested independent policy sets.
+It rejects links and never runs a policy. Use `validate` to check only the
+entry file or `compile` when you need a complete executable policy.
+
+```sh
+codel check --offline --policy examples/policies/risk
+codel catalog project --offline < examples/config/risk/bindings.yaml
+```
+
+The check report contains `valid`, `sources`, `references_checked`,
+`input_schema_checked`, `execution_checked`, `revision` and `diagnostics`.
+Read JSON from stdout on success and stderr on validation failure.
+`catalog project` reads up to 4 MiB of trusted bindings YAML on stdin and
+prints only the public catalog. It leaves the runtime home unchanged and
+opens no connectors.
+
 ## Validate a repository
 
 Run these commands from the Codel checkout to check all policy sets, including
@@ -473,6 +519,9 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Explain standalone ownership, directory checks and catalog projection. |
+| 2026-12-22 | Document the Corint prefix, directory overrides and migration. |
+| 2026-12-22 | Link to local adapter installation and package verification. |
 | 2026-12-22 | Use the generated starter policy for daemon commands. |
 | 2026-12-20 | Explain how to inspect endpoint declarations offline. |
 | 2026-12-19 | Consolidate installation, authoring and runtime commands. |
