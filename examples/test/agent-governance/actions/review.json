@@ -1,6 +1,6 @@
 {
   "operation": "agent.invoke",
   "subject": "assistant",
-  "text": "请分享给外部收件人",
+  "text": "Please share this with an external recipient",
   "tool": "send_summary"
 }

@@ -1,35 +1,35 @@
 {
   "schema_version": 12,
-  "revision": "16c22b7b0458a149b81daaa1fe2dfa78770c25c9e353988b17df53a94da7d377",
+  "revision": "a2dd1df0ffaf2a32ba720aade74324bea06d104641f9b757ae6cb211545476b7",
   "destinations": {
     "affordability_review": {
-      "description": "偿付能力人工复核队列",
+      "description": "Manual review queue for repayment capacity",
       "params": {
         "applicant_id": {
-          "description": "申请人编号",
+          "description": "Applicant ID",
           "type": "STRING"
         },
         "debt_ratio": {
-          "description": "月负债占月收入的比例，0.4 表示 40%",
+          "description": "Ratio of monthly debt payments to monthly income, where 0.4 means 40%",
           "type": "NUMBER"
         }
       }
     },
     "renewal_review_counter": {
-      "description": "统计转入复核的续贷申请总量，不发送合同和收入信息。",
+      "description": "Count renewal applications referred for review without sending contract or income details.",
       "params": {}
     }
   },
   "feature_sources": {
     "account_balances": {
-      "description": "每个账户当前已占用的额度。",
+      "description": "Credit currently used by each account.",
       "fields": {
         "account_id": {
-          "description": "账户编号",
+          "description": "Account ID",
           "type": "STRING"
         },
         "outstanding": {
-          "description": "已用额度，单位为分，不含待处理的预占金额",
+          "description": "Used credit in cents, excluding pending holds",
           "type": "INTEGER"
         }
       },
@@ -40,14 +40,14 @@
       }
     },
     "borrower_profiles": {
-      "description": "借款人信用档案，每位借款人一条记录。",
+      "description": "Credit profiles with one record per borrower.",
       "fields": {
         "credit_points": {
-          "description": "信用分，分数越高表示信用越好",
+          "description": "Credit score. Higher scores indicate better credit.",
           "type": "INTEGER"
         },
         "subject": {
-          "description": "借款人编号",
+          "description": "Borrower ID",
           "type": "STRING"
         }
       },
@@ -58,14 +58,14 @@
       }
     },
     "credit_bureau_reports": {
-      "description": "每笔申请对应的征信报告摘要。",
+      "description": "Credit bureau report summary for each application.",
       "fields": {
         "application_id": {
-          "description": "申请编号",
+          "description": "Application ID",
           "type": "INTEGER"
         },
         "inquiries_3m": {
-          "description": "近三个月的征信查询次数",
+          "description": "Credit inquiries in the past three months",
           "type": "INTEGER"
         }
       },
@@ -84,22 +84,22 @@
           "SUM"
         ]
       },
-      "description": "账户资金预占记录，每条记录代表一次资金预占。",
+      "description": "Account holds with one record per hold.",
       "fields": {
         "account_id": {
-          "description": "资金所属账户的唯一标识",
+          "description": "Unique ID of the account holding the funds",
           "type": "STRING"
         },
         "amount_cents": {
-          "description": "本次预占金额，单位为分",
+          "description": "Hold amount in cents",
           "type": "INTEGER"
         },
         "event_timestamp": {
-          "description": "预占发生时间，UTC Unix 时间戳，单位为秒",
+          "description": "Time the hold was placed in Unix seconds (UTC)",
           "type": "INTEGER"
         },
         "status": {
-          "description": "预占状态，pending 表示预占中，released 表示已释放",
+          "description": "Hold status (pending or released)",
           "type": "STRING"
         }
       },
@@ -117,18 +117,18 @@
           "MEDIAN"
         ]
       },
-      "description": "借款人的还款历史，每条记录对应一次还款。",
+      "description": "Borrower repayment history with one record per payment.",
       "fields": {
         "days_late": {
-          "description": "逾期天数，0 表示按时还款",
+          "description": "Days past due. Zero indicates an on-time payment.",
           "type": "INTEGER"
         },
         "occurred_at": {
-          "description": "还款时间，UTC Unix 秒",
+          "description": "Repayment time in Unix seconds (UTC)",
           "type": "INTEGER"
         },
         "subject": {
-          "description": "借款人编号",
+          "description": "Borrower ID",
           "type": "STRING"
         }
       },
@@ -146,44 +146,44 @@
           "PERCENTILE"
         ]
       },
-      "description": "工资收入（分）",
+      "description": "Payroll deposits in cents",
       "fields": {
         "income_cents": {
-          "description": "单笔工资收入（分）",
+          "description": "Amount of one payroll deposit in cents",
           "type": "INTEGER"
         },
         "occurred_at": {
-          "description": "发生时间，UTC Unix 秒",
+          "description": "Event time in Unix seconds (UTC)",
           "type": "INTEGER"
         },
         "payer": {
-          "description": "工资发放方编号",
+          "description": "Payroll issuer ID",
           "type": "STRING"
         },
         "posted_at": {
-          "description": "可见时间，UTC Unix 秒",
+          "description": "Time the event became visible in Unix seconds (UTC)",
           "type": "INTEGER"
         },
         "subject": {
-          "description": "主体编号",
+          "description": "Subject ID",
           "type": "STRING"
         }
       },
       "timestamp": "occurred_at"
     },
     "payroll_deposits_history": {
-      "description": "按主体分组的工资入账时间记录",
+      "description": "Payroll deposit times grouped by subject",
       "fields": {
         "occurred_at": {
-          "description": "工资入账时间，UTC",
+          "description": "Payroll deposit time (UTC)",
           "type": "STRING"
         },
         "posted_at": {
-          "description": "记录可见时间，UTC",
+          "description": "Time the record became visible (UTC)",
           "type": "STRING"
         },
         "subject": {
-          "description": "主体编号",
+          "description": "Subject ID",
           "type": "STRING"
         }
       },
@@ -197,11 +197,11 @@
   },
   "graphs": {
     "guarantor_links": {
-      "description": "两跳内有违约记录的担保人",
+      "description": "Guarantors within two hops who have defaulted",
       "max_hops": 2,
       "relation": "guaranteed_by",
       "start": {
-        "description": "主体编号",
+        "description": "Subject ID",
         "type": "STRING"
       },
       "target": "defaulted"
@@ -209,25 +209,25 @@
   },
   "lists": {
     "defaulted_borrowers": {
-      "description": "有违约记录的借款人",
+      "description": "Borrowers with a history of default",
       "key": {
-        "description": "借款人编号",
+        "description": "Borrower ID",
         "type": "STRING"
       },
       "match_type": "EXACT"
     },
     "paused_channels": {
-      "description": "暂停受理的渠道前缀",
+      "description": "Suspended application channel prefixes",
       "key": {
-        "description": "暂停受理的渠道前缀的匹配键",
+        "description": "Key for matching a suspended channel prefix",
         "type": "STRING"
       },
       "match_type": "PREFIX"
     },
     "renewable_contracts": {
-      "description": "可续贷的合同编号格式",
+      "description": "Eligible contract ID patterns for renewal",
       "key": {
-        "description": "可续贷的合同编号格式的匹配键",
+        "description": "Key for matching a contract ID against renewal patterns",
         "type": "STRING"
       },
       "match_type": "REGEX"
@@ -235,20 +235,20 @@
   },
   "models": {
     "affordability_risk": {
-      "description": "预测偿付风险",
+      "description": "Predict repayment risk",
       "inputs": {
         "monthly_income": {
-          "description": "月收入，单位为分",
+          "description": "Monthly income in cents",
           "type": "INTEGER"
         },
         "projected_debt": {
-          "description": "预计债务，单位为分",
+          "description": "Projected debt in cents",
           "type": "INTEGER"
         }
       },
       "outputs": {
         "probability": {
-          "description": "预测概率，范围为 0 至 1",
+          "description": "Predicted probability from 0 to 1",
           "type": "NUMBER"
         }
       }
@@ -256,37 +256,37 @@
   },
   "services": {
     "borrower_records": {
-      "description": "信用和收入信息",
+      "description": "Credit and income information",
       "operations": {
         "credit": {
-          "description": "查询客户信用记录",
+          "description": "Look up the customer's credit history",
           "params": {
             "id": {
-              "description": "客户编号",
+              "description": "Customer ID",
               "type": "STRING"
             }
           },
           "read_only": true,
           "response": {
             "overdue": {
-              "description": "是否逾期",
+              "description": "Whether a payment is overdue",
               "type": "BOOLEAN"
             },
             "score": {
-              "description": "评分",
+              "description": "Score",
               "type": "INTEGER"
             }
           }
         },
         "income": {
-          "description": "查询客户月收入",
+          "description": "Look up the customer's monthly income",
           "params": {
             "id": {
-              "description": "客户编号",
+              "description": "Customer ID",
               "type": "STRING"
             },
             "months": {
-              "description": "收入统计月数",
+              "description": "Number of months used to calculate income",
               "required": false,
               "type": "INTEGER"
             }
@@ -294,7 +294,7 @@
           "read_only": true,
           "response": {
             "monthly": {
-              "description": "月收入，单位为分",
+              "description": "Monthly income in cents",
               "type": "INTEGER"
             }
           }
@@ -308,7 +308,7 @@
         "read",
         "write"
       ],
-      "description": "每位借款人被续贷策略连续转复核的次数，与人工审核结果无关。",
+      "description": "Consecutive renewal referrals per borrower, regardless of the manual review outcome.",
       "key_types": [
         "STRING"
       ],

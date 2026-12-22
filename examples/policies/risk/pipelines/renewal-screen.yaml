@@ -1,6 +1,6 @@
 pipeline:
   id: renewal_screen
-  name: "检查受理渠道、合同和担保关系"
+  name: "Check the application channel, contract and guarantor relationships"
 
   step:
     - id: guarantor_links

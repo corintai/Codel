@@ -7,7 +7,7 @@ import:
 
 pipeline:
   id: renewal
-  name: "连续两次自动转复核时，提示调用方升级处理"
+  name: "Prompt the caller to escalate after two consecutive automatic referrals for review"
 
   step:
     - id: screen

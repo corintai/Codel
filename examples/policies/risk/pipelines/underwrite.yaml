@@ -3,7 +3,7 @@ import:
 
 pipeline:
   id: underwrite
-  name: "贷前审批与偿债能力"
+  name: "Loan underwriting and repayment capacity"
 
   decision:
     - when: feature.max_days_late >= 30
@@ -22,7 +22,7 @@ pipeline:
         actions:
           - action: REQUEST_CREDIT_HISTORY
 
-    # 审批按原值比较，仅对展示的百分比四舍五入。
+    # Compare unrounded values for approval. Round only the displayed percentage.
     - when: feature.monthly_total * 100 >= facts.income * 60
       results:
         outcome: DECLINE

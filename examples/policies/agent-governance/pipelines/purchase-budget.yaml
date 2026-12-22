@@ -6,7 +6,7 @@ import:
 
 pipeline:
   id: purchase_budget
-  name: "核对采购资格、账本可用余额和确认信息，交由采购系统执行"
+  name: "Verify purchase eligibility, available funds and confirmation before handing off to procurement"
 
   step:
     - id: check

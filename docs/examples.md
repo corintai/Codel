@@ -196,16 +196,16 @@ In `corint/risk`, open `features/balances.yaml`. Command-click or Ctrl-click
 ```yaml
 feature_sources:
   fund_reservations:
-    description: "账户资金预占记录，每条记录代表一次资金预占。"
+    description: "Account holds with one record per hold."
     timestamp: event_timestamp
     aggregate:
       dimensions: [account_id]
       methods: [SUM]
     fields:
-      account_id: {type: STRING, description: "资金所属账户的唯一标识"}
-      amount_cents: {type: INTEGER, description: "本次预占金额，单位为分"}
-      status: {type: STRING, description: "预占状态，pending 表示预占中，released 表示已释放"}
-      event_timestamp: {type: INTEGER, description: "预占发生时间，UTC Unix 时间戳，单位为秒"}
+      account_id: {type: STRING, description: "Unique ID of the account holding the funds"}
+      amount_cents: {type: INTEGER, description: "Hold amount in cents"}
+      status: {type: STRING, description: "Hold status (pending or released)"}
+      event_timestamp: {type: INTEGER, description: "Time the hold was placed in Unix seconds (UTC)"}
 ```
 
 The [`pending` Feature](../examples/policies/risk/features/balances.yaml)
@@ -217,7 +217,7 @@ the checkout root.
 ```sh
 home=$(mktemp -d)
 codel catalog refresh --home "$home" --bindings examples/config/risk/bindings.yaml
-codel catalog search --home "$home" "本次预占金额"
+codel catalog search --home "$home" "Hold amount"
 codel catalog describe --home "$home" fund_reservations
 codel --home "$home" compile -p examples/policies/risk --catalog "$home/catalog.json"
 ```
@@ -257,7 +257,7 @@ then `codel` on your path.
 ```sh
 python3 -B examples/test/run.py test
 python3 -B examples/test/run.py test -p fraud
-python3 -B examples/test/run.py test -p fraud --group city_payment --case '陌生城市'
+python3 -B examples/test/run.py test -p fraud --group city_payment --case 'Unfamiliar city'
 python3 -B examples/test/run.py explain -p risk
 ```
 
@@ -433,7 +433,7 @@ a local object storage fixture.
 
 ## Kafka, Webhook and SMS delivery
 
-In Decision, choose `corint / agent-governance` and **模型预警**. The
+In Decision, choose `corint / agent-governance` and **Model alert**. The
 [agent pipeline](../examples/policies/agent-governance/pipelines/agent.yaml) returns `REVIEW`
 at a risk score of 0.91. Open [the review decision](../examples/policies/agent-governance/pipelines/agent.yaml)
 to see the two intents and [the delivery configuration](../examples/config/agent-governance/bindings.yaml)

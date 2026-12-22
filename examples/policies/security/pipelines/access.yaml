@@ -1,6 +1,6 @@
 pipeline:
   id: check_access
-  name: "并行核验权限与设备"
+  name: "Check permissions and device trust in parallel"
 
   step:
     - id: collect

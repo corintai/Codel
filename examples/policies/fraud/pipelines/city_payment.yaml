@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: city_payment
-  name: "RisingWave · 异地支付"
+  name: "Unfamiliar payment locations on RisingWave"
 
   step:
     - id: evaluate

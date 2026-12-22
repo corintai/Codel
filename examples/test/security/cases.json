@@ -1,16 +1,16 @@
 {
-  "note": "所有请求均为合成数据。需要外部数据库的用例仅限测试环境。输出动作只用于展示。",
+  "note": "All requests use synthetic data. Run external database cases only in a test environment. Actions are shown for illustration only.",
   "groups": [
     {
-      "category": "安全",
-      "title": "数据导出",
+      "category": "Data Security",
+      "title": "Data export",
       "title_en": "Data export",
       "pipeline": "export_data",
       "hint_en": "The directory checks permission and the device service checks trust. Approved exports require masking and audit.",
-      "hint": "子流程并行核验权限与设备。服务中断时使用兜底响应，暂缓导出。",
+      "hint": "Check permission and device trust in parallel. A fallback response puts the export on hold during a service outage.",
       "examples": [
         {
-          "name": "授权导出",
+          "name": "Authorized export",
           "name_en": "Authorized export",
           "request": {
             "operation": "data.export",
@@ -29,7 +29,7 @@
           }
         },
         {
-          "name": "陌生设备",
+          "name": "Unrecognized device",
           "name_en": "Unrecognized device",
           "request": {
             "operation": "data.export",
@@ -45,7 +45,7 @@
           }
         },
         {
-          "name": "无权限",
+          "name": "Missing permission",
           "name_en": "Missing permission",
           "request": {
             "operation": "data.export",
@@ -61,7 +61,7 @@
           }
         },
         {
-          "name": "服务中断",
+          "name": "Service unavailable",
           "name_en": "Service unavailable",
           "request": {
             "operation": "data.export",
@@ -85,15 +85,15 @@
       ]
     },
     {
-      "title": "导出审批",
+      "title": "Export approval",
       "title_en": "Export approval",
       "pipeline": "data_export",
       "hint_en": "Sensitive content needs DATA_SECURITY_OFFICER approval within 30 minutes. Large batches also need manager approval.",
-      "hint": "检查目的地和扫描结果。敏感导出需 DATA_SECURITY_OFFICER 在 30 分钟内审批，大批量导出还需主管批准。",
-      "category": "安全",
+      "hint": "Check the destination and scan results. Sensitive exports need DATA_SECURITY_OFFICER approval within 30 minutes. Large exports also need manager approval.",
+      "category": "Data Security",
       "examples": [
         {
-          "name": "导出审批 · REVIEW",
+          "name": "Export requires review",
           "name_en": "Export requires review",
           "request": {
             "operation": "customer.export",
@@ -121,7 +121,7 @@
           }
         },
         {
-          "name": "敏感导出 · 主管已批准，仍需安全审批",
+          "name": "Sensitive export still needs security approval after manager approval",
           "name_en": "Sensitive export still needs security approval after manager approval",
           "request": {
             "operation": "customer.export",
@@ -155,15 +155,15 @@
       ]
     },
     {
-      "title": "数据防护",
+      "title": "Data protection",
       "title_en": "Data protection",
       "pipeline": "data_protection",
       "hint_en": "See when protected data must be held.",
-      "category": "安全",
-      "hint": "先检查工单权限和扫描完整性，再决定是否脱敏并复扫。",
+      "category": "Data Security",
+      "hint": "Check ticket permissions and scan completeness, then decide whether to redact the data and scan it again.",
       "examples": [
         {
-          "name": "数据防护 · HOLD",
+          "name": "Hold protected data",
           "name_en": "Hold protected data",
           "request": {
             "operation": "support.respond",
@@ -194,15 +194,15 @@
       }
     },
     {
-      "title": "特权操作",
+      "title": "Privileged operations",
       "title_en": "Privileged operations",
       "pipeline": "privileged_operation",
       "hint_en": "Check the approvals required for a privileged operation.",
-      "category": "安全",
-      "hint": "核对变更授权、双人审批以及 MFA 距今是否已满 300 秒。",
+      "category": "Data Security",
+      "hint": "Check change authorization, two-person approval and whether 300 seconds have passed since the last MFA check.",
       "examples": [
         {
-          "name": "特权操作 · HOLD",
+          "name": "Hold privileged operation",
           "name_en": "Hold privileged operation",
           "request": {
             "operation": "admin.role_change",
@@ -235,15 +235,15 @@
       }
     },
     {
-      "title": "文档访问",
+      "title": "Document access",
       "title_en": "Document access",
       "pipeline": "resource_access",
       "hint_en": "Inspect how a document access request is authorized.",
-      "category": "安全",
-      "hint": "先验证项目边界，再查文档授权。机密文档还要求管理员身份。",
+      "category": "Data Security",
+      "hint": "Check the project boundary before looking up document permissions. Confidential documents also require administrator privileges.",
       "examples": [
         {
-          "name": "文档访问 · APPROVE",
+          "name": "Approve document access",
           "name_en": "Approve document access",
           "request": {
             "operation": "document.read",
@@ -275,8 +275,8 @@
       }
     },
     {
-      "category": "安全",
-      "title": "下载审查",
+      "category": "Data Security",
+      "title": "Download review",
       "title_en": "Download review",
       "pipeline": "download",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
@@ -284,10 +284,10 @@
         "neo4j": "session_links"
       },
       "hint_en": "Compare the requested download with 600 MB already used and a 1200 MB daily limit.",
-      "hint": "24 小时内已下载 600 MB，上限 1200 MB。连续两次触发告警时升级处理，正常放行后清零，未评分不计数。",
+      "hint": "The account has downloaded 600 MB of its 1,200 MB limit in 24 hours. Two consecutive alerts trigger escalation. Normal approval resets the count and unscored requests leave it unchanged.",
       "examples": [
         {
-          "name": "模型与历史行为均异常",
+          "name": "Model and activity history both flag risk",
           "name_en": "Model and activity history both flag risk",
           "request": {
             "operation": "download.check",
@@ -342,7 +342,7 @@
           ]
         },
         {
-          "name": "老账号单笔超过新账号上限",
+          "name": "Established account exceeds the new account limit",
           "name_en": "Established account exceeds the new account limit",
           "request": {
             "operation": "download.check",
@@ -382,7 +382,7 @@
           ]
         },
         {
-          "name": "超出额度一兆字节",
+          "name": "One megabyte over quota",
           "name_en": "One megabyte over quota",
           "request": {
             "operation": "download.check",
@@ -407,7 +407,7 @@
           }
         },
         {
-          "name": "隔离网段",
+          "name": "Isolated network segment",
           "name_en": "Isolated network segment",
           "request": {
             "operation": "download.check",
@@ -434,7 +434,7 @@
           }
         },
         {
-          "name": "共用失陷设备",
+          "name": "Shared compromised device",
           "name_en": "Shared compromised device",
           "request": {
             "operation": "download.check",

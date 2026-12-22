@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: transfer
-  name: "转账行为与收款人风险"
+  name: "Transfer behavior and recipient risk"
 
   step:
     - id: score

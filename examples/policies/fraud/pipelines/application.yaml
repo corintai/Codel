@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: application
-  name: "申请反欺诈与身份核验"
+  name: "Application fraud screening and identity verification"
 
   step:
     - id: screening

@@ -3,7 +3,7 @@ import:
 
 ruleset:
   id: download_score
-  name: "结合模型和近期行为识别异常下载"
+  name: "Detect unusual downloads using the model and recent activity"
   mode: ALL
 
   rules:

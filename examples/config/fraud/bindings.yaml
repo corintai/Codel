@@ -8,21 +8,21 @@ provider:
       account_openings:
         table: account_activity
         field: accounts
-        description: "账户开立记录，用于计算账户存续天数。"
+        description: "Account opening records used to calculate account age in days."
         fields:
-          subject: {type: STRING, description: "账户主体编号"}
-          occurred_at: {type: STRING, description: "开户时间，UTC ISO 8601 字符串"}
+          subject: {type: STRING, description: "Account holder ID"}
+          occurred_at: {type: STRING, description: "Account opening time in ISO 8601 format (UTC)"}
         timestamp: occurred_at
         temporal:
           dimensions: [subject]
 
       login_attempts:
         table: attempts
-        description: "按账户主体记录的登录尝试。"
+        description: "Login attempts by account holder."
         fields:
-          subject: {type: STRING, description: "账户主体编号"}
-          status: {type: STRING, description: "登录结果，failed 表示失败，success 表示成功"}
-          occurred_at: {type: INTEGER, description: "登录尝试时间，UTC Unix 秒"}
+          subject: {type: STRING, description: "Account holder ID"}
+          status: {type: STRING, description: "Login result (failed or success)"}
+          occurred_at: {type: INTEGER, description: "Login attempt time in Unix seconds (UTC)"}
         timestamp: occurred_at
         aggregate:
           dimensions: [subject]
@@ -30,14 +30,14 @@ provider:
 
       transfer_history:
         table: transfers
-        description: "转账历史，每条记录对应一笔转账。"
+        description: "Transfer history with one record per transfer."
         fields:
-          subject: {type: STRING, description: "转出方编号"}
-          amount: {type: INTEGER, description: "转账金额，单位为元"}
-          payee: {type: STRING, description: "收款方编号"}
-          status: {type: STRING, description: "交易状态，settled 表示已结算，failed 表示失败"}
-          occurred_at: {type: INTEGER, description: "转账时间，UTC Unix 秒"}
-          recorded_at: {type: INTEGER, description: "流水可供决策查询的时间，UTC Unix 秒"}
+          subject: {type: STRING, description: "Sender ID"}
+          amount: {type: INTEGER, description: "Transfer amount in CNY"}
+          payee: {type: STRING, description: "Recipient ID"}
+          status: {type: STRING, description: "Transaction status (settled or failed)"}
+          occurred_at: {type: INTEGER, description: "Transfer time in Unix seconds (UTC)"}
+          recorded_at: {type: INTEGER, description: "Time the transfer became available for decisions in Unix seconds (UTC)"}
         timestamp: occurred_at
         aggregate:
           dimensions: [subject]
@@ -45,40 +45,40 @@ provider:
 
       customer_registrations:
         table: customers
-        description: "客户注册记录，用于计算客户账户年龄。"
+        description: "Customer registration records used to calculate account age."
         fields:
-          customer_id: {type: STRING, description: "客户编号"}
-          created_at: {type: STRING, description: "注册时间，UTC ISO 8601 字符串"}
+          customer_id: {type: STRING, description: "Customer ID"}
+          created_at: {type: STRING, description: "Registration time in ISO 8601 format (UTC)"}
         timestamp: created_at
         temporal:
           dimensions: [customer_id]
 
       customer_scores:
-        description: "每位客户当前的信任评分。"
+        description: "Current trust score for each customer."
         fields:
-          customer_id: {type: STRING, description: "客户编号"}
-          customer_trust_score: {type: INTEGER, description: "客户信任分，分数越高表示信任度越高"}
+          customer_id: {type: STRING, description: "Customer ID"}
+          customer_trust_score: {type: INTEGER, description: "Customer trust score. Higher scores indicate greater trust."}
         lookup:
           keys: [customer_id]
 
       device_logins:
         table: logins
-        description: "按账户记录的设备登录历史。"
+        description: "Device login history by account."
         fields:
-          account_id: {type: STRING, description: "登录账户编号"}
-          device: {type: STRING, description: "登录设备编号，用于统计不同设备数"}
-          at: {type: INTEGER, description: "登录时间，UTC Unix 秒"}
+          account_id: {type: STRING, description: "ID of the account used to log in"}
+          device: {type: STRING, description: "Login device ID used to count distinct devices"}
+          at: {type: INTEGER, description: "Login time in Unix seconds (UTC)"}
         timestamp: at
         aggregate:
           dimensions: [account_id]
           methods: [DISTINCT]
 
       user_login_events:
-        description: "按用户记录的登录事件。"
+        description: "Login events by user."
         fields:
-          user_id: {type: STRING, description: "用户编号"}
-          status: {type: STRING, description: "登录结果，failed 表示登录失败"}
-          at: {type: INTEGER, description: "登录时间，UTC Unix 秒"}
+          user_id: {type: STRING, description: "User ID"}
+          status: {type: STRING, description: "Login result. A value of failed indicates an unsuccessful login."}
+          at: {type: INTEGER, description: "Login time in Unix seconds (UTC)"}
         timestamp: at
         aggregate:
           dimensions: [user_id]
@@ -87,13 +87,13 @@ provider:
       payment_history:
         table: payments
         field: records
-        description: "按客户分组的支付历史，数组中的每条记录对应一笔支付。"
+        description: "Payment history grouped by customer, with one array entry per payment."
         fields:
-          customer_id: {type: STRING, description: "付款客户编号"}
-          amount_cents: {type: INTEGER, description: "支付金额，单位为分"}
-          currency: {type: STRING, description: "支付币种代码，例如 USD"}
-          status: {type: STRING, description: "支付状态，settled 表示已结算"}
-          occurred_at: {type: STRING, description: "支付时间，UTC ISO 8601 字符串"}
+          customer_id: {type: STRING, description: "Paying customer ID"}
+          amount_cents: {type: INTEGER, description: "Payment amount in cents"}
+          currency: {type: STRING, description: "Payment currency code, such as USD"}
+          status: {type: STRING, description: "Payment status. A value of settled indicates a completed payment."}
+          occurred_at: {type: STRING, description: "Payment time in ISO 8601 format (UTC)"}
         timestamp: occurred_at
         aggregate:
           dimensions: [customer_id]
@@ -103,8 +103,8 @@ provider:
       blocked_accounts:
         table: blocklist
         json: true
-        description: "已拒绝的账户"
-        key: {type: STRING, description: "账户主体编号"}
+        description: "Blocked accounts"
+        key: {type: STRING, description: "Account holder ID"}
         match_type: EXACT
 
   - id: card_postgres
@@ -114,11 +114,11 @@ provider:
     default_schema: corint_scenarios
     feature_sources:
       card_attempts:
-        description: "银行卡交易尝试，每条记录对应一次授权请求。"
+        description: "Card transaction attempts with one record per authorization request."
         fields:
-          subject: {type: STRING, description: "银行卡编号"}
-          status: {type: STRING, description: "授权结果，declined 表示拒绝，approved 表示通过"}
-          occurred_at: {type: INTEGER, description: "交易尝试时间，UTC Unix 秒"}
+          subject: {type: STRING, description: "Card ID"}
+          status: {type: STRING, description: "Authorization result (declined or approved)"}
+          occurred_at: {type: INTEGER, description: "Transaction attempt time in Unix seconds (UTC)"}
         timestamp: occurred_at
         aggregate:
           dimensions: [subject]
@@ -132,10 +132,10 @@ provider:
     feature_sources:
       city_payment_counts:
         table: feature_fc_0RkMgAJ0yEy
-        description: "按支付编号查询的用户同城支付统计。"
+        description: "Same-city payment statistics for the user, indexed by payment ID."
         fields:
-          payment_id: {type: STRING, description: "支付编号"}
-          user_city_successful_payment_count_7d: {type: INTEGER, description: "该用户近七天在本次支付所在城市的成功支付笔数"}
+          payment_id: {type: STRING, description: "Payment ID"}
+          user_city_successful_payment_count_7d: {type: INTEGER, description: "Successful payments by this user in the current city over the past seven days"}
         lookup:
           keys: [payment_id]
 
@@ -161,14 +161,14 @@ provider:
         target_field: id
     graphs:
       restricted_account_links:
-        description: "通过共享设备识别关联账户"
-        start: {type: STRING, description: "登录账户编号"}
+        description: "Identify accounts linked by a shared device"
+        start: {type: STRING, description: "ID of the account used to log in"}
         relation: shares_device
         target: restricted_account
         max_hops: 2
       fraud_account_links:
-        description: "通过共享设备识别关联账户"
-        start: {type: STRING, description: "转账账户编号"}
+        description: "Identify accounts linked by a shared device"
+        start: {type: STRING, description: "Sending account ID"}
         relation: shares_device
         target: confirmed_fraud
         max_hops: 2
@@ -178,7 +178,7 @@ provider:
     url: '${CORINT_SCENARIO_CHECKS}'
     services:
       applicant_verification:
-        description: "申请人身份核验"
+        description: "Applicant identity verification"
         operations:
           identity:
             method: GET
@@ -186,15 +186,15 @@ provider:
             mapping:
               available: available
               verified: identity.verified
-            description: "核验身份"
+            description: "Verify identity"
             params:
-              subject: {type: STRING, description: "请求主体编号"}
+              subject: {type: STRING, description: "ID of the requesting principal"}
             response:
-              available: {type: BOOLEAN, description: "检查结果是否可用"}
-              verified: {type: BOOLEAN, description: "身份是否验证通过"}
+              available: {type: BOOLEAN, description: "Whether the authorization result is available"}
+              verified: {type: BOOLEAN, description: "Whether identity verification passed"}
 
       customer_risk:
-        description: "支付风险评估"
+        description: "Payment risk assessment"
         operations:
           assess:
             method: POST
@@ -205,37 +205,37 @@ provider:
               available: available
               reference: reference
               score: risk.score
-            description: "评估客户支付风险"
+            description: "Assess customer payment risk"
             params:
-              customer_id: {type: STRING, description: "客户编号"}
-              amount_cents: {type: INTEGER, description: "本次支付金额，单位为分"}
-              currency: {type: STRING, description: "支付币种代码"}
-              channel: {type: STRING, description: "请求渠道"}
-              request_id: {type: STRING, description: "请求编号"}
-              flow: {type: STRING, description: "业务流程"}
-              score_limit: {type: INTEGER, description: "评分阈值"}
-              note: {type: STRING, description: "审核备注"}
-              tags: {type: ARRAY, description: "请求标签数组"}
+              customer_id: {type: STRING, description: "Customer ID"}
+              amount_cents: {type: INTEGER, description: "Current payment amount in cents"}
+              currency: {type: STRING, description: "Payment currency code"}
+              channel: {type: STRING, description: "Request channel"}
+              request_id: {type: STRING, description: "Request ID"}
+              flow: {type: STRING, description: "Business process"}
+              score_limit: {type: INTEGER, description: "Score threshold"}
+              note: {type: STRING, description: "Review notes"}
+              tags: {type: ARRAY, description: "Array of request tags"}
             response:
-              available: {type: BOOLEAN, description: "检查结果是否可用"}
-              reference: {type: STRING, description: "评估结果引用"}
-              score: {type: INTEGER, description: "评分"}
+              available: {type: BOOLEAN, description: "Whether the authorization result is available"}
+              reference: {type: STRING, description: "Assessment result reference"}
+              score: {type: INTEGER, description: "Score"}
           explain:
             method: POST
             path: /assessments/{reference}/explanation
             request_body: "{\"score\": ${score}, \"note\": ${note}}"
             mapping:
               text: explanation
-            description: "生成评估说明"
+            description: "Generate an assessment summary"
             params:
-              reference: {type: STRING, description: "评估结果引用"}
-              score: {type: INTEGER, description: "评分"}
-              note: {type: STRING, description: "审核备注"}
+              reference: {type: STRING, description: "Assessment result reference"}
+              score: {type: INTEGER, description: "Score"}
+              note: {type: STRING, description: "Review notes"}
             response:
-              text: {type: STRING, description: "风险说明"}
+              text: {type: STRING, description: "Risk explanation"}
 
       transfer_identity:
-        description: "转账身份验证"
+        description: "Transfer identity verification"
         operations:
           verify:
             method: POST
@@ -243,21 +243,21 @@ provider:
             request_body: "{\"sender\": ${sender}, \"amount_cents\": ${amount}}"
             mapping:
               status: verification.status
-            description: "核验转账"
+            description: "Verify the transfer"
             params:
-              id: {type: STRING, description: "转账编号"}
-              sender: {type: STRING, description: "转出方编号"}
-              amount: {type: INTEGER, description: "转账金额，单位为分"}
+              id: {type: STRING, description: "Transfer ID"}
+              sender: {type: STRING, description: "Sender ID"}
+              amount: {type: INTEGER, description: "Transfer amount in cents"}
             response:
-              status: {type: STRING, description: "身份验证状态"}
+              status: {type: STRING, description: "Identity verification status"}
 
   - id: blocked_emails_memory
     type: memory
     entries: [blocked@example.test]
     lists:
       blocked_emails:
-        description: "已封禁的邮箱"
-        key: {type: STRING, description: "客户邮箱"}
+        description: "Blocked email addresses"
+        key: {type: STRING, description: "Customer email address"}
         match_type: EXACT
 
   - id: trusted_customers_memory
@@ -265,8 +265,8 @@ provider:
     entries: [trusted/001]
     lists:
       trusted_customers:
-        description: "可信客户"
-        key: {type: STRING, description: "客户编号"}
+        description: "Trusted customers"
+        key: {type: STRING, description: "Customer ID"}
         match_type: EXACT
 
   - id: payout_instruments_memory
@@ -274,8 +274,8 @@ provider:
     entries: [card_3]
     lists:
       flagged_payout_instruments:
-        description: "已标记的收款工具"
-        key: {type: STRING, description: "收款工具编号"}
+        description: "Flagged payout instruments"
+        key: {type: STRING, description: "Payout instrument ID"}
         match_type: EXACT
 
   - id: verified_links_memory
@@ -283,8 +283,8 @@ provider:
     entries: []
     lists:
       fraud_linked_accounts:
-        description: "已确认与欺诈账户关联的账户"
-        key: {type: STRING, description: "账户编号"}
+        description: "Accounts with confirmed links to fraudulent accounts"
+        key: {type: STRING, description: "Account ID"}
         match_type: EXACT
 
   - id: blocked_devices_memory
@@ -292,8 +292,8 @@ provider:
     entries: [d3]
     lists:
       blocked_devices:
-        description: "已封禁的设备"
-        key: {type: STRING, description: "设备编号"}
+        description: "Blocked devices"
+        key: {type: STRING, description: "Device ID"}
         match_type: EXACT
 
   - id: blocked_device_families_memory
@@ -301,8 +301,8 @@ provider:
     entries: ["emulator-"]
     lists:
       blocked_device_families:
-        description: "禁用设备系列，按带分隔符的编号前缀匹配"
-        key: {type: STRING, description: "设备编号"}
+        description: "Blocked device families matched by ID prefix including the separator"
+        key: {type: STRING, description: "Device ID"}
         match_type: PREFIX
 
   - id: transfer_review_kafka
@@ -329,12 +329,12 @@ provider:
     models:
       transfer_fraud_risk:
         path: /models/transfer_fraud_risk/v3/predict
-        description: "预测转账欺诈风险"
+        description: "Predict transfer fraud risk"
         inputs:
-          sender: {type: STRING, description: "转出方编号"}
-          cents: {type: INTEGER, description: "转账金额，单位为分"}
+          sender: {type: STRING, description: "Sender ID"}
+          cents: {type: INTEGER, description: "Transfer amount in cents"}
         outputs:
-          probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
+          probability: {type: NUMBER, description: "Predicted probability from 0 to 1"}
 
 
   - id: fraud_state_sqlite
@@ -343,7 +343,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       fraud_counters:
-        description: "按付款人累计策略连续要求追加核验的次数，正常转账清零。"
+        description: "Count consecutive verification challenges per payer. Reset the count after a normal transfer."
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -352,8 +352,8 @@ provider:
     entries: ["^frozen-[0-9]+$"]
     lists:
       blocked_payees:
-        description: "冻结的收款账户编号"
-        key: {type: STRING, description: "冻结的收款账户编号的匹配键"}
+        description: "Frozen recipient account IDs"
+        key: {type: STRING, description: "Key for matching a frozen recipient account ID"}
         match_type: REGEX
 
   - id: identity_probe_http
@@ -363,19 +363,19 @@ provider:
 
 destinations:
   open_manual_review:
-    description: "发起转账人工审核"
+    description: "Request manual review of a transfer"
     providers: [transfer_review_kafka, transfer_audit_http]
     params:
-      transfer_id: {type: STRING, description: "待审核的转账编号"}
-      operation: {type: STRING, description: "操作编号"}
-      probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
+      transfer_id: {type: STRING, description: "ID of the transfer to review"}
+      operation: {type: STRING, description: "Operation ID"}
+      probability: {type: NUMBER, description: "Predicted probability from 0 to 1"}
   request_verification:
-    description: "请求转账核验"
+    description: "Request transfer verification"
     providers: [transfer_verification_kafka]
     params:
-      transfer_id: {type: STRING, description: "待核验的转账编号"}
-      method: {type: STRING, description: "核验方式"}
+      transfer_id: {type: STRING, description: "ID of the transfer to verify"}
+      method: {type: STRING, description: "Verification method"}
   identity_probe:
-    description: "触发身份核验服务健康检查，不重放转账请求。"
+    description: "Check the identity service without replaying the transfer request."
     providers: [identity_probe_http]
     params: {}

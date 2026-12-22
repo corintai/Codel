@@ -7,7 +7,7 @@ import:
 
 pipeline:
   id: download
-  name: "检查网络、下载额度与账号行为"
+  name: "Check the network, download quota and account activity"
 
   step:
     - id: isolate
@@ -30,7 +30,7 @@ pipeline:
           - results.session_links.status == "COMPLETED"
           - graph.session_links.complete
           - graph.session_links.count == 0
-          # 没有额度时直接跳过，避免查询下载历史。
+          # Skip the download history lookup when no quota is available.
           - feature.daily_mb != null
           - feature.downloads > 0
           - feature.projected_mb <= feature.daily_mb

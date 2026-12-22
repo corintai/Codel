@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: pricing
-  name: "贷款风险定价"
+  name: "Risk-based loan pricing"
 
   step:
     - id: base

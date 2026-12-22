@@ -4,7 +4,7 @@ provider:
     url: '${CORINT_SCENARIO_CHECKS}'
     services:
       access_checks:
-        description: "主体权限与身份检查"
+        description: "Principal permissions and identity checks"
         operations:
           clearance:
             method: GET
@@ -12,61 +12,61 @@ provider:
             mapping:
               available: available
               allowed: clearance.allowed
-            description: "检查访问许可"
+            description: "Check access permission"
             params:
-              subject: {type: STRING, description: "请求主体编号"}
+              subject: {type: STRING, description: "ID of the requesting principal"}
             response:
-              available: {type: BOOLEAN, description: "检查结果是否可用"}
-              allowed: {type: BOOLEAN, description: "是否允许访问"}
+              available: {type: BOOLEAN, description: "Whether the authorization result is available"}
+              allowed: {type: BOOLEAN, description: "Whether access is allowed"}
           device:
             method: GET
             path: /devices/{subject}
             mapping:
               available: available
               trusted: device.trusted
-            description: "检查设备可信度"
+            description: "Check device trust"
             params:
-              subject: {type: STRING, description: "请求主体编号"}
+              subject: {type: STRING, description: "ID of the requesting principal"}
             response:
-              available: {type: BOOLEAN, description: "检查结果是否可用"}
-              trusted: {type: BOOLEAN, description: "设备是否可信"}
+              available: {type: BOOLEAN, description: "Whether the authorization result is available"}
+              trusted: {type: BOOLEAN, description: "Whether the device is trusted"}
 
       document_access:
-        description: "项目文档访问权限"
+        description: "Project document permissions"
         operations:
           grant:
             method: GET
             path: /directory/{subject}
             query_params: [document, project]
-            description: "查询文档访问许可"
+            description: "Look up document access permission"
             params:
-              subject: {type: STRING, description: "请求主体编号"}
-              document: {type: STRING, description: "文档编号"}
-              project: {type: STRING, description: "项目编号"}
+              subject: {type: STRING, description: "ID of the requesting principal"}
+              document: {type: STRING, description: "Document ID"}
+              project: {type: STRING, description: "Project ID"}
             response:
-              allowed: {type: BOOLEAN, description: "是否允许访问"}
+              allowed: {type: BOOLEAN, description: "Whether access is allowed"}
 
       export_scan:
-        description: "数据导出检查"
+        description: "Data export checks"
         operations:
           inspect:
             method: POST
             path: /scan/export
             request_body: "{\"text\": ${text}}"
-            description: "检查文本"
+            description: "Scan text"
             params:
-              text: {type: STRING, description: "待检查文本"}
+              text: {type: STRING, description: "Text to scan"}
             response:
-              complete: {type: BOOLEAN, description: "检查是否完成"}
-              matched: {type: BOOLEAN, description: "是否命中检测规则"}
+              complete: {type: BOOLEAN, description: "Whether the scan completed"}
+              matched: {type: BOOLEAN, description: "Whether the text matched a detection rule"}
 
   - id: export_targets_memory
     type: memory
     entries: ["^vault_[ab]$"]
     lists:
       allowed_export_targets:
-        description: "获准导出的目标"
-        key: {type: STRING, description: "目标编号"}
+        description: "Approved export destinations"
+        key: {type: STRING, description: "Destination ID"}
         match_type: REGEX
 
   - id: administrators_memory
@@ -74,8 +74,8 @@ provider:
     entries: [user/7]
     lists:
       system_administrators:
-        description: "系统管理员"
-        key: {type: STRING, description: "用户编号"}
+        description: "System administrators"
+        key: {type: STRING, description: "User ID"}
         match_type: EXACT
 
   - id: scenario_sqlite
@@ -85,33 +85,33 @@ provider:
     default_schema: main
     feature_sources:
       download_log:
-        description: "下载量（MB）"
+        description: "Download volume in MB"
         fields:
-          subject: {type: STRING, description: "主体编号"}
-          size_mb: {type: INTEGER, description: "单笔下载量（MB）"}
-          device: {type: STRING, description: "下载设备编号"}
-          occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
-          posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+          subject: {type: STRING, description: "Subject ID"}
+          size_mb: {type: INTEGER, description: "Size of one download in MB"}
+          device: {type: STRING, description: "ID of the device used for the download"}
+          occurred_at: {type: INTEGER, description: "Event time in Unix seconds (UTC)"}
+          posted_at: {type: INTEGER, description: "Time the event became visible in Unix seconds (UTC)"}
         timestamp: occurred_at
         aggregate:
           dimensions: [subject]
           methods: [COUNT, DISTINCT, SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE, STDDEV]
 
       download_log_history:
-        description: "按主体分组的下载时间记录"
+        description: "Download times grouped by subject"
         fields:
-          subject: {type: STRING, description: "主体编号"}
-          occurred_at: {type: STRING, description: "下载时间，UTC"}
-          posted_at: {type: STRING, description: "记录可见时间，UTC"}
+          subject: {type: STRING, description: "Subject ID"}
+          occurred_at: {type: STRING, description: "Download time (UTC)"}
+          posted_at: {type: STRING, description: "Time the record became visible (UTC)"}
         timestamp: occurred_at
         temporal:
           dimensions: [subject]
 
       download_log_limits:
-        description: "滚动 24 小时下载上限（MB）"
+        description: "Rolling 24-hour download limit in MB"
         fields:
-          subject: {type: STRING, description: "主体编号"}
-          daily_mb: {type: INTEGER, description: "滚动 24 小时下载上限（MB）"}
+          subject: {type: STRING, description: "Subject ID"}
+          daily_mb: {type: INTEGER, description: "Rolling 24-hour download limit in MB"}
         lookup:
           keys: [subject]
 
@@ -121,7 +121,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       security_counters:
-        description: "按账号累计下载策略连续命中次数，正常放行后清零。"
+        description: "Count consecutive download alerts per account. Reset the count after a normal approval."
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -141,8 +141,8 @@ provider:
         target_field: id
     graphs:
       session_links:
-        description: "共用设备关联的失陷账号"
-        start: {type: STRING, description: "主体编号"}
+        description: "Compromised accounts linked by a shared device"
+        start: {type: STRING, description: "Subject ID"}
         relation: shares_device
         target: compromised
         max_hops: 2
@@ -152,8 +152,8 @@ provider:
     entries: ["quarantine/"]
     lists:
       blocked_networks:
-        description: "隔离网络前缀"
-        key: {type: STRING, description: "隔离网络前缀的匹配键"}
+        description: "Quarantined network prefixes"
+        key: {type: STRING, description: "Key for matching a quarantined network prefix"}
         match_type: PREFIX
 
   - id: download_model_http
@@ -162,11 +162,11 @@ provider:
     models:
       download_risk:
         path: /models/download_risk/v1/predict
-        description: "下载风险预测"
+        description: "Download risk prediction"
         inputs:
-          size_mb: {type: INTEGER, description: "请求下载量（MB）"}
+          size_mb: {type: INTEGER, description: "Requested download size in MB"}
         outputs:
-          probability: {type: NUMBER, description: "异常概率"}
+          probability: {type: NUMBER, description: "Probability of anomalous behavior"}
 
   - id: download_review_http
     type: http
@@ -180,13 +180,13 @@ provider:
 
 destinations:
   download_review:
-    description: "安全团队下载复核队列"
+    description: "Security team queue for download review"
     providers: [download_review_http]
     params:
-      subject: {type: STRING, description: "下载账号"}
-      size_mb: {type: INTEGER, description: "请求下载量（MB）"}
-      escalate: {type: BOOLEAN, description: "同一账号连续两次或以上触发告警时升级处理"}
+      subject: {type: STRING, description: "Account requesting the download"}
+      size_mb: {type: INTEGER, description: "Requested download size in MB"}
+      escalate: {type: BOOLEAN, description: "Whether to escalate after two or more consecutive alerts for the same account"}
   isolated_download_counter:
-    description: "统计因会话隔离被阻止的下载，不发送主体或设备信息。"
+    description: "Count downloads blocked by session isolation without sending subject or device details."
     providers: [isolated_download_counter_http]
     params: {}

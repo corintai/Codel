@@ -43,12 +43,12 @@ existing fixture or fact variation. It adds no live requests to the group.
 The [matrix tests](../runbooks/testing.md#business-cases) execute the variations.
 
 To run one scenario without the menu, specify the domain and Pipeline.
-Add a case name in either language to replay only the steps through that case.
+Add a case name or ID to replay only the steps through that case.
 For renewal, prefer `--case missing-payroll` or `--case missing-guarantor-consent`.
 The previously reversed English labels now select the condition they describe.
 
 ```sh
-./quickstart.sh -p risk --group monitor --case 反复逾期
+./quickstart.sh -p risk --group monitor --case "Repeated late payments"
 ./quickstart.sh -p agent-governance --group quota --case "Quota exhausted"
 ```
 

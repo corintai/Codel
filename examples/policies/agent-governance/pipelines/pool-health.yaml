@@ -1,6 +1,6 @@
 pipeline:
   id: pool_health
-  name: "并行查询模型状态和空闲容量"
+  name: "Check model availability and spare capacity in parallel"
 
   step:
     - id: probe

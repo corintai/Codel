@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: card_velocity
-  name: "PostgreSQL · 试卡识别"
+  name: "Card testing detection on PostgreSQL"
 
   step:
     - id: evaluate

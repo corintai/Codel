@@ -5,7 +5,7 @@ provider:
     path: '${CORINT_SCENARIO_QUOTA}'
     state_stores:
       agent_counters:
-        description: "按任务记录已授予的调用次数，按作者记录连续命中的投稿次数。"
+        description: "Track granted calls per task and consecutive flagged submissions per author."
         key_types: [STRING]
         value_types: [INTEGER]
 
@@ -14,27 +14,27 @@ provider:
     url: '${CORINT_SCENARIO_CHECKS}'
     services:
       compute_pool:
-        description: "模型服务可用性"
+        description: "Model availability"
         operations:
           health:
             method: GET
             path: /healthcheck/{model}
-            description: "模型是否在线"
+            description: "Check whether the model is online"
             params:
-              model: {type: STRING, description: "模型编号"}
+              model: {type: STRING, description: "Model ID"}
             response:
-              online: {type: BOOLEAN, description: "在线标志"}
+              online: {type: BOOLEAN, description: "Whether the model is online"}
           capacity:
             method: GET
             path: /capacity/{model}
-            description: "查询空闲推理容量"
+            description: "Check available inference capacity"
             params:
-              model: {type: STRING, description: "模型编号"}
+              model: {type: STRING, description: "Model ID"}
             response:
-              free: {type: INTEGER, description: "可接收的 token 数"}
+              free: {type: INTEGER, description: "Number of tokens the model can accept"}
 
       tool_authorization:
-        description: "工具调用授权核验"
+        description: "Tool authorization service"
         operations:
           grant:
             method: POST
@@ -43,55 +43,55 @@ provider:
             mapping:
               available: available
               authorized: grant.authorized
-            description: "核验工具调用授权"
+            description: "Verify authorization for a tool call"
             params:
-              subject: {type: STRING, description: "请求主体编号"}
-              tool: {type: STRING, description: "工具标识"}
+              subject: {type: STRING, description: "ID of the requesting principal"}
+              tool: {type: STRING, description: "Tool ID"}
             response:
-              available: {type: BOOLEAN, description: "检查结果是否可用"}
-              authorized: {type: BOOLEAN, description: "工具是否已获授权"}
+              available: {type: BOOLEAN, description: "Whether the authorization result is available"}
+              authorized: {type: BOOLEAN, description: "Whether the tool is authorized"}
 
       document_scan:
-        description: "文档内容检查"
+        description: "Document content screening"
         operations:
           inspect:
             method: POST
             path: /scan/document
             request_body: "{\"text\": ${text}}"
-            description: "检查文本"
+            description: "Scan text"
             params:
-              text: {type: STRING, description: "待检查文本"}
+              text: {type: STRING, description: "Text to scan"}
             response:
-              complete: {type: BOOLEAN, description: "检查是否完成"}
-              matched: {type: BOOLEAN, description: "是否命中检测规则"}
+              complete: {type: BOOLEAN, description: "Whether the scan completed"}
+              matched: {type: BOOLEAN, description: "Whether the text matched a detection rule"}
 
       instruction_scan:
-        description: "指令安全检查"
+        description: "Instruction safety checks"
         operations:
           inspect:
             method: POST
             path: /scan/instructions
             request_body: "{\"text\": ${text}}"
-            description: "检查文本"
+            description: "Scan text"
             params:
-              text: {type: STRING, description: "待检查文本"}
+              text: {type: STRING, description: "Text to scan"}
             response:
-              complete: {type: BOOLEAN, description: "检查是否完成"}
-              matched: {type: BOOLEAN, description: "是否命中检测规则"}
+              complete: {type: BOOLEAN, description: "Whether the scan completed"}
+              matched: {type: BOOLEAN, description: "Whether the text matched a detection rule"}
 
       outbound_scan:
-        description: "外发内容检查"
+        description: "Outbound content screening"
         operations:
           inspect:
             method: POST
             path: /inspect
             request_body: "{\"text\": ${text}, \"detector\": \"confidential_marker\"}"
-            description: "检查文本"
+            description: "Scan text"
             params:
-              text: {type: STRING, description: "待检查文本"}
+              text: {type: STRING, description: "Text to scan"}
             response:
-              complete: {type: BOOLEAN, description: "检查是否完成"}
-              matched: {type: BOOLEAN, description: "是否命中检测规则"}
+              complete: {type: BOOLEAN, description: "Whether the scan completed"}
+              matched: {type: BOOLEAN, description: "Whether the text matched a detection rule"}
 
   - id: disclosure_classifier_http
     type: http
@@ -99,11 +99,11 @@ provider:
     models:
       disclosure_risk:
         path: /classify
-        description: "评估内容泄露风险"
+        description: "Assess the risk of disclosing sensitive content"
         inputs:
-          text: {type: STRING, description: "待检查文本"}
+          text: {type: STRING, description: "Text to scan"}
         outputs:
-          risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+          risk: {type: NUMBER, description: "Disclosure risk score from 0 to 1"}
 
   - id: agent_review_kafka
     type: mq
@@ -145,8 +145,8 @@ provider:
     entries: [stationery]
     lists:
       approved_vendors:
-        description: "已批准的供应商"
-        key: {type: STRING, description: "供应商编号"}
+        description: "Approved vendors"
+        key: {type: STRING, description: "Vendor ID"}
         match_type: EXACT
 
   - id: document_sources_memory
@@ -154,8 +154,8 @@ provider:
     entries: [kb_internal]
     lists:
       trusted_sources:
-        description: "受信任的文档来源"
-        key: {type: STRING, description: "来源编号"}
+        description: "Trusted document sources"
+        key: {type: STRING, description: "Source ID"}
         match_type: EXACT
 
   - id: submission_moderation_http
@@ -164,12 +164,12 @@ provider:
     models:
       submission_moderation:
         path: /models/submission_moderation/v3/predict
-        description: "识别可疑投稿"
+        description: "Flag suspicious submissions"
         inputs:
-          link_count: {type: INTEGER, description: "链接数量"}
-          text: {type: STRING, description: "待检查文本"}
+          link_count: {type: INTEGER, description: "Number of links"}
+          text: {type: STRING, description: "Text to scan"}
         outputs:
-          flagged: {type: BOOLEAN, description: "是否需要复核"}
+          flagged: {type: BOOLEAN, description: "Whether the submission needs review"}
 
   - id: prompt_injection_http
     type: http
@@ -177,11 +177,11 @@ provider:
     models:
       prompt_injection_risk:
         path: /models/prompt_injection_risk/v2/predict
-        description: "识别提示注入"
+        description: "Detect prompt injection"
         inputs:
-          document: {type: STRING, description: "待检查的文档内容"}
+          document: {type: STRING, description: "Document text to scan"}
         outputs:
-          probability: {type: NUMBER, description: "预测概率，范围为 0 至 1"}
+          probability: {type: NUMBER, description: "Predicted probability from 0 to 1"}
 
   - id: scenario_neo4j
     type: graph
@@ -199,8 +199,8 @@ provider:
         target_field: id
     graphs:
       author_network:
-        description: "通过共享设备识别关联账户"
-        start: {type: STRING, description: "作者编号"}
+        description: "Identify accounts linked by a shared device"
+        start: {type: STRING, description: "Author ID"}
         relation: shares_device
         target: blocked_account
         max_hops: 2
@@ -212,41 +212,41 @@ provider:
     default_schema: main
     feature_sources:
       purchase_balances:
-        description: "采购账本按预算编号提供的可用余额快照，实际扣款由采购系统核验。"
+        description: "Available balance by budget ID from the procurement ledger. The procurement system verifies the actual charge."
         fields:
-          budget_id: {type: STRING, description: "预算编号"}
-          available_cents: {type: INTEGER, description: "预算扣除已结算金额和待处理预占后的余额，单位为分。"}
+          budget_id: {type: STRING, description: "Budget ID"}
+          available_cents: {type: INTEGER, description: "Balance in cents after settled charges and pending holds"}
         lookup:
           keys: [budget_id]
 
       inference_usage:
-        description: "推理用量（token）"
+        description: "Inference token usage"
         fields:
-          subject: {type: STRING, description: "主体编号"}
-          tokens: {type: INTEGER, description: "单笔推理用量（token）"}
-          model_id: {type: STRING, description: "推理模型编号"}
-          occurred_at: {type: INTEGER, description: "发生时间，UTC Unix 秒"}
-          posted_at: {type: INTEGER, description: "可见时间，UTC Unix 秒"}
+          subject: {type: STRING, description: "Subject ID"}
+          tokens: {type: INTEGER, description: "Tokens used by one inference request"}
+          model_id: {type: STRING, description: "Inference model ID"}
+          occurred_at: {type: INTEGER, description: "Event time in Unix seconds (UTC)"}
+          posted_at: {type: INTEGER, description: "Time the event became visible in Unix seconds (UTC)"}
         timestamp: occurred_at
         aggregate:
           dimensions: [subject]
           methods: [COUNT, DISTINCT, SUM, MEDIAN, MAX, MIN, AVG, PERCENTILE, STDDEV]
 
       inference_usage_history:
-        description: "按主体分组的推理调用时间记录"
+        description: "Inference call times grouped by subject"
         fields:
-          subject: {type: STRING, description: "主体编号"}
-          occurred_at: {type: STRING, description: "推理调用时间，UTC"}
-          posted_at: {type: STRING, description: "记录可见时间，UTC"}
+          subject: {type: STRING, description: "Subject ID"}
+          occurred_at: {type: STRING, description: "Inference call time (UTC)"}
+          posted_at: {type: STRING, description: "Time the record became visible (UTC)"}
         timestamp: occurred_at
         temporal:
           dimensions: [subject]
 
       inference_usage_limits:
-        description: "滚动七天的 token 预算"
+        description: "Rolling seven-day token budget"
         fields:
-          subject: {type: STRING, description: "主体编号"}
-          weekly_tokens: {type: INTEGER, description: "滚动七天的 token 预算"}
+          subject: {type: STRING, description: "Subject ID"}
+          weekly_tokens: {type: INTEGER, description: "Rolling seven-day token budget"}
         lookup:
           keys: [subject]
 
@@ -255,8 +255,8 @@ provider:
     entries: ["suspended/"]
     lists:
       suspended_tenants:
-        description: "停用租户前缀"
-        key: {type: STRING, description: "停用租户前缀的匹配键"}
+        description: "Suspended tenant prefixes"
+        key: {type: STRING, description: "Key for matching a suspended tenant prefix"}
         match_type: PREFIX
 
   - id: text_models_memory
@@ -264,8 +264,8 @@ provider:
     entries: ["^text-(small|large)$"]
     lists:
       text_models:
-        description: "允许的文本模型编号"
-        key: {type: STRING, description: "允许的文本模型编号的匹配键"}
+        description: "Allowed text model IDs"
+        key: {type: STRING, description: "Key for matching an allowed text model ID"}
         match_type: REGEX
 
   - id: inference_pool_probe_http
@@ -275,62 +275,62 @@ provider:
 
 destinations:
   request_human_confirmation:
-    description: "请求人工审核"
+    description: "Request manual review"
     providers: [agent_review_kafka, agent_review_http]
     params:
-      agent_id: {type: STRING, description: "智能体编号"}
-      tool: {type: STRING, description: "工具标识"}
-      risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
-      queue: {type: STRING, description: "审核队列"}
+      agent_id: {type: STRING, description: "Agent ID"}
+      tool: {type: STRING, description: "Tool ID"}
+      risk: {type: NUMBER, description: "Disclosure risk score from 0 to 1"}
+      queue: {type: STRING, description: "Review queue"}
   notify_reviewer:
-    description: "通知值班审核人"
+    description: "Notify the on-call reviewer"
     providers: [reviewer_sms_http]
     params:
-      recipient_group: {type: STRING, description: "接收人组"}
-      template_id: {type: STRING, description: "通知模板编号"}
+      recipient_group: {type: STRING, description: "Recipient group"}
+      template_id: {type: STRING, description: "Notification template ID"}
   deny_tool_call:
-    description: "拒绝未授权工具调用"
+    description: "Deny an unauthorized tool call"
     providers: [tool_events_kafka]
     params:
-      agent_id: {type: STRING, description: "智能体编号"}
-      tool: {type: STRING, description: "工具标识"}
+      agent_id: {type: STRING, description: "Agent ID"}
+      tool: {type: STRING, description: "Tool ID"}
   log_tool_call:
-    description: "记录已授权的调用"
+    description: "Log an authorized call"
     providers: [tool_events_kafka]
     params:
-      agent_id: {type: STRING, description: "智能体编号"}
-      tool: {type: STRING, description: "工具标识"}
-      risk: {type: NUMBER, description: "泄露风险分，范围为 0 至 1"}
+      agent_id: {type: STRING, description: "Agent ID"}
+      tool: {type: STRING, description: "Tool ID"}
+      risk: {type: NUMBER, description: "Disclosure risk score from 0 to 1"}
   redact_content:
-    description: "请求脱敏"
+    description: "Request redaction"
     providers: [tool_events_kafka]
     params:
-      agent_id: {type: STRING, description: "智能体编号"}
-      tool: {type: STRING, description: "工具标识"}
+      agent_id: {type: STRING, description: "Agent ID"}
+      tool: {type: STRING, description: "Tool ID"}
   request_inspection:
-    description: "请求重新检查待发内容"
+    description: "Request another scan of the outbound content"
     providers: [tool_events_kafka]
     params:
-      agent_id: {type: STRING, description: "智能体编号"}
-      tool: {type: STRING, description: "工具标识"}
+      agent_id: {type: STRING, description: "Agent ID"}
+      tool: {type: STRING, description: "Tool ID"}
   retry_authorization:
-    description: "重新检查工具授权"
+    description: "Recheck tool authorization"
     providers: [tool_events_kafka]
     params:
-      agent_id: {type: STRING, description: "智能体编号"}
-      tool: {type: STRING, description: "工具标识"}
+      agent_id: {type: STRING, description: "Agent ID"}
+      tool: {type: STRING, description: "Tool ID"}
   request_more_quota:
-    description: "申请更多配额"
+    description: "Request additional quota"
     providers: [quota_events_kafka]
     params:
-      task_id: {type: STRING, description: "任务编号"}
+      task_id: {type: STRING, description: "Task ID"}
   reserve_call:
-    description: "通知调用方本次授权已消耗配额，工具执行失败也不退还。"
+    description: "Notify the caller that authorization consumes quota even if the tool call fails."
     providers: [quota_events_kafka]
     params:
-      task_id: {type: STRING, description: "任务编号"}
-      reserved: {type: INTEGER, description: "本任务累计获准调用的次数"}
+      task_id: {type: STRING, description: "Task ID"}
+      reserved: {type: INTEGER, description: "Total calls authorized for this task"}
   inference_pool_probe:
-    description: "触发推理池健康和空闲容量巡检，不发送租户或推理内容。"
+    description: "Check inference pool health and available capacity without sending tenant data or inference content."
     providers: [inference_pool_probe_http]
     params: {}

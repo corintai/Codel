@@ -3,7 +3,7 @@ import:
 
 pipeline:
   id: monitor
-  name: "贷后九十天还款表现"
+  name: "Repayment performance over the past 90 days"
 
   decision:
     - when: feature.max_days_late == null
