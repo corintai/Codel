@@ -1,6 +1,6 @@
 # Codel documentation
 
-[Interactive quickstart](guides/quickstart.md) · [First decision](getting-started.md) · [CLI](cli/README.md) · [SDKs](sdk/README.md) · [Language specification](../spec/README.md)
+[Interactive quickstart](guides/quickstart.md) ([Chinese](guides/quickstart-zh.md)) · [First decision](getting-started.md) · [CLI](cli/README.md) · [SDKs](sdk/README.md) · [Language specification](../spec/README.md)
 
 ## Write a policy
 
@@ -27,6 +27,7 @@
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Link the Chinese quickstart guide. |
 | 2026-12-21 | Index the Rust packages and release README sources. |
 | 2026-12-20 | Link language rules to their regression tests. |
 | 2026-12-19 | Organize documentation by task. |
