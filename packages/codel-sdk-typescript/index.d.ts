@@ -36,6 +36,9 @@ export class Policy {
   executeBatch(requests: Data[], asOf: number): Data[]
   executeAsync(facts: Data, asOf: number, signal?: AbortSignal): Promise<Data>
   record(facts: Data, asOf: number): CodelRecord
+  recordDetailed(facts: Data, asOf: number): { record: CodelRecord, details: { pipeline: Json, features: Data, summary: Json, truncated: boolean } }
+  checkCatalog(catalog: Data): string
+  simulate(record: CodelRecord | string | Data, catalog?: Data): Data
   replay(record: CodelRecord | string | Data): Data
   close(): void
 }

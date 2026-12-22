@@ -156,6 +156,15 @@ parameters. Unneeded observations may be skipped. A new or changed call
 is incomparable, even if it could otherwise fall back. Commits are matched
 as data. Neither operation contacts providers or persists State.
 
+Add `--strict-evidence` to `diff --records` to reject ambiguous matches
+using the [backtest rules](../domains/backtesting/design.md#repeated-calls).
+An identical verified policy can reuse the positional replay result. With
+a changed policy, conflicting replies for indistinguishable calls can make
+a row incomparable. By default the candidate takes the first matching
+reply. The same flag works with observation arrays passed to
+`execute --fixture` and `explain --fixture`. Named fixture cases use their
+own call expectations.
+
 For a Record with `catalog_revision`, supply the original snapshot with
 `--catalog FILE` to `replay` and `diff --records`. Group records by revision.
 Missing or mismatched snapshots prevent replay. Older records without
@@ -210,4 +219,5 @@ unlabelled decision change alone does not fail the gate.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Document optional strict evidence matching. |
 | 2026-12-19 | Separate supported commands from historical proposals. |

@@ -52,6 +52,9 @@ impl CompilationCache<'_> {
         load: impl Fn(&str) -> Result<String>,
     ) -> Result<Arc<Compiled>> {
         let digest = source_digest(input);
+        // A cache miss used to reopen files read while comparing the old
+        // graph. Keep this attempt's sources private and consume them once.
+        let mut probed = BTreeMap::new();
         let found = self
             .next
             .iter()
@@ -60,14 +63,23 @@ impl CompilationCache<'_> {
                 c.entry == entry
                     && c.input == digest
                     && c.files.iter().all(|(name, hash)| {
-                        load(name).is_ok_and(|text| source_digest(&text) == *hash)
+                        let probe = probed
+                            .entry(name.clone())
+                            .or_insert_with(|| load(name).map(|text| (source_digest(&text), text)));
+                        probe.as_ref().is_ok_and(|(digest, _)| digest == hash)
                     })
             })
             .cloned();
         let compiled = match found {
             Some(c) => c,
             None => {
-                let (program, files) = compile_with_dependencies(&[entry], input, load)?;
+                let probed = std::cell::RefCell::new(probed);
+                let (program, files) = compile_with_dependencies(&[entry], input, |name| {
+                    match probed.borrow_mut().remove(name) {
+                        Some(source) => source.map(|(_, text)| text),
+                        None => load(name),
+                    }
+                })?;
                 Arc::new(Compiled {
                     entry: entry.into(),
                     input: digest,
@@ -197,6 +209,10 @@ impl Snapshot {
     ) -> Result<Self> {
         let policy = Policy::load(root, Policy::entry_for_files(root, entry, input)?, input)?;
         let runtime = bindings.map(|path| policy.runtime(path)).transpose()?;
+        let policy = match &runtime {
+            Some(rt) => policy.with_runtime_actions(rt),
+            None => policy,
+        };
         Ok(Self { policy, runtime })
     }
 

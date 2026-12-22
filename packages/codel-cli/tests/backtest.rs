@@ -473,6 +473,23 @@ fn c1_r5_mixed_rows_reconcile_exclusions_and_conflicting_indices() {
         );
         assert!(r.result.is_ok(), "{:?}", r.result);
         writeln!(f, "{}", envelope(i, &r)).unwrap();
+        if ambiguous {
+            fs::write(root.join("record.json"), serde_json::to_vec(&r).unwrap()).unwrap();
+            let diff = Command::new(env!("CARGO_BIN_EXE_codel"))
+                .current_dir(root)
+                .args(["--no-daemon", "diff", "--policy", "base", "--against"])
+                .arg(example())
+                .args(["--records", "record.json", "--strict-evidence"])
+                .output()
+                .unwrap();
+            assert!(diff.status.success(), "{diff:?}");
+            let report: Value = serde_json::from_slice(&diff.stdout).unwrap();
+            assert_eq!(report["incomparable"], 1);
+            assert!(report["missing"]
+                .to_string()
+                .contains("ambiguous_observation"));
+            assert!(!report.to_string().contains("sender_id"));
+        }
     }
     writeln!(f, "{}", envelope(2, &p.record(Value::Null, 102, &Unbound))).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_codel"))

@@ -156,6 +156,51 @@ impl Policy {
     pub fn input_contract(&self) -> &Value {
         &self.0.input
     }
+    /// Direct integer comparisons over top-level request fields, without
+    /// evaluating policy code or parsing rendered source text.
+    pub fn integer_thresholds(&self) -> BTreeSet<(String, i64)> {
+        use codel_lang::{Operator as Op, UnaryOperator::Negate};
+        let mut out = BTreeSet::new();
+        let mut pending: Vec<_> = self.0.expressions.values().collect();
+        while let Some(expr) = pending.pop() {
+            let E::Binary(left, op, right) = expr else {
+                match expr {
+                    E::Unary(_, arg) => pending.push(arg),
+                    E::Call(_, args) => pending.extend(args),
+                    _ => {}
+                }
+                continue;
+            };
+            pending.extend([left.as_ref(), right.as_ref()]);
+            if !matches!(op, Op::Eq | Op::Ne | Op::Le | Op::Lt | Op::Ge | Op::Gt) {
+                continue;
+            }
+            for (field, literal) in [(left, right), (right, left)] {
+                let E::FieldAccess(parts) = field.as_ref() else {
+                    continue;
+                };
+                let [root, name] = parts.as_slice() else {
+                    continue;
+                };
+                if root != "facts" || self.0.input["fields"][name]["type"] != "INTEGER" {
+                    continue;
+                }
+                let value = match literal.as_ref() {
+                    E::Literal(n) => n.as_i64(),
+                    E::Unary(Negate, n) => match n.as_ref() {
+                        E::Literal(v) => v.as_i64().and_then(i64::checked_neg),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(value) = value {
+                    out.insert((name.clone(), value));
+                }
+            }
+        }
+        out
+    }
+
     pub fn usage_index(&self) -> UsageIndex {
         let p = &self.0;
         let mut graph = UsageIndex::default();

@@ -15,7 +15,8 @@ public class Contract {
             if (Policy.capabilities().get("catalog_version").getAsInt() != 12 ||
                     !fixed.inspect("pipeline.screen").getAsJsonArray("impact").contains(new JsonPrimitive("registry.0")))
                 throw new AssertionError("policy inspection");
-            if (!fixed.catalog().equals(live.catalog()) ||
+            if (!fixed.checkCatalog(live.catalog()).equals(fixed.catalog().get("revision").getAsString()) ||
+                    !fixed.catalog().equals(live.catalog()) ||
                     !"REVIEW".equals(live.execute(request, 0).get("outcome").getAsString()))
                 throw new AssertionError("in-memory bindings");
         }
@@ -136,7 +137,7 @@ public class Contract {
             }
             JsonObject result = p.execute(facts, 0);
             JsonObject tape = p.record(facts, 0);
-            if (!result.equals(p.replay(tape)) || tape.getAsJsonArray("trace").size() == 0
+            if (!result.equals(p.replay(tape)) || !result.equals(p.simulate(tape)) || tape.getAsJsonArray("trace").size() == 0
                 || !result.equals(JsonParser.parseString("{\"outcome\":\"APPROVE\",\"actions\":[{\"action\":\"QUEUE_REVIEW\"}]}"))
                 || !calls.equals(List.of("state", "state", "commit", "state", "state", "commit"))) {
                 throw new AssertionError();
@@ -185,12 +186,17 @@ public class Contract {
             if (System.getenv("CODEL_VERIFY_TAPES") != null) {
                 for (String name : List.of("python","java","node","go")) {
                     JsonObject tape = JsonParser.parseString(Files.readString(Path.of(folder,name+".json"))).getAsJsonObject();
-                    if (!p.replay(tape).equals(expected.get("numeric"))) throw new AssertionError();
+                    if (!p.replay(tape).equals(expected.get("numeric")) || !p.simulate(tape).equals(expected.get("numeric")))
+                        throw new AssertionError();
                 }
             } else {
                 JsonObject input = new JsonObject();
                 input.addProperty("amount",650);
                 input.addProperty("label","审批");
+                JsonObject detailed = p.recordDetailed(input, 0);
+                if (!detailed.getAsJsonObject("details").has("pipeline") ||
+                    !p.replay(detailed.getAsJsonObject("record")).equals(expected.get("numeric")))
+                    throw new AssertionError("invalid detailed record");
                 Files.writeString(Path.of(folder,"java.json"),p.record(input,0).toString());
             }
         }

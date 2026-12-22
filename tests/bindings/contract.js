@@ -10,6 +10,7 @@ const assert = require('node:assert/strict')
       assert.ok(p.inspect('pipeline.screen').impact.includes('registry.0'))
       const catalog = p.catalog()
       assert.equal(catalog.schema_version, 12)
+      assert.equal(p.checkCatalog(catalog), catalog.revision)
       assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }
@@ -60,6 +61,7 @@ try {
   const result = policy.execute(facts, 0)
   const record = policy.record(facts, 0)
   assert.deepEqual(policy.replay(record), result)
+  assert.deepEqual(policy.simulate(record), result)
   assert(record.trace_enabled && record.trace.length > 0)
   assert.deepEqual(result, { outcome: 'APPROVE', actions: [{ action: 'QUEUE_REVIEW' }] })
   assert.deepEqual(calls, ['state', 'state', 'commit', 'state', 'state', 'commit'])
@@ -78,12 +80,19 @@ if (process.env.CODEL_TAPES) {
   try {
     const tape = p.record({amount: 650, label: '审批'}, 0)
     const expected = contract.numeric.set
+    const detailed = p.recordDetailed({ amount: 650, label: '审批' }, 0)
+    assert.ok(detailed.details.pipeline && !detailed.details.truncated)
+    assert.deepEqual(p.replay(detailed.record), contract.numeric)
+    assert.deepEqual(p.simulate(detailed.record), contract.numeric)
     assert.deepEqual(p.replay(tape).set, expected)
     assert.deepEqual(p.replay(JSON.parse(JSON.stringify(tape))).set, expected)
     assert.throws(() => p.replay(tape.raw.replace('325.0','326.0')), e => e.diagnostic.code === 'E_REPLAY')
     if (process.env.CODEL_VERIFY_TAPES) {
-      for (const name of ['python','java','go','node'])
-        assert.deepEqual(p.replay(fs.readFileSync(path(name),'utf8')), contract.numeric)
+      for (const name of ['python','java','go','node']) {
+        const raw = fs.readFileSync(path(name),'utf8')
+        assert.deepEqual(p.replay(raw), contract.numeric)
+        assert.deepEqual(p.simulate(raw), contract.numeric)
+      }
     } else fs.writeFileSync(path('node'), tape.raw)
   } finally { p.close() }
 }

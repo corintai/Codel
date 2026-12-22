@@ -107,14 +107,17 @@ func main() {
 		check(err)
 		decision, err := fixed.Execute(map[string]string{"device": "device-7"}, 0)
 		check(err)
+		revision, err := fixed.CheckCatalog(catalog)
+		check(err)
 		var snapshot struct {
-			Version int `json:"schema_version"`
-			Lists   map[string]struct {
+			Revision string
+			Version  int `json:"schema_version"`
+			Lists    map[string]struct {
 				MatchType string `json:"match_type"`
 			} `json:"lists"`
 		}
 		check(json.Unmarshal(catalog, &snapshot))
-		if snapshot.Version != 12 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
+		if snapshot.Revision == "" || snapshot.Revision != revision || snapshot.Version != 12 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
 			!strings.Contains(string(decision), "REVIEW") {
 			panic("in-memory bindings")
 		}
@@ -263,6 +266,11 @@ func main() {
 	check(e)
 	replayed, e := p.Replay(record)
 	check(e)
+	simulated, e := p.Simulate(record)
+	check(e)
+	if string(simulated) != string(result) {
+		panic("incorrect simulation")
+	}
 	var tape struct{ Trace []any }
 	check(json.Unmarshal(record, &tape))
 	var decision struct {
@@ -320,9 +328,26 @@ func main() {
 				decision, e := q.Replay(raw)
 				check(e)
 				assertDecision(decision, expected.Numeric)
+				simulated, err := q.Simulate(raw)
+				check(err)
+				assertDecision(simulated, expected.Numeric)
 			}
 		} else {
-			raw, e := q.Record(map[string]any{"amount": 650, "label": "审批"}, 0)
+			input := map[string]any{"amount": 650, "label": "审批"}
+			detail, e := q.RecordDetailed(input, 0)
+			check(e)
+			var full struct {
+				Record  json.RawMessage
+				Details struct{ Pipeline json.RawMessage }
+			}
+			check(json.Unmarshal(detail, &full))
+			if len(full.Details.Pipeline) == 0 {
+				panic("missing pipeline")
+			}
+			replayed, e := q.Replay(full.Record)
+			check(e)
+			assertDecision(replayed, expected.Numeric)
+			raw, e := q.Record(input, 0)
 			check(e)
 			check(os.WriteFile(folder+"/go.json", raw, 0600))
 		}

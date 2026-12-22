@@ -617,6 +617,13 @@ impl Runtime {
         }
         for r in &entry.receipts {
             if r.status != Status::Succeeded {
+                // An unchanged endpoint does not guarantee an unchanged
+                // contract. Recheck every frozen intent before any State I/O.
+                let intent = items(&entry.decision["actions"])
+                    .iter()
+                    .find(|a| a["action"] == r.action)
+                    .ok_or_else(invalid)?;
+                self.config.validate_intent(&r.to, intent)?;
                 self.config
                     .pending_provider(r)?
                     .live()?

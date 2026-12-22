@@ -7,17 +7,24 @@ pub fn simulate(
     time: &super::RequestTime,
     path: &Path,
     case: Option<&str>,
+    strict: bool,
     identity: &mut Value,
 ) -> Result<Record, Box<dyn std::error::Error>> {
     let bytes = super::input_bytes(path, identity, "fixture_sha256")?;
     identity["fixture_case"] = json!(case);
     if bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{') {
+        if strict {
+            return Err("--strict-evidence requires an observation array".into());
+        }
         return Ok(codel::Fixtures::parse(&bytes)?.record(policy, facts, time.cutoff, case)?);
     }
     if case.is_some() {
         return Err("--fixture-case requires a synthetic fixture suite".into());
     }
     let tape: Vec<codel::Observation> = codel::strict_json(&bytes)?;
+    if strict {
+        return Ok(policy.simulate_strict(facts, time.as_of, Default::default(), &tape, true)?);
+    }
     Ok(policy.simulate(facts, time.as_of, Default::default(), &tape, true)?)
 }
 type Counts = BTreeMap<String, usize>;
@@ -32,7 +39,7 @@ pub fn save(path: Option<&Path>, v: Value) -> Report {
     }
     Ok(v)
 }
-pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
+pub fn compare(base: &Policy, candidate: &Policy, path: &Path, strict: bool) -> Report {
     let mut paths = vec![];
     if path.is_dir() {
         for item in fs::read_dir(path)? {
@@ -91,7 +98,12 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
                 None
             };
             let rec: Record = serde_json::from_value(row)?;
-            let actual = match base.compare_record(candidate, &rec) {
+            let compared = if strict {
+                base.compare_record_strict(candidate, &rec)
+            } else {
+                base.compare_record(candidate, &rec)
+            };
+            let actual = match compared {
                 Err(e) if e.code == "E_INCOMPARABLE" => {
                     count(&mut missing, &e.message);
                     continue;
@@ -172,7 +184,7 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path) -> Report {
         return Err("empty history".into());
     }
     Ok(
-        json!({"schema_version":1,"baseline":base.revision(),"candidate":candidate.revision(),"cases":total,
+        json!({"schema_version":1,"strict_evidence":strict,"baseline":base.revision(),"candidate":candidate.revision(),"cases":total,
         "compatibility":base.compatibility(candidate),
         "effects":{"changed":effect_cases,"fields":effects,"samples":effect_samples,"physical_delivery":"unverified"},
         "feedback":{"received":labels.len(),"comparable":labelled,"agreed_before":agreed_before,

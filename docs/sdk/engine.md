@@ -59,8 +59,29 @@ the SDK and CLI separately from policy compilation and evaluation errors.
 - Remove a required observation. Replay must fail with `E_REPLAY` without
   querying a live source.
 
+## Embedded SDK methods
+
+| Language | Detailed recording | Catalog validation | Offline simulation |
+| --- | --- | --- | --- |
+| Python | `record_detailed` | `check_catalog` | `simulate` |
+| JavaScript and TypeScript | `recordDetailed` | `checkCatalog` | `simulate` |
+| Java | `recordDetailed` | `checkCatalog` | `simulate` |
+| Go | `RecordDetailed` | `CheckCatalog` | `Simulate` or `SimulateWithCatalog` |
+
+Detailed recording runs the policy with its configured providers and returns
+a Record alongside pipeline and feature details, a summary and a truncation
+flag. Handle these as sensitive data. Catalog validation returns the
+compatible Catalog revision and leaves the policy handle unchanged.
+
+Simulation takes a Record and an optional Catalog. Pass the original Catalog
+when the Record pins a revision and the policy has no matching Catalog.
+Simulation evaluates the candidate using recorded facts, time, limits and
+observations. Missing or ambiguous replies stop evaluation without calling
+a provider. Verify the original decision separately with baseline replay.
+
 ## Revision History
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | List detailed recording, Catalog validation and simulation methods. |
 | 2026-12-19 | Centralize the Codel Engine reference. |

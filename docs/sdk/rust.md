@@ -228,6 +228,19 @@ order. Within a request, only explicit parallel groups allow overlapping calls.
 `simulate` accepts trusted recorded observations. Missing calls return
 `E_INCOMPARABLE`. Neither API accepts a live binding.
 
+Use `Policy::simulate_strict` for an observation array or
+`Policy::simulate_record` for a Record when conflicting repeated replies
+must stop simulation. Neither verifies the original result.
+`baseline.compare_record_strict(&candidate, &record)` first verifies the
+baseline, requires the same Catalog revision and can reuse a verified
+positional replay for an identical candidate.
+
+For a single row with diagnostics, call
+`plan.compare_record(&record, || false)`. The closure may return true to
+cancel the comparison. This returns the same comparison as a Record row
+in a batch, including consumed observation indices, without building a
+dataset report.
+
 For independent Record batches use `codel::backtest::run`. Supply an
 iterator of `codel::Result<backtest::Row>` with unique IDs, in input order.
 Validate the dataset before calling the runner. The following example
@@ -396,4 +409,5 @@ For an explicit bindings path or a custom provider, use `open_files` or
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Explain strict simulation and single-row comparison. |
 | 2026-12-19 | Centralize the Codel Rust SDK reference. |

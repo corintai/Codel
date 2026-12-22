@@ -45,6 +45,35 @@ fn compare(root: &Path, other: &Path, extra: &[&str], ok: bool) -> Value {
 }
 
 #[test]
+fn boundary_probes_find_a_counterexample_without_echoing_the_seed() {
+    let a = nested_policy();
+    let b = nested_policy();
+    let path = b.path().join("sub/registry.yaml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace(">= 100", "> 100"),
+    )
+    .unwrap();
+    let flags = [
+        "--probe-boundaries",
+        "request.json",
+        "--deny-counterexamples",
+    ];
+    let report = compare(a.path(), b.path(), &flags, false);
+    let probes = &report["boundary_probes"];
+    assert_eq!(probes["tested"], 3);
+    assert_eq!(probes["counterexamples"][0]["value"], 100);
+    assert_eq!(probes["counterexamples"][0]["field"], "amount");
+    assert_eq!(probes["counterexamples"][0]["before"], "REVIEW");
+    assert_eq!(probes["counterexamples"][0]["after"], "APPROVE");
+    assert!(probes.get("facts").is_none());
+    let unchanged = compare(a.path(), a.path(), &flags, true);
+    assert_eq!(unchanged["boundary_probes"]["counterexamples"], json!([]));
+}
+
+#[test]
 fn protect_the_fixture_actually_used_by_test() {
     let a = nested_policy();
     let b = nested_policy();

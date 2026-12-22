@@ -236,6 +236,30 @@ fn r5_r6_ambiguous_responses_equal_replies_and_parallel_bounds() {
             records.push(record(&base, trace, v));
         }
     }
+    let plan = Plan {
+        baseline: &base,
+        candidate: &one,
+    };
+    let single = plan.compare_record(&records[0], || false).unwrap();
+    assert_eq!(single.status, "missing");
+    assert_eq!(
+        single.candidate.diagnostic.unwrap().candidate_indices,
+        vec![0, 1]
+    );
+    assert_eq!(
+        plan.compare_record(&records[0], || true).unwrap_err().code,
+        "E_CANCELLED"
+    );
+    let e = base.compare_record_strict(&one, &records[0]).unwrap_err();
+    assert_eq!(e.code, "E_INCOMPARABLE");
+    assert!(e.message.contains("ambiguous_observation"));
+    assert!(base.compare_record_strict(&base, &records[0]).is_ok());
+    let mut forged = records[0].clone();
+    forged.result = Ok(json!({"outcome":"APPROVE", "set":{"x":1}}));
+    assert_eq!(
+        base.compare_record_strict(&one, &forged).unwrap_err().code,
+        "E_REPLAY"
+    );
     // Historical diff keeps its first-match behavior.
     assert_eq!(
         base.compare_record(&one, &records[0])

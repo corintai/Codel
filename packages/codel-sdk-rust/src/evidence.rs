@@ -70,11 +70,15 @@ pub fn capabilities() -> Value {
         serde_json::from_str(crate::spec::get("versions.json").expect("embedded manifest"))
             .expect("validated language manifest");
     let mut info = json!({"schema_version":1,"engine_version":env!("CARGO_PKG_VERSION"),"language":language,
-        "operations":["validate","compile","inspect","record","replay","execute"],
+        "operations":["validate","compile","inspect","record","record_detailed","replay","simulate","execute"],
         "runtime":cfg!(feature="runtime"),
         "topics":crate::spec::FILES.iter().filter_map(|(s,_)|s.split_once('/')?.1.strip_suffix(".md")).collect::<Vec<_>>()});
     #[cfg(feature = "runtime")]
     {
+        info["operations"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("check_catalog"));
         info["catalog_version"] = json!(ResourceCatalog::SCHEMA_VERSION);
     }
     info["schemas"] = json!(crate::spec::FILES

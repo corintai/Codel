@@ -345,6 +345,20 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
         )
         .unwrap();
     }
+    // Contract drift must not turn a pending recovery into an invalid delivery.
+    let mut changed = cfg.clone();
+    changed["destinations"]["open_case"]["params"]["count"]["type"] = json!("STRING");
+    assert_eq!(
+        runtime(path, &changed)
+            .recover_actions(&db, "d1")
+            .unwrap_err()
+            .code,
+        "E_TYPE"
+    );
+    assert_eq!(
+        Runtime::action_status(&db, Some("d1")).unwrap()["phase"],
+        "PREPARED"
+    );
     let report = runtime(path, &cfg).recover_actions(&db, "d1").unwrap();
     assert_eq!(report["complete"], true);
     assert_eq!(report["dispatch_receipts"][0]["attempts"], 2);

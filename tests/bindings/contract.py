@@ -52,6 +52,13 @@ if os.getenv("CODEL_TEST_BINDINGS"):
         assert native.reload() == native.revision
         info = native.inspect("feature.transaction_count_5m")
         assert info["catalog_revision"] == native.catalog()["revision"]
+        assert native.check_catalog(native.catalog()) == info["catalog_revision"]
+        broken = dict(native.catalog(), revision="invalid")
+        try:
+            native.check_catalog(broken)
+            raise AssertionError("accepted a modified Catalog")
+        except codel.CodelError:
+            pass
         assert info["node"]["input_type"] == info["node"]["type"] == "INTEGER"
         valid = {"user_id": "alice"}
         declined = {"outcome": "DECLINE", "set": {"count": 12}}
@@ -99,6 +106,7 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
     result = policy.execute(facts, 0)
     record = policy.record(facts, 0)
     assert result == policy.replay(record)
+    assert policy.simulate(record) == result
     assert calls == ["state", "state", "commit"] * 2
     assert result == {"outcome": "APPROVE", "actions": [{"action":"QUEUE_REVIEW"}]}
     assert record["trace_enabled"] and record["trace"]
@@ -139,10 +147,13 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
 import os
 if folder := os.getenv("CODEL_TAPES"):
     with codel.Policy("tests/bindings/numeric") as p:
+        detailed = p.record_detailed({"amount": 650, "label": "审批"}, 0)
+        assert detailed["details"]["pipeline"] and not detailed["details"]["truncated"]
+        assert p.replay(detailed["record"]) == expected["numeric"]
         if os.getenv("CODEL_VERIFY_TAPES"):
             for name in ("python","java","go","node"):
                 data=json.loads((Path(folder)/f"{name}.json").read_text())
-                assert p.replay(data) == expected["numeric"], name
+                assert p.replay(data) == p.simulate(data) == expected["numeric"], name
         else:
             tape=p.record({"amount":650,"label":"审批"},0)
             (Path(folder)/"python.json").write_text(json.dumps(tape))

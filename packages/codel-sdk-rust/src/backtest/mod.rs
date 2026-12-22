@@ -31,6 +31,39 @@ fn same_policy(baseline: &Policy, candidate: &Policy) -> bool {
         && baseline.0.catalog_revision == candidate.0.catalog_revision
 }
 
+impl Plan<'_> {
+    /// Verify one baseline and compare against frozen observations, without
+    /// cloning the tape or constructing aggregate coverage and distributions.
+    pub fn compare_record(
+        &self,
+        record: &Record,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Comparison> {
+        self.compare_at(0, String::new(), record, &cancelled)
+    }
+
+    fn compare_at(
+        &self,
+        index: usize,
+        id: String,
+        record: &Record,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Comparison> {
+        check(cancelled)?;
+        let (before, after) =
+            tape::compare(self.baseline, self.candidate, record, None, cancelled)?;
+        check(cancelled)?;
+        Ok(Comparison::new(
+            *self,
+            index,
+            id,
+            record.as_of,
+            before,
+            after,
+        ))
+    }
+}
+
 pub struct Row {
     pub id: String,
     pub record: Record,
@@ -313,10 +346,7 @@ pub fn run(
         check(&cancelled)?;
         let Some(row) = rows.next() else { break };
         let Row { id, record } = row?;
-        let (base, candidate) =
-            tape::compare(plan.baseline, plan.candidate, &record, None, &cancelled)?;
-        check(&cancelled)?;
-        let row = Comparison::new(plan, count, id, record.as_of, base, candidate);
+        let row = plan.compare_at(count, id, &record, &cancelled)?;
         sink(&row)?;
         stats.add(&row);
         count += 1;
