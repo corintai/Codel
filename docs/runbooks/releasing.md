@@ -32,10 +32,17 @@ publish. A tag push alone does not start it.
 
 If main already contains a newer version and build than the latest stable
 release, run `./scripts/release.sh --preflight` from a clean checkout with
-the previous stable tag available. It reads Git and public package registries
-without fetching into the checkout or publishing. If any package exists,
-verify its provenance and recover the original release before proceeding.
-A registry failure stops the check.
+the previous stable tag available. It prints the commit, version and build
+on `origin/main` without fetching into the checkout. If HEAD differs, the
+check still examines the local candidate. Repeat it on synchronized main
+before tagging.
+
+Authenticate `gh` with repository write access so GitHub includes draft
+releases. The check stops on a matching release tag, including a draft or
+prerelease, or an existing package in a public registry. Inspect the
+existing artifacts and recover the original release before proceeding.
+GitHub and registry query failures stop the check. Preflight publishes
+nothing.
 
 After verifying the committed notes and source, use
 `./scripts/release.sh --tag-prepared` to repeat the checks on green main
@@ -255,6 +262,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Check for GitHub drafts and display the remote main version during preflight. |
 | 2026-12-22 | Explain how to retry an interrupted prepared tag push. |
 | 2026-12-22 | Check for existing packages before tagging an already prepared version. |
 | 2026-12-21 | Map package descriptions and verify installed README content. |

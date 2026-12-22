@@ -58,6 +58,28 @@ class Metadata(unittest.TestCase):
             ):
                 github.green("sha")
 
+    def test_main_hint_reads_the_advertised_commit_without_fetch(self):
+        remote = {"version": "0.3.0", "build": 17}
+        blob = {"encoding": "base64", "content": base64.b64encode(json.dumps(remote).encode()).decode()}
+        with patch.object(prepare, "git", return_value="abc refs/heads/main") as git, \
+                patch.object(prepare, "api", return_value=blob) as api, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            prepare.show_main("def", INITIAL)
+            git.assert_called_once_with("ls-remote", "--refs", "origin", "refs/heads/main")
+            api.assert_called_once_with("contents/version.json?ref=abc")
+            self.assertIn("v0.3.0 (build 17)", output.getvalue())
+            self.assertIn("HEAD differs", output.getvalue())
+
+    def test_release_slot_checks_later_pages_and_propagates_failure(self):
+        page = [{"tag_name": "v0.3.10", "draft": True}] * 100
+        with patch.object(prepare, "api", side_effect=[page, [{"tag_name": "v0.3.1", "draft": True}]]) as api:
+            with self.assertRaisesRegex(SystemExit, "GitHub draft"):
+                prepare.check_release_slot("v0.3.1")
+            api.assert_called_with("releases?per_page=100&page=2")
+        with patch.object(prepare, "api", side_effect=subprocess.CalledProcessError(1, "gh")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                prepare.check_release_slot("v0.3.1")
+
     def test_registry_collision(self):
         p = Path("file.tgz")
         self.assertFalse(publish.matching(p, None, "sha"))
@@ -388,7 +410,20 @@ class Sandbox(unittest.TestCase):
         head = git("rev-parse", "HEAD")
         dispatch.reset_mock()
         with patch.object(publish, "fetch", return_value=None) as fetch:
-            invoke("--preflight")
+            draft = {"tag_name": "v0.3.1", "draft": True}
+            with patch.object(prepare, "api", return_value=[draft]):
+                for mode in ("--preflight", "--tag-prepared"):
+                    with self.assertRaisesRegex(SystemExit, "GitHub draft"):
+                        invoke(mode)
+            fetch.assert_not_called()
+            with patch.object(prepare, "api", side_effect=[[], [draft]]):
+                with self.assertRaisesRegex(SystemExit, "GitHub draft"):
+                    invoke("--tag-prepared", answers=["v0.3.1"])
+            self.assertEqual(git("tag", "--list", "v0.3.1"), "")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                invoke("--preflight")
+            self.assertIn(f"origin/main at {head} has v0.3.1", output.getvalue())
+            self.assertNotIn("HEAD differs", output.getvalue())
             invoke("--tag-prepared", answers=["no"])
             fetch.side_effect = lambda url: {"versions":{"0.3.1":{}}} if "npmjs" in url else None
             with self.assertRaisesRegex(SystemExit, "existing uploads"):

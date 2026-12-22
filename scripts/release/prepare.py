@@ -1,6 +1,7 @@
 """Run locally after a merge. Only an explicit confirmation can change main."""
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -192,6 +193,35 @@ def dispatch(tag, sha, data, *, workflow_ref=None):
     )
 
 
+def show_main(sha, current):
+    listing = git("ls-remote", "--refs", "origin", "refs/heads/main")
+    require(listing, "Missing origin/main")
+    remote = listing.split()[0]
+    data = current
+    if remote != sha:
+        # Read the exact advertised commit even on a shallow or stale checkout.
+        blob = api(f"contents/version.json?ref={remote}")
+        require(blob["encoding"] == "base64", "Unexpected origin/main version encoding")
+        data = json.loads(base64.b64decode(blob["content"]))
+    print(f"origin/main at {remote} has v{data['version']} (build {data['build']}).")
+    if remote != sha:
+        print("Warning: HEAD differs from origin/main. Recheck on synchronized main before tagging.")
+
+
+def check_release_slot(tag):
+    # The by-tag endpoint misses drafts. Inspect every page visible to the publisher.
+    page = 1
+    while True:
+        releases = api(f"releases?per_page=100&page={page}")
+        for release in releases:
+            if release["tag_name"] == tag:
+                kind = "draft" if release["draft"] else "published release"
+                raise SystemExit(f"GitHub {kind} already exists for {tag}. Inspect it before tagging.")
+        if len(releases) < 100:
+            return
+        page += 1
+
+
 def check_prepared(current, previous):
     """Validate an already committed version without modifying Git or any registry."""
     from bindings import PLATFORMS
@@ -210,6 +240,7 @@ def check_prepared(current, previous):
                 and git("rev-parse", f"{local}^{{commit}}") == git("rev-parse", "HEAD"),
                 f"{tag} must be an annotated tag at the prepared commit")
         print(f"Reusing local-only annotated tag {tag} ({local}).")
+    check_release_slot(tag)
     published = []
     for name in CRATES:
         if fetch(f"https://crates.io/api/v1/crates/{name}/{version}") is not None:
@@ -252,6 +283,8 @@ def main():
     else:
         sha = sync()
     current = check()
+    if args.preflight:
+        show_main(sha, current)
     last = latest()
     previous = baseline(last, sha)
     if args.preflight or args.tag_prepared:
@@ -268,6 +301,7 @@ def main():
                 and git("ls-remote", "origin", "refs/heads/main").split()[0] == sha
                 and latest() == last, "Release changed during review")
         require(tag_objects(tag) == (existing, None), "Tag changed during review")
+        check_release_slot(tag)
         if not existing:
             git("tag", "-a", tag, "-m", f"Codel {tag}", sha)
             existing = git("rev-parse", f"refs/tags/{tag}")
