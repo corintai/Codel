@@ -205,8 +205,9 @@ class Policy:
         """Simulate the current policy using only unambiguous frozen observations."""
         return _invoke("simulate", handle=self._handle, record=record, catalog=catalog)
 
-    def replay(self, record):
-        return _invoke("replay", handle=self._handle, record=record)
+    def replay(self, record, *, catalog=None):
+        """Verify a recorded decision with its original offline Catalog, when pinned."""
+        return _invoke("replay", handle=self._handle, record=record, catalog=catalog)
 
     def close(self):
         _invoke("close", handle=self._handle)

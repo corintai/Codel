@@ -109,6 +109,22 @@ func main() {
 		check(err)
 		revision, err := fixed.CheckCatalog(catalog)
 		check(err)
+		tape, err := fixed.Record(map[string]string{"device": "device-7"}, 0)
+		check(err)
+		var pinned map[string]json.RawMessage
+		check(json.Unmarshal(tape, &pinned))
+		pinned["catalog_revision"], err = json.Marshal(revision)
+		check(err)
+		tape, err = json.Marshal(pinned)
+		check(err)
+		if _, err := fixed.Replay(tape); err == nil {
+			panic("missing Catalog")
+		}
+		replayed, err := fixed.ReplayWithCatalog(tape, catalog)
+		check(err)
+		if string(replayed) != string(decision) {
+			panic("catalog replay")
+		}
 		var snapshot struct {
 			Revision string
 			Version  int `json:"schema_version"`

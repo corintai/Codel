@@ -40,7 +40,13 @@ A registry failure stops the check.
 After verifying the committed notes and source, use
 `./scripts/release.sh --tag-prepared` to repeat the checks on green main
 and confirm the exact tag. This reuses the existing version and build.
-For an existing tag, use the tagged release recovery procedure below.
+If the tag push was interrupted, run `--preflight` again. A local-only
+annotated tag pointing at the prepared commit can be reused by
+`--tag-prepared` after the usual checks and confirmation. The script pushes
+the same tag object without forcing an update. If origin already has the
+matching tag, use `--resume`. A fresh checkout can fetch it during sync.
+Conflicting tag objects, including different annotations for the same
+commit, require manual inspection. Never dispatch from a local-only tag.
 
 ## Steps
 
@@ -249,6 +255,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Explain how to retry an interrupted prepared tag push. |
 | 2026-12-22 | Check for existing packages before tagging an already prepared version. |
 | 2026-12-21 | Map package descriptions and verify installed README content. |
 | 2026-12-16 | Verify the offline language specification and opt-in CLI toolkit in release packages. |

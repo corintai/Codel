@@ -26,9 +26,16 @@ pub struct Plan<'a> {
 }
 
 // Identical source may resolve to different calls under different snapshots.
-fn same_policy(baseline: &Policy, candidate: &Policy) -> bool {
+fn same_policy(baseline: &Policy, candidate: &Policy, record: &Record) -> bool {
     baseline.revision() == candidate.revision()
         && baseline.0.catalog_revision == candidate.0.catalog_revision
+        && baseline.0.resources.get("action") == candidate.0.resources.get("action")
+        // A plain baseline may have recovered additional types from the tape.
+        && record.action_types.iter().all(|(id, fields)| {
+            candidate.0.get("action", id).is_ok_and(|decl| {
+                fields.iter().all(|(key, ty)| decl["params"][key] == *ty)
+            })
+        })
 }
 
 impl Plan<'_> {

@@ -150,10 +150,27 @@ def sync():
     return git("rev-parse", "HEAD")
 
 
+def tag_objects(tag):
+    """Compare tag object IDs, so two annotations of one commit cannot be confused."""
+    ref = f"refs/tags/{tag}"
+    local = git("rev-parse", ref) if git("tag", "--list", tag) else None
+    listing = git("ls-remote", "--refs", "origin", ref)
+    remote = listing.split()[0] if listing else None
+    require(not (local and remote and local != remote), f"{tag} conflicts with origin. Inspect both tags.")
+    return local, remote
+
+
+def published_tag(tag):
+    local, remote = tag_objects(tag)
+    require(remote, f"{tag} is missing on origin. Verify main and retry --tag-prepared for a local-only tag.")
+    require(local == remote, f"Fetch {tag} from origin before resuming.")
+    return git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+
+
 def dispatch(tag, sha, data, *, workflow_ref=None):
     print(f"Waiting for CI on {sha}. After an interruption run ./scripts/release.sh --resume")
     green(sha, wait=True)
-    require(git("rev-parse", f"refs/tags/{tag}^{{commit}}") == sha, "Tag moved")
+    require(published_tag(tag) == sha, "Tag moved")
     subprocess.run(
         [
             "gh",
@@ -186,9 +203,13 @@ def check_prepared(current, previous):
     tag = "v" + version
     require(previous and parse(version) > parse(previous["version"])
             and current["build"] > previous["build"], "Expected a newer prepared release")
-    require(not git("tag", "--list", tag)
-            and not git("ls-remote", "--tags", "origin", f"refs/tags/{tag}"),
-            f"{tag} exists. Inspect the tag and use --resume.")
+    local, remote = tag_objects(tag)
+    require(not remote, f"{tag} exists on origin. Inspect the tag and use --resume.")
+    if local:
+        require(git("cat-file", "-t", local) == "tag"
+                and git("rev-parse", f"{local}^{{commit}}") == git("rev-parse", "HEAD"),
+                f"{tag} must be an annotated tag at the prepared commit")
+        print(f"Reusing local-only annotated tag {tag} ({local}).")
     published = []
     for name in CRATES:
         if fetch(f"https://crates.io/api/v1/crates/{name}/{version}") is not None:
@@ -201,7 +222,7 @@ def check_prepared(current, previous):
             if info is not None and version in info["versions"]:
                 published.append(f"npm/@corint/{name}{suffix}")
     require(not published, f"Inspect existing uploads and their source before tagging {tag}: {published}")
-    return tag
+    return tag, local
 
 
 def main():
@@ -234,8 +255,8 @@ def main():
     last = latest()
     previous = baseline(last, sha)
     if args.preflight or args.tag_prepared:
-        tag = check_prepared(current, previous)
-        print(f"Prepared {tag} at {sha} after {last}. No existing tag or public package found.")
+        tag, existing = check_prepared(current, previous)
+        print(f"Prepared {tag} at {sha} after {last}. No remote tag or public package found.")
         print("\n".join(current["changelog"]))
         if args.preflight:
             return
@@ -246,15 +267,19 @@ def main():
         require(git("rev-parse", "HEAD") == sha
                 and git("ls-remote", "origin", "refs/heads/main").split()[0] == sha
                 and latest() == last, "Release changed during review")
-        git("tag", "-a", tag, "-m", f"Codel {tag}", sha)
-        git("push", "origin", f"refs/tags/{tag}")
+        require(tag_objects(tag) == (existing, None), "Tag changed during review")
+        if not existing:
+            git("tag", "-a", tag, "-m", f"Codel {tag}", sha)
+            existing = git("rev-parse", f"refs/tags/{tag}")
+        git("push", "origin", f"{existing}:refs/tags/{tag}")
+        require(published_tag(tag) == sha, "Tag moved")
         dispatch(tag, sha, current)
         return
     if args.resume:
         validate(current)
         tag = "v" + current["version"]
         require(tag != last, "Already released")
-        ref = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+        ref = published_tag(tag)
         git("merge-base", "--is-ancestor", ref, sha)
         require(json.loads(git("show", f"{ref}:version.json")) == current, "Tag metadata mismatch")
         source = ""

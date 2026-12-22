@@ -225,7 +225,7 @@ pub fn prepare_supplement(
     let record = resolved.as_ref();
     codel_engine::replay_traced(&plan.baseline.0, record, || false)?;
     let mut extra = Vec::new();
-    if super::same_policy(plan.baseline, plan.candidate) {
+    if super::same_policy(plan.baseline, plan.candidate, record) {
         return Ok(extra);
     }
     let mut cursor = super::tape::Cursor::default();

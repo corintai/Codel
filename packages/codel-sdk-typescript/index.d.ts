@@ -39,7 +39,7 @@ export class Policy {
   recordDetailed(facts: Data, asOf: number): { record: CodelRecord, details: { pipeline: Json, features: Data, summary: Json, truncated: boolean } }
   checkCatalog(catalog: Data): string
   simulate(record: CodelRecord | string | Data, catalog?: Data): Data
-  replay(record: CodelRecord | string | Data): Data
+  replay(record: CodelRecord | string | Data, catalog?: Data): Data
   close(): void
 }
 export type ReloadMode = 'manual' | 'watch' | 'poll'

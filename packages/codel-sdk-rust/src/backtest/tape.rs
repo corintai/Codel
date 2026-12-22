@@ -24,7 +24,7 @@ pub(super) fn compare(
             ..Evidence::default()
         });
     }
-    if super::same_policy(baseline, candidate) {
+    if super::same_policy(baseline, candidate, record) {
         return Ok((before.clone(), before));
     }
     super::check(cancelled)?;
@@ -149,7 +149,7 @@ impl Policy {
         }
         // A verified identical policy has a unique positional alignment, even
         // when repeated calls returned different values.
-        if super::same_policy(self, candidate) {
+        if super::same_policy(self, candidate, record) {
             return Ok(verified);
         }
         let resolved = self.resolved_record(record);

@@ -15,6 +15,16 @@ public class Contract {
             if (Policy.capabilities().get("catalog_version").getAsInt() != 12 ||
                     !fixed.inspect("pipeline.screen").getAsJsonArray("impact").contains(new JsonPrimitive("registry.0")))
                 throw new AssertionError("policy inspection");
+            var pinnedRecord = fixed.record(request, 0);
+            pinnedRecord.add("catalog_revision", live.catalog().get("revision"));
+            if (!fixed.replay(pinnedRecord, live.catalog()).get("outcome").getAsString().equals("REVIEW"))
+                throw new AssertionError("catalog replay");
+            try {
+                fixed.replay(pinnedRecord);
+                throw new AssertionError("missing Catalog");
+            } catch (RuntimeException expected) {
+                if (!expected.getMessage().contains("E_REPLAY")) throw expected;
+            }
             if (!fixed.checkCatalog(live.catalog()).equals(fixed.catalog().get("revision").getAsString()) ||
                     !fixed.catalog().equals(live.catalog()) ||
                     !"REVIEW".equals(live.execute(request, 0).get("outcome").getAsString()))

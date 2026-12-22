@@ -259,6 +259,9 @@ struct BoundEvaluation<'a> {
     scans: Option<EvaluationScans>,
 }
 impl Provider for BoundEvaluation<'_> {
+    fn action_parameter_type(&self, to: &str, key: &str) -> Option<&str> {
+        self.runtime.action_parameter_type(to, key)
+    }
     fn validate_action(&self, to: &str, intent: &V) -> Result<()> {
         self.runtime.validate_action(to, intent)
     }
@@ -1004,6 +1007,10 @@ impl Runtime {
     }
 }
 impl Provider for Runtime {
+    fn action_parameter_type(&self, to: &str, key: &str) -> Option<&str> {
+        self.config.deliveries.get(to)?;
+        self.config.contracts.get(to)?["params"][key]["type"].as_str()
+    }
     fn validate_action(&self, to: &str, intent: &V) -> Result<()> {
         if self.config.contracts.contains_key(to) {
             self.config.validate_intent(to, intent)?;

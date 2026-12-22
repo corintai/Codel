@@ -68,6 +68,17 @@ the SDK and CLI separately from policy compilation and evaluation errors.
 | Java | `recordDetailed` | `checkCatalog` | `simulate` |
 | Go | `RecordDetailed` | `CheckCatalog` | `Simulate` or `SimulateWithCatalog` |
 
+For a Record with `catalog_revision`, supply the exact original Catalog
+to verify the baseline. The Catalog applies only to that replay. Existing
+calls without a Catalog continue to work for unpinned Records.
+
+| Language | Replay with an offline Catalog |
+| --- | --- |
+| Python | `policy.replay(record, catalog=catalog)` |
+| JavaScript and TypeScript | `policy.replay(record, catalog)` |
+| Java | `policy.replay(record, catalog)` |
+| Go | `policy.ReplayWithCatalog(record, catalog)` |
+
 Detailed recording runs the policy with its configured providers and returns
 a Record alongside pipeline and feature details, a summary and a truncation
 flag. Handle these as sensitive data. Catalog validation returns the
@@ -83,5 +94,6 @@ a provider. Verify the original decision separately with baseline replay.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Show Catalog replay in each embedded SDK. |
 | 2026-12-22 | List detailed recording, Catalog validation and simulation methods. |
 | 2026-12-19 | Centralize the Codel Engine reference. |

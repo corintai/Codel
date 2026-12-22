@@ -11,6 +11,11 @@ const assert = require('node:assert/strict')
       const catalog = p.catalog()
       assert.equal(catalog.schema_version, 12)
       assert.equal(p.checkCatalog(catalog), catalog.revision)
+      const pinned = JSON.parse(p.record({ device: 'device-7' }, 0).raw)
+      pinned.catalog_revision = catalog.revision
+      assert.throws(() => p.replay(pinned), e => e.diagnostic.code === 'E_REPLAY')
+      assert.equal(p.replay(JSON.stringify(pinned), catalog).outcome, 'REVIEW')
+      assert.throws(() => p.replay(pinned, { ...catalog, revision: '0'.repeat(64) }))
       assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }

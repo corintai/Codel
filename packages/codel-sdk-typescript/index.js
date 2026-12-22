@@ -184,7 +184,7 @@ class Policy {
   simulate(record, catalog) {
     return request({ op: 'simulate', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record, catalog })
   }
-  replay(record) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record }) }
+  replay(record, catalog) { return request({ op: 'replay', handle: this.handle, record: record instanceof CodelRecord ? record.raw : record, catalog }) }
   close() { request({ op: 'close', handle: this.handle }); this.handle = 0 }
 }
 class Engine extends Policy {

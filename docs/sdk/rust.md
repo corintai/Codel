@@ -172,6 +172,19 @@ output fields and State value type when uniquely determined. Only a
 Catalog can validate these fields against the provider contract. Keep
 the original snapshot for older calls that only carry source declarations.
 
+Live Records can include `action_types`, keyed by Action ID and parameter
+name. This contains only scalar types checked while evaluating routed
+intents. Baseline replay can reconstruct a dynamic type error from those
+types without contacting a destination. A bound signature takes precedence.
+A conflicting signature or inconsistent result fails replay. Older Records
+without these fields still deserialize. Preserve the original contract for
+historical failures that lack type evidence.
+
+When comparing versions, bind the candidate's own contract. The candidate
+never inherits a type from the baseline Record. Identical source and Catalog
+revisions allow reuse of a baseline result only when the effective Action
+declarations also agree with each other and the recorded signatures.
+
 Frozen query calls include `args.timestamp` and, where known,
 `args.input_type`. Live providers should return the same fields on rows
 and pushed aggregates. A failed runtime query records them in the call
@@ -196,6 +209,13 @@ on the current Tokio blocking pool. Bound concurrent calls in the host.
 indicates a State writer.
 
 ## Host-driven execution
+
+When a callback wraps a Runtime, first call
+`let bound = policy.with_runtime(&runtime)?;`. Use `bound` for the wrapped
+provider, `start`, and async calls. A closure exposes only the calls it
+forwards. Binding the policy preserves the checked Action parameter types
+before a State commit even when the callback has no validation hook.
+The policy returned by `Repository` already carries these types.
 
 Use `execute_with_async_provider(facts, as_of, |call| async move { ... })`
 for asynchronous I/O on any executor. With Tokio time enabled, `execute_until`
@@ -409,5 +429,6 @@ For an explicit bindings path or a custom provider, use `open_files` or
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Describe runtime binding and replay of Action parameter checks. |
 | 2026-12-22 | Explain strict simulation and single-row comparison. |
 | 2026-12-19 | Centralize the Codel Rust SDK reference. |

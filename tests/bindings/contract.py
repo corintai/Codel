@@ -9,6 +9,19 @@ assert codel.capabilities()["catalog_version"] == 12
 with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy") as inspected:
     assert "registry.0" in inspected.inspect("pipeline.screen")["impact"]
 
+with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy",
+                  bindings=json.loads(Path("tests/bindings/devices.json").read_text())) as managed:
+    catalog = managed.catalog()
+    record = managed.record({"device": "device-7"}, 0)
+    record["catalog_revision"] = catalog["revision"]
+    assert managed.replay(record, catalog=catalog)["outcome"] == "REVIEW"
+    for supplied in [None, dict(catalog, revision="0" * 64)]:
+        try:
+            managed.replay(record, catalog=supplied)
+            raise AssertionError("expected a matching Catalog")
+        except codel.CodelError:
+            pass
+
 if root := os.getenv("CODEL_RELOAD"):
     source = Path(root, "registry.cdl")
     original = source.read_text()

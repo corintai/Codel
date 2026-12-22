@@ -396,7 +396,36 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(git("tag", "--list", "v0.3.1"), "")
             dispatch.assert_not_called()
             fetch.side_effect = None
+            tag = "v0.3.1"
+            for args in [(tag, head), ("-a", tag, "-m", "wrong commit", start)]:
+                git("tag", *args)
+                with self.assertRaisesRegex(SystemExit, "annotated tag at the prepared commit"):
+                    invoke("--preflight")
+                git("tag", "-d", tag)
+
+            def interrupt(*args):
+                if args[0] == "push":
+                    raise subprocess.CalledProcessError(1, args)
+                return git(*args)
+
+            with patch.object(prepare, "git", side_effect=interrupt):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    invoke("--tag-prepared", answers=["v0.3.1"])
+            local = git("rev-parse", f"refs/tags/{tag}")
+            with self.assertRaisesRegex(SystemExit, "missing on origin"):
+                invoke("--resume", answers=["y"])
+            dispatch.assert_not_called()
+            invoke("--preflight")
             invoke("--tag-prepared", answers=["v0.3.1"])
-            dispatch.assert_called_once_with("v0.3.1", head, prepared)
+            self.assertEqual(prepare.tag_objects(tag), (local, local))
+            dispatch.assert_called_once_with(tag, head, prepared)
+            git("tag", "-d", tag)
+            invoke("--resume", answers=["y"])
+            self.assertEqual(prepare.tag_objects(tag), (local, local))
+            git("tag", "-f", "-a", tag, "-m", "conflict", head)
+            with self.assertRaisesRegex(SystemExit, "conflicts"):
+                invoke("--preflight")
+            git("tag", "-d", tag)
+            git("fetch", "origin", "--tags")
             with self.assertRaisesRegex(SystemExit, "exists"):
                 invoke("--tag-prepared")

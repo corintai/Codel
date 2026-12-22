@@ -468,7 +468,10 @@ func (p *runner) SimulateWithCatalog(tape, catalog json.RawMessage) (json.RawMes
 	return invoke(map[string]any{"op": "simulate", "handle": p.handle, "record": tape, "catalog": catalog}, nil)
 }
 func (p *runner) Replay(tape json.RawMessage) (json.RawMessage, error) {
-	return invoke(map[string]any{"op": "replay", "handle": p.handle, "record": tape}, nil)
+	return p.ReplayWithCatalog(tape, nil)
+}
+func (p *runner) ReplayWithCatalog(tape, catalog json.RawMessage) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "replay", "handle": p.handle, "record": tape, "catalog": catalog}, nil)
 }
 func (p *runner) Close() error {
 	_, err := invoke(map[string]any{"op": "close", "handle": p.handle}, nil)

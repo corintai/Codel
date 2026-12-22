@@ -141,6 +141,22 @@ fn receiver(responses: Vec<&'static str>) -> (String, std::thread::JoinHandle<Ve
 }
 
 #[test]
+fn action_must_not_resolve_to_a_state_store() {
+    let dir = tempdir().unwrap();
+    let rt = runtime(dir.path(), &config("http://127.0.0.1:1"));
+    let p = compile(&SOURCE.replace("to: open_case", "to: strikes").replace(
+        r#"            params: {count: "${state.strikes.value}", internal: "private"}"#,
+        "",
+    ));
+    let record = codel_engine::execute(&p, &rt, json!({"id":"A"}), 10, true);
+    assert_eq!(record.result.unwrap_err().code, "E_BINDING");
+    assert!(!record
+        .observations
+        .iter()
+        .any(|row| row.call.kind == "commit"));
+}
+
+#[test]
 fn dynamic_action_type_error_precedes_state_commit() {
     let dir = tempdir().unwrap();
     let mut rt = runtime(dir.path(), &config("http://127.0.0.1:1"));
@@ -162,7 +178,9 @@ fn dynamic_action_type_error_precedes_state_commit() {
     let p = compile(&doc);
     let facts = json!({"id":"A"});
     let record = codel_engine::execute(&p, &rt, facts.clone(), 10, false);
-    assert_eq!(record.result.unwrap_err().code, "E_TYPE");
+    assert_eq!(record.result.as_ref().unwrap_err().code, "E_TYPE");
+    let traced = codel_engine::execute(&p, &rt, facts.clone(), 10, true);
+    assert_eq!(codel_engine::replay(&p, &traced).unwrap(), traced);
     assert!(!record.observations.iter().any(|o| o.call.kind == "commit"));
     // A staged host callback cannot forward trait methods. The snapshot
     // must carry these types even when no live delivery grant is present.

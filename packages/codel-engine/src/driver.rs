@@ -172,6 +172,18 @@ pub fn evaluate_event(
     as_of: i64,
     limits: ExecutionLimits,
     trace: bool,
+    answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
+) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
+    evaluate_frozen(p, facts, as_of, limits, trace, None, answer)
+}
+
+pub(super) fn evaluate_frozen(
+    p: &Program,
+    facts: V,
+    as_of: i64,
+    limits: ExecutionLimits,
+    trace: bool,
+    replay_types: Option<&ActionTypes>,
     mut answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
     let slot = Mutex::new(Exchange::default());
@@ -185,6 +197,7 @@ pub fn evaluate_event(
         trace,
         None,
     );
+    run.replay_types = replay_types;
     let result = {
         let mut task = std::pin::pin!(run.decision(None));
         let mut cx = Context::from_waker(Waker::noop());

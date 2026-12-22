@@ -250,6 +250,9 @@ public class Policy implements AutoCloseable {
     public JsonObject simulate(JsonObject record, JsonObject catalog) {
         return request(Map.of("op", "simulate", "handle", handle, "record", record, "catalog", catalog), null).getAsJsonObject();
     }
+    public JsonObject replay(JsonObject record, JsonObject catalog) {
+        return request(Map.of("op", "replay", "handle", handle, "record", record, "catalog", catalog), null).getAsJsonObject();
+    }
     public JsonObject replay(JsonObject record) {
         return request(Map.of("op", "replay", "handle", handle, "record", record), null).getAsJsonObject();
     }
