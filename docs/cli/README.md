@@ -221,6 +221,7 @@ On Unix, `compile`, `execute` (default action mode), `test`, `explain`,
 `replay` and `lint` start a local daemon on demand. It checks for edits
 before each request and returns compilation errors if the edited policy
 is invalid. Add `--with-revision` to identify the exact policy used.
+Run these commands from the parent of the [generated starter policy](../../README.md#run-your-first-decision).
 
 ```sh
 codel execute -p demo --with-revision
@@ -472,5 +473,6 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Use the generated starter policy for daemon commands. |
 | 2026-12-20 | Explain how to inspect endpoint declarations offline. |
 | 2026-12-19 | Consolidate installation, authoring and runtime commands. |
