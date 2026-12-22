@@ -45,6 +45,51 @@ fn cargo_root(exe: &Path) -> Option<&Path> {
         .then_some(root)
 }
 
+const STANDALONE: &str = ".codel-standalone.sha256";
+
+// A shared prefix may contain Cargo metadata for unrelated executables.
+// Leave unreadable, ambiguous or stale ownership of codel alone.
+fn cargo_claims_binary(dir: &Path) -> bool {
+    let file = dir.join("../.crates2.json");
+    if !file.is_file() {
+        return dir.join("../.crates.toml").is_file();
+    }
+    let Ok(bytes) = fs::read(file) else {
+        return true;
+    };
+    let Ok(data) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return true;
+    };
+    data["installs"].as_object().is_none_or(|records| {
+        records.values().any(|record| {
+            record["bins"]
+                .as_array()
+                .is_none_or(|bins| bins.iter().any(|b| b == "codel"))
+        })
+    })
+}
+
+fn standalone_record(exe: &Path) -> bool {
+    let path = exe.with_file_name(STANDALONE);
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 65)
+    {
+        return false;
+    }
+    fs::read_to_string(path)
+        .is_ok_and(|expected| digest(exe).is_ok_and(|hash| hash == expected.trim()))
+}
+
+fn replace_standalone(staged: &Path, exe: &Path) -> Result<()> {
+    use std::io::Write;
+    let mut record = tempfile::NamedTempFile::new_in(exe.parent().unwrap())?;
+    writeln!(record, "{}", digest(staged)?)?;
+    record.persist(exe.with_file_name(STANDALONE))?;
+    fs::rename(staged, exe)?;
+    Ok(())
+}
+
 impl Method {
     pub fn detect(exe: &Path) -> Self {
         let dir = exe.parent().expect("executable directory");
@@ -54,14 +99,16 @@ impl Method {
         if exe.ancestors().any(|p| p.ends_with("node_modules")) {
             return Self::Npm;
         }
+        if standalone_record(exe) {
+            return Self::Standalone;
+        }
         if cargo_root(exe).is_some() {
             return Self::Cargo;
         }
         let custom_cargo = env::var_os("CARGO_HOME").map(PathBuf::from);
         let custom_target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
         if dir.ends_with(".cargo/bin")
-            || dir.join("../.crates2.json").is_file()
-            || dir.join("../.crates.toml").is_file()
+            || cargo_claims_binary(dir)
             || custom_cargo
                 .is_some_and(|home| home.join("bin").canonicalize().is_ok_and(|p| p == dir))
             || exe
@@ -263,6 +310,7 @@ fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
                 &target.version,
             ])
             .env_remove("BASH_ENV")
+            .env_remove("CORINT_INSTALL_PREFIX")
             .env("CODEL_INSTALL_DIR", work.path()),
     )?;
     let staged = work.path().join("codel");
@@ -283,8 +331,7 @@ fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
     }
     fs::rename(old, dir.join("codel"))?;
     fs::rename(manifest, dir.join("backup.json"))?;
-    fs::rename(staged, exe)?;
-    Ok(())
+    replace_standalone(&staged, exe)
 }
 
 pub(super) fn restore(exe: &Path, target: &Release) -> Result<()> {
@@ -292,7 +339,7 @@ pub(super) fn restore(exe: &Path, target: &Release) -> Result<()> {
         return Err("backup changed during confirmation".into());
     }
     let dir = backup_dir(exe);
-    fs::rename(dir.join("codel"), exe)?;
+    replace_standalone(&dir.join("codel"), exe)?;
     let _ = fs::remove_file(dir.join("backup.json"));
     let _ = fs::remove_dir(dir);
     Ok(())

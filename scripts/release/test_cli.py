@@ -84,8 +84,21 @@ cp "$FIXTURE/${3##*/}" "$2"
             result = self.install(*args, **env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(os.access(directory / "codel", os.X_OK))
+            self.assertEqual((directory / ".codel-standalone.sha256").read_text().strip(),
+                             hashlib.sha256((directory / "codel").read_bytes()).hexdigest())
             self.assertIn(str(directory / "codel"), result.stdout)
         self.assertFalse((self.base / ".local").exists())
+
+    def test_explicit_prefix_does_not_require_home(self):
+        prefix = self.base / "standalone"
+        result = self.install("--prefix", str(prefix), HOME="", CODEL_INSTALL_DIR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.install(HOME="", CODEL_INSTALL_DIR="").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="/").returncode, 0)
+        env = {"PATH": f"{self.base}:{os.environ['PATH']}", "FIXTURE": str(self.base),
+               "OS_NAME": "Darwin", "CPU": "arm64"}
+        subprocess.run(["bash", "-s", "--", "--prefix", str(prefix)], env=env,
+                       check=True, input=INSTALL, text=True, capture_output=True)
 
     def test_invalid_prefix_stops_before_download(self):
         self.assertNotEqual(self.install("--prefix").returncode, 0)

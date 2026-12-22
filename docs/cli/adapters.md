@@ -44,6 +44,17 @@ environment:
   publish: [DEMO_WRITE_PASSWORD]
 ```
 
+For persistent plugins, use a standalone executable or a Cargo installation
+under the same prefix. A Homebrew link or npm launcher can point into a
+version-specific directory. Check the actual CLI with `command -v codel`
+and `codel adapter inspect --adapter demo` after installation.
+
+For import, export, verify and publish, the host runs a pinned copy of the
+executable. If the system temporary directory is mounted with `noexec`, set
+`CODEL_ADAPTER_TMPDIR` to an existing, private, writable absolute directory
+on a filesystem that permits execution. The host creates and cleans up a
+separate workspace for each command.
+
 ## Workflow
 
 Use a scope file supplied for your plugin. Choose new output directories for
@@ -115,5 +126,6 @@ artifacts and diagnostics with stable codes and safe messages.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Cover executable discovery and temporary directory restrictions. |
 | 2026-12-22 | Describe default and custom plugin installation locations. |
 | 2026-12-22 | Document CLI installation, protocol 1 and offline package verification. |

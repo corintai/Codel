@@ -50,6 +50,7 @@ pub fn capabilities() -> Value {
         "schema",
         "capabilities",
         "validate",
+        "check",
         "resolve",
         "compile",
         "test",

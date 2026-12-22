@@ -5,6 +5,8 @@ use std::io::Write;
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Project Resource Bindings YAML from stdin without publishing or opening connectors.
+    Project,
     /// Classify changes between two published snapshots.
     Diff(super::catalog_diff::Options),
     /// Follow changed contracts through the specified policy.
@@ -169,6 +171,19 @@ fn endpoint_plan(source: &Path) -> Report {
 
 pub fn run(command: Command, root: Option<PathBuf>) -> Report {
     match command {
+        Command::Project => {
+            use std::io::Read;
+            const LIMIT: u64 = 4 << 20;
+            let mut bytes = Vec::new();
+            std::io::stdin().take(LIMIT + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > LIMIT {
+                return Err("Resource Bindings exceed 4 MiB".into());
+            }
+            // Never echo operator input, even on invalid configuration.
+            let bindings = Bindings::from_yaml(&bytes)
+                .map_err(|_| "Cannot generate Resource Catalog from Resource Bindings")?;
+            return Ok(serde_json::to_value(bindings.catalog())?);
+        }
         Command::Diff(o) => return super::catalog_diff::diff(o),
         Command::Impact(o) => return super::catalog_diff::impact(o),
         _ => (),

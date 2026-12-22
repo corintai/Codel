@@ -10,13 +10,13 @@ download() {
 
 main() {
   local releases=https://github.com/corintai/Codel/releases
-  local dir=${CODEL_INSTALL_DIR:-"${CORINT_INSTALL_PREFIX:-$HOME/.corint}/bin"}
+  local dir="" prefix=""
   local version="" system arch sums record hash archive actual
   while (( $# )); do
     case "$1" in
       --prefix)
         [[ $# -ge 2 && $2 = /* ]] || die 'Expected --prefix /absolute/path'
-        dir=${2%/}/bin
+        prefix=$2
         shift 2 ;;
       --version)
         [[ $# -ge 2 && $2 =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Expected --version X.Y.Z'
@@ -31,6 +31,20 @@ main() {
     esac
   done
 
+  if [[ -n $prefix ]]; then
+    dir=${prefix%/}/bin
+  elif [[ -n ${CODEL_INSTALL_DIR:-} ]]; then
+    dir=$CODEL_INSTALL_DIR
+    if [[ -n ${CORINT_INSTALL_PREFIX:-} ]]; then
+      echo 'codel: CODEL_INSTALL_DIR overrides CORINT_INSTALL_PREFIX. Use --prefix to select a shared root.' >&2
+    fi
+  elif [[ -n ${CORINT_INSTALL_PREFIX:-} ]]; then
+    dir=${CORINT_INSTALL_PREFIX%/}/bin
+  else
+    [[ ${HOME:-} = /* ]] || die 'Set HOME or pass --prefix /absolute/path.'
+    dir=${HOME%/}/.corint/bin
+  fi
+  [[ $dir = /* && $dir != / && $dir != */../* && $dir != */.. ]] || die 'Expected an absolute executable directory below the filesystem root.'
   case "$(uname -s)" in
     Darwin) system=darwin ;;
     Linux)
@@ -44,9 +58,11 @@ main() {
     arm64|aarch64) arch=arm64 ;;
     *) die 'Supported CPUs are x86_64 and ARM64.' ;;
   esac
-  [[ $dir = /* ]] || die 'Use an absolute path for CODEL_INSTALL_DIR or CORINT_INSTALL_PREFIX.'
-  [[ ! -d $dir/codel ]] || die "$dir/codel is a directory."
   mkdir -p "$dir"
+  dir=$(cd "$dir" && pwd -P)
+  [[ $dir != / ]] || die 'Cannot use / as the executable directory.'
+  [[ ! -d $dir/codel && ! -L $dir/codel ]] || die "Invalid destination: $dir/codel"
+  [[ ! -d $dir/.codel-standalone.sha256 ]] || die 'Invalid installation record.'
   # Place the temporary binary on the destination filesystem for an atomic rename.
   work=$(mktemp -d "$dir/.codel.XXXXXXXX")
   trap 'rm -rf "$work"' EXIT
@@ -77,6 +93,14 @@ main() {
   tar -xzOf "$work/archive" "${archive%.tar.gz}/codel" > "$work/codel"
   chmod 755 "$work/codel"
   [[ $("$work/codel" --version) = "codel-cli $version" ]] || die 'CLI version check failed.'
+  # Bind ownership to this binary even when other tools use Cargo in this prefix.
+  if command -v sha256sum >/dev/null; then
+    actual=$(sha256sum < "$work/codel")
+  else
+    actual=$(shasum -a 256 < "$work/codel")
+  fi
+  printf '%s\n' "${actual%% *}" > "$work/owner"
+  mv -f "$work/owner" "$dir/.codel-standalone.sha256"
   mv -f "$work/codel" "$dir/codel"
   printf 'Installed Codel %s at %s/codel\n' "$version" "$dir"
   if [[ $(command -v codel || true) != "$dir/codel" ]]; then

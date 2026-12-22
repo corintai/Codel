@@ -3,6 +3,7 @@ mod backtest;
 mod bundle;
 mod catalog;
 mod catalog_diff;
+mod check;
 mod daemon;
 mod format;
 mod history;
@@ -117,6 +118,11 @@ enum Command {
     },
     /// Validate the registry file without following imports.
     Validate(Source),
+    /// Check all source files in a policy directory, including incomplete policies.
+    Check {
+        #[arg(short = 'p', long = "policy", value_name = "DIR", default_value = ".")]
+        root: PathBuf,
+    },
     /// Resolve the registry and its imports.
     Resolve(Source),
     /// Compile a policy and print its revision and any authoring warnings.
@@ -606,6 +612,8 @@ fn main() -> std::io::Result<()> {
                 }
                 | Command::Explain { bindings: None, .. }
                 | Command::Validate(_)
+                | Command::Check { .. }
+                | Command::Catalog(catalog::Command::Project)
                 | Command::Resolve(_)
                 | Command::Verify(_)
                 | Command::Inspect(_)
@@ -794,6 +802,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
         Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
         Command::Init { root } => init(root),
+        Command::Check { root } => check::run(&root),
         Command::Catalog(command) => catalog::run(command, home),
         Command::Validate(source) => {
             let src = codel::read_source(&source.root, source.entry_in(&source.root)?)?;

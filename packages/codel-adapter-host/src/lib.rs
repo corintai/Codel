@@ -187,7 +187,9 @@ async fn call(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     command.envs(environment);
-    let mut child = command.spawn()?;
+    let mut child = command.spawn().context(
+        "Cannot start plugin. Check executable permissions and CODEL_ADAPTER_TMPDIR on noexec systems"
+    )?;
     let mut input = child.stdin.take().context("Plugin stdin unavailable")?;
     let mut output = BufReader::new(child.stdout.take().context("Plugin stdout unavailable")?);
     let exchange = async {
@@ -353,7 +355,14 @@ async fn execute(action: &Action, op: &str, id: &str) -> Result<Value> {
     if matches!(action, Action::Inspect { .. }) {
         return call(&installed, id, None, Environment::new()).await;
     }
-    let work = tempfile::tempdir()?;
+    let work = match std::env::var_os("CODEL_ADAPTER_TMPDIR") {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            ensure!(path.is_absolute(), "CODEL_ADAPTER_TMPDIR must be absolute");
+            tempfile::tempdir_in(path).context("Cannot create workspace in CODEL_ADAPTER_TMPDIR")?
+        }
+        None => tempfile::tempdir()?,
+    };
     let pinned = work.path().join("plugin");
     fs::copy(installed, &pinned)?;
     let cli_hash = contract::hash_file(&cli)?;
@@ -567,7 +576,15 @@ mod tests {
 
     #[test]
     fn package_binds_tools_role_contents_and_approval() -> Result<()> {
-        let work = tempfile::tempdir()?;
+        let work = match std::env::var_os("CODEL_ADAPTER_TMPDIR") {
+            Some(value) => {
+                let path = PathBuf::from(value);
+                ensure!(path.is_absolute(), "CODEL_ADAPTER_TMPDIR must be absolute");
+                tempfile::tempdir_in(path)
+                    .context("Cannot create workspace in CODEL_ADAPTER_TMPDIR")?
+            }
+            None => tempfile::tempdir()?,
+        };
         let root = work.path();
         let file = root.join("changes.json");
         fs::write(&file, "[]")?;

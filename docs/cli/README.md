@@ -73,6 +73,12 @@ Supply absolute paths. The same prefix can hold [adapter plugins](adapters.md).
 | `CORINT_INSTALL_PREFIX=DIR` | `DIR/bin/codel` |
 | Default | `~/.corint/bin/codel` |
 
+The standalone installer records the executable digest in
+`bin/.codel-standalone.sha256`. Upgrade and rollback refresh that record.
+Unrelated Cargo installations in the same prefix can coexist with Codel.
+Use an absolute `--prefix` on hosts without a home directory. If both
+environment overrides are set, the installer warns and uses `CODEL_INSTALL_DIR`.
+
 To move an existing installation, rerun the installer for the new prefix,
 put its `bin` first in PATH and check `command -v codel`. Existing binaries
 and plugins elsewhere stay in place. Reinstall plugins under the same prefix
@@ -390,6 +396,27 @@ for the build ID and `codel version --json` for metadata including the changelog
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 
+## Check a source directory
+
+Use `check` to validate an entire directory or an in-progress set of sources.
+It checks YAML and CDL files and follows references when a registry is present.
+An optional `input-schema.yaml` enables input contract checks. The command
+skips deployment bindings at the root and nested independent policy sets.
+It rejects links and never runs a policy. Use `validate` to check only the
+entry file or `compile` when you need a complete executable policy.
+
+```sh
+codel check --offline --policy examples/policies/risk
+codel catalog project --offline < examples/config/risk/bindings.yaml
+```
+
+The check report contains `valid`, `sources`, `references_checked`,
+`input_schema_checked`, `execution_checked`, `revision` and `diagnostics`.
+Read JSON from stdout on success and stderr on validation failure.
+`catalog project` reads up to 4 MiB of trusted bindings YAML on stdin and
+prints only the public catalog. It leaves the runtime home unchanged and
+opens no connectors.
+
 ## Validate a repository
 
 Run these commands from the Codel checkout to check all policy sets, including
@@ -492,6 +519,7 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Explain standalone ownership, directory checks and catalog projection. |
 | 2026-12-22 | Document the Corint prefix, directory overrides and migration. |
 | 2026-12-22 | Link to local adapter installation and package verification. |
 | 2026-12-22 | Use the generated starter policy for daemon commands. |

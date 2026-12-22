@@ -18,6 +18,7 @@ fn installation() -> tempfile::TempDir {
 fn run(root: &Path, args: &[&str], status: i32) -> Value {
     let out = Command::new(root.join("bin/codel"))
         .current_dir(root)
+        .env("CODEL_ADAPTER_TMPDIR", root)
         .env("FIXTURE_READER", "read")
         .env("FIXTURE_WRITER", "write")
         .args(["adapter"])
@@ -121,4 +122,20 @@ echo '{"op":"import","protocol":1,"ok":false,"artifacts":{},"diagnostics":[{"cod
     assert_eq!(run(root, &args, 1)["diagnostics"][0]["code"], "E_FIXTURE");
     assert!(root.join("invoked").exists());
     assert!(!root.join("result").exists());
+    let invalid = Command::new(root.join("bin/codel"))
+        .env("CODEL_ADAPTER_TMPDIR", "relative")
+        .args([
+            "adapter",
+            "import",
+            "--adapter",
+            "demo",
+            "--scope",
+            "scope",
+            "--out",
+            "result",
+        ])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stdout).contains("CODEL_ADAPTER_TMPDIR"));
 }
