@@ -115,6 +115,16 @@ public class Contract {
                 JsonObject input = new JsonObject();
                 input.addProperty("user_id", "alice");
                 var value = bound.execute(input, 120);
+                var tape = bound.record(input, 120);
+                var saved = bound.recordDetailed(input, 120).getAsJsonObject("record");
+                var evidence = saved.getAsJsonArray("evidence");
+                var freshness = saved.getAsJsonObject("feature_freshness");
+                if (evidence.size() != 1 ||
+                    !"transaction_count_5m".equals(evidence.get(0).getAsJsonObject().get("id").getAsString()) ||
+                    freshness.getAsJsonObject("transaction_count_5m").get("watermark").getAsInt() != 115 ||
+                    !evidence.equals(tape.get("evidence")) || !freshness.equals(tape.get("feature_freshness")) ||
+                    !bound.replay(saved).equals(value))
+                    throw new AssertionError("managed lookup evidence");
                 if (System.getenv("CODEL_TAPES") != null) {
                     String journal = Path.of(System.getenv("CODEL_TAPES"), "actions.sqlite").toString();
                     var report = bound.dispatch(input, 120, "rq_shared", journal);

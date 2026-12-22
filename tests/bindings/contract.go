@@ -241,6 +241,28 @@ func main() {
 		decision, err := bound.Execute(input, 120)
 		check(err)
 		assertDecision(decision, json.RawMessage(`{"outcome":"DECLINE","set":{"count":12}}`))
+		tape, err := bound.Record(input, 120)
+		check(err)
+		detailed, err := bound.RecordDetailed(input, 120)
+		check(err)
+		var saved struct{ Record json.RawMessage }
+		check(json.Unmarshal(detailed, &saved))
+		var ordinary, recorded map[string]json.RawMessage
+		check(json.Unmarshal(tape, &ordinary))
+		check(json.Unmarshal(saved.Record, &recorded))
+		for _, field := range []string{"evidence", "feature_freshness"} {
+			assertDecision(recorded[field], ordinary[field])
+		}
+		var evidence []struct{ ID string }
+		var freshness map[string]struct{ Watermark int }
+		check(json.Unmarshal(recorded["evidence"], &evidence))
+		check(json.Unmarshal(recorded["feature_freshness"], &freshness))
+		if len(evidence) != 1 || evidence[0].ID != "transaction_count_5m" || freshness["transaction_count_5m"].Watermark != 115 {
+			panic("managed lookup evidence")
+		}
+		replayed, err := bound.Replay(saved.Record)
+		check(err)
+		assertDecision(replayed, decision)
 		if folder := os.Getenv("CODEL_TAPES"); folder != "" {
 			journal := folder + "/actions.sqlite"
 			report, err := bound.Dispatch(input, 120, "rq_shared", journal)

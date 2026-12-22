@@ -111,6 +111,13 @@ if os.getenv("CODEL_TEST_BINDINGS"):
         tape = native.record(valid, 120)
         assert native.replay(tape) == declined
         assert tape["feature_freshness"]["transaction_count_5m"]["watermark"] == 115
+        detailed = native.record_detailed(valid, 120)["record"]
+        proof, = detailed["evidence"]
+        assert proof["kind"] == "lookup" and proof["id"] == "transaction_count_5m"
+        assert proof["revision"] == detailed["revision"]
+        assert detailed["evidence"] == tape["evidence"]
+        assert detailed["feature_freshness"] == tape["feature_freshness"]
+        assert native.replay(detailed) == declined
         for user, at, code in [("alice", 117, "E_AS_OF_UNAVAILABLE"),
                                ("unknown", 120, "E_AS_OF_UNAVAILABLE"),
                                ("bob", 120, "E_FEATURE_FRESHNESS")]:

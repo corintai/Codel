@@ -145,6 +145,15 @@ async function checkAsync() {
       const input = {user_id: 'alice'}
       const expected = {outcome: 'DECLINE', set: {count: 12}}
       assert.deepEqual(bound.execute(input, 120), expected)
+      const tape = JSON.parse(bound.record(input, 120).raw)
+      const detailed = bound.recordDetailed(input, 120).record
+      const saved = JSON.parse(detailed.raw)
+      assert.equal(saved.evidence.length, 1)
+      assert.equal(saved.evidence[0].id, 'transaction_count_5m')
+      assert.equal(saved.feature_freshness.transaction_count_5m.watermark, 115)
+      assert.deepEqual(saved.evidence, tape.evidence)
+      assert.deepEqual(saved.feature_freshness, tape.feature_freshness)
+      assert.deepEqual(bound.replay(detailed), expected)
       if (process.env.CODEL_TAPES) {
         const journal = process.env.CODEL_TAPES + '/actions.sqlite'
         const report = bound.dispatch(input, 120, 'rq_shared', journal)
