@@ -182,8 +182,8 @@ enum Command {
         /// Select an example Pipeline (repeatable).
         #[arg(long, requires = "examples", value_name = "PIPELINE")]
         group: Vec<String>,
-        /// Run through a named case of the selected example Pipeline.
-        #[arg(long, requires = "group", value_name = "NAME")]
+        /// Run through a case ID or display name in the selected example Pipeline.
+        #[arg(long, requires = "group", value_name = "ID_OR_NAME")]
         case: Option<String>,
         /// Expected decision or array of decisions, relative to the policy root.
         #[arg(long, default_value = "expected.json")]

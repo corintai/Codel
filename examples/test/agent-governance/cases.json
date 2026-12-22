@@ -11,6 +11,7 @@
       "hint": "Choose Model alert to see the review request and SMS notification. The isolated web test starts a temporary Kafka instance and sends webhook and SMS requests to a local mock.",
       "examples": [
         {
+          "id": "routine-summary",
           "name": "Routine summary",
           "name_en": "Routine summary",
           "request": {
@@ -48,6 +49,7 @@
           ]
         },
         {
+          "id": "model-alert",
           "name": "Model alert",
           "name_en": "Model alert",
           "request": {
@@ -93,6 +95,7 @@
           ]
         },
         {
+          "id": "confidentiality-flag",
           "name": "Confidentiality flag",
           "name_en": "Confidentiality flag",
           "request": {
@@ -115,6 +118,7 @@
           }
         },
         {
+          "id": "unauthorized-tool",
           "name": "Unauthorized tool",
           "name_en": "Unauthorized tool",
           "request": {
@@ -137,6 +141,7 @@
           }
         },
         {
+          "id": "short-outbound-message",
           "name": "Short outbound message",
           "name_en": "Short outbound message",
           "testOnly": true,
@@ -194,6 +199,7 @@
       "hint": "Watch the task's authorized call count rise from zero to one and then two. The third request leaves the count at two without reserving another call.",
       "examples": [
         {
+          "id": "new-task",
           "name": "New task",
           "name_en": "New task",
           "request": {
@@ -225,6 +231,7 @@
           ]
         },
         {
+          "id": "authorize-again",
           "name": "Authorize again",
           "name_en": "Authorize again",
           "request": {
@@ -256,6 +263,7 @@
           ]
         },
         {
+          "id": "quota-exhausted",
           "name": "Quota exhausted",
           "name_en": "Quota exhausted",
           "testOnly": true,
@@ -286,6 +294,7 @@
       "hint": "Check delegation, recipient scope, content screening and permission to release the data.",
       "examples": [
         {
+          "id": "hold-data-transfer",
           "name": "Hold data transfer",
           "name_en": "Hold data transfer",
           "request": {
@@ -328,6 +337,7 @@
       "category": "Agent Governance",
       "examples": [
         {
+          "id": "approve-delegation",
           "name": "Approve delegation",
           "name_en": "Approve delegation",
           "request": {
@@ -357,6 +367,7 @@
           }
         },
         {
+          "id": "grant-without-delegation",
           "name": "Parent can grant a role but cannot delegate it",
           "name_en": "Parent can grant a role but cannot delegate it",
           "request": {
@@ -401,6 +412,7 @@
       "category": "Agent Governance",
       "examples": [
         {
+          "id": "review-document-ingestion",
           "name": "Review document ingestion",
           "name_en": "Review document ingestion",
           "request": {
@@ -455,6 +467,7 @@
       "hint": "Even a trusted document can contain unauthorized instructions. Inspect why suspicious content is quarantined for review.",
       "examples": [
         {
+          "id": "review-possible-prompt-injection",
           "name": "Review possible prompt injection",
           "name_en": "Review possible prompt injection",
           "request": {
@@ -506,6 +519,7 @@
       "category": "Agent Governance",
       "examples": [
         {
+          "id": "approve-purchase",
           "name": "Approve purchase",
           "name_en": "Approve purchase",
           "request": {
@@ -546,6 +560,7 @@
       "hint": "Compare the requested dataset and operation with those authorized for the task.",
       "examples": [
         {
+          "id": "decline-out-of-scope-task",
           "name": "Decline out-of-scope task",
           "name_en": "Decline out-of-scope task",
           "request": {
@@ -582,6 +597,7 @@
       "hint": "Check user and agent permissions, delegation expiry, parameter limits and user confirmation.",
       "examples": [
         {
+          "id": "hold-tool-call",
           "name": "Hold tool call",
           "name_en": "Hold tool call",
           "request": {
@@ -623,6 +639,7 @@
       "hint": "The tenant has used 6,000 tokens in seven days and has 4,000 left. Compare the request with model capacity and the remaining budget.",
       "examples": [
         {
+          "id": "existing-tenant-request",
           "name": "Routine large-model request from an existing tenant",
           "name_en": "Routine large-model request from an existing tenant",
           "request": {
@@ -643,6 +660,7 @@
           }
         },
         {
+          "id": "burst-request-within-budget",
           "name": "Burst request within budget",
           "name_en": "Burst request within budget",
           "request": {
@@ -667,6 +685,7 @@
           }
         },
         {
+          "id": "one-token-over-budget",
           "name": "One token over budget",
           "name_en": "One token over budget",
           "request": {
@@ -691,6 +710,7 @@
           }
         },
         {
+          "id": "insufficient-spare-model-capacity",
           "name": "Insufficient spare model capacity",
           "name_en": "Insufficient spare model capacity",
           "request": {
@@ -712,6 +732,7 @@
           }
         },
         {
+          "id": "model-unavailable-to-this-tenant",
           "name": "Model unavailable to this tenant",
           "name_en": "Model unavailable to this tenant",
           "request": {

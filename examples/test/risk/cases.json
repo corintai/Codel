@@ -10,6 +10,7 @@
       "hint": "Add existing monthly payments to the new installment, then divide by monthly income. Compare debt ratios of exactly 40%, just over 40% and 60%.",
       "examples": [
         {
+          "id": "low-debt-burden",
           "name": "Low debt burden",
           "name_en": "Low debt burden",
           "request": {
@@ -33,6 +34,7 @@
           }
         },
         {
+          "id": "exactly-40-percent",
           "name": "Exactly 40%",
           "name_en": "Exactly 40%",
           "request": {
@@ -56,6 +58,7 @@
           }
         },
         {
+          "id": "above-40-percent",
           "name": "Above 40%",
           "name_en": "Above 40%",
           "request": {
@@ -78,6 +81,7 @@
           }
         },
         {
+          "id": "at-60-percent",
           "name": "At 60%",
           "name_en": "At 60%",
           "request": {
@@ -102,6 +106,7 @@
           }
         },
         {
+          "id": "recent-delinquency",
           "name": "Recent delinquency",
           "name_en": "Recent delinquency",
           "request": {
@@ -127,6 +132,7 @@
           }
         },
         {
+          "id": "missing-credit-report",
           "name": "Missing credit report",
           "name_en": "Missing credit report",
           "request": {
@@ -146,6 +152,7 @@
           }
         },
         {
+          "id": "review-low-credit-score",
           "name": "Review low credit score",
           "name_en": "Review low credit score",
           "testOnly": true,
@@ -179,6 +186,7 @@
       "hint": "Look up the account's credit score and combine it with monthly income to find the limit. A missing credit profile skips the decision table.",
       "examples": [
         {
+          "id": "high-limit",
           "name": "High limit",
           "name_en": "High limit",
           "request": {
@@ -200,6 +208,7 @@
           }
         },
         {
+          "id": "standard-limit",
           "name": "Standard limit",
           "name_en": "Standard limit",
           "request": {
@@ -221,6 +230,7 @@
           }
         },
         {
+          "id": "low-score",
           "name": "Low score",
           "name_en": "Low score",
           "request": {
@@ -238,6 +248,7 @@
           }
         },
         {
+          "id": "missing-profile",
           "name": "Missing profile",
           "name_en": "Missing profile",
           "request": {
@@ -271,6 +282,7 @@
       "hint": "Apply the term surcharge and then the autopay discount to the base annual rate. Each 100 basis points equals one percentage point.",
       "examples": [
         {
+          "id": "preferred-short-term-rate",
           "name": "Preferred short-term rate",
           "name_en": "Preferred short-term rate",
           "request": {
@@ -293,6 +305,7 @@
           }
         },
         {
+          "id": "term-premium",
           "name": "Term premium",
           "name_en": "Term premium",
           "request": {
@@ -315,6 +328,7 @@
           }
         },
         {
+          "id": "combined-discounts",
           "name": "Combined discounts",
           "name_en": "Combined discounts",
           "request": {
@@ -337,6 +351,7 @@
           }
         },
         {
+          "id": "manual-pricing",
           "name": "Manual pricing",
           "name_en": "Manual pricing",
           "request": {
@@ -355,6 +370,7 @@
           }
         },
         {
+          "id": "quotes-suspended",
           "name": "Quotes suspended",
           "name_en": "Quotes suspended",
           "request": {
@@ -383,6 +399,7 @@
       "hint": "Compare the count and duration of late payments over 90 days. The minimum and median distinguish persistent delays from occasional ones. The on-time case excludes a late payment from 97 days ago.",
       "examples": [
         {
+          "id": "on-time-payments",
           "name": "On-time payments",
           "name_en": "On-time payments",
           "request": {
@@ -403,6 +420,7 @@
           }
         },
         {
+          "id": "occasional-late-payment",
           "name": "Occasional late payment",
           "name_en": "Occasional late payment",
           "request": {
@@ -423,6 +441,7 @@
           }
         },
         {
+          "id": "repeated-late-payments",
           "name": "Repeated late payments",
           "name_en": "Repeated late payments",
           "request": {
@@ -444,6 +463,7 @@
           }
         },
         {
+          "id": "30-days-overdue",
           "name": "30 days overdue",
           "name_en": "30 days overdue",
           "request": {
@@ -466,6 +486,7 @@
           }
         },
         {
+          "id": "no-payment-history",
           "name": "No payment history",
           "name_en": "No payment history",
           "request": {
@@ -493,6 +514,7 @@
       "hint": "Look up three months of inquiries by application ID. Five or more trigger manual review. A missing report puts the application on hold.",
       "examples": [
         {
+          "id": "routine-inquiry",
           "name": "Routine inquiry",
           "name_en": "Routine inquiry",
           "request": {
@@ -509,6 +531,7 @@
           }
         },
         {
+          "id": "frequent-inquiries",
           "name": "Frequent inquiries",
           "name_en": "Frequent inquiries",
           "request": {
@@ -529,6 +552,7 @@
           }
         },
         {
+          "id": "no-report-found",
           "name": "No report found",
           "name_en": "No report found",
           "request": {
@@ -556,6 +580,7 @@
       "category": "Credit Risk",
       "examples": [
         {
+          "id": "approve-credit-application",
           "name": "Approve credit application",
           "name_en": "Approve credit application",
           "request": {
@@ -588,6 +613,7 @@
           ]
         },
         {
+          "id": "review-at-45-percent",
           "name": "Manual review at a 45% debt-to-income ratio",
           "name_en": "Manual review at a 45% debt-to-income ratio",
           "request": {
@@ -626,6 +652,7 @@
       "hint": "Fetch credit and payroll reports in parallel. Amounts are in cents. Request missing documents before proceeding.",
       "examples": [
         {
+          "id": "approve-credit-limit",
           "name": "Approve credit limit",
           "name_en": "Approve credit limit",
           "request": {
@@ -666,6 +693,7 @@
       "hint": "Compare late payments, credit utilization in basis points and credit history in months.",
       "examples": [
         {
+          "id": "decline-based-on-credit-score",
           "name": "Decline based on credit score",
           "name_en": "Decline based on credit score",
           "request": {
@@ -700,6 +728,7 @@
       "hint": "Add existing exposure, pending amounts and the requested amount, all in cents.",
       "examples": [
         {
+          "id": "review-exposure",
           "name": "Review exposure",
           "name_en": "Review exposure",
           "request": {
@@ -738,6 +767,7 @@
       "hint": "Choose a response based on days past due, disputes and contact restrictions.",
       "examples": [
         {
+          "id": "review-overdue-account",
           "name": "Review overdue account",
           "name_en": "Review overdue account",
           "request": {
@@ -776,6 +806,7 @@
       "hint": "Change the credit grade or loan term in months and compare annual rates in basis points.",
       "examples": [
         {
+          "id": "approve-quote-based-on-rating",
           "name": "Approve quote based on rating",
           "name_en": "Approve quote based on rating",
           "request": {
@@ -820,6 +851,7 @@
       "hint": "Review payments above the verified limit or risky guarantor links. Escalate after two consecutive referrals for the borrower. Approval resets the count and incomplete checks leave it unchanged.",
       "examples": [
         {
+          "id": "monthly-payment-at-exactly-40-percent",
           "name": "Monthly payment at exactly 40%",
           "name_en": "Monthly payment at exactly 40%",
           "request": {
@@ -856,6 +888,7 @@
           ]
         },
         {
+          "id": "monthly-payment-one-yuan-over-the-limit",
           "name": "Monthly payment one yuan over the limit",
           "name_en": "Monthly payment one yuan over the limit",
           "request": {
@@ -892,6 +925,7 @@
           ]
         },
         {
+          "id": "linked-guarantor-in-default",
           "name": "Linked guarantor in default",
           "name_en": "Linked guarantor in default",
           "request": {
@@ -928,6 +962,7 @@
           ]
         },
         {
+          "id": "channel-temporarily-closed",
           "name": "Channel temporarily closed",
           "name_en": "Channel temporarily closed",
           "request": {
@@ -979,7 +1014,8 @@
             ],
             "actions": []
           },
-          "id": "missing-guarantor-consent"
+          "id": "missing-guarantor-consent",
+          "coverage_name": "missing-guarantor-consent"
         },
         {
           "name": "Missing payroll records",
@@ -1014,7 +1050,8 @@
               }
             ]
           },
-          "id": "missing-payroll"
+          "id": "missing-payroll",
+          "coverage_name": "missing-payroll"
         }
       ]
     }

@@ -31,7 +31,8 @@ def record_case(row, pipeline, case, record):
     asserted = ["outcome", "actions", "reasons", "models", "writes"]
     asserted.extend("set." + k for k in expected.get("set", {}))
     result = observation(pipeline, record, asserted)
-    result.update(name=case.get("id", case["name_en"]),
+    # Keep the existing coverage labels for consumers migrating to stable IDs.
+    result.update(id=case["id"], name=case.get("coverage_name", case["name_en"]),
                   actions=[a["action"] for a in expected.get("actions", [])],
                   reasons=[r["code"] for r in expected.get("reasons", [])])
     row["cases"].append(result)

@@ -96,6 +96,29 @@ class ScenarioContracts(unittest.TestCase):
             db.check_tools([db.NEO4J], True)
             self.assertEqual(db.configuration([db.NEO4J], False), {})
 
+    def test_case_ids_survive_display_changes_and_keep_state_prefixes(self):
+        for suite in self.suites.values():
+            for group in suite:
+                pipeline = [group["pipeline"]]
+                for n, case in enumerate(group["examples"], 1):
+                    for selector in (case["name"], case["name_en"], case["id"]):
+                        selected = select_groups(suite, pipeline, selector)[0]
+                        self.assertEqual(selected["examples"], group["examples"][:n])
+                renamed = deepcopy(group)
+                for case in renamed["examples"]:
+                    case.update(name="Renamed", name_en=group["examples"][0]["id"])
+                selected = select_groups([renamed], pipeline, group["examples"][0]["id"])
+                self.assertEqual(selected[0]["examples"], renamed["examples"][:1])
+
+    def test_invalid_or_duplicate_case_ids_rejected_at_load(self):
+        suite = self.suites["risk"]
+        first, second = suite[0]["examples"][:2]
+        for key in (None, "", "two words", "Bad", 42, first["id"]):
+            second["id"] = key
+            with patch("examples.test.inventory.read", return_value={"groups": suite}), \
+                    self.assertRaisesRegex(ValueError, "case ID"):
+                groups("risk")
+
     def test_renewal_selectors_and_state_prefix(self):
         for name, key, n, outcome in (("Missing payroll records", "missing-payroll", 6, "HOLD"),
                                       ("Missing authorization to check guarantor", "missing-guarantor-consent", 5, "DECLINE")):
@@ -106,11 +129,13 @@ class ScenarioContracts(unittest.TestCase):
 
     def test_skip_is_not_execution_and_nested_rows_do_not_cover_parent(self):
         row = dict(cases=[], declared=["check", "proof"], decision_count=2)
-        case = dict(name_en="Low risk", expected={"outcome": "APPROVE"})
+        case = dict(id="low-risk", name_en="Low risk", expected={"outcome": "APPROVE"})
         trace = [dict(path=["p"], event="step", data="check"), dict(path=["p"], event="skipped", data="proof"),
                  dict(path=["p", "child"], event="row", data=0), dict(path=["p"], event="row", data=1)]
         scenario_report.record_case(row, "p", case, {"trace": trace, "result": {"Ok": case["expected"]}})
         scenario_report.finish(row)
+        self.assertEqual(row["cases"][0]["id"], "low-risk")
+        self.assertEqual(row["cases"][0]["name"], "Low risk")
         self.assertEqual(row["executed"], ["check"])
         self.assertEqual(row["unreached"], ["proof"])
         self.assertEqual(row["skipped"], ["proof"])

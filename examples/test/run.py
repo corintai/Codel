@@ -59,7 +59,9 @@ def select_groups(suite, names, case=None):
     if len(selected) != 1:
         raise ValueError("Ambiguous scenario group")
     steps = selected[0]["examples"]
-    positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"], item.get("id"))]
+    positions = [i for i, item in enumerate(steps) if case == item["id"]]
+    if not positions:
+        positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"])]
     if len(positions) != 1:
         raise ValueError("Unknown or ambiguous case in this group")
     return [dict(selected[0], examples=steps[:positions[0] + 1])]
@@ -196,7 +198,7 @@ def main(docker=False):
     parser.add_argument("--codel", default=os.environ.get("CODEL_BIN") or (str(local) if local.is_file() else "codel"))
     parser.add_argument("-p", "--policy", choices=DOMAINS, help="Business domain under examples/policies/")
     parser.add_argument("--group", action="append", help="Pipeline ID in this policy (repeatable)")
-    parser.add_argument("--case", help="Run a named case and its preceding steps in one selected group")
+    parser.add_argument("--case", help="Run through a case ID or display name in one selected group")
     parser.add_argument("-f", "--facts", type=Path, help="Request JSON relative to the current directory")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--configured", action="store_true", help="Use temporary SQL databases on test servers and Docker for Neo4j")

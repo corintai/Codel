@@ -257,19 +257,24 @@ then `codel` on your path.
 ```sh
 python3 -B examples/test/run.py test
 python3 -B examples/test/run.py test -p fraud
-python3 -B examples/test/run.py test -p fraud --group city_payment --case 'Unfamiliar city'
+python3 -B examples/test/run.py test -p fraud --group city_payment --case unfamiliar-city
 python3 -B examples/test/run.py explain -p risk
 ```
 
-Select one Pipeline with `--group` and a case by its `name` or `name_en` with
-`--case`. The runner first replays earlier steps in that group to rebuild
+For scripts, use the domain, Pipeline ID (`--group`) and case ID (`--case`).
+Find the IDs in each domain's [case inventory](runbooks/testing.md#business-cases).
+Keep each `id` stable when revising a label or reordering examples. Case IDs
+are unique within a Pipeline and use lowercase letters and digits separated
+by optional hyphens. The runner checks the ID first and also accepts a
+unique `name` or `name_en`. The coverage report exposes `id` separately from
+the legacy `name` field. Earlier steps in the group run first to rebuild
 state. Selecting a group that needs an external SQL database automatically
 starts a disposable Docker container unless you choose `--configured`.
 Without database flags a full domain skips SQL and graph groups.
 Graph groups automatically use a disposable Neo4j Community container, even
 with `--configured`. Start Docker before selecting these groups. For example,
 run `codel test --examples ./examples -p fraud --group login` from the
-checkout root. Add `--case 'Linked device'` to stop after that case.
+checkout root. Add `--case linked-device` to stop after that case.
 Only supply a trusted directory. This mode executes its `test/run.py`
 with the current CLI binary and Docker, bypassing the daemon. Ordinary
 offline `codel test --fixture` runs remain independent of Docker. The runner
@@ -760,6 +765,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-22 | Describe stable case IDs for scenario scripts and coverage. |
 | 2026-12-20 | Describe isolated database modes and migration. |
 | 2026-12-19 | Reference the object storage List directly in the membership test. |
 | 2026-12-18 | Use direct List membership, Model and Graph steps, and inline destination intents. |

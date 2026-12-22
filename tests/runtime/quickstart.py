@@ -37,7 +37,7 @@ def tour(cli, *args, keys="", alias=None):
 
 
 def main(cli):
-    selected = tour(cli, "-p", "agent-governance", "--group", "quota", "--case", "Quota exhausted")
+    selected = tour(cli, "-p", "agent-governance", "--group", "quota", "--case", "quota-exhausted")
     if "3 passed, 0 failed, 0 skipped" not in selected or "Quota exhausted  →  HOLD" not in selected:
         raise AssertionError(selected)
     log = tour(cli, "--all")

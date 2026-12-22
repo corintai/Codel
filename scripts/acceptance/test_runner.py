@@ -59,11 +59,12 @@ class AcceptanceTests(unittest.TestCase):
         job = list(plan(options(["scenario", "--domain", "risk", "--group", "credit_limit"]), self.out))[-1]
         self.assertIn("--coverage", job.command)
         case = groups("risk")["credit_limit"]["examples"][0]
-        row = dict(name=case["name_en"], outcome="APPROVE", decision_rows=[3],
+        row = dict(id=case["id"], name=case["name_en"], outcome="APPROVE", decision_rows=[3],
                    asserted=["actions", "reasons", "models", "outcome", "writes"])
         data = {"risk/credit_limit": {"cases": [row]}}
         self.assertIn("1 cases", artifact_summary(job, data))
         for broken in ({}, {"risk/credit_limit": {"cases": []}},
+                       {"risk/credit_limit": {"cases": [dict(row, id="wrong-case")]}},
                        {"risk/credit_limit": {"cases": [dict(row, asserted=["outcome"])]}},
                        {"risk/credit_limit": {"cases": [dict(row, decision_rows=[])]}}):
             with self.assertRaises(ValueError):

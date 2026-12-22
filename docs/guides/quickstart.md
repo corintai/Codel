@@ -43,13 +43,14 @@ existing fixture or fact variation. It adds no live requests to the group.
 The [matrix tests](../runbooks/testing.md#business-cases) execute the variations.
 
 To run one scenario without the menu, specify the domain and Pipeline.
-Add a case name or ID to replay only the steps through that case.
-For renewal, prefer `--case missing-payroll` or `--case missing-guarantor-consent`.
-The previously reversed English labels now select the condition they describe.
+Add `--case` to replay the steps through one case. For scripts, use the
+stable case `id` in the [domain inventory](../runbooks/testing.md#business-cases).
+Display names still work. For renewal, use `--case missing-payroll` or
+`--case missing-guarantor-consent`.
 
 ```sh
-./quickstart.sh -p risk --group monitor --case "Repeated late payments"
-./quickstart.sh -p agent-governance --group quota --case "Quota exhausted"
+./quickstart.sh -p risk --group monitor --case repeated-late-payments
+./quickstart.sh -p agent-governance --group quota --case quota-exhausted
 ```
 
 Quickstart reuses `target/example-tests/scenario.sqlite` and `quota.sqlite`.
@@ -135,4 +136,5 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Select cases by stable ID. |
 | 2026-12-20 | Document the tour, database configuration and automatic cleanup. |

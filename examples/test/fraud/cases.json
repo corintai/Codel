@@ -10,6 +10,7 @@
       "hint": "Compare split transfers with a small transfer to a known recipient. A sudden increase shows the 30-day mean, 95th percentile and standard deviation. Only transfers visible at decision time count.",
       "examples": [
         {
+          "id": "routine-transfer",
           "name": "Routine transfer",
           "name_en": "Routine transfer",
           "request": {
@@ -32,6 +33,7 @@
           }
         },
         {
+          "id": "sudden-increase-in-amount",
           "name": "Sudden increase in amount",
           "name_en": "Sudden increase in amount",
           "request": {
@@ -56,6 +58,7 @@
           }
         },
         {
+          "id": "split-transfers",
           "name": "Split transfers",
           "name_en": "Split transfers",
           "request": {
@@ -85,6 +88,7 @@
           }
         },
         {
+          "id": "returning-customer-discount",
           "name": "Lower risk score for a returning customer",
           "name_en": "Lower risk score for a returning customer",
           "request": {
@@ -107,6 +111,7 @@
           }
         },
         {
+          "id": "first-transfer",
           "name": "First transfer",
           "name_en": "First transfer",
           "request": {
@@ -139,6 +144,7 @@
       "hint": "Check the blocklist and impersonation signals in order. If both checks pass, follow identity verification and the search for restricted accounts within two hops.",
       "examples": [
         {
+          "id": "verification-passed",
           "name": "Verification passed",
           "name_en": "Verification passed",
           "request": {
@@ -156,6 +162,7 @@
           }
         },
         {
+          "id": "two-risk-indicators",
           "name": "Two risk indicators",
           "name_en": "Two risk indicators",
           "request": {
@@ -178,6 +185,7 @@
           }
         },
         {
+          "id": "suspected-impersonation",
           "name": "Suspected impersonation",
           "name_en": "Suspected impersonation",
           "request": {
@@ -201,6 +209,7 @@
           }
         },
         {
+          "id": "identity-mismatch",
           "name": "Identity mismatch",
           "name_en": "Identity mismatch",
           "request": {
@@ -218,6 +227,7 @@
           }
         },
         {
+          "id": "fraud-ring-connection",
           "name": "Fraud ring connection",
           "name_en": "Fraud ring connection",
           "request": {
@@ -235,6 +245,7 @@
           }
         },
         {
+          "id": "verification-interrupted",
           "name": "Verification interrupted",
           "name_en": "Verification interrupted",
           "request": {
@@ -252,6 +263,7 @@
           }
         },
         {
+          "id": "card-change-only",
           "name": "Card change only",
           "name_en": "Card change only",
           "testOnly": true,
@@ -282,6 +294,7 @@
       "hint": "The order was paid in full at CNY 1,000 and CNY 400 has been refunded. Compare requests for CNY 600 and 601, then change the order ID or refund destination.",
       "examples": [
         {
+          "id": "partial-refund",
           "name": "Partial refund",
           "name_en": "Partial refund",
           "request": {
@@ -308,6 +321,7 @@
           }
         },
         {
+          "id": "refund-remaining-balance",
           "name": "Refund remaining balance",
           "name_en": "Refund remaining balance",
           "request": {
@@ -334,6 +348,7 @@
           }
         },
         {
+          "id": "one-yuan-above-remaining-balance",
           "name": "One yuan above remaining balance",
           "name_en": "One yuan above remaining balance",
           "request": {
@@ -366,6 +381,7 @@
           }
         },
         {
+          "id": "refund-to-a-different-payment-method",
           "name": "Refund to a different payment method",
           "name_en": "Refund to a different payment method",
           "request": {
@@ -389,6 +405,7 @@
           }
         },
         {
+          "id": "invalid-order-id",
           "name": "Invalid order ID",
           "name_en": "Invalid order ID",
           "request": {
@@ -426,6 +443,7 @@
       "hint": "Compare login failures per day of account age, list matches and device links.",
       "examples": [
         {
+          "id": "normal-login",
           "name": "Normal login",
           "name_en": "Normal login",
           "request": {
@@ -438,6 +456,7 @@
           }
         },
         {
+          "id": "rapid-login-attempts",
           "name": "Rapid login attempts",
           "name_en": "Rapid login attempts",
           "request": {
@@ -459,6 +478,7 @@
           "default": true
         },
         {
+          "id": "linked-device",
           "name": "Linked device",
           "name_en": "Linked device",
           "request": {
@@ -475,6 +495,7 @@
           }
         },
         {
+          "id": "list-match",
           "name": "List match",
           "name_en": "List match",
           "request": {
@@ -508,6 +529,7 @@
       "hint": "Count declined attempts on the same card in ten minutes. PostgreSQL filters out successful and older attempts.",
       "examples": [
         {
+          "id": "occasional-failure",
           "name": "Occasional failure",
           "name_en": "Occasional failure",
           "request": {
@@ -523,6 +545,7 @@
           }
         },
         {
+          "id": "repeated-card-testing",
           "name": "Repeated card testing",
           "name_en": "Repeated card testing",
           "request": {
@@ -553,6 +576,7 @@
       "hint": "Use the payment ID to look up successful payments in the same city over seven days. Compare a zero count with a missing row in the materialized view.",
       "examples": [
         {
+          "id": "usual-city",
           "name": "Usual city",
           "name_en": "Usual city",
           "request": {
@@ -568,6 +592,7 @@
           }
         },
         {
+          "id": "unfamiliar-city",
           "name": "Unfamiliar city",
           "name_en": "Unfamiliar city",
           "request": {
@@ -587,6 +612,7 @@
           }
         },
         {
+          "id": "payment-not-yet-recorded",
           "name": "Payment not yet recorded",
           "name_en": "Payment not yet recorded",
           "request": {
@@ -613,6 +639,7 @@
       "category": "Fraud Prevention",
       "examples": [
         {
+          "id": "review-potential-account-takeover",
           "name": "Review potential account takeover",
           "name_en": "Review potential account takeover",
           "request": {
@@ -640,6 +667,7 @@
           }
         },
         {
+          "id": "blocked-emulator-family",
           "name": "Blocked emulator family",
           "name_en": "Blocked emulator family",
           "request": {
@@ -678,6 +706,7 @@
       "hint": "Trace links between recipient accounts and payment instruments to identify possible fraud rings.",
       "examples": [
         {
+          "id": "decline-fraud-ring-activity",
           "name": "Decline fraud ring activity",
           "name_en": "Decline fraud ring activity",
           "request": {
@@ -715,6 +744,7 @@
       "hint": "Compare the document status, face verification and document revocation results.",
       "examples": [
         {
+          "id": "review-suspected-identity-fraud",
           "name": "Review suspected identity fraud",
           "name_en": "Review suspected identity fraud",
           "request": {
@@ -753,6 +783,7 @@
       "hint": "Collect transaction history, list matches and an external assessment, then map the results to payment evidence.",
       "examples": [
         {
+          "id": "collect-payment-evidence",
           "name": "Collect payment evidence",
           "name_en": "Collect payment evidence",
           "request": {
@@ -797,6 +828,7 @@
           }
         },
         {
+          "id": "returning-customer-evidence",
           "name": "Account age and trust score for a returning customer",
           "name_en": "Account age and trust score for a returning customer",
           "testOnly": true,
@@ -852,6 +884,7 @@
       "hint": "Inspect which signals in the evidence supplied by the host trigger manual review.",
       "examples": [
         {
+          "id": "review-payment",
           "name": "Review payment",
           "name_en": "Review payment",
           "request": {
@@ -906,6 +939,7 @@
       "hint": "Check for repeat claims, blocked devices and multiple accounts within 24 hours.",
       "examples": [
         {
+          "id": "review-promotion-abuse",
           "name": "Review promotion abuse",
           "name_en": "Review promotion abuse",
           "request": {
@@ -945,6 +979,7 @@
       "hint": "Amounts are in cents. Scores below 0.80 skip verification. Verify the sender from 0.80 to below 0.95 and decline at 0.95 or higher.",
       "examples": [
         {
+          "id": "approve-verified-transfer",
           "name": "Approve verified transfer",
           "name_en": "Approve verified transfer",
           "request": {
@@ -991,6 +1026,7 @@
       "hint": "The first suspicious transfer requires verification and the second consecutive one goes to review. A normal transfer resets the payer's count. An identity service outage leaves it unchanged.",
       "examples": [
         {
+          "id": "first-large-transfer",
           "name": "First large transfer",
           "name_en": "First large transfer",
           "request": {
@@ -1016,6 +1052,7 @@
           ]
         },
         {
+          "id": "repeated-transfer-above-the-usual-range",
           "name": "Repeated transfer above the usual range",
           "name_en": "Repeated transfer above the usual range",
           "request": {
@@ -1051,6 +1088,7 @@
           ]
         },
         {
+          "id": "back-to-the-historical-median",
           "name": "Back to the historical median",
           "name_en": "Back to the historical median",
           "request": {
@@ -1075,6 +1113,7 @@
           ]
         },
         {
+          "id": "frozen-beneficiary-account",
           "name": "Frozen beneficiary account",
           "name_en": "Frozen beneficiary account",
           "request": {
@@ -1093,6 +1132,7 @@
           }
         },
         {
+          "id": "beneficiary-verification-offline",
           "name": "Beneficiary verification offline",
           "name_en": "Beneficiary verification offline",
           "request": {

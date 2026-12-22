@@ -1,5 +1,6 @@
 """One inventory for the tour, integration runner and acceptance checks."""
 import json
+import re
 from pathlib import Path
 
 if __package__:
@@ -22,6 +23,13 @@ def groups(domain):
     rows = read(path)["groups"]
     if not rows or len({row["pipeline"] for row in rows}) != len(rows) or any(not row["examples"] for row in rows):
         raise ValueError(f"{path}: empty or duplicate scenario group")
+    for group in rows:
+        ids = set()
+        for case in group["examples"]:
+            key = case.get("id")
+            if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key) or key in ids:
+                raise ValueError(f"{path}: {group['pipeline']}: invalid or duplicate case ID {key!r}")
+            ids.add(key)
     return rows
 
 
