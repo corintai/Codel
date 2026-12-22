@@ -66,17 +66,18 @@ the script, pin a version or download an archive.
 
 ## Run your first decision
 
-Run `codel init --help` and use the matching command below to create
-`demo/`. If you're in this repository, use the existing [demo](demo/)
-and skip initialization.
+Start in a working directory where `demo/` does not exist. Run
+`codel init --help`, then use the matching command below to generate a
+starter policy. You don't need to clone the repository.
 
 | Option shown by `codel init --help` | Create the demo |
 |---|---|
 | `--root` (release v0.1.1) | `codel init --root demo` |
 | `--policy` ([current source](docs/cli/README.md#build-from-source)) | `codel init --policy demo` |
 
-The demo needs no database, credentials or AI service. This excerpt from
-its [policy](demo/registry.yaml) sends amounts of 100 or more to review.
+The CLI creates the policy, input schema, sample request and expected
+result in `demo/`. No database, credentials or AI service is required.
+The rule in `demo/registry.yaml` sends amounts of 100 or more to review.
 
 ```yaml
 decision:
@@ -142,9 +143,10 @@ covers setup and automatic cleanup.
 ## Use the SDKs
 
 Load a policy once and evaluate multiple requests in your application.
-In a virtual environment, run `python3 -m pip install corint-codel`. Then run this
-from the directory **containing** `demo/`. The second argument fixes the
-evaluation time in Unix seconds.
+Reuse the policy you [generated with the CLI](#run-your-first-decision).
+In a virtual environment, run `python3 -m pip install corint-codel`.
+Run the code below from the **parent directory** of `demo/`.
+The second argument fixes the evaluation time in Unix seconds.
 
 ```python
 from corint_codel import Policy

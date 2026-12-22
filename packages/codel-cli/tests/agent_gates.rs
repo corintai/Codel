@@ -1,26 +1,14 @@
-use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+mod common;
 
-fn cli(root: &Path, args: &[&str], ok: bool) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_codel"))
-        .current_dir(root)
-        .args(["--no-daemon", "--home", "home"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.success(), ok, "{args:?} {output:?}");
-    serde_json::from_slice(if ok { &output.stdout } else { &output.stderr }).unwrap()
-}
+use common::cli;
+use serde_json::{json, Value};
+use std::{fs, path::Path};
 
 fn nested_policy() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+    let tmp = common::demo();
     fs::create_dir(tmp.path().join("sub")).unwrap();
-    for name in ["input-schema.yaml", "request.json", "expected.json"] {
-        fs::copy(demo.join(name), tmp.path().join(name)).unwrap();
-    }
-    fs::copy(
-        demo.join("registry.yaml"),
+    fs::rename(
+        tmp.path().join("registry.yaml"),
         tmp.path().join("sub/registry.yaml"),
     )
     .unwrap();

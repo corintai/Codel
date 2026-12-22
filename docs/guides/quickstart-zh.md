@@ -41,14 +41,14 @@ codel --version
 
 ## 运行第一次决策
 
-运行 `codel init --help`，根据帮助信息中显示的选项，用下表中对应的命令创建 `demo/`。如果你已在本仓库中，可以直接使用现有的[示例目录](../../demo/)，跳过初始化。
+选择一个尚无 `demo/` 子目录的工作目录。运行 `codel init --help`，根据帮助信息中显示的选项，使用下表中对应的命令生成入门策略。无需克隆仓库。
 
 | `codel init --help` 显示的选项 | 创建示例的命令 |
 |---|---|
 | `--root`（发布版 v0.1.1） | `codel init --root demo` |
 | `--policy`（[当前源码](../cli/README.md#build-from-source)） | `codel init --policy demo` |
 
-这个示例无需数据库、凭据或 AI 服务。以下片段摘自[示例策略](../../demo/registry.yaml)，金额大于或等于 100 的请求会进入人工复核。
+CLI 会在 `demo/` 中生成策略、输入字段定义、示例请求和预期结果。这个示例无需数据库、凭据或 AI 服务。根据 `demo/registry.yaml` 中的规则，金额大于或等于 100 的请求会进入人工复核。
 
 ```yaml
 decision:
@@ -102,7 +102,7 @@ cd Codel
 
 ## 使用 SDK
 
-在应用中加载一次策略，就可以处理多个请求。在虚拟环境中运行 `python3 -m pip install corint-codel`，然后在 **`demo/` 的上一级目录** 运行以下代码。第二个参数是以秒为单位的 Unix 时间戳，用于固定求值时间。
+在应用中加载一次策略，就可以处理多个请求。下面的示例复用[由 CLI 生成的入门策略](#运行第一次决策)。在虚拟环境中运行 `python3 -m pip install corint-codel`，然后在 **`demo/` 的上一级目录** 运行以下代码。第二个参数是以秒为单位的 Unix 时间戳，用于固定求值时间。
 
 ```python
 from corint_codel import Policy
@@ -143,6 +143,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-22 | 首次决策和 SDK 示例共用 CLI 生成的入门策略。 |
 | 2026-12-22 | 同步英文 README 的章节、示例和链接，按六大核心特点介绍 Codel。 |
 | 2026-12-22 | 将首页的中文说明移至独立指南。 |
 -->

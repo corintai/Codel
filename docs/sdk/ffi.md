@@ -113,6 +113,9 @@ Omitting the object selects manual mode. Select `watch` or `poll` to start
 a worker. Closing the engine stops it. Query status with
 `{"op":"reload_status","handle":1}` using the returned handle.
 
+The example below opens the [generated starter policy](README.md) from
+the working directory of the host process.
+
 ```json
 {"op":"open","root":"demo","reload":{"mode":"watch","debounce_ms":500,"poll_interval_ms":5000}}
 ```
@@ -147,5 +150,6 @@ Synchronous ABI callbacks stay on the calling thread and run serially.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Clarify the policy path for the reload example. |
 | 2026-12-22 | Document strict simulation, Catalog checks and detailed recording. |
 | 2026-12-19 | Centralize the Embedded Codel bindings reference. |

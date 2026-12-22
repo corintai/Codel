@@ -1,3 +1,5 @@
+mod common;
+
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
@@ -57,14 +59,12 @@ fn state_write_assertions_distinguish_omission_null_and_boolean_values() {
 
 #[test]
 fn patch_rejects_explicit_null_file_digest() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = common::demo();
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_codel"))
             .current_dir(temp.path())
             .args(["--no-daemon", "--home", "home"])
             .args(args)
-            .arg("-p")
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo"))
             .output()
             .unwrap()
     };

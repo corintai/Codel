@@ -1,33 +1,29 @@
+mod common;
+
+use common::{cli, demo};
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
-fn cli(root: &Path, args: &[&str], ok: bool) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_codel"))
-        .current_dir(root)
-        .args(["--no-daemon", "--home", "home"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(ok, out.status.success(), "{args:?} {out:?}");
-    serde_json::from_slice(if ok { &out.stdout } else { &out.stderr }).unwrap()
+
+#[test]
+fn generated_policy_runs_the_readme_walkthrough() {
+    let dir = demo();
+    let root = dir.path();
+    let review = json!({"outcome": "REVIEW"});
+    assert_eq!(cli(root, &["test"], true), review);
+    assert_eq!(cli(root, &["execute"], true), review);
+    fs::write(root.join("small.json"), r#"{"amount":99}"#).unwrap();
+    assert_eq!(
+        cli(root, &["execute", "--facts", "small.json"], true),
+        json!({"outcome": "APPROVE"})
+    );
+    let record = cli(root, &["explain", "--record", "review.json"], true);
+    assert_eq!(record["facts"]["amount"], 100);
+    assert_eq!(
+        cli(root, &["replay", "--record", "review.json"], true),
+        review
+    );
 }
-fn demo() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    for f in [
-        "registry.yaml",
-        "input-schema.yaml",
-        "request.json",
-        "expected.json",
-    ] {
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../demo")
-                .join(f),
-            tmp.path().join(f),
-        )
-        .unwrap();
-    }
-    tmp
-}
+
 #[test]
 fn duplicate_keys_and_unchecked_assertions_are_errors() {
     let d = demo();

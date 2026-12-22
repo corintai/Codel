@@ -103,10 +103,20 @@ EXPRESSION selectors have a mechanical removal suggestion.
 
 ## Find integer boundary changes
 
-Run this from the repository root with a self-contained candidate policy.
+In a fresh working directory, generate a baseline policy and copy it
+to a candidate directory.
 
 ```sh
-codel verify-changes --policy demo --against ../candidate --offline \
+codel init --policy demo
+cp -R demo candidate
+```
+
+In `candidate/registry.yaml`, change `>= 100` to `> 100`. Run the
+comparison from the same working directory. The gate exits with a
+nonzero status because the decision changes at 100.
+
+```sh
+codel verify-changes --policy demo --against candidate --offline \
   --probe-boundaries demo/request.json --probe-as-of 1740000000 --deny-counterexamples
 ```
 
@@ -187,4 +197,5 @@ Navigation requires a compiled policy and an unambiguous identifier.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Generate both policy directories for the boundary example. |
 | 2026-12-22 | Describe integer threshold probes and the counterexample gate. |
