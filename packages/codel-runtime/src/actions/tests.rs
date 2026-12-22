@@ -141,6 +141,91 @@ fn receiver(responses: Vec<&'static str>) -> (String, std::thread::JoinHandle<Ve
 }
 
 #[test]
+fn dynamic_action_type_error_precedes_state_commit() {
+    let dir = tempdir().unwrap();
+    let mut rt = runtime(dir.path(), &config("http://127.0.0.1:1"));
+    rt.register(
+        "scoring",
+        std::sync::Arc::new(|_: &codel_engine::Call| Ok(json!({"status":200,"body":{"score":7}}))),
+    )
+    .unwrap();
+    let doc = SOURCE
+        .replace("- default: true", "- when: service.lookup.score == null\n      results: {outcome: REVIEW}\n    - default: true")
+        .replace(
+            "next: end}]",
+            "next: lookup}, {id: lookup, service: scoring.lookup, next: end}]",
+        )
+        .replace(
+            r#"internal: "private""#,
+            r#"internal: "${service.lookup.score}""#,
+        );
+    let p = compile(&doc);
+    let facts = json!({"id":"A"});
+    let record = codel_engine::execute(&p, &rt, facts.clone(), 10, false);
+    assert_eq!(record.result.unwrap_err().code, "E_TYPE");
+    assert!(!record.observations.iter().any(|o| o.call.kind == "commit"));
+    // A staged host callback cannot forward trait methods. The snapshot
+    // must carry these types even when no live delivery grant is present.
+    rt.config.action_grants = Some(BTreeMap::new());
+    assert!(rt.catalog().describe("open_case").is_none());
+    let mut bound = p.clone();
+    rt.bind_action_types(&mut bound);
+    let wrapped = |call: &codel_engine::Call| codel_engine::Provider::call(&rt, call);
+    let staged = codel_engine::execute(&bound, &wrapped, facts.clone(), 10, false);
+    assert_eq!(staged.result.unwrap_err().code, "E_TYPE");
+    assert!(!staged.observations.iter().any(|o| o.call.kind == "commit"));
+    rt.config.action_grants = None;
+    let result = rt.dispatch_actions(
+        &p,
+        facts.clone(),
+        10,
+        "invalid",
+        &dir.path().join("journal.db"),
+    );
+    assert_eq!(result.unwrap_err().code, "E_TYPE");
+    codel_engine::execute(&program(), &rt, facts, 10, false)
+        .result
+        .unwrap();
+    assert_eq!(load_count(dir.path()), 1);
+}
+
+#[test]
+fn dispatch_retries_ignore_object_order_but_keep_array_order() {
+    let dir = tempdir().unwrap();
+    let rt = runtime(dir.path(), &config("http://127.0.0.1:1"));
+    let p = codel_compiler::compile(&["registry.yaml"],
+        "name: demo\nfields: {a: {type: ARRAY, items: INTEGER, required: true}, b: {type: INTEGER, required: true}}",
+        |_| Ok("codel: \"0.1\"\nregistry: [{when: \"true\", pipeline: check}]\npipeline: {id: check, decision: [{default: true, results: {outcome: PASS}}]}".into())).unwrap();
+    let run = |facts| rt.dispatch_actions(&p, facts, 10, "key", &dir.path().join("journal.db"));
+    let first = run(json!({"b":3,"a":[1,2]})).unwrap();
+    assert_eq!(run(json!({"a":[1,2],"b":3})).unwrap(), first);
+    // Simulate an older journal. Retrying must leave the original identity intact.
+    let path = dir.path().join("journal.db");
+    let legacy = digest(&json!([rt.config.state_namespace, p.revision, {"b":3,"a":[1,2]}, 10]));
+    {
+        let journal = Journal::open(&path, true).unwrap();
+        let mut entry = journal.get("key").unwrap().unwrap();
+        assert!(entry.request_hash.starts_with("v2:"));
+        entry.request_hash = legacy.clone();
+        journal.save(&entry).unwrap();
+    }
+    assert_eq!(run(json!({"b":3,"a":[1,2]})).unwrap(), first);
+    assert_eq!(
+        Journal::open(&path, true)
+            .unwrap()
+            .get("key")
+            .unwrap()
+            .unwrap()
+            .request_hash,
+        legacy
+    );
+    assert_eq!(
+        run(json!({"a":[2,1],"b":3})).unwrap_err().code,
+        "E_REQUEST_ID"
+    );
+}
+
+#[test]
 fn recover_only_failed_provider_after_restart() {
     let dir = tempdir().unwrap();
     let path = dir.path();

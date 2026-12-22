@@ -47,7 +47,14 @@ pub fn run_supplemented(
             Some(&input.observations),
             &cancelled,
         )?;
-        Ok(Comparison::new(index, id, record.as_of, before, after))
+        Ok(Comparison::new(
+            plan,
+            index,
+            id,
+            record.as_of,
+            before,
+            after,
+        ))
     };
     let mut stats = Stats::default();
     let count = ordered(

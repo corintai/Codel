@@ -28,6 +28,20 @@ publish. A tag push alone does not start it.
   for every package, including the SDK and CLI platform packages. Keep
   credentials out of the checkout and release notes.
 
+## Recover a prepared version with no tag
+
+If main already contains a newer version and build than the latest stable
+release, run `./scripts/release.sh --preflight` from a clean checkout with
+the previous stable tag available. It reads Git and public package registries
+without fetching into the checkout or publishing. If any package exists,
+verify its provenance and recover the original release before proceeding.
+A registry failure stops the check.
+
+After verifying the committed notes and source, use
+`./scripts/release.sh --tag-prepared` to repeat the checks on green main
+and confirm the exact tag. This reuses the existing version and build.
+For an existing tag, use the tagged release recovery procedure below.
+
 ## Steps
 
 1. Merge the feature PRs and wait for main CI. Run `git switch main`.
@@ -76,7 +90,7 @@ manifest still identifies the intended supported versions.
 The workflow tests the unpacked CLI, Python wheels and npm packages on
 Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
-consumer. Java and Go stay in source contract tests.
+consumer. Java and Go stay in source contract tests. The Java Maven project version is local to those tests and is outside the published package version checks.
 
 ### Package READMEs
 
@@ -235,6 +249,7 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Check for existing packages before tagging an already prepared version. |
 | 2026-12-21 | Map package descriptions and verify installed README content. |
 | 2026-12-16 | Verify the offline language specification and opt-in CLI toolkit in release packages. |
 | 2026-12-16 | Separate language version status changes from product releases. |

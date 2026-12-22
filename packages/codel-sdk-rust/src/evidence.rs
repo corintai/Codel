@@ -8,7 +8,7 @@ impl Policy {
             "input_sha256":self.0.input_digest})
     }
 
-    fn destinations<'a>(&'a self, result: &Value) -> Vec<Option<&'a str>> {
+    pub(crate) fn destinations<'a>(&'a self, result: &Value) -> Vec<Option<&'a str>> {
         items(&result["actions"])
             .iter()
             .map(|a| {

@@ -376,3 +376,27 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(dispatch.call_args.args[0], "v0.3.0")
         self.assertIn('version = "=0.3.0"', Path("Cargo.toml").read_text())
         self.assertEqual(json.loads((version.NODE / "package.json").read_text())["version"], "0.3.0")
+
+        # An untagged metadata bump must never silently skip a version or
+        # overwrite any already published artifact.
+        latest.return_value = "v0.3.0"
+        prepared = {**data, "version": "0.3.1", "build": 209912010831, "date": "2099-12-01"}
+        for path, text in version.replacements(prepared).items():
+            path.write_text(text)
+        git("commit", "-qam", "prepare release")
+        git("push", "-q", "origin", "main")
+        head = git("rev-parse", "HEAD")
+        dispatch.reset_mock()
+        with patch.object(publish, "fetch", return_value=None) as fetch:
+            invoke("--preflight")
+            invoke("--tag-prepared", answers=["no"])
+            fetch.side_effect = lambda url: {"versions":{"0.3.1":{}}} if "npmjs" in url else None
+            with self.assertRaisesRegex(SystemExit, "existing uploads"):
+                invoke("--tag-prepared")
+            self.assertEqual(git("tag", "--list", "v0.3.1"), "")
+            dispatch.assert_not_called()
+            fetch.side_effect = None
+            invoke("--tag-prepared", answers=["v0.3.1"])
+            dispatch.assert_called_once_with("v0.3.1", head, prepared)
+            with self.assertRaisesRegex(SystemExit, "exists"):
+                invoke("--tag-prepared")

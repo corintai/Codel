@@ -259,6 +259,9 @@ struct BoundEvaluation<'a> {
     scans: Option<EvaluationScans>,
 }
 impl Provider for BoundEvaluation<'_> {
+    fn validate_action(&self, to: &str, intent: &V) -> Result<()> {
+        self.runtime.validate_action(to, intent)
+    }
     fn call(&self, c: &Call) -> Result<V> {
         if matches!(c.kind.as_str(), "service" | "commit") {
             if let Some(scans) = &self.scans {
@@ -286,6 +289,24 @@ impl Runtime {
     /// Export effective logical capabilities without exposing connector settings.
     pub fn catalog(&self) -> ResourceCatalog {
         self.config.catalog()
+    }
+
+    /// Install only the parameter types required to evaluate a validated
+    /// policy. A preview can have a private signature but no delivery grant.
+    pub fn bind_action_types(&self, program: &mut Program) {
+        for decl in program
+            .resources
+            .get_mut("action")
+            .into_iter()
+            .flat_map(|d| d.values_mut())
+        {
+            let Some(to) = decl["to"].as_str() else {
+                continue;
+            };
+            if self.config.deliveries.contains_key(to) {
+                ResourceCatalog::project_declaration("action", decl, &self.config.contracts[to]);
+            }
+        }
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -983,6 +1004,12 @@ impl Runtime {
     }
 }
 impl Provider for Runtime {
+    fn validate_action(&self, to: &str, intent: &V) -> Result<()> {
+        if self.config.contracts.contains_key(to) {
+            self.config.validate_intent(to, intent)?;
+        }
+        Ok(())
+    }
     fn model_batch_reader(&self) -> Option<Box<BatchReader<'_>>> {
         if self.remote.is_empty() {
             return None;

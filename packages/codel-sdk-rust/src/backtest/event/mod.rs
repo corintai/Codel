@@ -290,7 +290,14 @@ fn evaluate_row(
         right,
     )?;
     let (status, diff) = if let Some((base, other)) = &baseline {
-        let (status, diff) = compare_sides(&base.result, &candidate.result);
+        let (status, diff) = compare_sides(
+            Plan {
+                baseline: plan.baseline.expect("paired event"),
+                candidate: plan.candidate,
+            },
+            &base.result,
+            &candidate.result,
+        );
         (
             status,
             diff.map(|decision| EventDiff {

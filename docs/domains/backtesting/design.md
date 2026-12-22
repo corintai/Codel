@@ -742,6 +742,11 @@ format. It is expanded for readability. Store it on one line on disk.
 }
 ```
 
+The row flag `destinations_changed` compares the ordered logical destinations
+of emitted Actions, including changes that leave the returned decision
+unchanged. The summary counts comparable rows with this flag. The existing
+`changed` count continues to measure decision differences.
+
 Use the engine decision verbatim. Share structural equality with
 [historical diff](../../../packages/codel-cli/src/history.rs). Object key
 order is immaterial. Array order, missing versus null and integer versus
@@ -1011,6 +1016,7 @@ See the [acceptance criteria](acceptance.md) and [P3 cases](roadmap.md#p3-contin
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Report logical Action destination changes separately from decision changes. |
 | 2026-12-19 | Separate runnable checks from proposed continuous simulation. |
 | 2026-12-18 | Require a compiled parallel read for Service snapshots and supplements. |
 | 2026-12-18 | Distinguish Model deployments by logical asset in the paired example. |

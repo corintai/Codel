@@ -85,6 +85,21 @@ fn run(a: &Policy, b: &Policy, records: Vec<Record>) -> (Vec<Value>, RunSummary)
 }
 
 #[test]
+fn destination_change_is_reported_separately_from_decision() {
+    let doc = LOOKUP.replace(
+        "outcome: APPROVE",
+        "outcome: APPROVE, actions: [{action: ticket, to: cases}]",
+    );
+    let a = policy(&doc);
+    let b = policy(&doc.replace("to: cases", "to: alerts"));
+    let (rows, report) = run(&a, &b, vec![record(&a, false, Some(7))]);
+    assert_eq!(rows[0]["diff"]["changed"], false);
+    assert_eq!(rows[0]["diff"]["destinations_changed"], true);
+    assert_eq!(report.summary["changed"], 0);
+    assert_eq!(report.summary["destinations_changed"], 1);
+}
+
+#[test]
 fn r0_record_once_replay_without_state_io() {
     let p = policy(STATE);
     let calls = AtomicUsize::new(0);

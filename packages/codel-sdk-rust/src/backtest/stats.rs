@@ -92,6 +92,7 @@ pub(super) struct Stats {
     candidate: Distribution,
     pairs: BTreeMap<(String, String), usize>,
     changed: usize,
+    destinations_changed: usize,
     error: usize,
     missing: usize,
     blocked: usize,
@@ -138,6 +139,7 @@ impl Stats {
         self.candidate.add(candidate);
         if let Some(diff) = diff {
             self.changed += usize::from(diff.changed);
+            self.destinations_changed += usize::from(diff.destinations_changed);
             let pair = (outcome(baseline).into(), outcome(candidate).into());
             *self.pairs.entry(pair).or_default() += 1;
         } else if status == "error" {
@@ -159,7 +161,7 @@ impl Stats {
             summary: json!({"schema_version":SCHEMA_VERSION,"total":total,
                 "error":candidate.error,"missing":candidate.missing,"blocked":candidate.blocked,
                 "candidate":candidate.summary(),"comparable":null,"incomparable":null,
-                "changed":null,"unchanged":null,"outcome_changed":null,"compatibility":null}),
+                "changed":null,"unchanged":null,"destinations_changed":null,"outcome_changed":null,"compatibility":null}),
             transitions: json!({"schema_version":SCHEMA_VERSION,"pairs":[],"before":{},"after":{}}),
             coverage: json!({"schema_version":SCHEMA_VERSION,"candidate":candidate.coverage(policy)}),
         }
@@ -185,6 +187,7 @@ impl Stats {
             summary: json!({"schema_version":SCHEMA_VERSION,"total":total,"comparable":comparable,
                 "incomparable":incomparable,"error":self.error,"missing":self.missing,"blocked":self.blocked,
                 "changed":self.changed,"unchanged":comparable-self.changed,"outcome_changed":outcome_changed,
+                "destinations_changed":self.destinations_changed,
                 "baseline":self.baseline.summary(),"candidate":self.candidate.summary(),
                 "compatibility":plan.baseline.compatibility(plan.candidate)}),
             transitions: json!({"schema_version":SCHEMA_VERSION,"pairs":pairs,"before":before,"after":after}),

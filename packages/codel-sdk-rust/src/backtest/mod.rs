@@ -202,6 +202,7 @@ pub fn changed_fields(old: &Value, new: &Value) -> (Vec<&'static str>, Vec<Strin
 pub struct Diff {
     pub changed: bool,
     pub outcome_changed: bool,
+    pub destinations_changed: bool,
     pub fields: Vec<&'static str>,
     pub output_fields: Vec<String>,
     pub path_changed: bool,
@@ -223,8 +224,15 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    fn new(index: usize, id: String, as_of: i64, baseline: Side, candidate: Side) -> Self {
-        let (status, diff) = compare_sides(&baseline, &candidate);
+    fn new(
+        plan: Plan<'_>,
+        index: usize,
+        id: String,
+        as_of: i64,
+        baseline: Side,
+        candidate: Side,
+    ) -> Self {
+        let (status, diff) = compare_sides(plan, &baseline, &candidate);
         Self {
             schema_version: SCHEMA_VERSION,
             index,
@@ -238,7 +246,11 @@ impl Comparison {
     }
 }
 
-fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Diff>) {
+fn compare_sides(
+    plan: Plan<'_>,
+    baseline: &Side,
+    candidate: &Side,
+) -> (&'static str, Option<Diff>) {
     match (&baseline.decision, &candidate.decision) {
         (Some(old), Some(new)) => {
             let (fields, output_fields) = changed_fields(old, new);
@@ -246,6 +258,8 @@ fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Dif
                 "comparable",
                 Some(Diff {
                     changed: old != new,
+                    destinations_changed: plan.baseline.destinations(old)
+                        != plan.candidate.destinations(new),
                     outcome_changed: old["outcome"] != new["outcome"],
                     fields,
                     output_fields,
@@ -302,7 +316,7 @@ pub fn run(
         let (base, candidate) =
             tape::compare(plan.baseline, plan.candidate, &record, None, &cancelled)?;
         check(&cancelled)?;
-        let row = Comparison::new(count, id, record.as_of, base, candidate);
+        let row = Comparison::new(plan, count, id, record.as_of, base, candidate);
         sink(&row)?;
         stats.add(&row);
         count += 1;

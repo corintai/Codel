@@ -27,6 +27,10 @@ pub type BatchReader<'a> = dyn Fn(&[Call]) -> Vec<Result<V>> + Send + Sync + 'a;
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
     fn call(&self, call: &Call) -> Result<V>;
+    /// Check resolved parameters before State commit, without delivering the Action.
+    fn validate_action(&self, _destination: &str, _intent: &V) -> Result<()> {
+        Ok(())
+    }
     /// Bind clocks and other per-request resources once, before any provider I/O.
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         None
@@ -1036,6 +1040,11 @@ impl<'a> Run<'a> {
                             return Err(failure("invalid Action parameter type"));
                         }
                     }
+                }
+                if let (Some(to), driver::Driver::Inline(provider)) =
+                    (decl["to"].as_str(), &self.provider)
+                {
+                    provider.validate_action(to, intent)?;
                 }
             }
         }

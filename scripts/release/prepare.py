@@ -175,11 +175,42 @@ def dispatch(tag, sha, data, *, workflow_ref=None):
     )
 
 
+def check_prepared(current, previous):
+    """Validate an already committed version without modifying Git or any registry."""
+    from bindings import PLATFORMS
+    from publish import fetch
+    from version import CRATES
+
+    validate(current)
+    version = current["version"]
+    tag = "v" + version
+    require(previous and parse(version) > parse(previous["version"])
+            and current["build"] > previous["build"], "Expected a newer prepared release")
+    require(not git("tag", "--list", tag)
+            and not git("ls-remote", "--tags", "origin", f"refs/tags/{tag}"),
+            f"{tag} exists. Inspect the tag and use --resume.")
+    published = []
+    for name in CRATES:
+        if fetch(f"https://crates.io/api/v1/crates/{name}/{version}") is not None:
+            published.append(f"crates.io/{name}")
+    if fetch(f"https://pypi.org/pypi/corint-codel/{version}/json") is not None:
+        published.append("PyPI/corint-codel")
+    for name in ("codel", "codel-cli"):
+        for suffix in ("", *(f"-{platform}" for platform in PLATFORMS)):
+            info = fetch(f"https://registry.npmjs.org/@corint%2f{name}{suffix}")
+            if info is not None and version in info["versions"]:
+                published.append(f"npm/@corint/{name}{suffix}")
+    require(not published, f"Inspect existing uploads and their source before tagging {tag}: {published}")
+    return tag
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--preview", action="store_true", help="generate notes and a recommendation")
     modes.add_argument("--dry-run", action="store_true", help="review the plan without committing")
+    modes.add_argument("--preflight", action="store_true", help="check an untagged prepared release without writes")
+    modes.add_argument("--tag-prepared", action="store_true", help="confirm and tag a verified prepared release")
     modes.add_argument("--resume", action="store_true", help="retry the pending tagged release")
     parser.add_argument(
         "--use-main-workflow", action="store_true",
@@ -194,10 +225,31 @@ def main():
             re.search(r"[:/]" + re.escape(REPO) + r"(\.git)?$", remote, re.IGNORECASE),
             f"Unexpected origin for {REPO}",
         )
-    sha = sync()
+    if args.preflight:
+        sha = git("rev-parse", "HEAD")
+        require(not git("status", "--porcelain"), "Preflight requires a clean checkout")
+    else:
+        sha = sync()
     current = check()
     last = latest()
     previous = baseline(last, sha)
+    if args.preflight or args.tag_prepared:
+        tag = check_prepared(current, previous)
+        print(f"Prepared {tag} at {sha} after {last}. No existing tag or public package found.")
+        print("\n".join(current["changelog"]))
+        if args.preflight:
+            return
+        green(sha)
+        if input(f"Type {tag} to publish the existing build at {sha}: ").strip() != tag:
+            return
+        clean()
+        require(git("rev-parse", "HEAD") == sha
+                and git("ls-remote", "origin", "refs/heads/main").split()[0] == sha
+                and latest() == last, "Release changed during review")
+        git("tag", "-a", tag, "-m", f"Codel {tag}", sha)
+        git("push", "origin", f"refs/tags/{tag}")
+        dispatch(tag, sha, current)
+        return
     if args.resume:
         validate(current)
         tag = "v" + current["version"]
@@ -214,7 +266,7 @@ def main():
         return
     require(
         current == previous if last else current["build"] == 0,
-        "An unpublished release or metadata drift exists. Inspect it or use --resume.",
+        "An unpublished release or metadata drift exists. Use --preflight for a prepared version or --resume for an existing tag.",
     )
     if last and not git("diff", "--name-only", last, sha):
         print(f"No changes since {last}")

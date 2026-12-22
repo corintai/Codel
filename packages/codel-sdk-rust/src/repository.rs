@@ -24,6 +24,7 @@ impl Repository {
             )
         })?;
         policy.check_runtime(&runtime)?;
+        let policy = policy.with_runtime_actions(&runtime);
         Ok(Self { policy, runtime })
     }
 
@@ -69,11 +70,22 @@ impl Repository {
             validate(&policy, config, document)
         })?;
         policy.check_runtime(&runtime)?;
+        let policy = policy.with_runtime_actions(&runtime);
         Ok(Self { policy, runtime })
     }
 }
 
 impl Policy {
+    // Hosts can wrap the runtime in a callback to stage State writes. Retain
+    // the trusted Action types even when that callback only forwards calls.
+    pub(crate) fn with_runtime_actions(mut self, runtime: &Runtime) -> Self {
+        if self.0.all("action").any(|(_, decl)| decl["to"].is_string()) {
+            self.1 = Some(self.original().clone());
+            runtime.bind_action_types(std::sync::Arc::make_mut(&mut self.0));
+        }
+        self
+    }
+
     /// Optional local bindings for execution with a caller-selected entry.
     pub fn repository_runtime(&self, root: &Path) -> Result<Option<Runtime>> {
         let Some(text) = Repository::bindings(root)? else {

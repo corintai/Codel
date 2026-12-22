@@ -478,6 +478,8 @@ impl Engine {
                     runtime
                 }
             };
+            #[cfg(feature = "runtime")]
+            let policy = policy.with_runtime_actions(&runtime);
             Ok(Snapshot {
                 policy,
                 #[cfg(feature = "runtime")]
@@ -514,7 +516,7 @@ impl Engine {
             let runtime = Runtime::from_bindings(bindings, &base)?;
             policy.check_runtime(&runtime)?;
             Ok(Snapshot {
-                policy,
+                policy: policy.with_runtime_actions(&runtime),
                 runtime: Some(runtime),
             })
         })
