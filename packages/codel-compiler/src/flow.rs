@@ -5,11 +5,48 @@ use Expression as E;
 use Operator as Op;
 // Only an identical predicate over immutable facts can re-establish
 // presence after a conditional write. Never reuse a predicate over vars.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FieldType {
+    Dynamic,
+    Known(BTreeSet<String>),
+}
+impl FieldType {
+    fn from_name(ty: &str) -> Self {
+        if ty == "?" {
+            Self::Dynamic
+        } else {
+            Self::Known(BTreeSet::from([ty.to_owned()]))
+        }
+    }
+    fn merge(&self, other: &Self) -> Self {
+        match (self, other) {
+            (Self::Dynamic, _) | (_, Self::Dynamic) => Self::Dynamic,
+            (Self::Known(a), Self::Known(b)) => Self::Known(a.union(b).cloned().collect()),
+        }
+    }
+    fn encode(&self) -> String {
+        match self {
+            Self::Dynamic => "?".into(),
+            Self::Known(set) if set.len() == 1 => set.iter().next().unwrap().clone(),
+            Self::Known(set) => format!(
+                "UNION:{}",
+                set.iter().cloned().collect::<Vec<_>>().join("|")
+            ),
+        }
+    }
+}
+#[derive(Clone, Debug)]
+enum ServiceShape {
+    /// Written by a Service/Model without a response contract on at least one incoming path.
+    Untyped,
+    Typed(BTreeMap<String, FieldType>),
+}
 #[derive(Clone, Default)]
 struct Proof {
     known: BTreeSet<String>,
-    // Keys guaranteed by every possible mapped writer of a Service output.
-    mappings: BTreeMap<String, BTreeMap<String, String>>,
+    // Response field shapes guaranteed by every possible writer of a Service/Model output.
+    // Absent means no writer on this path; Untyped means an uncontracted writer ran.
+    mappings: BTreeMap<String, ServiceShape>,
     excluded: Vec<std::sync::Arc<E>>,
     guarded: Vec<(std::sync::Arc<E>, BTreeSet<String>)>,
 }
@@ -127,7 +164,22 @@ fn guard_expr<'a>(p: &'a Program, w: &V) -> Option<std::borrow::Cow<'a, E>> {
         _ => return None,
     }))
 }
+fn union_members(t: &str) -> Option<std::str::Split<'_, char>> {
+    t.strip_prefix("UNION:").map(|rest| rest.split('|'))
+}
 fn require(t: &str, want: &str) -> Result<()> {
+    if let Some(members) = union_members(t) {
+        for member in members {
+            require(member, want)?;
+        }
+        return Ok(());
+    }
+    if let Some(wants) = union_members(want) {
+        for target in wants {
+            require(t, target)?;
+        }
+        return Ok(());
+    }
     if t == want || t == "?" || want == "?" || t == "INTEGER" && want == "NUMBER" {
         Ok(())
     } else {
@@ -140,16 +192,29 @@ fn numeric_type(t: &str) -> Result<&str> {
     if t == "null" {
         return Ok("NUMBER");
     }
+    if union_members(t).is_some() {
+        require(t, "NUMBER")?;
+        return Ok("NUMBER");
+    }
     require(t, "NUMBER")?;
     Ok(t)
 }
 fn scalar(t: &str) -> Result<()> {
+    if let Some(members) = union_members(t) {
+        for member in members {
+            scalar(member)?;
+        }
+        return Ok(());
+    }
     if matches!(t, "OBJECT" | "null") || t.starts_with("ARRAY") {
         return Err(ty("scalar required"));
     }
     Ok(())
 }
 fn array_item(t: &str) -> Result<&str> {
+    if union_members(t).is_some() {
+        return Err(ty("expected scalar array"));
+    }
     match t {
         "?" => Ok("?"),
         _ => t
@@ -158,6 +223,18 @@ fn array_item(t: &str) -> Result<&str> {
     }
 }
 fn compatible(a: &str, b: &str) -> Result<()> {
+    if let Some(members) = union_members(a) {
+        for member in members {
+            compatible(member, b)?;
+        }
+        return Ok(());
+    }
+    if let Some(members) = union_members(b) {
+        for member in members {
+            compatible(a, member)?;
+        }
+        return Ok(());
+    }
     if a == "NUMBER" && b == "INTEGER" {
         Ok(())
     } else {
@@ -165,22 +242,30 @@ fn compatible(a: &str, b: &str) -> Result<()> {
     }
 }
 fn intersect(a: &mut Proof, b: &Proof) {
-    // An absent writer contributes no shape. Presence is checked separately.
-    for (key, fields) in &b.mappings {
-        a.mappings
-            .entry(key.clone())
-            .and_modify(|common| {
-                common.retain(|field, ty| {
-                    let Some(other) = fields.get(field) else {
-                        return false;
-                    };
-                    if ty != other {
-                        *ty = "?".into();
+    let keys: BTreeSet<String> = a
+        .mappings
+        .keys()
+        .chain(b.mappings.keys())
+        .cloned()
+        .collect();
+    for key in keys {
+        let merged = match (a.mappings.get(&key), b.mappings.get(&key)) {
+            (Some(ServiceShape::Untyped), _) | (_, Some(ServiceShape::Untyped)) => {
+                ServiceShape::Untyped
+            }
+            (Some(ServiceShape::Typed(ma)), Some(ServiceShape::Typed(mb))) => {
+                let mut common = BTreeMap::new();
+                for (field, ta) in ma {
+                    if let Some(tb) = mb.get(field) {
+                        common.insert(field.clone(), ta.merge(tb));
                     }
-                    true
-                })
-            })
-            .or_insert_with(|| fields.clone());
+                }
+                ServiceShape::Typed(common)
+            }
+            (Some(shape), None) | (None, Some(shape)) => shape.clone(),
+            (None, None) => continue,
+        };
+        a.mappings.insert(key, merged);
     }
     // A predicate excluded on one edge selects the opposite edge at this join.
     let only_b: BTreeSet<_> = b.known.difference(&a.known).cloned().collect();
@@ -225,6 +310,7 @@ impl ContractTypes {
             && self.features.is_empty()
             && self.lists.is_empty()
             && self.params.is_empty()
+            && self.responses.is_empty()
         {
             return Ok(p.feature_types.clone());
         }
@@ -520,12 +606,13 @@ impl Check<'_> {
             if kind == "model" && a.len() != 3 {
                 return Err(issue());
             }
-            if let Some(map) = b.mappings.get(&root) {
-                if let Some(ty) = map.get(&a[2]) {
+            if let Some(ServiceShape::Typed(map)) = b.mappings.get(&root) {
+                if let Some(ft) = map.get(&a[2]) {
+                    let ty = ft.encode();
                     if ty != "?" && a.len() > 3 {
                         return Err(issue());
                     }
-                    return Ok(ty.clone());
+                    return Ok(ty);
                 }
                 if !b.contains(&a[..3].join(".")) {
                     return Err(issue());
@@ -1375,9 +1462,13 @@ impl Check<'_> {
                         env.retain(|x| !x.starts_with(&format!("{key}.")));
                         if let Some(fields) = response {
                             env.extend(fields.keys().map(|field| format!("{key}.{field}")));
-                            env.mappings.insert(key.clone(), fields.clone());
+                            let shape = fields
+                                .iter()
+                                .map(|(field, ty)| (field.clone(), FieldType::from_name(ty)))
+                                .collect();
+                            env.mappings.insert(key.clone(), ServiceShape::Typed(shape));
                         } else {
-                            env.mappings.remove(&key);
+                            env.mappings.insert(key.clone(), ServiceShape::Untyped);
                         }
                         let member = text(&s["id"]);
                         self.calls.insert(member.into(), (kind.into(), key.clone()));

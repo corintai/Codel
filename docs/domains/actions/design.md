@@ -255,6 +255,7 @@ codel execute --policy "$p" --facts "$data/request.json" --as-of 1767225600 --ac
 codel action-status --journal "$db"
 codel action-status --journal "$db" --request-id transfer-17
 codel recover-actions --bindings "$bindings" --journal "$db" --request-id transfer-17
+codel abandon-action --journal "$db" --request-id transfer-17
 ```
 
 ### Request identity
@@ -283,16 +284,17 @@ the per-target receipts. A committed decision with no writes reports
 
 The Rust SDK with the `runtime` feature exposes `Policy::dispatch(facts,
 as_of, runtime, request_id, journal)`, `Runtime::recover_actions(journal,
-request_id)`, `Runtime::action_status(journal, optional_request_id)` and
+request_id)`, `Runtime::action_status(journal, optional_request_id)`,
+`Runtime::abandon_action(journal, request_id)` and
 `Policy::simulate_actions(bindings, decision)`. The latter plans deliveries
 for an already evaluated offline result. Keep the original decision and
 the delivery report separate. The managed bindings expose these operations.
 
-| SDK | Dispatch | Resume | Inspect |
-|---|---|---|---|
-| Python | `dispatch(facts, as_of, request_id, journal)` | `recover_actions(request_id, journal)` | `action_status(journal, request_id)` |
-| TypeScript and Java | `dispatch(facts, asOf, requestId, journal)` | `recoverActions(requestId, journal)` | `actionStatus(journal, requestId)` |
-| Go | `Dispatch(facts, asOf, requestID, journal)` | `RecoverActions(requestID, journal)` | `ActionStatus(journal, requestID)` |
+| SDK | Dispatch | Resume | Inspect | Abandon |
+|---|---|---|---|---|
+| Python | `dispatch(facts, as_of, request_id, journal)` | `recover_actions(request_id, journal)` | `action_status(journal, request_id)` | `abandon_action(journal, request_id)` |
+| TypeScript and Java | `dispatch(facts, asOf, requestId, journal)` | `recoverActions(requestId, journal)` | `actionStatus(journal, requestId)` | `abandonAction(journal, requestId)` |
+| Go | `Dispatch(facts, asOf, requestID, journal)` | `RecoverActions(requestID, journal)` | `ActionStatus(journal, requestID)` | `AbandonAction(journal, requestID)` |
 
 ### Commit protocol
 

@@ -1,5 +1,42 @@
 use super::*;
 use eval::{equal, scalar};
+
+fn check_numeric_bounds(value: &V) -> Result<()> {
+    match value {
+        V::Number(_) if !matches_type(value, "NUMBER") => {
+            Err(provider_error("invalid numeric Service response"))
+        }
+        V::Array(items) => items.iter().try_for_each(check_numeric_bounds),
+        V::Object(map) => map.values().try_for_each(check_numeric_bounds),
+        _ => Ok(()),
+    }
+}
+
+/// Validate a Service wire response against numeric safety limits and an optional
+/// Catalog response field signature. Used across live evaluation and offline backtesting.
+pub fn validate_service_wire(wire: &V, expected: Option<&BTreeMap<String, String>>) -> Result<()> {
+    match wire["status"].as_u64() {
+        Some(500..=599) => Ok(()),
+        Some(200..=299) if wire["body"].is_object() => {
+            check_numeric_bounds(&wire["body"])?;
+            if let Some(fields) = expected {
+                for (field, ty) in fields {
+                    let Some(value) = wire["body"].get(field) else {
+                        return Err(provider_error("missing Service response field"));
+                    };
+                    if !matches_type(value, ty) {
+                        return Err(provider_error("invalid Service response field type"));
+                    }
+                }
+            }
+            Ok(())
+        }
+        Some(200..=299) => Err(provider_error("invalid Service response body")),
+        Some(100..=499) => Err(provider_error("HTTP failure")),
+        _ => Err(provider_error("invalid HTTP status")),
+    }
+}
+
 impl Run<'_> {
     async fn external_call(&mut self, s: &V) -> Result<Call> {
         let kind = step_kind(s)?;
@@ -46,7 +83,9 @@ impl Run<'_> {
     pub(super) async fn parallel(&mut self, members: &[V]) -> Result<()> {
         let mut calls = Vec::with_capacity(members.len());
         for member in members {
-            calls.push(self.external_call(member).await?);
+            let call = self.external_call(member).await?;
+            self.provider.prepare_call(&call)?;
+            calls.push(call);
         }
         self.reserve_calls(calls.len() as u64)?;
         let mut replies = self.provider.parallel(&calls).await;
@@ -105,20 +144,19 @@ impl Run<'_> {
                 }
                 Ok(result)
             }
-            Ok(mut wire) => match wire["status"].as_u64() {
-                Some(500..=599) => Err("SERVICE_ERROR"),
-                Some(200..=299) if wire["body"].is_object() => {
-                    if pairs(&wire["body"])
-                        .any(|(_, x)| x.is_number() && !matches_type(x, "NUMBER"))
-                    {
-                        return Err(provider_error("invalid numeric Service response"));
-                    }
-                    Ok(wire["body"].take())
+            Ok(mut wire) => {
+                let (service, op) = service_target(s)?;
+                let expected = self
+                    .p
+                    .service_responses
+                    .get(&(service.to_owned(), op.to_owned()));
+                validate_service_wire(&wire, expected)?;
+                match wire["status"].as_u64() {
+                    Some(500..=599) => Err("SERVICE_ERROR"),
+                    Some(200..=299) => Ok(wire["body"].take()),
+                    _ => return Err(provider_error("HTTP failure")),
                 }
-                Some(200..=299) => return Err(provider_error("invalid Service response body")),
-                Some(100..=499) => return Err(provider_error("HTTP failure")),
-                _ => return Err(provider_error("invalid HTTP status")),
-            },
+            }
         };
         let id = text(&s["id"]);
         let value = match result {

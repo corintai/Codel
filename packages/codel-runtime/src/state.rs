@@ -3,6 +3,12 @@ use super::*;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::path::PathBuf;
 
+struct OpenSqlite {
+    db: Connection,
+    canonical_path: PathBuf,
+    instance_id: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Sqlite {
@@ -10,7 +16,7 @@ pub(super) struct Sqlite {
     pub path: PathBuf,
     busy_timeout_ms: Option<u32>,
     #[serde(skip)]
-    connection: Mutex<Option<Connection>>,
+    connection: Mutex<Option<OpenSqlite>>,
 }
 fn db_error(_: rusqlite::Error) -> Error {
     err("E_PROVIDER", "state storage unavailable")
@@ -60,12 +66,13 @@ impl Store {
             ),
             Self::Local(s) => {
                 let guard = s.connection.lock().map_err(|_| invalid())?;
-                let db = guard.as_ref().ok_or_else(invalid)?;
-                db.execute(
-                    "DELETE FROM codel_receipt WHERE scope=? AND txid=?",
-                    params![scope, tx],
-                )
-                .map_err(db_error)?;
+                let open = guard.as_ref().ok_or_else(invalid)?;
+                open.db
+                    .execute(
+                        "DELETE FROM codel_receipt WHERE scope=? AND txid=?",
+                        params![scope, tx],
+                    )
+                    .map_err(db_error)?;
                 Ok(())
             }
         }
@@ -97,6 +104,93 @@ impl Store {
     }
 }
 impl Sqlite {
+    fn open_locked(
+        &self,
+        timeout: Duration,
+        before: impl Fn(rusqlite::Error) -> Error,
+    ) -> Result<OpenSqlite> {
+        let canonical_path = self
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| self.path.clone());
+        let db = Connection::open(&canonical_path).map_err(&before)?;
+        let canonical_path = canonical_path.canonicalize().unwrap_or(canonical_path);
+        db.busy_timeout(timeout).map_err(&before)?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS codel_state(
+                scope TEXT, name TEXT, entity TEXT, entry TEXT NOT NULL, PRIMARY KEY(scope,name,entity));
+             CREATE TABLE IF NOT EXISTS codel_receipt(
+                scope TEXT, txid TEXT, digest TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(scope,txid));
+             CREATE TABLE IF NOT EXISTS codel_state_meta(
+                key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+        )
+        .map_err(&before)?;
+        let instance_id = match db
+            .query_row(
+                "SELECT value FROM codel_state_meta WHERE key='instance_id'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(&before)?
+        {
+            Some(id) => id,
+            None => {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let nanos = SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos();
+                let seed = format!(
+                    "{}:{}:{}:{seq}",
+                    canonical_path.display(),
+                    std::process::id(),
+                    nanos
+                );
+                let generated = format!("{:x}", Sha256::digest(seed.as_bytes()));
+                db.execute(
+                    "INSERT OR IGNORE INTO codel_state_meta(key, value) VALUES ('instance_id', ?)",
+                    params![&generated],
+                )
+                .map_err(&before)?;
+                db.query_row(
+                    "SELECT value FROM codel_state_meta WHERE key='instance_id'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .map_err(before)?
+            }
+        };
+        Ok(OpenSqlite {
+            db,
+            canonical_path,
+            instance_id,
+        })
+    }
+
+    pub fn identity(&self) -> Result<String> {
+        if self.path.as_os_str().is_empty()
+            || self.path.ends_with(":memory:")
+            || self.path.to_string_lossy().starts_with("file:")
+        {
+            return Err(err(
+                "E_BINDING",
+                "dispatch requires a persistent State store",
+            ));
+        }
+        let mut guard = self.connection.lock().map_err(|_| invalid())?;
+        if guard.is_none() {
+            let timeout = Duration::from_millis(u64::from(self.busy_timeout_ms.unwrap_or(5000)));
+            let open =
+                self.open_locked(timeout, |_| err("E_BINDING", "unavailable State database"))?;
+            *guard = Some(open);
+        }
+        let open = guard.as_ref().ok_or_else(invalid)?;
+        let path = open.canonical_path.to_str().ok_or_else(invalid)?;
+        Ok(format!("sqlite:{path}#{}", open.instance_id))
+    }
+
     pub fn run(
         &self,
         scope: &str,
@@ -119,17 +213,9 @@ impl Sqlite {
         };
         let mut guard = self.connection.lock().map_err(|_| invalid())?;
         if guard.is_none() {
-            let db = Connection::open(&self.path).map_err(before)?;
-            db.busy_timeout(timeout()).map_err(before)?;
-            db.execute_batch(
-                "CREATE TABLE IF NOT EXISTS codel_state(
-                    scope TEXT, name TEXT, entity TEXT, entry TEXT NOT NULL, PRIMARY KEY(scope,name,entity));
-                 CREATE TABLE IF NOT EXISTS codel_receipt(
-                    scope TEXT, txid TEXT, digest TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY(scope,txid));"
-            ).map_err(before)?;
-            *guard = Some(db);
+            *guard = Some(self.open_locked(timeout(), before)?);
         }
-        let db = guard.as_mut().ok_or_else(invalid)?;
+        let db = &mut guard.as_mut().ok_or_else(invalid)?.db;
         if Instant::now() >= until {
             return Err(err("E_EXECUTION_LIMIT", "decision deadline"));
         }

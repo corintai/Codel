@@ -245,7 +245,7 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
             failure: None,
             receipts,
         };
-        journal.save(&entry).unwrap();
+        journal.insert_new(&entry).unwrap();
         assert!(Runtime::action_status(&db, Some("d1"))
             .unwrap()
             .get("decision")
@@ -294,7 +294,7 @@ fn confirmed_conflict_withholds_intents() {
         failure: None,
         receipts,
     };
-    journal.save(&entry).unwrap();
+    journal.insert_new(&entry).unwrap();
     assert_eq!(
         rt.resume(&journal, &mut entry).unwrap_err().code,
         "E_STATE_CONFLICT"
@@ -442,7 +442,7 @@ fn interrupted_evaluation_never_reissues_calls_or_commits() {
     let rt = runtime(dir.path(), &config("http://127.0.0.1:1"));
     Journal::open(&db, true)
         .unwrap()
-        .save(&Entry {
+        .insert_new(&Entry {
             request_id: "lost".into(),
             namespace: String::new(),
             request_hash: "original".into(),
@@ -516,5 +516,48 @@ fn delivery_addresses_are_required_only_for_live_dispatch() {
     assert!(Runtime::from_json(config("${bad-key}").to_string().as_bytes(), dir.path()).is_err());
     assert!(
         Runtime::from_json(config("file:///tmp/sms").to_string().as_bytes(), dir.path()).is_err()
+    );
+}
+
+#[test]
+fn abandon_action_transitions_only_evaluating_entries() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("journal.db");
+    let journal = Journal::open(&db, true).unwrap();
+    journal
+        .insert_new(&Entry {
+            request_id: "eval-1".into(),
+            namespace: String::new(),
+            request_hash: "h1".into(),
+            phase: Phase::Evaluating,
+            decision: V::Null,
+            commit: None,
+            state_destination: None,
+            receipts: vec![],
+            failure: None,
+        })
+        .unwrap();
+    journal
+        .insert_new(&Entry {
+            request_id: "prep-1".into(),
+            namespace: String::new(),
+            request_hash: "h2".into(),
+            phase: Phase::Prepared,
+            decision: V::Null,
+            commit: None,
+            state_destination: None,
+            receipts: vec![],
+            failure: None,
+        })
+        .unwrap();
+    drop(journal);
+    let err = Runtime::abandon_action(&db, "prep-1").unwrap_err();
+    assert_eq!(err.code, "E_ACTION_JOURNAL");
+    let report = Runtime::abandon_action(&db, "eval-1").unwrap();
+    assert_eq!(report["phase"], "REJECTED");
+    assert_eq!(report["failure"]["code"], "E_ACTION_INTERRUPTED");
+    assert_eq!(
+        Runtime::action_status(&db, None).unwrap(),
+        json!({"pending":["prep-1"]})
     );
 }

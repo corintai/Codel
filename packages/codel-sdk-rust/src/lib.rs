@@ -144,6 +144,7 @@ impl Policy {
         p.catalog_revision = Some(catalog.revision().to_owned());
         p.source_timestamps.clear();
         p.feature_inputs.clear();
+        p.service_responses.clear();
         for (id, query) in &p.queries {
             if p.get("feature", id)?["enabled"] == false {
                 continue;
@@ -172,7 +173,15 @@ impl Policy {
                 }
             }
         }
-        for kind in ["list", "model", "state", "action"] {
+        for (step, _) in original.service_calls() {
+            if let Ok((service, op)) = codel_lang::service_target(step) {
+                if let Some(fields) = catalog.service_response_types(service, op) {
+                    p.service_responses
+                        .insert((service.to_owned(), op.to_owned()), fields);
+                }
+            }
+        }
+        for kind in ["list", "model", "state", "action", "graph"] {
             for d in p
                 .resources
                 .get_mut(kind)
@@ -208,6 +217,21 @@ impl Policy {
     ) -> Result<Value> {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
+    }
+    /// Like `dispatch`, preserving an earlier request start instant for live-only
+    /// sources when journal admission crosses a UTC second boundary.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch_at(
+        &self,
+        facts: Value,
+        as_of: i64,
+        started: std::time::SystemTime,
+        runtime: &Runtime,
+        request_id: &str,
+        journal: &Path,
+    ) -> Result<Value> {
+        self.check_runtime(runtime)?;
+        runtime.dispatch_actions_at(self.original(), facts, as_of, started, request_id, journal)
     }
     /// Send the approved intents from a previously committed host result once.
     /// The caller supplies the original request ID and owns confirmation and retries.

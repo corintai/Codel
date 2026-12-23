@@ -47,6 +47,14 @@ public class Policy implements AutoCloseable {
         if (failure instanceof FeatureFreshness) return "E_FEATURE_FRESHNESS";
         if (failure instanceof AsOfUnavailable) return "E_AS_OF_UNAVAILABLE";
         if (failure instanceof StateConflict) return "E_STATE_CONFLICT";
+        if (failure instanceof Diagnostic d && d.error != null && d.error.has("code") && d.error.get("code").isJsonPrimitive()) {
+            String c = d.error.get("code").getAsString();
+            if (java.util.Set.of("E_FEATURE_FRESHNESS", "E_AS_OF_UNAVAILABLE", "E_BINDING",
+                    "E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE", "E_TIMEOUT", "E_TRANSPORT",
+                    "E_STATE_CONFLICT", "E_STATE_ROUTE", "E_PROVIDER_BUSY").contains(c)) {
+                return c;
+            }
+        }
         if (failure instanceof TimeoutException || failure instanceof java.net.SocketTimeoutException) return "E_TIMEOUT";
         if (failure instanceof java.io.IOException) return "E_TRANSPORT";
         return "E_PROVIDER";
@@ -135,8 +143,19 @@ public class Policy implements AutoCloseable {
         return request(Map.of("op", "recover_actions", "handle", handle,
             "request_id", requestId, "journal", journal), provider).getAsJsonObject();
     }
+    public JsonObject actionStatus(String journal) {
+        return actionStatus(journal, null);
+    }
     public JsonObject actionStatus(String journal, String requestId) {
-        return request(Map.of("op", "action_status", "handle", handle,
+        var req = new java.util.HashMap<String, Object>();
+        req.put("op", "action_status");
+        req.put("handle", handle);
+        req.put("journal", journal);
+        if (requestId != null) req.put("request_id", requestId);
+        return request(req, null).getAsJsonObject();
+    }
+    public JsonObject abandonAction(String journal, String requestId) {
+        return request(Map.of("op", "abandon_action", "handle", handle,
             "request_id", requestId, "journal", journal), null).getAsJsonObject();
     }
     public JsonArray executeBatch(JsonArray requests, long asOf) {

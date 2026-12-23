@@ -65,6 +65,9 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
     }
     match data["error"].as_str() {
         Some("E_STATE_CONFLICT") if commit => Err(err("E_STATE_CONFLICT", "state conflict")),
+        Some("E_STATE_ROUTE") if commit => {
+            Err(err("E_STATE_ROUTE", "State writes span multiple providers"))
+        }
         Some("E_FEATURE_FRESHNESS") => Err(err(
             "E_FEATURE_FRESHNESS",
             "cannot verify feature freshness",
@@ -78,6 +81,7 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
         )),
         Some("E_EXECUTION_LIMIT") => Err(err("E_EXECUTION_LIMIT", "provider budget exhausted")),
         Some("E_LIST_UNAVAILABLE") => Err(err("E_LIST_UNAVAILABLE", "List unavailable")),
+        Some("E_PROVIDER_BUSY") => Err(err("E_PROVIDER_BUSY", "provider busy")),
         _ => Err(err("E_PROVIDER", "provider failed")),
     }
 }
@@ -272,7 +276,11 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             return Err(bad());
         }
         if op == "reserve_run" {
-            let token = table.next_token.checked_add(1).ok_or_else(bad)?;
+            let token = table
+                .next_token
+                .checked_add(1)
+                .filter(|v| *v < (1_u64 << 53))
+                .ok_or_else(bad)?;
             table.next_token = token;
             table.runs.insert(
                 token,
@@ -325,7 +333,7 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
     }
     if matches!(
         op.as_str(),
-        "dispatch" | "recover_actions" | "action_status"
+        "dispatch" | "recover_actions" | "action_status" | "abandon_action"
     ) {
         if cb.is_some() {
             return Err(bad());
@@ -339,6 +347,9 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             return codel::Runtime::action_status(journal, request_id);
         }
         let request_id = request_id.ok_or_else(bad)?;
+        if op == "abandon_action" {
+            return codel::Runtime::abandon_action(journal, request_id);
+        }
         let rt = runtime
             .as_ref()
             .ok_or_else(|| err("E_BINDING", "Action delivery requires managed bindings"))?;
@@ -370,10 +381,8 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             input.as_ptr(),
             std::ptr::from_mut(&mut reply).cast(),
         );
-        answer(
-            reply.ok_or_else(|| err("E_PROVIDER", "missing provider reply"))?,
-            call.kind == "commit",
-        )
+        let data = reply.ok_or_else(|| err("E_PROVIDER", "missing provider reply"))?;
+        resume_answer(data, call.kind == "commit")?
     };
     let callback = codel::OrderedProvider(provider);
     let provider: &dyn codel::Provider = match runtime.as_ref() {
@@ -384,18 +393,34 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
     let facts = req["facts"].take();
     match op.as_str() {
         "start" if runtime.is_some() => {
+            struct Guarded<'a, P: codel::Provider> {
+                inner: &'a P,
+                flag: Option<&'a std::sync::atomic::AtomicBool>,
+            }
+            impl<P: codel::Provider> codel::Provider for Guarded<'_, P> {
+                fn call(&self, c: &Call) -> Result<Value> {
+                    if self
+                        .flag
+                        .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+                    {
+                        return Err(err("E_EXECUTION_LIMIT", "request cancelled"));
+                    }
+                    self.inner.call(c)
+                }
+                fn prepare_call(&self, c: &Call) -> Result<()> {
+                    self.inner.prepare_call(c)
+                }
+                fn check_action(&self, name: &str, to: Option<&str>, params: &Value) -> Result<()> {
+                    self.inner.check_action(name, to, params)
+                }
+            }
             let rt = runtime.as_ref().ok_or_else(bad)?;
             let ms = req["timeout_ms"].as_u64().unwrap_or(30000).min(30000);
             let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
             let request = rt.evaluation(std::time::SystemTime::now(), until, None);
-            let guarded = |c: &Call| {
-                if run_flag
-                    .as_ref()
-                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
-                {
-                    return Err(err("E_EXECUTION_LIMIT", "request cancelled"));
-                }
-                codel::Provider::call(&request, c)
+            let guarded = Guarded {
+                inner: &request,
+                flag: run_flag.as_deref(),
             };
             Ok(json!({"result":policy.execute(facts,as_of,&guarded)?}))
         }
@@ -429,10 +454,12 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
 /// Use the supplied sink only within its callback. Response must be valid NUL-terminated UTF-8 JSON.
 #[no_mangle]
 pub unsafe extern "C" fn codel_reply(sink: *mut c_void, response: *const c_char) {
-    if !sink.is_null() && !response.is_null() {
-        *sink.cast::<Option<Value>>() =
-            codel::strict_json(CStr::from_ptr(response).to_bytes()).ok();
-    }
+    let _ = std::panic::catch_unwind(|| {
+        if !sink.is_null() && !response.is_null() {
+            *sink.cast::<Option<Value>>() =
+                codel::strict_json(CStr::from_ptr(response).to_bytes()).ok();
+        }
+    });
 }
 /// # Safety
 /// Request must be NUL-terminated and callback must obey codel.h. Release the returned pointer once.
@@ -462,9 +489,11 @@ pub unsafe extern "C" fn codel_invoke(
 /// Only free a live pointer returned by codel_invoke, at most once.
 #[no_mangle]
 pub unsafe extern "C" fn codel_free(ptr: *mut c_char) {
-    if !ptr.is_null() {
-        drop(CString::from_raw(ptr))
-    }
+    let _ = std::panic::catch_unwind(|| {
+        if !ptr.is_null() {
+            drop(CString::from_raw(ptr))
+        }
+    });
 }
 
 #[cfg(test)]

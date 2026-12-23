@@ -72,13 +72,14 @@ pub struct NumericAggregate<'a> {
     extreme: Option<f64>,
     percentile: u64,
     samples: Vec<f64>,
+    distinct: BTreeSet<u64>,
 }
 
 impl<'a> NumericAggregate<'a> {
     pub fn new(method: &'a str, input: Option<&'a str>, percentile: u64) -> Result<Self> {
         if !matches!(
             method,
-            "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE"
+            "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE" | "DISTINCT"
         ) || !matches!(input, None | Some("NUMBER" | "INTEGER"))
             || percentile > 100
         {
@@ -94,6 +95,7 @@ impl<'a> NumericAggregate<'a> {
             extreme: None,
             percentile: if method == "MEDIAN" { 50 } else { percentile },
             samples: vec![],
+            distinct: BTreeSet::new(),
         })
     }
 
@@ -110,6 +112,10 @@ impl<'a> NumericAggregate<'a> {
             .as_f64()
             .ok_or_else(|| provider_error("numeric field required"))?;
         match self.method {
+            "DISTINCT" => {
+                let normalized = if x == 0.0 { 0.0 } else { x };
+                self.distinct.insert(normalized.to_bits());
+            }
             "MIN" => self.extreme = Some(self.extreme.map_or(x, |v| v.min(x))),
             "MAX" => self.extreme = Some(self.extreme.map_or(x, |v| v.max(x))),
             "MEDIAN" | "PERCENTILE" => self.samples.push(x),
@@ -125,6 +131,9 @@ impl<'a> NumericAggregate<'a> {
     }
 
     pub fn finish(mut self) -> Result<V> {
+        if self.method == "DISTINCT" {
+            return Ok(json!(self.distinct.len()));
+        }
         if self.count == 0 {
             return Ok(V::Null);
         }
@@ -256,8 +265,22 @@ fn aggregate(d: &V, rows: &[&V], input: Option<&str>) -> Result<V> {
         .filter(|x| !x.is_null());
     if method == "DISTINCT" {
         let mut keys = BTreeSet::new();
+        let mut kind: Option<&'static str> = None;
         for x in data {
             scalar(x)?;
+            let ty = scalar_type(x);
+            if let Some(expected) = input {
+                if !matches_type(x, expected) {
+                    return Err(provider_error("invalid Feature value"));
+                }
+            } else {
+                match (kind, ty) {
+                    (None, _) => kind = Some(ty),
+                    (Some("INTEGER" | "NUMBER"), "INTEGER" | "NUMBER") => {}
+                    (Some(prev), next) if prev == next => {}
+                    _ => return Err(provider_error("invalid Feature value")),
+                }
+            }
             // JSON numeric equality includes 1 == 1.0 and -0.0 == 0.
             keys.insert(match x.as_f64() {
                 Some(n) => format!("number:{}", if n == 0.0 { 0.0 } else { n }),
@@ -406,17 +429,6 @@ impl Run<'_> {
             if key.is_null() || !equal(key, &dimension)? {
                 continue;
             }
-            if let Some(field) = d["available_at_field"].as_str() {
-                let visible = timestamp(&row[field]).map_err(|_| {
-                    err(
-                        "E_AS_OF_UNAVAILABLE",
-                        "missing or invalid availability timestamp",
-                    )
-                })?;
-                if visible > cutoff {
-                    continue;
-                }
-            }
             for (path, op, x, pattern) in &conditions {
                 let Some(left) = eval::lookup(row, path)? else {
                     continue 'rows;
@@ -442,11 +454,33 @@ impl Run<'_> {
             }
             let t = timestamp(&row[ts])?;
             if kind == "TEMPORAL" {
+                if let Some(field) = d["available_at_field"].as_str() {
+                    let visible = timestamp(&row[field]).map_err(|_| {
+                        err(
+                            "E_AS_OF_UNAVAILABLE",
+                            "missing or invalid availability timestamp",
+                        )
+                    })?;
+                    if visible > cutoff {
+                        continue;
+                    }
+                }
                 earliest = Some(t.min(earliest.unwrap_or(t)));
                 continue;
             }
             if t >= cutoff || window.is_some_and(|w| t < cutoff - i128::from(w) * NANOS) {
                 continue;
+            }
+            if let Some(field) = d["available_at_field"].as_str() {
+                let visible = timestamp(&row[field]).map_err(|_| {
+                    err(
+                        "E_AS_OF_UNAVAILABLE",
+                        "missing or invalid availability timestamp",
+                    )
+                })?;
+                if visible > cutoff {
+                    continue;
+                }
             }
             selected.push(row)
         }

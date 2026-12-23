@@ -343,14 +343,22 @@ impl HttpModel {
         let mut results = vec![Err(mismatch()); rows.len()];
         let mut requests = Vec::new();
         let mut indices = Vec::new();
-        let mut size = 0;
+        // Reserve exact outer JSON framing bytes: {"requests":[...],"timeout_ms":<max u64>}
+        const FRAME_BYTES: usize = 49;
+        let mut size = FRAME_BYTES;
         for (i, args) in rows.iter().enumerate() {
             match self.request(args, end) {
                 Ok(req) => {
-                    size += serde_json::to_vec(&req).map_err(|_| invalid())?.len();
-                    if size > LIMIT {
+                    let item_len = serde_json::to_vec(&req).map_err(|_| invalid())?.len();
+                    let sep = usize::from(!requests.is_empty());
+                    if FRAME_BYTES + item_len > LIMIT {
+                        results[i] = Err(err("E_PROVIDER", "model input exceeds 1 MiB"));
+                        continue;
+                    }
+                    if size + sep + item_len > LIMIT {
                         return Err(err("E_PROVIDER", "model batch exceeds 1 MiB"));
                     }
+                    size += sep + item_len;
                     requests.push(req);
                     indices.push(i);
                 }

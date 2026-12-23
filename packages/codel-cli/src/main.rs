@@ -166,6 +166,13 @@ enum Command {
         #[arg(long)]
         bindings: PathBuf,
     },
+    /// Explicitly reject an interrupted EVALUATING entry after reconciliation.
+    AbandonAction {
+        #[arg(long)]
+        journal: PathBuf,
+        #[arg(long)]
+        request_id: String,
+    },
     /// Compare decisions with expected results.
     Test {
         #[command(flatten)]
@@ -803,6 +810,10 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             request_id,
             bindings,
         } => Ok(codel::Runtime::load(&bindings)?.recover_actions(&journal, &request_id)?),
+        Command::AbandonAction {
+            journal,
+            request_id,
+        } => Ok(codel::Runtime::abandon_action(&journal, &request_id)?),
         Command::Execute {
             evaluation,
             fixture,
@@ -829,7 +840,14 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let journal = journal.ok_or("DISPATCH requires --journal")?;
                 let runtime =
                     codel::Runtime::load(&bindings.ok_or("DISPATCH requires --bindings")?)?;
-                return Ok(policy.dispatch(facts, time.as_of, &runtime, &request_id, &journal)?);
+                return Ok(policy.dispatch_at(
+                    facts,
+                    time.as_of,
+                    time.started,
+                    &runtime,
+                    &request_id,
+                    &journal,
+                )?);
             }
             if request_id.is_some() || journal.is_some() {
                 return Err("--request-id and --journal require DISPATCH".into());

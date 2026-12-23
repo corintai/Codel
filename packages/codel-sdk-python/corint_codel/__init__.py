@@ -55,7 +55,7 @@ def _failure(exc):
         return {"error": "E_AS_OF_UNAVAILABLE"}
     code = exc.diagnostic.get("code") if isinstance(exc, CodelError) else getattr(exc, "code", None)
     if code in ("E_FEATURE_FRESHNESS", "E_AS_OF_UNAVAILABLE", "E_BINDING", "E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE",
-                "E_TIMEOUT", "E_TRANSPORT"):
+                "E_TIMEOUT", "E_TRANSPORT", "E_STATE_CONFLICT", "E_STATE_ROUTE", "E_PROVIDER_BUSY"):
         return {"error": code}
     if isinstance(exc, StateConflict):
         return {"error": "E_STATE_CONFLICT"}
@@ -122,6 +122,10 @@ class Policy:
 
     def action_status(self, journal, request_id=None):
         return _invoke("action_status", handle=self._handle, request_id=request_id,
+                       journal=os.fspath(journal))
+
+    def abandon_action(self, journal, request_id):
+        return _invoke("abandon_action", handle=self._handle, request_id=request_id,
                        journal=os.fspath(journal))
 
     def execute_batch(self, requests, as_of):

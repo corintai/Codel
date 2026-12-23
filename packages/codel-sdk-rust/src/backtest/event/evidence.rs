@@ -84,6 +84,10 @@ fn valid_for(policy: &Policy, item: &EventObservation, call: &Call) -> bool {
                 return false;
             };
             let operation = &d["operations"][op];
+            let expected = policy
+                .0
+                .service_responses
+                .get(&(call.id.clone(), op.to_owned()));
             call.declaration["from"] == call.binding
                 && d == &call.declaration
                 && operation.is_object()
@@ -91,6 +95,7 @@ fn valid_for(policy: &Policy, item: &EventObservation, call: &Call) -> bool {
                 && call.args["params"].is_object()
                 && call.args.as_object().is_some_and(|o| o.len() == 2)
                 && supplement::valid_reply(call, observation)
+                && ok.is_none_or(|v| codel_engine::validate_service_wire(v, expected).is_ok())
         }
         _ => {
             supplement::eligible(policy, call)
@@ -125,8 +130,11 @@ fn valid_lookup(call: &Call) -> bool {
     call.args.as_object().is_some_and(|o| o.len() == 2)
         && call.args["field"] == field
         && expected.as_object().is_some_and(|fields| {
-            key.as_object()
-                .is_some_and(|k| k.keys().eq(fields.keys()) && k.values().all(scalar))
+            key.as_object().is_some_and(|k| {
+                k.len() == fields.len()
+                    && k.keys().all(|name| fields.contains_key(name))
+                    && k.values().all(scalar)
+            })
         })
 }
 

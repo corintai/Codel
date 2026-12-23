@@ -33,6 +33,7 @@ export class Policy {
   dispatch(facts: Data, asOf: number, requestId: string, journal: string): Data
   recoverActions(requestId: string, journal: string): Data
   actionStatus(journal: string, requestId?: string): Data
+  abandonAction(journal: string, requestId: string): Data
   executeBatch(requests: Data[], asOf: number): Data[]
   executeAsync(facts: Data, asOf: number, signal?: AbortSignal): Promise<Data>
   record(facts: Data, asOf: number): CodelRecord

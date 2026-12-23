@@ -150,7 +150,13 @@ impl CompilationCache<'_> {
     ) -> Result<Repository> {
         let entry = self.entry(root, "registry.yaml", "input-schema.yaml")?;
         let policy = self.load(root, entry, "input-schema.yaml")?;
-        self.track_file(&root.join("bindings.yaml"));
+        let bindings_path = root.join("bindings.yaml");
+        self.track_file(&bindings_path);
+        if let Ok(cfg) = crate::Bindings::from_file(&bindings_path) {
+            for file in cfg.local_resource_paths(root) {
+                self.track_file(&file);
+            }
+        }
         let document = Repository::bindings(root)?;
         Repository::prepare(root, policy, document.as_deref(), validate)
     }
@@ -343,7 +349,6 @@ impl<T, E: 'static> Core<T, E> {
                 // Also remember missing imports discovered while preparing a
                 // rejected candidate, so creating them can repair it.
                 let mut inputs = (*self.active.read().unwrap().published_inputs).clone();
-                inputs.extend(changes(&inputs));
                 inputs.extend(cache.inputs);
                 let code = (&error as &dyn std::any::Any)
                     .downcast_ref::<Error>()
@@ -534,6 +539,13 @@ impl Engine {
             let name = cache.entry(&root, &entry, &input)?;
             if let Some(path) = binding_source.as_deref() {
                 cache.track_file(path);
+                #[cfg(feature = "runtime")]
+                if let Ok(cfg) = crate::Bindings::from_file(path) {
+                    let base = path.parent().unwrap_or(Path::new("."));
+                    for file in cfg.local_resource_paths(base) {
+                        cache.track_file(&file);
+                    }
+                }
             }
             prepare(&root, cache.load(&root, name, &input)?)
         })

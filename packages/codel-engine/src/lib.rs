@@ -8,7 +8,7 @@ pub use profile::{profile, Metrics};
 mod eval;
 pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
-pub use external::StaticList;
+pub use external::{validate_service_wire, StaticList};
 mod feature;
 pub use feature::{feature_rows, integer_average, validate_aggregate_response, NumericAggregate};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -27,6 +27,14 @@ pub type BatchReader<'a> = dyn Fn(&[Call]) -> Vec<Result<V>> + Send + Sync + 'a;
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
     fn call(&self, call: &Call) -> Result<V>;
+    /// Validate a prepared call before a parallel group reserves budget or dispatches I/O.
+    fn prepare_call(&self, _call: &Call) -> Result<()> {
+        Ok(())
+    }
+    /// Validate an evaluated Action intent against host destination contracts before State commit.
+    fn check_action(&self, _action: &str, _to: Option<&str>, _params: &V) -> Result<()> {
+        Ok(())
+    }
     /// Bind clocks and other per-request resources once, before any provider I/O.
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         None
@@ -571,7 +579,7 @@ impl<'a> Run<'a> {
                 Err(e)
                     if matches!(
                         e.code.as_str(),
-                        "E_STATE_CONFLICT" | "E_REPLAY" | "E_EXECUTION_LIMIT"
+                        "E_STATE_CONFLICT" | "E_REPLAY" | "E_EXECUTION_LIMIT" | "E_PROVIDER_BUSY"
                     ) =>
                 {
                     Err(e)
@@ -1023,19 +1031,29 @@ impl<'a> Run<'a> {
         }
         if let Some(intents) = response.get_mut("actions").and_then(V::as_array_mut) {
             for intent in intents {
+                let to = intent.get("to").and_then(V::as_str).map(str::to_owned);
                 intent.as_object_mut().unwrap().remove("to");
-                let decl = self.p.get("action", text(&intent["action"]))?;
+                let action_id = text(&intent["action"]).to_owned();
+                let decl = self.p.get("action", &action_id)?;
                 if let Some(params) = intent.get_mut("params") {
-                    *params = self.values(params).await?;
-                    for (key, value) in pairs(params) {
-                        eval::scalar(value)?;
+                    let mut out = serde_json::Map::new();
+                    for (key, expr) in pairs(params).collect::<BTreeMap<_, _>>() {
+                        let value = self.value(expr).await?;
+                        eval::scalar(&value)?;
                         if decl["params"][key]
                             .as_str()
-                            .is_some_and(|t| !matches_type(value, t))
+                            .is_some_and(|t| !matches_type(&value, t))
                         {
                             return Err(failure("invalid Action parameter type"));
                         }
+                        out.insert(key.clone(), value);
                     }
+                    *params = V::Object(out);
+                    self.provider
+                        .check_action(&action_id, to.as_deref(), params)?;
+                } else {
+                    self.provider
+                        .check_action(&action_id, to.as_deref(), &json!({}))?;
                 }
             }
         }

@@ -113,15 +113,24 @@ pub(super) fn valid_reply(call: &Call, observation: &Observation) -> bool {
             Some(false) => v.get("value").is_none(),
             None => false,
         },
-        "service" => v["status"]
-            .as_u64()
-            .is_some_and(|n| (100..=599).contains(&n)),
+        "service" => {
+            if !v["status"]
+                .as_u64()
+                .is_some_and(|n| (100..=599).contains(&n))
+            {
+                return false;
+            }
+            codel_engine::validate_service_wire(v, None).is_ok()
+        }
         "model" => {
             v.as_object().is_some_and(|obj| {
                 !obj.is_empty()
-                    && obj
-                        .values()
-                        .all(|x| !x.is_null() && !x.is_object() && !x.is_array())
+                    && obj.values().all(|x| {
+                        !x.is_null()
+                            && !x.is_object()
+                            && !x.is_array()
+                            && codel_lang::matches_type(x, codel_lang::scalar_type(x))
+                    })
             }) && codel_lang::pairs(&d["fields"])
                 .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t)))
         }
@@ -154,6 +163,19 @@ pub(super) fn projection_field(call: &Call) -> Option<&'static str> {
 }
 
 pub(super) fn ambiguous_projection<'a>(plan: Plan<'a>, call: &Call) -> bool {
+    if call.kind == "graph" {
+        if call.declaration.get("relation").is_some() && call.declaration.get("target").is_some() {
+            return false;
+        }
+        let proj = |policy: &'a Policy| {
+            let d = policy.0.get("graph", &call.id).ok()?;
+            if d["from"] != call.binding {
+                return None;
+            }
+            Some((d.get("relation")?, d.get("target")?))
+        };
+        return matches!((proj(plan.baseline), proj(plan.candidate)), (Some(a), Some(b)) if a != b);
+    }
     let Some(field) = projection_field(call) else {
         return false;
     };
@@ -183,11 +205,27 @@ impl Supplement {
             Source::Historical => self.available_at.is_some_and(|t| t <= as_of),
             Source::Mock => allow_mock && self.available_at.is_none(),
         };
+        let service_ok = if call.kind == "service" {
+            let expected = call.args["operation"].as_str().and_then(|op| {
+                candidate
+                    .0
+                    .service_responses
+                    .get(&(call.id.clone(), op.to_owned()))
+            });
+            self.observation
+                .response
+                .as_ref()
+                .ok()
+                .is_none_or(|v| codel_engine::validate_service_wire(v, expected).is_ok())
+        } else {
+            true
+        };
         if !permitted
             || self.source_id.trim().is_empty()
             || call.as_of != as_of
             || !eligible(candidate, &call)
             || !valid_reply(&call, &self.observation)
+            || !service_ok
         {
             return Err(err("E_DATASET", "invalid supplemental observation").stage("validate"));
         }
@@ -198,15 +236,23 @@ impl Supplement {
         let call = &self.observation.call;
         match base.0.get(resource_kind(call), &call.id) {
             Err(_) => "added",
-            Ok(d)
-                if *d != call.declaration
+            Ok(d) => {
+                let mut decl = call.declaration.clone();
+                if call.kind == "graph" {
+                    if let Some(obj) = decl.as_object_mut() {
+                        obj.remove("hops");
+                    }
+                }
+                if *d != decl
                     || record.observations.iter().any(|o| {
                         o.call.kind == call.kind && o.call.id == call.id && o.call != *call
-                    }) =>
-            {
-                "substitution"
+                    })
+                {
+                    "substitution"
+                } else {
+                    "newly_reached"
+                }
             }
-            _ => "newly_reached",
         }
     }
 }
@@ -256,6 +302,14 @@ pub fn prepare_supplement(
                 },
             };
             item.validate_for_plan(plan, record.as_of, allow_mock)?;
+            if extra.iter().any(|prev| {
+                prev.observation.call == item.observation.call && prev.source != item.source
+            }) {
+                return Err(err(
+                    "E_DATASET",
+                    "cannot mix Mock and Historical observations for the same call",
+                ));
+            }
             extra.push(item);
         }
         cursor
@@ -269,6 +323,15 @@ pub fn prepare_supplement(
         if !gap {
             return Err(*error);
         }
+    }
+    if !gap {
+        let mut check_cursor = super::tape::Cursor::default();
+        codel_engine::evaluate_tape(&plan.candidate.0, record, false, |calls| {
+            check_cursor
+                .resolve(&record.observations, Some(&extra), calls)
+                .map_err(|d| err(d.code.as_str(), "unresolved observation"))
+        })
+        .map_err(|(error, _)| *error)?;
     }
     Ok(extra)
 }

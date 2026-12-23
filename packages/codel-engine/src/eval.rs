@@ -12,6 +12,7 @@ pub(super) fn render(x: &V) -> Result<String> {
     scalar(x)?;
     Ok(match x {
         V::String(s) => s.clone(),
+        V::Number(n) if n.is_f64() && n.as_f64() == Some(0.0) => "0.0".into(),
         _ => x.to_string(),
     })
 }
@@ -81,12 +82,11 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
         In | NotIn => {
             let array = b.as_array().ok_or_else(|| failure("expected array"))?;
             scalar(a)?;
+            let mut found = false;
             for v in array {
-                if equal(a, v)? {
-                    return Ok(json!(op == In));
-                }
+                found |= equal(a, v)?;
             }
-            Ok(json!(op == NotIn))
+            Ok(json!(found == (op == In)))
         }
         Contains | NotContains => {
             let found = match a {
@@ -348,7 +348,7 @@ impl Run<'_> {
             Self::charge(&mut self.remaining.max_evaluations)?;
             Self::charge(&mut self.remaining.max_evaluations)?;
             let lhs = lookup(&self.record.facts, &path[1..])?
-                .ok_or_else(|| err("E_MISSING_INPUT", path.join(".")))?;
+                .ok_or_else(|| err("E_MISSING_INPUT", path.join(".").replace(".[", "[")))?;
             Self::charge(&mut self.remaining.max_evaluations)?;
             boolean(&apply(lhs, *op, rhs, false)?)
         })())
@@ -369,7 +369,7 @@ impl Run<'_> {
                     "facts" => {
                         return lookup(&self.record.facts, &a[1..])?
                             .cloned()
-                            .ok_or_else(|| err("E_MISSING_INPUT", a.join(".")))
+                            .ok_or_else(|| err("E_MISSING_INPUT", a.join(".").replace(".[", "[")))
                     }
                     "vars" => lookup(&self.vars, &a[1..])?.cloned(),
                     "results" => lookup(&self.results, &a[1..])?.cloned(),
@@ -379,7 +379,7 @@ impl Run<'_> {
                         lookup(&x, &a[2..])?.cloned()
                     }
                 };
-                v.ok_or_else(|| err("E_RESULT_UNAVAILABLE", a.join(".")))
+                v.ok_or_else(|| err("E_RESULT_UNAVAILABLE", a.join(".").replace(".[", "[")))
             }
             E::Call(name, args) if name == "exists" => {
                 let E::FieldAccess(a) = &args[0] else {

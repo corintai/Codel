@@ -1479,3 +1479,196 @@ fn dotted_list_names_keep_case_and_binding_during_replay() {
     changed.observations[0].call.binding = "fraud.Emails".into();
     assert_eq!(bound.replay(&changed).unwrap_err().code, "E_REPLAY");
 }
+
+#[test]
+fn service_branch_unions_graph_projection_and_wire_contracts() {
+    let input = "name: req\nfields:\n  flag: {type: BOOLEAN, required: true}\n  user: {type: STRING, required: true}";
+    let bindings = Bindings::from_value(&json!({
+        "provider": [
+            {
+                "id": "svc",
+                "type": "http",
+                "url": "https://example.test",
+                "services": {
+                    "api": {
+                        "description": "Typed API",
+                        "operations": {
+                            "as_int": {
+                                "description": "Returns integer",
+                                "method": "GET",
+                                "path": "/int",
+                                "params": {},
+                                "response": {"v": {"type": "INTEGER", "description": "int"}}
+                            },
+                            "as_bool": {
+                                "description": "Returns boolean",
+                                "method": "GET",
+                                "path": "/bool",
+                                "params": {},
+                                "response": {"v": {"type": "BOOLEAN", "description": "bool"}}
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "id": "g",
+                "type": "memory",
+                "graph": {
+                    "relation": "FRIEND",
+                    "target": "User",
+                    "edges": [],
+                    "targets": []
+                },
+                "graphs": {
+                    "friends": {
+                        "description": "Friends graph",
+                        "start": {"type": "STRING", "description": "User"},
+                        "relation": "FRIEND",
+                        "target": "User",
+                        "max_hops": 2
+                    }
+                }
+            },
+            {"id": "sink", "type": "http", "url": "https://example.test/hook"}
+        ],
+        "destinations": {
+            "notify": {
+                "description": "Notify",
+                "params": {"message": {"type": "STRING", "description": "Text"}},
+                "providers": ["sink"]
+            }
+        }
+    }))
+    .unwrap();
+    let catalog = bindings.catalog();
+
+    // (a) Conflicting branch types (INTEGER vs BOOLEAN) into length() and STRING Action.
+    let conflict_len = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Conflict len
+  step:
+    - id: pick
+      route:
+        - when: "facts.flag"
+          next: a
+        - default: true
+          next: b
+    - id: a
+      service: api.as_int
+      output: service.out
+      next: chk
+    - id: b
+      service: api.as_bool
+      output: service.out
+      next: chk
+    - id: chk
+      when: "service.out.v != null"
+      rule: check
+      next: end
+  decision: [{default: true, results: {outcome: PASS}}]
+---
+rule:
+  id: check
+  when: "length(service.out.v) > 0"
+  score: 1
+"#;
+    let p = Policy::compile(&["registry.yaml"], input, |_| Ok(conflict_len.into())).unwrap();
+    let err = p.check_catalog(&catalog).unwrap_err();
+    assert_eq!(err.code, "E_BINDING");
+    assert!(err.message.contains("STRING"), "unexpected error: {err:?}");
+
+    let conflict_action = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Conflict action
+  step:
+    - id: pick
+      route:
+        - when: "facts.flag"
+          next: a
+        - default: true
+          next: b
+    - id: a
+      service: api.as_int
+      output: service.out
+      next: end
+    - id: b
+      service: api.as_bool
+      output: service.out
+      next: end
+  decision:
+    - when: "service.out.v != null"
+      results:
+        outcome: REVIEW
+        actions: [{action: notify, to: notify, params: {message: "${service.out.v}"}}]
+    - default: true
+      results: {outcome: PASS}
+"#;
+    let p = Policy::compile(&["registry.yaml"], input, |_| Ok(conflict_action.into())).unwrap();
+    let err = p.check_catalog(&catalog).unwrap_err();
+    assert_eq!(err.code, "E_BINDING");
+    assert!(err.message.contains("STRING"), "unexpected error: {err:?}");
+
+    // (c) Offline 200 Service missing required Catalog field rejected on replay.
+    let svc_doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Svc
+  step:
+    - id: call
+      service: api.as_int
+      output: service.out
+      next: chk
+    - id: chk
+      when: "service.out.v != null"
+      rule: check
+      next: end
+  decision: [{default: true, results: {outcome: PASS}}]
+---
+rule:
+  id: check
+  when: "service.out.v > 0"
+  score: 1
+"#;
+    let p = Policy::compile(&["registry.yaml"], input, |_| Ok(svc_doc.into())).unwrap();
+    let bound = p.with_catalog(&catalog).unwrap();
+    let mut rec = p.record(
+        json!({"flag": true, "user": "u"}),
+        100,
+        &|_: &codel::Call| Ok(json!({"status": 200, "body": {"v": 7}})),
+    );
+    assert!(rec.result.is_ok());
+    assert_eq!(bound.replay(&rec).unwrap(), rec);
+    rec.observations[0].response = Ok(json!({"status": 200, "body": {}}));
+    assert_eq!(bound.replay(&rec).unwrap_err().code, "E_REPLAY");
+
+    // (d) Graph relation/target change invalidates backtest replay.
+    let graph_doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Graph
+  step:
+    - id: traverse
+      graph: friends
+      start: facts.user
+      hops: 1
+      next: end
+  decision: [{default: true, results: {outcome: PASS}}]
+"#;
+    let gp = Policy::compile(&["registry.yaml"], input, |_| Ok(graph_doc.into())).unwrap();
+    let gbound = gp.with_catalog(&catalog).unwrap();
+    let grt = Runtime::from_bindings(bindings, Path::new(".")).unwrap();
+    let gsaved = gp
+        .record_runtime(json!({"flag": true, "user": "u"}), 100, &grt)
+        .record;
+    assert_eq!(gbound.replay(&gsaved).unwrap(), gsaved);
+    let mut forged = gsaved;
+    forged.observations[0].call.declaration["relation"] = json!("OTHER");
+    assert_eq!(gbound.replay(&forged).unwrap_err().code, "E_REPLAY");
+}

@@ -52,6 +52,17 @@ fn endpoint(url: &str) -> Result<()> {
     {
         return Err(invalid());
     }
+    if u.scheme() == "bolt"
+        && !matches!(
+            u.host_str(),
+            Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
+        )
+    {
+        return Err(super::err(
+            "E_BINDING",
+            "cleartext bolt:// is permitted only for loopback hosts",
+        ));
+    }
     Ok(())
 }
 
@@ -145,7 +156,10 @@ impl Neo4j {
                 .ok_or_else(unavailable)?;
             let n: i64 = row.get("n").map_err(|_| unavailable())?;
             let total: i64 = row.get("total").map_err(|_| unavailable())?;
-            tx.commit().await.map_err(|_| unavailable())?;
+            tx.rollback().await.map_err(|_| unavailable())?;
+            if n < 0 || total < 0 || n > total {
+                return Err(unavailable());
+            }
             Ok(if n > max || n != total {
                 json!({"complete":false})
             } else {

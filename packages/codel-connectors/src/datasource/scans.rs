@@ -130,7 +130,7 @@ impl Source {
         }
         let mut pending = slot.map(|s| (s, Vec::new()));
         self.query_each(sql, values, |row| {
-            if visibility && row.get(1).is_none_or(V::is_null) {
+            if visibility && row.get(1).is_none_or(|v| v.as_i64().is_none()) {
                 return Err(history());
             }
             let n = row.first().ok_or_else(invalid)?;

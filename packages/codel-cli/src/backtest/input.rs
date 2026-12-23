@@ -259,6 +259,7 @@ pub(super) fn validate(
                 let obs = &entry["observation"];
                 if obs.as_object().map(|o| o.len()) != Some(2)
                     || obs["call"].as_object().map(|o| o.len()) != Some(6)
+                    || entry.get("available_at").is_some_and(Value::is_null)
                 {
                     return Err(invalid());
                 }

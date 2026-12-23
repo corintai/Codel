@@ -175,6 +175,20 @@ impl Operation {
     }
 }
 impl RuntimeConfig {
+    /// Local filesystem paths referenced by read-only list and model resources.
+    pub fn local_resource_paths(&self, base: &Path) -> Vec<std::path::PathBuf> {
+        self.resources
+            .iter()
+            .filter(|(k, _)| k.starts_with("list.") || k.starts_with("model."))
+            .filter_map(|(_, r)| r.path.as_deref())
+            .filter_map(|raw| {
+                match codel_connectors::files::Location::resolve(base, Path::new(raw)).ok()? {
+                    codel_connectors::files::Location::Local(path) => Some(path),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
     pub fn provider_for<'a>(&'a self, kind: &str, id: &'a str) -> &'a str {
         if let Some(r) = self.resource(kind, id) {
             return &r.provider;
@@ -295,12 +309,14 @@ fn check_path(path: &str) -> Result<()> {
     if placeholder.replace_all(path, "").contains(['{', '}']) {
         return Err(failure("invalid Service placeholder"));
     }
+    let lower = path.to_ascii_lowercase();
     if path.contains(['?', '#', '\\'])
         || path.contains("://")
         || path.starts_with("//")
         || path.chars().any(char::is_control)
-        || path
-            .to_ascii_lowercase()
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower
             .replace("%2e", ".")
             .split('/')
             .any(|v| matches!(v, "." | ".."))
@@ -349,13 +365,12 @@ fn path(s: &str, params: &V) -> Result<String> {
         input = tail;
     }
     result.push_str(input);
+    let lower = result.to_ascii_lowercase();
     if result.contains('}')
-        || result.split('/').any(|s| {
-            matches!(
-                s.to_ascii_lowercase().replace("%2e", ".").as_str(),
-                "." | ".."
-            )
-        })
+        || lower
+            .replace("%2e", ".")
+            .split('/')
+            .any(|s| matches!(s, "." | ".."))
     {
         return Err(failure("invalid path segment"));
     }

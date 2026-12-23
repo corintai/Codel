@@ -243,8 +243,30 @@ impl ResourceCatalog {
                     .map(|(k, v)| (k.clone(), v["type"].clone()))
                     .collect();
             }
+            "graph" => {
+                for key in ["relation", "target"] {
+                    if !contract[key].is_null() {
+                        declaration[key] = contract[key].clone();
+                    }
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Return declared scalar response field types for one Service operation.
+    pub fn service_response_types(
+        &self,
+        service: &str,
+        op: &str,
+    ) -> Option<BTreeMap<String, String>> {
+        let contract = self.groups.get("services")?.get(service)?;
+        let response = contract["operations"].get(op)?.get("response")?;
+        Some(
+            codel_lang::pairs(response)
+                .map(|(k, v)| (k.clone(), codel_lang::text(&v["type"]).to_owned()))
+                .collect(),
+        )
     }
 
     pub fn describe(&self, id: &str) -> Option<V> {

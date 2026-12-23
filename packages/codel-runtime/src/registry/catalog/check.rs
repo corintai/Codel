@@ -383,4 +383,27 @@ impl RuntimeConfig {
         }
         Ok(())
     }
+    pub(crate) fn check_action_params(
+        &self,
+        _action: &str,
+        to: Option<&str>,
+        params: &V,
+    ) -> Result<()> {
+        let Some(dest) = to else {
+            return Ok(());
+        };
+        let Some(contract) = self.contracts.get(dest) else {
+            return Ok(());
+        };
+        let fields = &contract["params"];
+        check_names(dest, fields, pairs(params).map(|(k, _)| k))?;
+        for (k, x) in pairs(params) {
+            assign(
+                &format!("{dest}.{k}"),
+                scalar_type(x),
+                text(&fields[k]["type"]),
+            )?;
+        }
+        Ok(())
+    }
 }

@@ -23,8 +23,9 @@ The [schema](schema/language.json#/definitions/table) requires `id`,
 `inputs`, `outputs`, `rows` and `default`. A nonblank `name` and a
 `description` are optional.
 
-- `inputs` lists one or more unique paths in [Rule scope](context.md#expression-scope).
-  Each path must be tested in at least one row.
+- `inputs` lists one or more unique non-indexed dot paths in
+  [Rule scope](context.md#expression-scope) (array indexing is disallowed
+  in Codel 0.1). Each path must be tested in at least one row.
 - `outputs` lists one or more unique targets. Each is `signal` or
   `vars.<identifier>`. An input may also be an output.
 - `rows` is a nonempty matrix. Each row contains the input cells in
@@ -40,9 +41,9 @@ Use `"*"` to skip a read, or a comparison operator (`==`, `!=`, `<`, `<=`,
 `>`, `>=`) followed by a scalar [expression literal](expression.md).
 For example, `"== \"GOLD\""` tests a string and `"!= null"` tests a nullable
 value. Reject expressions on the right and rows with only wildcards as inputs.
-The expansion budget is 1 MiB per table. Count the UTF-8 bytes of each
-expanded test (path, space and cell) and each variable target copied into
-a matrix row. Wildcards and skipped writes cost zero.
+The expansion budget is 1 MiB per table (`E_IMPORT_LIMIT`). Count the UTF-8
+bytes of each expanded test (path, space and cell) and each variable target
+copied into a matrix row. Wildcards and skipped writes cost zero.
 
 ### Output cells and partial assignments
 

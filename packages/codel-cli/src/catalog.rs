@@ -125,7 +125,9 @@ pub fn for_policy(root: Option<PathBuf>, path: &Path) -> CatalogResult {
 fn endpoint_plan(source: &Path) -> Report {
     let bytes = fs::read(source)?;
     let value = match source.extension().and_then(|x| x.to_str()) {
-        Some("yaml" | "yml") => Bindings::decode_yaml(&bytes)?,
+        Some(ext) if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") => {
+            Bindings::decode_yaml(&bytes)?
+        }
         _ => serde_json::from_slice(&bytes).map_err(|_| "invalid bindings JSON")?,
     };
     Bindings::from_value(&value)?;

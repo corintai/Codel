@@ -39,6 +39,7 @@ pub struct EventPlan<'a> {
     pub input_mode: InputMode,
     pub allow_mock: bool,
     pub workers: usize,
+    pub state_groups: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl<'a> EventPlan<'a> {
@@ -50,6 +51,7 @@ impl<'a> EventPlan<'a> {
             input_mode: InputMode::Strict,
             allow_mock: false,
             workers: 1,
+            state_groups: None,
         }
     }
     fn policies(&self) -> impl Iterator<Item = &Policy> {

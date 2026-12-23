@@ -20,7 +20,9 @@ pub use warnings::{prefer_not, structured_condition};
 pub fn label(path: &str) -> bool {
     path.len() <= 256
         && path.rsplit_once('.').is_some_and(|(stem, ext)| {
-            matches!(ext, "cdl" | "yaml" | "yml")
+            (ext.eq_ignore_ascii_case("cdl")
+                || ext.eq_ignore_ascii_case("yaml")
+                || ext.eq_ignore_ascii_case("yml"))
                 && stem.split('/').all(|s| {
                     !s.is_empty()
                         && s.bytes()

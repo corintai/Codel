@@ -288,3 +288,19 @@ fn containment_never_negates_type_errors_or_accepts_partial_matches() {
         );
     }
 }
+
+#[test]
+fn in_validates_remaining_elements_and_zero_normalizes_in_render() {
+    for op in [In, NotIn] {
+        for rhs in [json!([1, null]), json!(["a", 1]), json!([1, {}])] {
+            let lhs = if rhs[0].is_string() {
+                json!("a")
+            } else {
+                json!(1)
+            };
+            assert_eq!(apply(&lhs, op, &rhs, false).unwrap_err().code, "E_TYPE");
+        }
+    }
+    assert_eq!(number(-0.0).unwrap().to_string(), "0.0");
+    assert_eq!(render(&json!(-0.0)).unwrap(), "0.0");
+}

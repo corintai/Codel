@@ -254,6 +254,10 @@ impl Template {
             let field = q.field.as_deref().ok_or_else(invalid)?;
             let ty = *e.columns.get(field).ok_or_else(invalid)?;
             match q.method.as_str() {
+                "DISTINCT" if ty == Type::Number => {
+                    reduce = Some(ty);
+                    b.dialect.quote(field)
+                }
                 "DISTINCT" => b.dialect.aggregate("DISTINCT", field, ty)?,
                 "MIN" | "MAX" if ty == Type::Integer => {
                     b.dialect.aggregate(&q.method, field, ty)?
@@ -279,12 +283,25 @@ impl Template {
             let column = b.dialect.quote(col);
             b.slots.push(Slot::Cutoff);
             let cutoff = b.dialect.parameter(b.slots.len(), Type::Integer);
-            b.predicates
-                .push(format!("({column} IS NULL OR {column} <= {cutoff})"));
-            if reduce.is_some() {
-                projection.push_str(&format!(", {column}"));
+            if b.dialect == Dialect::Sqlite {
+                b.predicates.push(format!(
+                    "({column} IS NULL OR typeof({column}) != 'integer' OR {column} <= {cutoff})"
+                ));
+                if reduce.is_some() {
+                    projection.push_str(&format!(", {column}"));
+                } else {
+                    projection.push_str(&format!(
+                        ", COUNT(*) - COUNT(CASE WHEN typeof({column}) = 'integer' THEN {column} END)"
+                    ));
+                }
             } else {
-                projection.push_str(&format!(", COUNT(*) - COUNT({column})"));
+                b.predicates
+                    .push(format!("({column} IS NULL OR {column} <= {cutoff})"));
+                if reduce.is_some() {
+                    projection.push_str(&format!(", {column}"));
+                } else {
+                    projection.push_str(&format!(", COUNT(*) - COUNT({column})"));
+                }
             }
         }
         for (i, filter) in q.predicates.iter().enumerate() {
@@ -306,7 +323,7 @@ impl Template {
                 Operator::Ge if ty.numeric() => ">=",
                 _ => return Err(err("E_BINDING", "unsupported SQL predicate")),
             };
-            let slot = match &filter.operand {
+            let (slot_ty, slot) = match &filter.operand {
                 Expression::Literal(V::Null)
                     if matches!(filter.op, Operator::Eq | Operator::Ne) =>
                 {
@@ -319,14 +336,20 @@ impl Template {
                         .push(format!("{} {suffix}", b.dialect.quote(field)));
                     continue;
                 }
-                Expression::Literal(v) if ty.accepts(v) => Slot::Constant(v.clone()),
-                Expression::FieldAccess(_) => Slot::Predicate(i, ty),
+                Expression::Literal(v) if ty.accepts(v) => (ty, Slot::Constant(v.clone())),
+                Expression::Literal(v) if ty == Type::Integer && Type::Number.accepts(v) => {
+                    (Type::Number, Slot::Constant(v.clone()))
+                }
+                Expression::FieldAccess(_) if ty == Type::Integer => {
+                    (Type::Number, Slot::Predicate(i, Type::Number))
+                }
+                Expression::FieldAccess(_) => (ty, Slot::Predicate(i, ty)),
                 Expression::Unary(codel_lang::UnaryOperator::Negate, _) if ty.numeric() => {
-                    Slot::Predicate(i, ty)
+                    (Type::Number, Slot::Predicate(i, Type::Number))
                 }
                 _ => return Err(invalid()),
             };
-            b.filter(field, op, ty, slot);
+            b.filter(field, op, slot_ty, slot);
         }
         let mut template = b.finish(projection, String::new(), Some(q.method.clone()));
         template.reduce = reduce;

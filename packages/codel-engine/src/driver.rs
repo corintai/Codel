@@ -18,6 +18,18 @@ pub(super) enum Driver<'a> {
     Deferred(&'a Mutex<Exchange>),
 }
 impl Driver<'_> {
+    pub(super) fn prepare_call(&self, call: &Call) -> Result<()> {
+        match self {
+            Self::Inline(provider) => provider.prepare_call(call),
+            Self::Deferred(_) => Ok(()),
+        }
+    }
+    pub(super) fn check_action(&self, action: &str, to: Option<&str>, params: &V) -> Result<()> {
+        match self {
+            Self::Inline(provider) => provider.check_action(action, to, params),
+            Self::Deferred(_) => Ok(()),
+        }
+    }
     pub(super) async fn invoke(&self, call: &Call) -> Result<V> {
         match self {
             Self::Inline(provider) => provider.call(call),

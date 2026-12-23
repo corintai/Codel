@@ -89,6 +89,7 @@ pub fn integer(n: i128) -> Result<V> {
     }
 }
 pub fn number(n: f64) -> Result<V> {
+    let n = if n == 0.0 { 0.0 } else { n };
     serde_json::Number::from_f64(n)
         .map(V::Number)
         .ok_or_else(|| err("E_NUMBER_OVERFLOW", "nonfinite number"))
@@ -217,6 +218,8 @@ pub struct Program {
     pub source_timestamps: BTreeMap<String, String>,
     /// Catalog field type selected by a Lookup or aggregate, including offline providers.
     pub feature_inputs: BTreeMap<String, String>,
+    /// Catalog response field types for Service operations, used by live and offline validation.
+    pub service_responses: BTreeMap<(String, String), BTreeMap<String, String>>,
     pub queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     pub resources: Resources,
     pub origins: BTreeMap<(String, String), String>,

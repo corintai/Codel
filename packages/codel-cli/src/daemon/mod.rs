@@ -56,7 +56,9 @@ impl Prepared {
             }
         }
         let bindings = match path.extension().and_then(|s| s.to_str()) {
-            Some("yaml" | "yml") => codel::Bindings::from_yaml(&bytes)?,
+            Some(ext) if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") => {
+                codel::Bindings::from_yaml(&bytes)?
+            }
             _ => codel::Bindings::from_json(&bytes)?,
         };
         let runtime = Arc::new(codel::Runtime::from_bindings(

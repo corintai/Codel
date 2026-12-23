@@ -35,6 +35,25 @@ fn key(name: &str, v: &V) -> String {
     digest(&json!([name, v]).to_string())
 }
 
+fn canonical_json(v: &V) -> String {
+    fn sorted(v: &V) -> V {
+        match v {
+            V::Object(map) => {
+                let mut pairs: Vec<_> = map.iter().collect();
+                pairs.sort_by_key(|(k, _)| *k);
+                let mut out = serde_json::Map::new();
+                for (k, val) in pairs {
+                    out.insert(k.clone(), sorted(val));
+                }
+                V::Object(out)
+            }
+            V::Array(items) => V::Array(items.iter().map(sorted).collect()),
+            _ => v.clone(),
+        }
+    }
+    sorted(v).to_string()
+}
+
 struct Batch {
     // Each key appears once. A missing value is represented by the empty string.
     changes: BTreeMap<String, (String, String)>,
@@ -55,14 +74,14 @@ impl Batch {
             let (expected, revision) = match baseline["found"].as_bool() {
                 Some(false) => (String::new(), 0),
                 Some(true) => (
-                    baseline.to_string(),
+                    canonical_json(baseline),
                     baseline["revision"].as_u64().ok_or_else(invalid)?,
                 ),
                 _ => return Err(invalid()),
             };
             let next = json!({"found":true,"value":row["value"],"revision":revision.checked_add(1).ok_or_else(invalid)?});
             if changes
-                .insert(key(name, &row["key"]), (expected, next.to_string()))
+                .insert(key(name, &row["key"]), (expected, canonical_json(&next)))
                 .is_some()
             {
                 return Err(conflict());
@@ -276,7 +295,19 @@ impl RemoteStore {
                         .fetch_optional(&mut *tx)
                         .await
                         .map_err(|_| failure())?;
-                    if &current.unwrap_or_default() != expected {
+                    let current = current.unwrap_or_default();
+                    let matches = if expected.is_empty() {
+                        current.is_empty()
+                    } else {
+                        match (
+                            serde_json::from_str::<V>(&current),
+                            serde_json::from_str::<V>(expected),
+                        ) {
+                            (Ok(a), Ok(b)) => a == b,
+                            _ => false,
+                        }
+                    };
+                    if !matches {
                         success = false;
                         break;
                     }

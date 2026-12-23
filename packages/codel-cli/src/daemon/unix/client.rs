@@ -193,6 +193,8 @@ pub(super) fn write(
     Ok(())
 }
 
+const MAX_REPLY: usize = 64 << 20;
+
 fn read(mut stream: &UnixStream, deadline: Instant) -> io::Result<Reply> {
     let mut bytes = Vec::new();
     let mut buf = [0; 16384];
@@ -200,7 +202,15 @@ fn read(mut stream: &UnixStream, deadline: Instant) -> io::Result<Reply> {
         remaining(deadline)?;
         match stream.read(&mut buf) {
             Ok(0) => return Ok(serde_json::from_slice(&bytes)?),
-            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Ok(n) => {
+                if bytes.len().saturating_add(n) > MAX_REPLY {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "daemon reply exceeds 64 MiB",
+                    ));
+                }
+                bytes.extend_from_slice(&buf[..n]);
+            }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == ErrorKind::WouldBlock => ready(stream, PollFlags::IN, deadline)?,
             Err(e) => return Err(e),

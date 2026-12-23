@@ -191,24 +191,21 @@ impl Cursor {
                 return Err(Box::new(d));
             }
             next[k] = first + 1;
-            if supplement.is_some() {
-                picks.push(if k == 0 {
-                    Pick::Record(first)
-                } else {
-                    Pick::Extra(first)
-                });
+            picks.push(if k == 0 {
+                Pick::Record(first)
             } else {
-                // Preserve legacy P1 prefix reporting on ambiguous groups.
-                self.used.push(first);
-            }
+                Pick::Extra(first)
+            });
             replies.push(reply.clone());
         }
-        // Only publish P2-A evidence after the entire group succeeds.
+        // Only publish evidence after the entire group succeeds.
         for pick in picks {
             if let Pick::Record(i) = pick {
                 self.used.push(i);
             }
-            self.order.push(pick);
+            if supplement.is_some() {
+                self.order.push(pick);
+            }
         }
         self.next_extra = next[1];
         Ok(replies)

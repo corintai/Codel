@@ -30,6 +30,12 @@ fn projection(call: &Call) -> Option<&'static str> {
         {
             Some("fields")
         }
+        "graph"
+            if d["relation"].as_str().is_some_and(|s| !s.trim().is_empty())
+                && d["target"].as_str().is_some_and(|s| !s.trim().is_empty()) =>
+        {
+            Some("relation")
+        }
         _ => None,
     }
 }
@@ -46,22 +52,37 @@ impl Policy {
             if let Some(field) = projection(c) {
                 if let Ok(raw) = self.0.get(&c.kind, &c.id) {
                     if raw.get(field).is_none() {
-                        key.to_mut()
-                            .declaration
-                            .as_object_mut()
-                            .unwrap()
-                            .remove(field);
+                        let decl = key.to_mut().declaration.as_object_mut().unwrap();
+                        if c.kind == "graph" {
+                            decl.remove("relation");
+                            decl.remove("target");
+                        } else {
+                            decl.remove(field);
+                        }
                     }
                 }
             }
         }
         #[cfg(feature = "runtime")]
-        if !pinned && matches!(c.kind.as_str(), "list" | "model" | "state") {
+        if !pinned && matches!(c.kind.as_str(), "list" | "model" | "state" | "graph") {
             if let Some(original) = &self.1 {
                 if let (Ok(raw), Ok(bound)) =
                     (original.get(&c.kind, &c.id), self.0.get(&c.kind, &c.id))
                 {
-                    if raw != bound && raw == &c.declaration {
+                    if c.kind == "graph" {
+                        let mut stripped = c.declaration.clone();
+                        if let Some(obj) = stripped.as_object_mut() {
+                            obj.remove("hops");
+                        }
+                        if raw != bound && &stripped == raw {
+                            let decl = key.to_mut().declaration.as_object_mut().unwrap();
+                            for k in ["relation", "target"] {
+                                if let Some(v) = bound.get(k) {
+                                    decl.insert(k.to_owned(), v.clone());
+                                }
+                            }
+                        }
+                    } else if raw != bound && raw == &c.declaration {
                         key.to_mut().declaration = bound.clone();
                     }
                 }

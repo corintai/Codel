@@ -27,6 +27,9 @@ Include the Feature ID, possible causes and a suggested guard.
 A warning alone does not invalidate the policy. A successful query with
 no value remains distinct from a failed query.
 
+`W_REDUNDANT_GUARD` identifies a guard whose condition is already guaranteed
+by earlier control flow or an enclosing guard.
+
 ## Source and compilation
 
 | Code | Condition |
@@ -40,6 +43,8 @@ no value remains distinct from a failed query.
 | `E_INVALID_REF` | Unknown function, invalid namespace, field, scope or access without proof of availability. |
 | `E_TYPE` | Wrong argument count or invalid operand, assignment or element type. Also applies to dynamic type failures during evaluation. |
 | `E_INVALID_GRAPH` | Invalid control flow, recursive calls or exceeded static graph limits. |
+| `E_IMPORT_LIMIT` | Source size, import depth/count, Feature group expansion or table expansion limit exceeded. |
+| `E_BINDING` | Incompatible resource, parameter or Action signature when compiling against a resource catalog. |
 
 Use the [import diagnostic table](import.md#import-diagnostics) for paths,
 dependencies, duplicate resources and unresolved targets. Use `E_UNRESOLVED_REFERENCE` for missing or wrong-kind targets in

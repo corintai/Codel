@@ -35,7 +35,11 @@ impl Location {
         let Some((scheme, address)) = input.split_once("://") else {
             return Ok(Self::Local(base.join(input)));
         };
+        let lower = address.to_ascii_lowercase();
         if address.contains(['\\', '?', '#'])
+            || lower.contains("%2f")
+            || lower.contains("%5c")
+            || lower.contains("%2e")
             || address.split('/').any(|part| matches!(part, "." | ".."))
         {
             return Err(invalid());

@@ -30,6 +30,11 @@ var ErrAsOfUnavailable = errors.New("historical snapshot unavailable")
 var ErrFeatureFreshness = errors.New("feature freshness cannot be verified")
 var ErrTransport = errors.New("transport failure")
 var ErrStateConflict = errors.New("state conflict")
+var ErrStateRoute = errors.New("state writes span multiple providers")
+var ErrBinding = errors.New("provider not registered")
+var ErrExecutionLimit = errors.New("provider budget exhausted")
+var ErrListUnavailable = errors.New("list unavailable")
+var ErrProviderBusy = errors.New("provider busy")
 
 type Diagnostic struct{ Code, Message, Source, Field, Operation string }
 
@@ -67,11 +72,33 @@ func respond(h C.uintptr_t, call *C.char, sink unsafe.Pointer) {
 		data = []byte(`{"error":"E_FEATURE_FRESHNESS"}`)
 	} else if errors.Is(err, ErrStateConflict) {
 		data = []byte("{\"error\":\"E_STATE_CONFLICT\"}")
+	} else if errors.Is(err, ErrStateRoute) {
+		data = []byte(`{"error":"E_STATE_ROUTE"}`)
+	} else if errors.Is(err, ErrBinding) {
+		data = []byte(`{"error":"E_BINDING"}`)
+	} else if errors.Is(err, ErrExecutionLimit) {
+		data = []byte(`{"error":"E_EXECUTION_LIMIT"}`)
+	} else if errors.Is(err, ErrListUnavailable) {
+		data = []byte(`{"error":"E_LIST_UNAVAILABLE"}`)
+	} else if errors.Is(err, ErrProviderBusy) {
+		data = []byte(`{"error":"E_PROVIDER_BUSY"}`)
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		data = []byte(`{"error":"E_TIMEOUT"}`)
 	} else if errors.Is(err, ErrTransport) {
 		data = []byte(`{"error":"E_TRANSPORT"}`)
-	} else if err == nil {
+	} else if err != nil {
+		var diag *Diagnostic
+		if errors.As(err, &diag) && diag != nil {
+			switch diag.Code {
+			case "E_FEATURE_FRESHNESS", "E_AS_OF_UNAVAILABLE", "E_BINDING",
+				"E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE", "E_TIMEOUT",
+				"E_TRANSPORT", "E_STATE_CONFLICT", "E_STATE_ROUTE", "E_PROVIDER_BUSY":
+				if out, e := json.Marshal(map[string]string{"error": diag.Code}); e == nil {
+					data = out
+				}
+			}
+		}
+	} else {
 		if out, e := json.Marshal(map[string]any{"ok": result}); e == nil {
 			data = out
 		}
@@ -195,7 +222,7 @@ func compile(request map[string]any, provider Provider) (*Policy, error) {
 
 type ReloadConfig struct {
 	Mode           string `json:"mode"`
-	DebounceMs     uint64 `json:"debounce_ms,omitempty"`
+	DebounceMs     uint64 `json:"debounce_ms"`
 	PollIntervalMs uint64 `json:"poll_interval_ms,omitempty"`
 }
 
@@ -283,7 +310,15 @@ func (p *runner) RecoverActions(requestID, journal string) (json.RawMessage, err
 }
 
 func (p *runner) ActionStatus(journal, requestID string) (json.RawMessage, error) {
-	return invoke(map[string]any{"op": "action_status", "handle": p.handle, "request_id": requestID, "journal": journal}, nil)
+	req := map[string]any{"op": "action_status", "handle": p.handle, "journal": journal}
+	if requestID != "" {
+		req["request_id"] = requestID
+	}
+	return invoke(req, nil)
+}
+
+func (p *runner) AbandonAction(journal, requestID string) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "abandon_action", "handle": p.handle, "request_id": requestID, "journal": journal}, nil)
 }
 
 type Result struct {

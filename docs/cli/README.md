@@ -420,7 +420,7 @@ Use `execute --action-mode SIMULATE` with the trusted delivery bindings to
 inspect an offline plan. The default `RETURN_ONLY` can still commit State.
 Reuse the same `--request-id` for retries of one dispatch. Run `action-status`
 without a request ID to list pending requests. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
-for `DISPATCH`, `action-status` and `recover-actions`.
+for `DISPATCH`, `action-status`, `recover-actions` and `abandon-action`.
 
 ## Review policy changes
 

@@ -449,14 +449,17 @@ impl Runtime {
         decision: &V,
         request_id: &str,
     ) -> Result<()> {
-        if request_id.is_empty() {
-            return Err(invalid());
+        if !valid(request_id) || request_id.len() > 256 {
+            return Err(binding("invalid request ID"));
         }
+        self.config.check_actions(p, true)?;
         let receipts = self.config.plan(p, decision, request_id)?;
         for receipt in receipts {
             let provider = self.config.pending_provider(&receipt)?;
+            let target = provider.live()?;
+            target.check_authorization()?;
             let body = message(request_id, decision, &receipt, provider)?;
-            let send = provider.live()?.send(&receipt.delivery_id, &body);
+            let send = target.send(&receipt.delivery_id, &body);
             tokio::time::timeout(
                 Duration::from_millis(provider.timeout_ms.unwrap_or(10000)),
                 send,
@@ -474,6 +477,20 @@ impl Runtime {
         p: &Program,
         facts: V,
         as_of: i64,
+        request_id: &str,
+        path: &Path,
+    ) -> Result<V> {
+        self.dispatch_actions_at(p, facts, as_of, SystemTime::now(), request_id, path)
+    }
+
+    /// Like `dispatch_actions`, preserving an earlier request start instant for
+    /// live-only sources when journal admission crosses a UTC second boundary.
+    pub fn dispatch_actions_at(
+        &self,
+        p: &Program,
+        facts: V,
+        as_of: i64,
+        started: SystemTime,
         request_id: &str,
         path: &Path,
     ) -> Result<V> {
@@ -508,9 +525,9 @@ impl Runtime {
             receipts: vec![],
             failure: None,
         };
-        journal.save(&entry)?;
+        journal.insert_new(&entry)?;
         let until = Instant::now() + Duration::from_secs(30);
-        let request = self.evaluation(SystemTime::now(), until, None);
+        let request = self.evaluation(started, until, None);
         let prepared =
             codel_engine::prepare(p, &request, facts, as_of).and_then(|(decision, commit)| {
                 entry.receipts = self.config.plan(p, &decision, request_id)?;
@@ -523,9 +540,14 @@ impl Runtime {
                 Ok(())
             });
         if let Err(e) = prepared {
+            let e = if e.code == "E_STATE_ROUTE" {
+                err("E_STATE_COMMIT", e.message)
+            } else {
+                e
+            };
             entry.phase = Phase::Rejected;
             entry.failure = Some(e.clone());
-            journal.save(&entry)?;
+            journal.save_expected(&entry, Phase::Evaluating)?;
             return Err(e);
         }
         entry.phase = if entry.commit.is_some() {
@@ -533,8 +555,30 @@ impl Runtime {
         } else {
             Phase::Committed
         };
-        journal.save(&entry)?;
+        journal.save_expected(&entry, Phase::Evaluating)?;
         self.resume(&journal, &mut entry)
+    }
+
+    /// Explicitly mark an interrupted EVALUATING entry as rejected after operator
+    /// reconciliation. Never abandons PREPARED or COMMITTED entries.
+    pub fn abandon_action(path: &Path, request_id: &str) -> Result<V> {
+        let journal = Journal::open(path, true)?;
+        let mut entry = journal
+            .get(request_id)?
+            .ok_or_else(|| err("E_REQUEST_ID", "unknown request ID"))?;
+        if entry.phase != Phase::Evaluating {
+            return Err(err(
+                "E_ACTION_JOURNAL",
+                "only interrupted EVALUATING entries can be abandoned",
+            ));
+        }
+        entry.phase = Phase::Rejected;
+        entry.failure = Some(err(
+            "E_ACTION_INTERRUPTED",
+            "abandoned interrupted evaluation after operator reconciliation",
+        ));
+        journal.save_expected(&entry, Phase::Evaluating)?;
+        Ok(entry.report())
     }
 
     /// Resume one request ID without reloading a policy or repeating Service calls.
@@ -566,17 +610,7 @@ impl Runtime {
             .get(&call.binding)
             .ok_or_else(|| binding("dispatch requires receipt-backed State"))?;
         let destination = if let state::Store::Local(local) = store {
-            if local.path.as_os_str().is_empty()
-                || local.path.ends_with(":memory:")
-                || local.path.to_string_lossy().starts_with("file:")
-            {
-                return Err(binding("dispatch requires a persistent State store"));
-            }
-            let path = local
-                .path
-                .canonicalize()
-                .map_err(|_| binding("unavailable State database"))?;
-            format!("sqlite:{}", path.to_str().ok_or_else(invalid)?)
+            local.identity()?
         } else {
             store.destination()
         };
@@ -634,7 +668,7 @@ impl Runtime {
                 Err(e) if e.code == "E_STATE_CONFLICT" => {
                     entry.phase = Phase::Rejected;
                     entry.failure = Some(e.clone());
-                    journal.save(entry)?;
+                    journal.save_expected(entry, Phase::Prepared)?;
                     return Err(e);
                 }
                 _ => return Err(err(
@@ -642,7 +676,7 @@ impl Runtime {
                     "commit outcome unresolved; recover with the original journal and request ID",
                 )),
             }
-            journal.save(entry)?;
+            journal.save_expected(entry, Phase::Prepared)?;
         }
 
         for i in 0..entry.receipts.len() {
@@ -661,7 +695,7 @@ impl Runtime {
                 r.attempts = r.attempts.saturating_add(1);
                 r.status = Status::InFlight;
                 r.error = None;
-                journal.save(entry)?;
+                journal.save_expected(entry, Phase::Committed)?;
                 let r = &mut entry.receipts[i];
                 let until =
                     Instant::now() + Duration::from_millis(provider.timeout_ms.unwrap_or(10000));
@@ -676,7 +710,7 @@ impl Runtime {
                         r.error = Some(e.code);
                     }
                 }
-                journal.save(entry)?;
+                journal.save_expected(entry, Phase::Committed)?;
                 if entry.receipts[i].status != Status::Unknown {
                     break;
                 }

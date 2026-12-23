@@ -188,10 +188,11 @@ impl RuntimeConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
         let bytes =
             std::fs::read(path).map_err(|_| err("E_BINDING", "cannot read bindings file"))?;
-        if !matches!(
-            path.extension().and_then(|s| s.to_str()),
-            Some("yaml" | "yml")
-        ) {
+        if !path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+        {
             return Self::from_json(&bytes);
         }
         Self::from_yaml(&bytes)
@@ -267,6 +268,12 @@ impl Provider for BoundEvaluation<'_> {
         }
         self.runtime
             .dispatch(c, None, false, self.context, self.scans.as_ref())
+    }
+    fn prepare_call(&self, c: &Call) -> Result<()> {
+        self.runtime.prepare_call(c)
+    }
+    fn check_action(&self, action: &str, to: Option<&str>, params: &V) -> Result<()> {
+        self.runtime.check_action(action, to, params)
     }
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         Some(Box::new(BoundEvaluation {
@@ -1011,6 +1018,63 @@ impl Provider for Runtime {
             false,
             None,
         )
+    }
+    fn prepare_call(&self, c: &Call) -> Result<()> {
+        let cfg = &self.config;
+        let mut resolved;
+        let c = if let Some(route) = cfg.resource(&c.kind, logical(c)) {
+            resolved = c.clone();
+            resolved.binding = route.provider.clone();
+            if c.kind == "list" {
+                cfg.list_settings(logical(c), &mut resolved.declaration);
+            } else if c.kind == "model" {
+                resolved.declaration = cfg.model_signature(logical(c))?;
+            } else if c.kind == "graph" {
+                let graph = &cfg.contracts[logical(c)];
+                let hops = c.declaration["hops"].as_u64().ok_or_else(invalid)?;
+                if hops == 0
+                    || hops > graph["max_hops"].as_u64().ok_or_else(invalid)?
+                    || !codel_lang::matches_type(&c.args, codel_lang::text(&graph["start"]["type"]))
+                {
+                    return Err(invalid());
+                }
+            }
+            &resolved
+        } else if c.declaration.get("from").is_some() {
+            resolved = c.clone();
+            let name = cfg.provider_for(&c.kind, logical(c));
+            if name.is_empty() {
+                return Err(err(
+                    if c.kind == "list" {
+                        "E_LIST_UNAVAILABLE"
+                    } else {
+                        "E_BINDING"
+                    },
+                    format!("unpublished {} asset {}", c.kind, logical(c)),
+                ));
+            }
+            resolved.binding = name.to_owned();
+            &resolved
+        } else {
+            c
+        };
+        cfg.check_arguments(c)?;
+        if c.kind == "service" && !self.custom.contains_key(&c.binding) {
+            let id = c.args["operation"].as_str().ok_or_else(invalid)?;
+            let op = cfg.operation(logical(c), id)?;
+            op.check(c.declaration["operations"][id]["parallel"] == true)?;
+            cfg.registry
+                .resolve(&c.binding, "service", logical(c), &c.declaration, false)?;
+            cfg.registry
+                .service(&c.binding, id, &json!({"method":op.method,"path":op.path}))?;
+            op.args(id, &c.args["params"])?;
+        } else {
+            cfg.registry.authorize(c)?;
+        }
+        Ok(())
+    }
+    fn check_action(&self, action: &str, to: Option<&str>, params: &V) -> Result<()> {
+        self.config.check_action_params(action, to, params)
     }
 }
 

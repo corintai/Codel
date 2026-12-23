@@ -46,11 +46,14 @@ pub fn link(g: &Graph) -> Result<()> {
                                 "E_DUPLICATE_ID",
                                 format!("duplicate Action {action}"),
                             )
+                            .stage("resolve")
                             .at(f, &path));
                         }
                         if intent.get("to").is_some() || pairs(&intent["params"]).next().is_none() {
                             if p.get("action", action).is_ok() {
-                                return Err(bad("conflict with typed return Action").at(f, &path));
+                                return Err(bad("conflict with typed return Action")
+                                    .stage("resolve")
+                                    .at(f, &path));
                             }
                             continue;
                         }
@@ -66,6 +69,7 @@ pub fn link(g: &Graph) -> Result<()> {
                             return Err(bad(&format!(
                                 "expected exactly the parameters of Action {action}"
                             ))
+                            .stage("resolve")
                             .at(f, &path));
                         }
                     }
@@ -80,6 +84,7 @@ pub fn link(g: &Graph) -> Result<()> {
                                 .any(|r| !items(&r["results"]["actions"]).is_empty())
                         {
                             return Err(bad("a called Pipeline cannot emit Actions")
+                                .stage("resolve")
                                 .at(f, "/pipeline/step"));
                         }
                     }
