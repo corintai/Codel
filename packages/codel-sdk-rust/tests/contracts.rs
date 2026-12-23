@@ -435,14 +435,14 @@ fn incomplete_metadata_and_live_contract_checks() {
     bad_binding(doc);
 }
 
+const REDIS_BINDINGS: &[u8] = include_bytes!("../../../tests/bindings/redis-lookup.yaml");
+
 #[test]
 fn composite_redis_keys_publish_only_logical_names_and_validate_every_operand() {
-    let path = file("redis-lookup");
-    let doc = Bindings::decode_yaml(&std::fs::read(&path).unwrap()).unwrap();
-    let c = catalog("redis-lookup");
-    let policy =
-        Policy::load_repository(&path.parent().unwrap().join("../../policies/redis-lookup"))
-            .unwrap();
+    let doc = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
+    let c = Bindings::from_value(&doc).unwrap().catalog();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/policies/redis-lookup");
+    let policy = Policy::load_repository(&path).unwrap();
     let bytes = serde_json::to_vec(&c).unwrap();
     let public = String::from_utf8(bytes.clone()).unwrap();
     for private in ["balance:", "limit:", "CODEL_REDIS_URL"] {
@@ -489,7 +489,7 @@ fn composite_redis_keys_publish_only_logical_names_and_validate_every_operand() 
 
 #[test]
 fn feature_source_outputs_are_closed_and_are_checked_in_catalogs() {
-    let doc = Bindings::decode_yaml(&std::fs::read(file("redis-lookup")).unwrap()).unwrap();
+    let doc = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
     let catalog = Bindings::from_value(&doc).unwrap().catalog();
     let balances = catalog.describe("account_balances").unwrap();
     assert_eq!(balances["format"], "hash");

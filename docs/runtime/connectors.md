@@ -249,9 +249,9 @@ The feature source ID contributes no text to the key.
 | `balance:` | `[tenant_id, account_id]` | `account_id = A1001`, `tenant_id = shop42` | `balance:shop42:A1001` |
 
 Use nonempty strings. Reserve `:` as the separator in a composite key.
-A single key may contain `:`. The [example](../examples.md#redis-composite-lookup)
-uses three prefixes on one Redis instance. Feature sources that share a prefix and
-the same ordered values address the same Redis entry.
+A single key may contain `:`. Feature sources that share a prefix and the
+same ordered values address the same Redis entry. Use distinct prefixes to
+keep unrelated values separate on the same instance.
 
 Put `lookup.keys` and the result declaration on each feature source.
 Redis reads current data only.
@@ -634,4 +634,5 @@ bindings suite. Tests against a deployed model server belong to its host.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-23 | Explain prefix isolation alongside the Redis key format. |
 | 2026-12-19 | Separate backend behavior from the binding format. |

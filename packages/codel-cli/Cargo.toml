@@ -15,7 +15,7 @@ file-sftp = ["codel/file-sftp"]
 file-hdfs = ["codel/file-hdfs"]
 
 [dependencies]
-codel-adapter-host = { path = "../codel-adapter-host" }
+codel-plugin-host = { path = "../codel-plugin-host" }
 codel-lang.workspace = true
 regex.workspace = true
 codel = { workspace = true, features = ["runtime"] }

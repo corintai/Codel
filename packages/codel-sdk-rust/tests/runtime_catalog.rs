@@ -468,19 +468,15 @@ fn only_an_explicit_matching_asset_can_satisfy_a_declaration() {
 fn example_provider_ids_name_the_backend_and_stay_out_of_the_catalog() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut documents = vec![Bindings::decode_yaml(FILE).unwrap()];
-    for domain in [
-        "risk",
-        "fraud",
-        "security",
-        "agent-governance",
-        "redis-lookup",
-    ] {
+    for domain in ["risk", "fraud", "security", "agent-governance"] {
         let path = root
             .join("examples/config")
             .join(domain)
             .join("bindings.yaml");
         documents.push(Bindings::decode_yaml(&std::fs::read(path).unwrap()).unwrap());
     }
+    let redis = include_bytes!("../../../tests/bindings/redis-lookup.yaml");
+    documents.push(Bindings::decode_yaml(redis).unwrap());
     for file in ["devices.json", "velocity.json"] {
         let bytes = std::fs::read(root.join("tests/bindings").join(file)).unwrap();
         documents.push(serde_json::from_slice(&bytes).unwrap());
