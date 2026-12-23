@@ -36,14 +36,14 @@ fn check(path: &Path) -> usize {
 }
 #[test]
 fn all_examples_compile() {
-    assert_eq!(
-        check(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/policies")
-                .as_path()
-        ),
-        5
-    )
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(check(&repo.join("examples/policies")), 4);
+}
+
+#[test]
+fn redis_lookup_fixture_compiles() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(check(&repo.join("tests/policies/redis-lookup")), 1);
 }
 
 #[test]
