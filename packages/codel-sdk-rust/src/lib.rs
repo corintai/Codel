@@ -73,7 +73,11 @@ pub use codel_runtime::{
 #[cfg(feature = "runtime")]
 mod policy_repository;
 #[cfg(feature = "runtime")]
+mod policy_workspace;
+#[cfg(feature = "runtime")]
 pub use policy_repository::{PolicyRepository, PolicySetPaths};
+#[cfg(feature = "runtime")]
+pub use policy_workspace::PolicyWorkspace;
 #[cfg(feature = "runtime")]
 mod repository;
 #[cfg(feature = "runtime")]

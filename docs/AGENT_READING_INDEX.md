@@ -33,6 +33,8 @@ Add when the task involves SDK or CLI usage in an application or workflow.
 
 - [SDK guides](sdk/README.md)
 - [CLI reference](cli/README.md)
+- [Policy plugin management and operation](cli/plugins.md)
+- [Plugin development and the Drools round trip](guides/plugin-development.md)
 
 Add when the task involves historical comparisons, offline backtesting or State simulation.
 

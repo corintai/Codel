@@ -1,6 +1,6 @@
 # Codel CLI
 
-[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Adapters](adapters.md) · [Agent tools](agent-tools.md)
+[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Plugins](plugins.md) · [Agent tools](agent-tools.md)
 
 ## Installation
 
@@ -64,7 +64,7 @@ export PATH="$HOME/tools/corint/bin:$PATH"
 ```
 
 The Bash installer uses the first applicable setting in this table.
-Supply absolute paths. The same prefix can hold [adapter plugins](adapters.md).
+Supply absolute paths. Use [`codel plugin`](plugins.md) to manage plugins and run policy import, export, verification and publication independently of the CLI location.
 
 | Setting | Executable |
 | --- | --- |
@@ -81,8 +81,8 @@ environment overrides are set, the installer warns and uses `CODEL_INSTALL_DIR`.
 
 To move an existing installation, rerun the installer for the new prefix,
 put its `bin` first in PATH and check `command -v codel`. Existing binaries
-and plugins elsewhere stay in place. Reinstall plugins under the same prefix
-and copy the relevant configuration and certificates before switching.
+and plugins elsewhere stay in place. Set `CORINT_INSTALL_PREFIX` to select the plugin registry.
+It defaults to `~/.corint`.
 `codel upgrade` keeps the active installation in its original location.
 Homebrew and npm manage their own directories. The [runtime home](#runtime-home-and-resource-catalog)
 still defaults to `~/.corint/codel/` and can be set with `CODEL_HOME` or `--home`.
@@ -519,8 +519,10 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-23 | Use one command group for plugin management and policy execution. |
 | 2026-12-22 | Explain standalone ownership, directory checks and catalog projection. |
 | 2026-12-22 | Document the Corint prefix, directory overrides and migration. |
+| 2026-12-23 | Document standalone plugin management. |
 | 2026-12-22 | Link to local adapter installation and package verification. |
 | 2026-12-22 | Use the generated starter policy for daemon commands. |
 | 2026-12-20 | Explain how to inspect endpoint declarations offline. |

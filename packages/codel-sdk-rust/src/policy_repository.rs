@@ -22,7 +22,7 @@ pub struct PolicySetPaths {
     pub tests: PathBuf,
 }
 
-fn invalid(path: &Path, reason: impl std::fmt::Display) -> Error {
+pub(super) fn invalid(path: &Path, reason: impl std::fmt::Display) -> Error {
     err("E_INVALID_IMPORT", format!("{}: {reason}", path.display()))
 }
 
@@ -67,7 +67,7 @@ fn check_tree(root: &Path, optional: bool) -> Result<()> {
     Ok(())
 }
 
-fn identifier(id: &str) -> bool {
+pub(super) fn identifier(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id

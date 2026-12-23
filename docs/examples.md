@@ -101,41 +101,13 @@ CODEL_LIBRARY="$PWD/target/debug/libcodel_ffi.$ext" PYTHONPATH=packages/codel-sd
   python3 -B packages/codel-sdk-python/examples/runtime-home/decision.py
 ```
 
-## Redis composite lookup
-
-The [policy](../examples/policies/redis-lookup/registry.yaml) compares a
-balance with a credit limit and checks whether the account is active. The [bindings](../examples/config/redis-lookup/bindings.yaml)
-use one Redis URL and three prefixes. All three feature sources declare
-`keys: [tenant_id, account_id]`. The balance query lists the account first
-in `where.all` to show that the predicates match by name.
-
-For the [sample request](../examples/policies/redis-lookup/request.json),
-the balance comes from a hash member and the limit from a scalar.
-The third lookup uses `GET account:shop42:A1001` and reads the JSON
-field `active` as `feature.account_active`. Use a disposable Redis instance for these demo keys.
-From the repository root, set `CODEL_REDIS_URL` to its URL and run the following.
-
-```sh
-p=examples/policies/redis-lookup
-b=examples/config/redis-lookup/bindings.yaml
-home=$(mktemp -d)
-codel --home "$home" catalog refresh --bindings "$b"
-codel --home "$home" compile -p "$p" --catalog "$home/catalog.json"
-redis-cli -u "$CODEL_REDIS_URL" HSET balance:shop42:A1001 outstanding 600
-redis-cli -u "$CODEL_REDIS_URL" SET limit:shop42:A1001 800
-redis-cli -u "$CODEL_REDIS_URL" SET account:shop42:A1001 '{"active":true}'
-codel --home "$home" execute -p "$p" --bindings "$b"
-```
-
-Resource Catalog generation and compilation work offline. The live decision is `PASS`.
-A balance above 800 gives `DECLINE`. An inactive account or any missing value gives `REVIEW`.
-
 ## Domain policies
 
+Point Decision's `repo3/corint` symlink at the [examples root](../examples/).
 Keep the same domain name across the three directories.
 
-- [policies](../examples/policies/) contains only policy sources. Point Decision's
-  `repo3/corint` symlink here. Decision loads `repo3/corint/<domain>`.
+- [policies](../examples/policies/) contains the sources for each domain.
+  Decision loads `repo3/corint/policies/<domain>`.
 - [config](../examples/config/) contains each domain’s Resource Bindings
   in `<domain>/bindings.yaml`. The example
   launcher selects each file explicitly. A host can also supply bindings from a database.
@@ -768,6 +740,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-23 | Keep the four business domains in the examples and move Redis lookup coverage to the runtime tests. |
 | 2026-12-22 | Document case ID conflicts and validation of legacy coverage labels. |
 | 2026-12-22 | Describe stable case IDs for scenario scripts and coverage. |
 | 2026-12-20 | Describe isolated database modes and migration. |

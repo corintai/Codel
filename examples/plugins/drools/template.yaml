@@ -1,0 +1,7 @@
+schema_version: 1
+enabled: true
+plugin:
+  id: drools-policy
+runtime:
+  mode: oneshot
+config: {}

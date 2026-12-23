@@ -9,7 +9,7 @@ members = [
     "packages/codel-runtime",
     "packages/codel-sdk-rust",
     "packages/codel-adapter-contract",
-    "packages/codel-adapter-host",
+    "packages/codel-plugin-host",
     "packages/codel-cli",
     "packages/codel-ffi",
     "tests",

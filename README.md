@@ -11,7 +11,7 @@ to apply and what action to request. Run the same policy in the CLI and
 your application to decide whether to approve a loan, challenge a login
 or let an agent spend a budget.
 
-[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [Interactive examples](#try-codel-in-your-terminal) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
+[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [Interactive examples](#try-codel-in-your-terminal) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
 
 ## Why Codel?
 
@@ -43,6 +43,11 @@ or let an agent spend a budget.
 6. **Policy as Code.** Version policies in Git, review diffs, audit changes
    and roll back to a previous revision. [Offline tests](examples/test/fraud/transfer-verification/fixtures.json)
    check both the decision and which services the policy called.
+
+7. **Policy plugins.** Import rules from an existing decision system as
+   Codel YAML and backtest changes locally. Plugins that support export
+   can turn edits back into the source format for review. Try the
+   [Drools example](#edit-drools-rules-with-codel).
 
 ## Install the CLI
 
@@ -181,6 +186,32 @@ the [sample applicant](examples/test/risk/credit-scoring/request.json) scores
 80 and receives `DECLINE`. At 79.99% the score drops to 45 and the decision
 changes to `REVIEW`. Use [backtesting](docs/cli/backtesting.md) to compare a
 proposed threshold against recorded requests.
+
+## Edit Drools rules with Codel
+
+The [sample plugin](examples/plugins/drools/drools.py) imports two
+[Drools rules](examples/plugins/drools/purchase.drl) into one Codel pipeline.
+Raise the review threshold from 100 to 120 in Codel and the plugin updates
+both DRL conditions, `>= 120` and `< 120`. A purchase of 110 now gets
+`APPROVE`, while 120 still gets `REVIEW`.
+
+Run the demo from the repository root with Bash, Python 3.9+ and Cargo.
+It creates a new `drools-demo/` directory with its own plugin registry.
+The original DRL stays intact. No JVM or database is required.
+
+```sh
+cargo build --locked -p codel-cli
+export PATH="$PWD/target/debug:$PATH"
+bash examples/plugins/drools/demo.sh
+cat drools-demo/exported/native/purchase.drl
+```
+
+The demo verifies the export offline, imports the new DRL and compares the
+result with the edited Codel files. It prints the DRL diff and decisions
+for six amounts. The example supports only this pair of complementary
+amount checks. See the [plugin usage guide](docs/cli/plugins.md) to inspect
+the results or the [development guide](docs/guides/plugin-development.md)
+to implement the conversion.
 
 ## Learn more
 

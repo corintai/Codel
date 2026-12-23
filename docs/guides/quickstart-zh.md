@@ -7,7 +7,7 @@
 
 Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你和 AI 智能体都可以用 YAML 编写策略，指定要获取哪些数据、应用哪些规则，以及请求执行哪些动作。同一份策略可以在命令行和应用中运行，用来判断是否批准贷款、登录时是否需要额外验证，或是否允许智能体动用预算。
 
-[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [交互式示例](#在终端体验-codel) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
+[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [交互式示例](#在终端体验-codel) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
 
 ## 为什么选择 Codel？
 
@@ -24,6 +24,8 @@ Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你�
 5. **确定性执行**　策略执行无需依赖大语言模型。对于同一版本的策略，只要输入、求值时间、状态和外部响应相同，决策结果就相同。[回放](../sdk/engine.md#replaying-an-execution)使用已记录的响应，无需再次调用外部服务。
 
 6. **Policy as Code**　策略即代码。用 Git 管理策略版本、审查差异、审计变更并回滚到历史版本。[离线测试](../../examples/test/fraud/transfer-verification/fixtures.json)既能验证决策结果，也能检查策略调用了哪些服务。
+
+7. **策略插件**　将已有决策系统中的规则导入为 Codel YAML，在本地回测策略变更。支持导出的插件还可以将修改后的策略转换回原系统的格式，供发布前审核。试试 [Drools 双向转换示例](#用-codel-修改-drools-规则)。
 
 ## 安装 CLI
 
@@ -128,6 +130,21 @@ target/debug/codel impact --offline -p examples/policies/risk rule.high_utilizat
 
 结果会列出 `repayment_risk` 规则集和 `credit_scoring` 流程。信用额度使用率达到 80% 时，这条规则会加 35 分。[示例申请人](../../examples/test/risk/credit-scoring/request.json)有两次逾期还款记录，总分为 80，审批结果为 `DECLINE`。当使用率降至 79.99% 时，总分降至 45，审批结果变为 `REVIEW`。可以用已记录的请求进行[回测](../cli/backtesting.md)，比较调整阈值前后的决策结果。
 
+## 用 Codel 修改 Drools 规则
+
+[示例插件](../../examples/plugins/drools/drools.py)将两条 [Drools 规则](../../examples/plugins/drools/purchase.drl)导入为一个 Codel 决策流程。把 Codel 中的人工复核阈值从 100 调高到 120，导出时插件会同步更新 DRL 中的两个条件，分别改为 `>= 120` 和 `< 120`。金额为 110 的交易会从人工复核变为通过（`APPROVE`），金额为 120 的交易仍需复核（`REVIEW`）。
+
+准备好 Bash、Python 3.9 或更高版本和 Cargo 后，在仓库根目录运行以下命令。脚本会新建 `drools-demo/` 目录并使用独立的插件注册表，保留原始 DRL 文件。运行示例无需 JVM 或数据库。
+
+```sh
+cargo build --locked -p codel-cli
+export PATH="$PWD/target/debug:$PATH"
+bash examples/plugins/drools/demo.sh
+cat drools-demo/exported/native/purchase.drl
+```
+
+脚本会离线复核导出结果，再将新的 DRL 导入 Codel，与修改后的策略文件逐一比对。终端会显示 DRL 的变更和六个金额对应的决策结果。示例只支持这对互补的金额判断条件。参阅[插件使用指南](../cli/plugins.md)查看运行结果，或阅读[插件开发指南](plugin-development.md)了解如何实现双向转换。
+
 ## 了解更多
 
 - [编写策略](policy-authoring.md) · [浏览示例](../examples.md) · [业务决策建模](../domain-modeling.md)
@@ -143,6 +160,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-23 | 同步策略插件特性、Drools 双向转换演示和插件使用与开发指南。 |
 | 2026-12-22 | 更新默认安装目录与自定义路径用法。 |
 | 2026-12-22 | 首次决策和 SDK 示例共用 CLI 生成的入门策略。 |
 | 2026-12-22 | 同步英文 README 的章节、示例和链接，按六大核心特点介绍 Codel。 |
