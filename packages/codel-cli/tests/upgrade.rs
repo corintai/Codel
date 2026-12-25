@@ -2,6 +2,9 @@
 //! Each test runs a private executable, never the developer's installed binary.
 #![cfg(unix)]
 
+#[path = "common/executable.rs"]
+mod executable;
+
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -94,7 +97,7 @@ impl Fixture {
         let dir = root.path();
         let exe = dir.join(relative);
         fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_codel"), &exe).unwrap();
+        executable::copy_cli(&exe);
         fs::write(dir.join("version.json"), release().to_string()).unwrap();
         script(
             &dir.join("curl"),
