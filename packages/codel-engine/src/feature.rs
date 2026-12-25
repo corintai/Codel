@@ -257,6 +257,9 @@ fn aggregate(d: &V, rows: &[&V], input: Option<&str>) -> Result<V> {
     if method == "DISTINCT" {
         let mut keys = BTreeSet::new();
         for x in data {
+            if input.is_some_and(|ty| !matches_type(x, ty)) {
+                return Err(provider_error("invalid distinct input"));
+            }
             scalar(x)?;
             // JSON numeric equality includes 1 == 1.0 and -0.0 == 0.
             keys.insert(match x.as_f64() {
@@ -326,7 +329,16 @@ impl Run<'_> {
         if kind == "LOOKUP" {
             let lookup = &d["lookup"];
             let key = self.values(&lookup["equals"]).await?;
-            let field = lookup["field"].as_str().unwrap_or(id);
+            if self.p.types.string_lookups.contains(id) {
+                let composite = pairs(&key).count() > 1;
+                if pairs(&key).any(|(_, x)| {
+                    x.as_str()
+                        .is_none_or(|s| s.is_empty() || (composite && s.contains(':')))
+                }) {
+                    return Err(err("E_BINDING", "invalid Lookup key component"));
+                }
+            }
+            let field = lookup_field(id, lookup);
             let raw = self
                 .call("lookup", id, d, json!({"key":key,"field":field}))
                 .await?;
@@ -377,7 +389,11 @@ impl Run<'_> {
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
         let mut args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
-        self.p.bind_query_args(id, &plan.entity, &mut args);
+        // A live adapter carries this information on the response (or in
+        // the failure evidence). Preserve the unbound call for raw replay.
+        if self.p.catalog_revision.is_some() {
+            self.p.bind_query_args(id, &plan.entity, &mut args);
+        }
         let v = self.call("feature", id, d, args).await?;
         let input = self.p.feature_inputs.get(id).map(String::as_str);
         if let Some(ts) = v["timestamp"].as_str() {
@@ -400,27 +416,74 @@ impl Run<'_> {
         let (ts, rows) = feature_rows(&v)?;
         let mut selected = vec![];
         let mut earliest = None;
+        let mut invalid_publication = false;
+        let mut event_error = None;
+        let publication = d["available_at_field"].as_str().or_else(|| {
+            self.p
+                .source_publications
+                .get(&plan.entity)
+                .map(String::as_str)
+        });
+        let types = self.p.row_types.get(id);
+        let declared = |field: &str| {
+            types
+                .and_then(|fields| fields.get(field))
+                .map(String::as_str)
+        };
+        let row_time = |row: &V, field: &str| {
+            let value = &row[field];
+            if declared(field).is_some_and(|ty| match ty {
+                "INTEGER" => value.as_i64().is_none(),
+                "STRING" => !value.is_string(),
+                _ => true,
+            }) {
+                return Err(provider_error("invalid timestamp"));
+            }
+            timestamp(value)
+        };
+        // A catalog may select an equality other than the one lowered
+        // into dimension. Check that access key before the business filters.
+        let access = self.p.access_predicates.get(id).copied();
+        let (key_field, key_value) = access.map_or((plan.dimension.as_str(), &dimension), |i| {
+            (conditions[i].0[0].as_str(), &conditions[i].2)
+        });
         let cutoff = i128::from(self.record.as_of) * NANOS;
         'rows: for row in rows {
-            let key = &row[text(&d["dimension"])];
-            if key.is_null() || !equal(key, &dimension)? {
+            let key = &row[key_field];
+            // Comparison promotes numeric operands, never the stored column.
+            if !key.is_null() && declared(key_field).is_some_and(|ty| !matches_type(key, ty)) {
+                return Err(failure("invalid predicate input"));
+            }
+            if key.is_null() || !equal(key, key_value)? {
                 continue;
             }
-            if let Some(field) = d["available_at_field"].as_str() {
-                let visible = timestamp(&row[field]).map_err(|_| {
-                    err(
-                        "E_AS_OF_UNAVAILABLE",
-                        "missing or invalid availability timestamp",
-                    )
-                })?;
-                if visible > cutoff {
+            if access.is_some() {
+                let field = &plan.dimension;
+                let value = &row[field];
+                if value.is_null() {
+                    continue;
+                }
+                if declared(field).is_some_and(|ty| !matches_type(value, ty)) {
+                    return Err(failure("invalid predicate input"));
+                }
+                if !equal(value, &dimension)? {
                     continue;
                 }
             }
-            for (path, op, x, pattern) in &conditions {
+            for (i, (path, op, x, pattern)) in conditions.iter().enumerate() {
+                if Some(i) == access {
+                    continue;
+                }
                 let Some(left) = eval::lookup(row, path)? else {
                     continue 'rows;
                 };
+                if !left.is_null()
+                    && types
+                        .and_then(|fields| fields.get(&path[0]))
+                        .is_some_and(|ty| !matches_type(left, ty))
+                {
+                    return Err(failure("invalid predicate input"));
+                }
                 let matches = if x.is_null() {
                     if left.is_object() || left.is_array() {
                         return Err(failure("null comparison requires scalar"));
@@ -440,7 +503,24 @@ impl Run<'_> {
                     continue 'rows;
                 }
             }
-            let t = timestamp(&row[ts])?;
+            if let Some(field) = publication {
+                let Ok(visible) = row_time(row, field) else {
+                    // A later row may still fail a business predicate type check.
+                    invalid_publication = true;
+                    continue;
+                };
+                if visible > cutoff {
+                    continue;
+                }
+            }
+            let t = match row_time(row, ts) {
+                Ok(t) => t,
+                Err(error) => {
+                    // A later matching row can still lack publication evidence.
+                    event_error = Some(error);
+                    continue;
+                }
+            };
             if kind == "TEMPORAL" {
                 earliest = Some(t.min(earliest.unwrap_or(t)));
                 continue;
@@ -449,6 +529,15 @@ impl Run<'_> {
                 continue;
             }
             selected.push(row)
+        }
+        if invalid_publication {
+            return Err(err(
+                "E_AS_OF_UNAVAILABLE",
+                "missing or invalid availability timestamp",
+            ));
+        }
+        if let Some(error) = event_error {
+            return Err(error);
         }
         if kind == "TEMPORAL" {
             let unit = match text(&d["unit"]) {

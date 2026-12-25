@@ -26,6 +26,11 @@ pub type BatchReader<'a> = dyn Fn(&[Call]) -> Vec<Result<V>> + Send + Sync + 'a;
 /// Implement one scoped host binding. A commit must compare every observed revision
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
+    /// Resolve trusted signatures before evaluating expressions. Ordinary
+    /// callbacks already receive a prepared program from their host.
+    fn bound_program(&self, _program: &Program) -> Result<Option<std::sync::Arc<Program>>> {
+        Ok(None)
+    }
     fn call(&self, call: &Call) -> Result<V>;
     /// Return a trusted scalar signature without exposing the delivery configuration.
     fn action_parameter_type(&self, _destination: &str, _key: &str) -> Option<&str> {
@@ -126,6 +131,14 @@ pub struct Record {
     )]
     pub catalog_revision: Option<String>,
     pub facts: V,
+    /// Exact JSON for numeric overrides on rejected inputs, including siblings missing from
+    /// decoded facts (for example a fractional token rounded to an integer).
+    /// Never present on an accepted input.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rejected_facts: BTreeMap<String, String>,
+    /// Original fields on ordinary records whose fractions rounded to integers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub numeric_facts: BTreeMap<String, String>,
     pub as_of: i64,
     pub observations: Vec<Observation>,
     /// Absent on legacy recordings which inferred tracing from the events.
@@ -275,6 +288,12 @@ pub fn record_detailed(
 ) -> (Record, ExecutionDetails) {
     let request = provider.begin_request();
     let mut details = trace::Tree::default();
+    let binding = provider.bound_program(p);
+    let p = binding
+        .as_ref()
+        .ok()
+        .and_then(|p| p.as_deref())
+        .unwrap_or(p);
     let mut run = new_run(
         p,
         driver::Driver::Inline(request.as_deref().unwrap_or(provider)),
@@ -285,7 +304,10 @@ pub fn record_detailed(
         false,
         None,
     );
-    let result = driver::complete(run.decision(Some(&mut details)));
+    let result = binding
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|_| driver::complete(run.decision(Some(&mut details))));
     let cache = std::mem::take(&mut run.cache);
     let record = run.finish(result);
     let mut details = details.finish();
@@ -305,6 +327,8 @@ pub fn prepare(
     facts: V,
     as_of: i64,
 ) -> Result<(V, Option<Call>)> {
+    let bound = provider.bound_program(p)?;
+    let p = bound.as_deref().unwrap_or(p);
     let request = provider.begin_request();
     let mut run = new_run(
         p,
@@ -326,6 +350,8 @@ pub fn feature_values(
     facts: V,
     as_of: i64,
 ) -> Result<V> {
+    let bound = provider.bound_program(p)?;
+    let p = bound.as_deref().unwrap_or(p);
     for id in ids {
         p.get("feature", id)?;
     }
@@ -378,6 +404,8 @@ fn new_run<'a>(
         baseline: BTreeMap::new(),
         formula: false,
         record: Record {
+            rejected_facts: Default::default(),
+            numeric_facts: Default::default(),
             action_types: Default::default(),
             limits,
             revision: p.revision.clone(),
@@ -402,8 +430,16 @@ async fn run_policy(
     trace: bool,
     diagnostics: Option<&mut Vec<V>>,
 ) -> Record {
+    let binding = match &provider {
+        driver::Driver::Inline(host) => host.bound_program(p),
+        driver::Driver::Deferred(_) => Ok(None),
+    };
     let mut run = new_run(
-        p,
+        binding
+            .as_ref()
+            .ok()
+            .and_then(|p| p.as_deref())
+            .unwrap_or(p),
         provider,
         facts,
         as_of,
@@ -412,7 +448,10 @@ async fn run_policy(
         trace,
         diagnostics,
     );
-    let result = run.decision(None).await;
+    let result = match &binding {
+        Ok(_) => run.decision(None).await,
+        Err(e) => Err(e.clone()),
+    };
     run.finish(result)
 }
 impl Run<'_> {
@@ -424,6 +463,69 @@ impl Run<'_> {
         self.record
     }
 }
+impl Record {
+    /// After number_rejection has checked a tape, keep the tokens that
+    /// would lose their original numeric classification on reuse.
+    /// A previous rejection may now be a valid NUMBER request.
+    pub fn inherit_input_numbers(&mut self, source: &Self) {
+        self.numeric_facts.clone_from(&source.numeric_facts);
+        for (key, text) in &source.rejected_facts {
+            if serde_json::from_str(text).is_ok_and(request::rounded_integer) {
+                self.numeric_facts.insert(key.clone(), text.clone());
+            }
+        }
+    }
+
+    /// Recheck the original tokens against the selected policy. The stored
+    /// error itself is never used as proof of rejection.
+    pub fn number_rejection(&self, p: &Program, trace: bool) -> Result<Option<Self>> {
+        let bad = || err("E_REPLAY", "invalid rejected input evidence").stage("replay");
+        let mut rejected = false;
+        if !self.numeric_facts.is_empty() && !self.rejected_facts.is_empty() {
+            return Err(bad());
+        }
+        for (name, source) in self.rejected_facts.iter().chain(&self.numeric_facts) {
+            check_unique_json(source.as_bytes()).map_err(|_| bad())?;
+            let raw: &serde_json::value::RawValue =
+                serde_json::from_str(source).map_err(|_| bad())?;
+            if !request::contains_number(raw)
+                || (!self.numeric_facts.is_empty() && !request::rounded_integer(raw))
+                || !request::matches_decoded(raw, self.facts.get(name))
+            {
+                return Err(bad());
+            }
+            if request::field(&p.input["fields"][name], raw).is_err()
+                || serde_json::from_str::<serde_json::Value>(raw.get()).is_err()
+            {
+                rejected = true;
+            }
+        }
+        if !rejected {
+            return Ok(None);
+        }
+        let mut evidence = self.rejected_facts.clone();
+        evidence.extend(self.numeric_facts.clone());
+        Ok(Some(Self {
+            numeric_facts: Default::default(),
+            action_types: Default::default(),
+            limits: self.limits.clone(),
+            revision: p.revision.clone(),
+            catalog_revision: p.catalog_revision.clone(),
+            facts: self.facts.clone(),
+            rejected_facts: evidence,
+            as_of: self.as_of,
+            observations: vec![],
+            trace_enabled: Some(trace),
+            trace: if trace {
+                vec![json!({"path":[],"event":"error","data":"E_INPUT_SCHEMA"})]
+            } else {
+                vec![]
+            },
+            result: Err(request::invalid()),
+        }))
+    }
+}
+
 /// Replay through a closed, ordered tape. No live provider is accepted.
 pub fn replay(p: &Program, rec: &Record) -> Result<Record> {
     verify_record(p, rec, false, || false)
@@ -459,6 +561,12 @@ fn verify_record(
         .stage("replay"));
     }
     let reproduce = |trace| {
+        if let Some(rejection) = rec.number_rejection(p, trace)? {
+            return Ok(rejection);
+        }
+        if !rec.rejected_facts.is_empty() {
+            return Err(mismatch());
+        }
         let mut tape = rec.observations.iter();
         let mut actual = driver::evaluate_frozen(
             p,
@@ -486,8 +594,26 @@ fn verify_record(
         if tape.len() != 0 {
             return Err(mismatch());
         }
+        // Earlier fixtures used the numeric preflight diagnostic without
+        // retaining tokens. Accept it only when the saved input itself
+        // independently reproduces a numeric rejection.
+        if rec.result == Err(request::invalid())
+            && actual
+                .result
+                .as_ref()
+                .is_err_and(|e| e.code == "E_INPUT_SCHEMA")
+            && request::object(
+                &p.input["fields"],
+                &serde_json::value::to_raw_value(&rec.facts).map_err(|_| mismatch())?,
+            )
+            .is_err()
+        {
+            actual.result = Err(request::invalid());
+        }
         // Older recordings did not carry dynamic signatures. A bound program
         // still validates them, but the returned wire representation stays intact.
+        // number_rejection already checked these tokens against the saved facts.
+        actual.numeric_facts.clone_from(&rec.numeric_facts);
         if rec.action_types.is_empty() {
             actual.action_types.clear();
         }
@@ -754,7 +880,7 @@ impl<'a> Run<'a> {
             // Evaluate against the snapshot before any assignment.
             let p = self.p;
             let mut values = self
-                .values_at(set, |key, e| match rule {
+                .values_at(set, Some(&p.types.variables), |key, e| match rule {
                     Some(id) => p.locate(e, "rule", id, &format!("/set/{key}")),
                     None => e,
                 })
@@ -1095,8 +1221,8 @@ impl<'a> Run<'a> {
                 intent.as_object_mut().unwrap().remove("to");
                 let decl = self.p.get("action", text(&intent["action"]))?;
                 if let Some(params) = intent.get_mut("params") {
-                    *params = self.values(params).await?;
-                    for (key, value) in pairs(params) {
+                    for (key, value) in params.as_object_mut().unwrap() {
+                        *value = self.value(value).await?;
                         self.check_action_parameter(decl, key, value)?;
                     }
                 }

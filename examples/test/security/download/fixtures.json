@@ -6,7 +6,7 @@
     "graph.session_links": {"complete": true, "count": 1},
     "lookup.daily_mb": {"found": true, "value": 1200},
     "feature.downloads": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.download_days": [
       {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-11-01T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
@@ -15,28 +15,28 @@
     "state.download_flags": {"found": true, "revision": "r1", "value": 1},
     "commit": {"committed": true},
     "feature.used_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.p95_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.device_count": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.average_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.min_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.median_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.max_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.spread_mb": [
-      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "staff", "size_mb": 150, "device": "a", "occurred_at": 1767175200, "posted_at": 1767175230}
     ]
   },
   "calls": [

@@ -150,6 +150,34 @@ fn scan(
     Ok((count, format!("{:x}", hash.finalize())))
 }
 
+// A valid Event may contain a number beyond the JSON Value range.
+// Preserve the original bytes for per-policy checks. Only facts may defer
+// numeric decoding. The envelope and all observations remain strict.
+pub(super) fn row_value(bytes: &[u8]) -> Result<Value> {
+    use serde_json::value::RawValue;
+    if let Ok(value) = serde_json::from_slice(bytes) {
+        return Ok(value);
+    }
+    let bad = |_| err("E_DATASET", "invalid event").stage("validate");
+    let mut envelope: BTreeMap<String, &RawValue> = serde_json::from_slice(bytes).map_err(bad)?;
+    let invalid = || err("E_DATASET", "invalid event").stage("validate");
+    let facts = envelope.remove("facts").ok_or_else(invalid)?;
+    let mut row = serde_json::from_slice::<Value>(&serde_json::to_vec(&envelope).map_err(bad)?)
+        .map_err(bad)?;
+    if row["kind"] != "event" {
+        return Err(invalid());
+    }
+    let fields: BTreeMap<String, &RawValue> = serde_json::from_str(facts.get()).map_err(bad)?;
+    row["facts"] = Value::Object(
+        fields
+            .into_iter()
+            .map(|(key, v)| Ok((key, codel_lang::request::event_value(v)?)))
+            .collect::<serde_json::Result<_>>()
+            .map_err(bad)?,
+    );
+    Ok(row)
+}
+
 // The scanner has already rejected duplicate keys. Use a closed envelope
 // and keep the SDK EventRow independent of the file protocol.
 pub(super) fn decode_event(mut value: Value) -> Result<EventRow> {
@@ -195,7 +223,7 @@ pub(super) fn validate(
             .prepare("INSERT INTO rows(id,line,as_of) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")
             .map_err(spool_error)?;
         scan(ctx, &options.dataset, 0, |buf| {
-            let raw: Value = serde_json::from_slice(buf).map_err(|_| invalid())?;
+            let raw = row_value(buf)?;
             let is_event = match raw["kind"].as_str() {
                 Some("event") => true,
                 Some("record") => false,
@@ -218,6 +246,8 @@ pub(super) fn validate(
                     err("E_USAGE", "invalid backtest arguments for dataset").stage("arguments")
                 );
             }
+            // Candidate and Event input failures belong to the affected
+            // side. Only malformed baseline Records invalidate the dataset.
             let (id, as_of) = if is_event {
                 let row = decode_event(raw)?;
                 if options.initial_state.is_some() {
@@ -230,6 +260,9 @@ pub(super) fn validate(
                 (row.id, row.as_of)
             } else {
                 let row: Envelope = serde_json::from_value(raw).map_err(|_| invalid())?;
+                if let Some(baseline) = plan.baseline {
+                    baseline.check_record_numbers(buf, &["record", "facts"], &row.record)?;
+                }
                 if row.schema_version != super::SCHEMA_VERSION
                     || row.kind != "record"
                     || row.id.trim().is_empty()

@@ -3,6 +3,126 @@ use codel_compiler::ContractTypes;
 use codel_lang::{pairs, scalar_type, Expression, Part};
 
 impl ResourceCatalog {
+    /// Install the same logical signatures and response projections for
+    /// offline evaluation and live providers. Custom routes have no Catalog.
+    pub fn bind_program(&self, original: &Program) -> Result<Program> {
+        self.project_program(original, None)
+    }
+
+    pub(crate) fn project_program(
+        &self,
+        original: &Program,
+        live: Option<&RuntimeConfig>,
+    ) -> Result<Program> {
+        let (features, types) = self.validate_for(original, &original.requirements(), live)?;
+        let skip = |id: &str| live.is_some_and(|cfg| cfg.registry.is_custom(id));
+        let mut p = original.clone();
+        p.feature_types = features;
+        p.types = types;
+        p.catalog_revision = live.is_none().then(|| self.revision().to_owned());
+        p.source_timestamps.clear();
+        p.source_publications.clear();
+        p.row_types.clear();
+        p.access_predicates.clear();
+        p.feature_inputs.clear();
+        for (id, query) in &p.queries {
+            if p.get("feature", id)?["enabled"] == false {
+                continue;
+            }
+            if skip(&query.entity) {
+                continue;
+            }
+            if let Some(source) = self.describe(&query.entity) {
+                if let Some(field) = &query.field {
+                    if let Some(ty) = source["fields"][field]["type"].as_str() {
+                        p.feature_inputs.insert(id.clone(), ty.into());
+                    }
+                }
+                if let Some(field) = source["available_at"].as_str() {
+                    p.source_publications
+                        .insert(query.entity.clone(), field.into());
+                }
+                let decl = p.get("feature", id)?;
+                let mode = if decl["type"] == "TEMPORAL" {
+                    "temporal"
+                } else {
+                    "aggregate"
+                };
+                let publication = decl["available_at_field"]
+                    .as_str()
+                    .or(source["available_at"].as_str());
+                let mut columns: codel_lang::FieldTypes = query
+                    .predicates
+                    .iter()
+                    .filter_map(|pred| {
+                        let [field] = pred.path.as_slice() else {
+                            return None;
+                        };
+                        Some((
+                            field.clone(),
+                            source["fields"][field]["type"].as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect();
+                for field in [
+                    Some(query.dimension.as_str()),
+                    source["timestamp"].as_str(),
+                    publication,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if let Some(ty) = source["fields"][field]["type"].as_str() {
+                        columns.insert(field.to_owned(), ty.to_owned());
+                    }
+                }
+                if let Some(i) = query.access_predicate(|field| {
+                    items(&source[mode]["dimensions"])
+                        .iter()
+                        .any(|v| v == field)
+                }) {
+                    p.access_predicates.insert(id.clone(), i);
+                }
+                p.row_types.insert(id.clone(), columns);
+                if let Some(timestamp) = source["timestamp"].as_str() {
+                    p.source_timestamps
+                        .insert(query.entity.clone(), timestamp.into());
+                }
+            }
+        }
+        for (id, decl) in p.resources.get("feature").into_iter().flatten() {
+            if decl["type"] != "LOOKUP" || decl["enabled"] == false {
+                continue;
+            }
+            let field = codel_lang::lookup_field(id, &decl["lookup"]);
+            if skip(text(&decl["from"])) {
+                continue;
+            }
+            if let Some(source) = self.describe(text(&decl["from"])) {
+                let output = source.get("value").unwrap_or(&source["fields"][field]);
+                if let Some(ty) = output["type"].as_str() {
+                    p.feature_inputs.insert(id.clone(), ty.into());
+                }
+            }
+        }
+        // Raw live calls retain their source identity for positional replay.
+        // Runtime::attach_evidence projects the journal before hashing it.
+        if live.is_some() {
+            return Ok(p);
+        }
+        for kind in ["list", "model", "state", "action"] {
+            for d in p
+                .resources
+                .get_mut(kind)
+                .into_iter()
+                .flat_map(|group| group.values_mut())
+            {
+                self.bind_declaration(kind, d);
+            }
+        }
+        Ok(p)
+    }
+
     pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
         self.checked_feature_types(p, required).map(drop)
     }
@@ -13,6 +133,15 @@ impl ResourceCatalog {
         p: &Program,
         required: &BTreeMap<(String, String), bool>,
     ) -> Result<BTreeMap<String, String>> {
+        self.execution_types(p, required)
+            .map(|(features, _)| features)
+    }
+
+    pub fn execution_types(
+        &self,
+        p: &Program,
+        required: &BTreeMap<(String, String), bool>,
+    ) -> Result<(codel_lang::FieldTypes, codel_lang::ExecutionTypes)> {
         self.validate_for(p, required, None)
     }
     // Live activation has separate custom routes and an opt-in delivery phase.
@@ -21,7 +150,8 @@ impl ResourceCatalog {
         p: &Program,
         required: &BTreeMap<(String, String), bool>,
         live: Option<&RuntimeConfig>,
-    ) -> Result<BTreeMap<String, String>> {
+    ) -> Result<(codel_lang::FieldTypes, codel_lang::ExecutionTypes)> {
+        let mut string_lookups = std::collections::BTreeSet::new();
         let mut types = ContractTypes::default();
         let skip = |id: &str| live.is_some_and(|cfg| cfg.registry.is_custom(id));
         for ((kind, id), write) in required {
@@ -37,6 +167,9 @@ impl ResourceCatalog {
             }
             let info = self.find(source, Capability::required(op, d)?)?;
             check_resource(info, p, op, id, d, &mut types)?;
+            if op == "lookup" && keyed_lookup(info) {
+                string_lookups.insert(id.clone());
+            }
             if *write {
                 self.find(source, Write)?;
             }
@@ -108,7 +241,18 @@ impl ResourceCatalog {
                 }
             }
         }
-        types.checked_feature_types(p)
+        let (features, variables) = types.checked_types(p)?;
+        Ok((
+            features,
+            codel_lang::ExecutionTypes {
+                variables,
+                string_lookups,
+                params: types.params,
+                responses: types.responses,
+                lists: types.lists,
+                states: types.states,
+            },
+        ))
     }
 }
 fn mismatch(label: &str, detail: &str) -> Error {
@@ -183,9 +327,14 @@ fn template<'a>(p: &'a Program, value: &V) -> &'a str {
         .and_then(|s| p.templates.get(s))
         .map(Vec::as_slice)
     {
-        return fact(p, s);
+        if let Expression::FieldAccess(parts) = &p.expressions[s] {
+            return fact(p, &parts.join("."));
+        }
     }
     scalar_type(value)
+}
+fn keyed_lookup(c: &V) -> bool {
+    c.get("value").is_some() || c.get("format").is_some()
 }
 fn check_resource(
     c: &V,
@@ -213,7 +362,7 @@ fn check_resource(
             {
                 return Err(bad("lookup.where keys differ from contract"));
             }
-            let keyed = c.get("value").is_some() || c.get("format").is_some();
+            let keyed = keyed_lookup(c);
             for (k, x) in pairs(equals) {
                 assign(
                     &format!("{label}.{k}"),
@@ -230,12 +379,14 @@ fn check_resource(
                     return Err(bad("composite Redis key components cannot contain ':'"));
                 }
             }
-            let field = d["lookup"]["field"].as_str();
+            let query = &d["lookup"];
             let result = match c.get("value") {
-                Some(_) if field.is_some() => return Err(bad("scalar lookup takes no field")),
+                Some(_) if query.get("field").is_some() => {
+                    return Err(bad("scalar lookup takes no field"))
+                }
                 Some(value) => value,
                 None => {
-                    let name = field.unwrap_or(id);
+                    let name = codel_lang::lookup_field(id, query);
                     c["fields"]
                         .get(name)
                         .ok_or_else(|| bad(&format!("unknown lookup field {name}")))?
@@ -260,7 +411,16 @@ fn check_resource(
             {
                 return Err(bad("unsupported dimension"));
             }
-            assign(
+            // Lowering an equality into the access dimension must not
+            // narrow the comparison rules for numeric operands.
+            let compare = |name: &str, value: &str, ty: &str| {
+                if value == "NUMBER" && ty == "INTEGER" {
+                    Ok(())
+                } else {
+                    assign(name, value, ty)
+                }
+            };
+            compare(
                 label,
                 template(p, &d["dimension_value"]),
                 column(&q.dimension)?,
@@ -273,7 +433,23 @@ fn check_resource(
                     .as_str()
                     .ok_or_else(|| bad("missing source timestamp"))?,
             )?;
+            if !temporal && c["requires_available_at"] == true && d["available_at_field"].is_null()
+            {
+                return Err(bad("missing publication timestamp"));
+            }
             if let Some(field) = d["available_at_field"].as_str() {
+                if c["available_at"]
+                    .as_str()
+                    .is_some_and(|mapped| mapped != field)
+                {
+                    return Err(bad("publication timestamp differs from Catalog"));
+                }
+                if !temporal
+                    && c.get("requires_available_at").is_some()
+                    && column(field)? != "INTEGER"
+                {
+                    return Err(bad("publication timestamp must be INTEGER seconds"));
+                }
                 if !matches!(column(field)?, "INTEGER" | "STRING") {
                     return Err(bad("invalid publication timestamp type"));
                 }
@@ -296,10 +472,10 @@ fn check_resource(
                     assign(field, ty, "STRING")?;
                 }
                 let check = |v: &str| {
-                    if v == "null" || v == "NUMBER" && ty == "INTEGER" {
+                    if v == "null" {
                         Ok(())
                     } else {
-                        assign(&format!("{label}.{field}"), v, ty)
+                        compare(&format!("{label}.{field}"), v, ty)
                     }
                 };
                 match &pred.operand {

@@ -38,7 +38,9 @@ types, defaults or permissions.
 ## Policy and host checks
 
 The host validates the Catalog format, revision and binding configuration
-before supplying the logical contracts. Policy validation uses the published
+before supplying the logical contracts. Reject incompatible combinations
+of operations and visibility settings with `E_BINDING` before publishing
+a Catalog. Every advertised operation must support those settings. Policy validation uses the published
 names, capabilities, signatures, constraints and types below. No connection
 details or credentials are needed to check a policy against a Catalog.
 Without a Catalog, check all types known from the policy and input schema.
@@ -109,7 +111,7 @@ Only the ordered `keys` list belongs inside `lookup`.
 | `fields` with `format: hash` | String keys | One named hash member. |
 | `fields` with `format: json` | String keys | One top-level member of a JSON object. |
 
-Resolve named results using the [Feature defaults](feature.md#field-selection).
+Resolve named results using the [Lookup field rules](feature.md#lookup-keys-and-fields).
 The field must exist in the entry. Reject a nested path, an undeclared
 member or any other format. A string-key source supports lookup only.
 Its keys identify the record independently of the named result fields.
@@ -129,8 +131,10 @@ positive literals. For a string `subject`, both `subject == -1` and
 Read `feature_sources.<name>.timestamp` for [event time](feature.md#event-time).
 It names one `INTEGER` or `STRING` field in `fields`. Reject a missing,
 unknown or incompatible field with `E_BINDING`. A lookup-only source
-omits `timestamp`. If a query names an `available_at` field, also check
-that it is an `INTEGER` or `STRING` field. For example, both operations below use `placed_at`
+omits `timestamp`. For a source that publishes `available_at`, use the
+[publication rules](feature.md#time-windows) for both live and offline
+rows. Check that any publication field named by the query or source
+is an `INTEGER` or `STRING` field. For example, both operations below use `placed_at`
 even if the order was updated later.
 
 ```yaml
@@ -188,7 +192,8 @@ against the published response. Apply [Service output and failure rules](service
 even when deployment checks are deferred to the host.
 
 For each `model` step match every argument name and type to `inputs`.
-Type each field read using `outputs`. The host validates the entire result.
+Type each field read using `outputs`. Validate the entire
+[logical prediction](model.md#reading-a-prediction) after projection.
 Deployment paths and model versions are outside the public signature.
 
 ## Action

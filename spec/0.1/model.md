@@ -41,6 +41,12 @@ Sibling reads in a parallel group cannot depend on each other.
 
 Run inference once when the step executes. Two steps using the same asset
 are separate calls. Read the stored scalar `model.<step_id>.<field>`.
+With a Catalog, project the response to exactly the published outputs
+before checking scalar values. Apply the same projection to live, offline,
+parallel and replayed calls, including when forwarding the whole prediction
+as an object. Discard extra fields even if they contain nulls or objects.
+An output named `error` is a regular prediction field. Its string value
+does not change a successful call into a transport failure.
 The host checks each published output against its non-null type. Missing,
 nonfinite or mistyped fields are provider errors. Reject unknown output
 names against the Catalog, including in null tests.

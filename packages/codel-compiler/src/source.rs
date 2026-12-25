@@ -395,7 +395,13 @@ fn check(k: &str, v: &V) -> Result<()> {
         } else {
             "E_INVALID_STRUCTURE"
         };
-        let mut er = err(code, format!("invalid {k} document at {path}")).stage("validate");
+        let message = if k == "authoring" && path.contains("/lookup/where") {
+            "lookup.where requires a scalar literal or a dotted fact path without array indices"
+                .into()
+        } else {
+            format!("invalid {k} document at {path}")
+        };
+        let mut er = err(code, message).stage("validate");
         er.field = path;
         return Err(er);
     }
@@ -566,7 +572,10 @@ pub(super) fn validate_documents(
         if let Some(table) = d.get("table") {
             table_shape(table)?;
         }
-        super::feature::expand(d, expansion)?;
+        super::feature::expand(d, expansion).map_err(|mut e| {
+            e.span = spans.get(i).and_then(|m| m.get(&e.field)).copied();
+            e
+        })?;
         normalize_resources(d)?;
     }
     Ok(docs)
@@ -615,6 +624,50 @@ mod tests {
         normalized(&expanded[0]).unwrap();
         assert_eq!(expanded[0]["feature"][0]["type"], "EXPRESSION");
         assert_eq!(expanded[0]["feature"][0]["method"], "EXPRESSION");
+    }
+
+    #[test]
+    fn lookup_indices_are_rejected_in_both_document_shapes() {
+        for predicate in [
+            json!("id == facts.ids[0]"),
+            json!({"all":["id == facts.ids[0]"]}),
+        ] {
+            let doc = json!({"feature":[{"id":"f","from":"source","lookup":{"where":predicate}}]});
+            assert_eq!(
+                check("authoring", &doc).unwrap_err().code,
+                "E_INVALID_STRUCTURE"
+            );
+        }
+        let indexed = json!({"feature":[{"type":"LOOKUP","id":"f","from":"source","lookup":{"equals":{"id":"${facts.ids[0]}"}}}]});
+        assert!(normalized(&indexed).is_err());
+        let literal = json!({"feature":[{"id":"f","from":"source","lookup":{"where":"id == 'facts.ids[0]'"}}]});
+        check("authoring", &literal).unwrap();
+        normalized(&validate(&literal.to_string()).unwrap()[0]).unwrap();
+    }
+
+    #[test]
+    fn lookup_schemas_allow_long_identifiers_and_preserve_field_omission() {
+        let id = "a".repeat(64);
+        let mut source = json!({"feature":[{"id":id,"from":"data","lookup":{"where":"id == 5"}}]});
+        for field in [None, Some(json!(id)), Some(json!("score"))] {
+            if let Some(name) = &field {
+                source["feature"][0]["lookup"]["field"] = name.clone();
+            }
+            check("authoring", &source).unwrap();
+            let mut resolved = validate(&source.to_string()).unwrap();
+            normalized(&resolved[0]).unwrap();
+            assert_eq!(
+                resolved[0]["feature"][0]["lookup"].get("field"),
+                field.as_ref()
+            );
+            for invalid in [json!(null), json!("bad.field"), json!("")] {
+                let mut bad = source.clone();
+                bad["feature"][0]["lookup"]["field"] = invalid.clone();
+                resolved[0]["feature"][0]["lookup"]["field"] = invalid;
+                assert!(check("authoring", &bad).is_err());
+                assert!(normalized(&resolved[0]).is_err());
+            }
+        }
     }
 
     #[test]

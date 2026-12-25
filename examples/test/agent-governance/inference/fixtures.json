@@ -7,48 +7,48 @@
     "service.compute_pool.health": {"status": 200, "body": {"online": true}},
     "service.compute_pool.capacity": {"status": 200, "body": {"free": 4000}},
     "feature.request_count": [
-      {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "assistant", "tokens": 6000, "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.usage_days": [
       {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
     ],
     "feature.used_tokens": [
-      {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+      {"subject": "assistant", "tokens": 6000, "occurred_at": 1767175200, "posted_at": 1767175230}
     ],
     "feature.p95_tokens": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ],
     "feature.token_spread": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ],
     "feature.average_tokens": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ],
     "feature.model_count": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ],
     "feature.min_tokens": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ],
     "feature.peak_tokens": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ],
     "feature.typical_tokens": [
-      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+      {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+      {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+      {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
     ]
   },
   "calls": [
@@ -154,10 +154,10 @@
       "responses": {
         "lookup.weekly_tokens": {"found": true, "value": 7000},
         "feature.request_count": [
-          {"subject": "assistant", "tokens": null, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+          {"subject": "assistant", "tokens": null, "occurred_at": 1767175200, "posted_at": 1767175230}
         ],
         "feature.used_tokens": [
-          {"subject": "assistant", "tokens": null, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
+          {"subject": "assistant", "tokens": null, "occurred_at": 1767175200, "posted_at": 1767175230}
         ]
       },
       "calls": [
@@ -249,14 +249,14 @@
       "responses": {
         "feature.usage_days": [{"subject": "assistant", "occurred_at": "2025-12-19T00:00:00Z", "posted_at": "2025-12-19T00:00:30Z"}],
         "feature.request_count": [
-          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
         ],
         "feature.used_tokens": [
-          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
         ],
         "lookup.weekly_tokens": {"found": true, "value": 10000}
       },
@@ -278,14 +278,14 @@
       "responses": {
         "feature.usage_days": [{"subject": "assistant", "occurred_at": "2025-12-18T00:00:00Z", "posted_at": "2025-12-18T00:00:30Z"}],
         "feature.request_count": [
-          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
         ],
         "feature.used_tokens": [
-          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"},
-          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": "2025-12-31T11:00:00Z", "posted_at": "2025-12-31T11:00:30Z"},
-          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": "2025-12-31T12:00:00Z", "posted_at": "2025-12-31T12:00:30Z"}
+          {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
+          {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
         ],
         "lookup.weekly_tokens": {"found": true, "value": 10000}
       },

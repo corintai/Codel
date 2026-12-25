@@ -273,7 +273,9 @@ fn protected_digest(root: &Path, path: &str) -> std::io::Result<Option<[u8; 32]>
 }
 
 fn probe_boundaries(base: &Policy, candidate: &Policy, path: &Path, as_of: i64) -> Report {
-    let seed: Value = codel::strict_json(&fs::read(path)?)?;
+    let bytes = fs::read(path)?;
+    let seed = base.parse_facts(&bytes)?;
+    candidate.check_request_numbers(&bytes, &[])?;
     if !seed.is_object() {
         return Err("boundary probe seed must be a JSON object".into());
     }

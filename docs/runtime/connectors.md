@@ -108,7 +108,10 @@ provider:
 ~~~
 
 **SELECT** derives the table from the Feature’s `from`, key equalities from `lookup.where`
-and the value column from `lookup.field` or the Feature ID. Bindings can
+and the value column from the [resolved Lookup field](../../spec/0.1/feature.md#lookup-keys-and-fields).
+The SQL connector accepts identifiers up to 63 bytes. It rejects a longer
+column with `E_BINDING` before issuing a query. A longer Feature ID can
+map to a shorter column through `lookup.field`. Bindings can
 optionally override physical table names under `feature_sources`. Declare non-text
 ClickHouse keys in the feature source’s `fields` map.
 
@@ -130,7 +133,27 @@ Without a snapshot field, each event occupies one row. The source binding
 selects the table and event timestamp. The Feature selects the dimension,
 projection, window and filters.
 Use a non-null integer Unix timestamp in UTC seconds and a complete event
-source where an empty match proves zero events.
+source where an empty match proves zero events. SQL event aggregation
+requires both event and publication columns to hold integer Unix seconds.
+For an event source, the Catalog also publishes the mapped publication
+column. A mapping without a separate field declaration implies INTEGER.
+The connector rejects a declared text column during binding. SQLite checks stored values, including the
+[reached filter operands](../../spec/0.1/feature.md#row-filters-and-templates). See the
+[visibility and window rules](../../spec/0.1/feature.md#time-windows).
+
+SQL bindings with `append_only: true` or a mapped `available_at` require
+raw event aggregation. Combining either setting with a snapshot field,
+lookup or temporal mode fails at load time with `E_BINDING`. Use separate
+bindings for these operations. Raw event aggregation also rejects
+`visible_at`, `watermark`, `source_revision`, `found`, `expires_at`,
+`json: true` and nonzero `cache_ttl_seconds`. When an append-only binding
+omits `available_at`, each aggregate must supply an INTEGER publication
+column. See [Catalog migration](catalog.md#migrate-bindings-and-snapshots).
+
+If another equality supplies the SQL
+access key, grant access to both columns. The first equality remains
+a typed filter. Comparing integer columns to fractional thresholds
+does not relax validation of the stored column.
 
 Multiple Features can use this source within its declared modes. Here `transfer_history`
 selects the `transfers` table. To change tables, set `table: settled_transfers`.
@@ -151,8 +174,10 @@ and timestamp in that order.
 
 The [precision and rounding rules](../../spec/0.1/feature.md#precision-and-rounding)
 apply to every database. SQL computes counts, exact distinct counts and
-integer minima and maxima. For other numeric aggregates, SQL filters rows
-and projects the input column and any required publication time. Codel
+integer minima and maxima. The query checks every selected value before
+returning an extreme. For other numeric aggregates, SQL filters rows and
+projects the input column with a validation flag. Streaming and scalar
+queries share the [error priority](../../spec/0.1/feature.md#time-windows). Codel
 computes the result with the same accumulator used for row snapshots.
 This transfers more data than a scalar query. The SQLx drivers stream
 rows. ClickHouse reads a bounded HTTP response. Median and percentile

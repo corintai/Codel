@@ -13,9 +13,16 @@ impl Run<'_> {
             declaration["hops"] = s["hops"].clone();
             self.fact(text(&s["start"]))?
         } else {
+            let signature = self.p.types.params.get(&(id.into(), operation.into()));
             let mut params = json!({});
             for (key, expr) in pairs(&s["params"]).collect::<BTreeMap<_, _>>() {
                 let value = self.value(expr).await?;
+                if signature
+                    .and_then(|fields| fields.get(key))
+                    .is_some_and(|ty| !matches_type(&value, ty))
+                {
+                    return Err(err("E_BINDING", format!("invalid parameter {id}.{key}")));
+                }
                 if kind == "model" {
                     scalar(&value)?;
                 }
@@ -78,14 +85,25 @@ impl Run<'_> {
                 "E_TRANSPORT" => Err("UNAVAILABLE"),
                 _ => return Err(e),
             },
-            Ok(v) if kind == "model" => {
+            Ok(mut v) if kind == "model" => {
+                let model = text(&s["model"]);
+                let decl = self.p.get("model", model)?;
+                if let Some(fields) = self.p.types.responses.get(&(model.into(), String::new())) {
+                    let mut prediction = json!({});
+                    for (key, ty) in fields {
+                        if !matches_type(&v[key], ty) {
+                            return Err(provider_error("invalid model prediction type"));
+                        }
+                        prediction[key] = v[key].take();
+                    }
+                    v = prediction;
+                }
                 if !v.is_object()
                     || pairs(&v).next().is_none()
                     || pairs(&v).any(|(_, x)| scalar(x).is_err())
                 {
                     return Err(provider_error("invalid model prediction"));
                 }
-                let decl = self.p.get("model", text(&s["model"]))?;
                 if pairs(&decl["fields"]).any(|(key, ty)| !matches_type(&v[key], text(ty))) {
                     return Err(provider_error("invalid model prediction type"));
                 }
@@ -108,6 +126,20 @@ impl Run<'_> {
             Ok(mut wire) => match wire["status"].as_u64() {
                 Some(500..=599) => Err("SERVICE_ERROR"),
                 Some(200..=299) if wire["body"].is_object() => {
+                    let (id, operation) = service_target(s)?;
+                    if let Some(fields) = self.p.types.responses.get(&(id.into(), operation.into()))
+                    {
+                        let mut projected = json!({});
+                        for (key, ty) in fields {
+                            if !matches_type(&wire["body"][key], ty) {
+                                return Err(provider_error(&format!(
+                                    "invalid Service response field {id}.{operation}.{key}"
+                                )));
+                            }
+                            projected[key] = wire["body"][key].take();
+                        }
+                        wire["body"] = projected;
+                    }
                     if pairs(&wire["body"])
                         .any(|(_, x)| x.is_number() && !matches_type(x, "NUMBER"))
                     {
@@ -147,6 +179,15 @@ impl Run<'_> {
     }
     pub(super) async fn member(&mut self, id: &str, key: &V) -> Result<bool> {
         scalar(key)?;
+        if self
+            .p
+            .types
+            .lists
+            .get(id)
+            .is_some_and(|ty| !matches_type(key, ty))
+        {
+            return Err(err("E_BINDING", "List key differs from Catalog"));
+        }
         let d = self.p.get("list", id)?;
         let mode = text(&d["match_type"]);
         if matches!(mode, "REGEX" | "PREFIX") && !key.is_string() {
@@ -185,6 +226,7 @@ impl Run<'_> {
                     && (scalar(&raw["value"]).is_err()
                         || d["value_type"]
                             .as_str()
+                            .or_else(|| self.p.types.states.get(id).map(String::as_str))
                             .is_some_and(|t| !matches_type(&raw["value"], t))
                         || raw["revision"].is_null())
                 {
@@ -207,6 +249,7 @@ impl Run<'_> {
         scalar(&value)?;
         if self.p.get("state", id)?["value_type"]
             .as_str()
+            .or_else(|| self.p.types.states.get(id).map(String::as_str))
             .is_some_and(|t| !matches_type(&value, t))
         {
             return Err(failure("State type mismatch"));

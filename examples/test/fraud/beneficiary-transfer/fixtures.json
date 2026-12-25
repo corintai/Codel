@@ -15,8 +15,8 @@
         "subject": "regular",
         "status": "settled",
         "amount": 500,
-        "occurred_at": "2025-12-31T10:00:00Z",
-        "recorded_at": "2025-12-31T10:00:30Z"
+        "occurred_at": 1767175200,
+        "recorded_at": 1767175230
       }
     ],
     "state.payee_challenges": {
@@ -30,8 +30,8 @@
         "subject": "regular",
         "status": "settled",
         "amount": 500,
-        "occurred_at": "2025-12-31T10:00:00Z",
-        "recorded_at": "2025-12-31T10:00:30Z"
+        "occurred_at": 1767175200,
+        "recorded_at": 1767175230
       }
     ],
     "feature.largest_transfer": [
@@ -39,8 +39,8 @@
         "subject": "regular",
         "status": "settled",
         "amount": 500,
-        "occurred_at": "2025-12-31T10:00:00Z",
-        "recorded_at": "2025-12-31T10:00:30Z"
+        "occurred_at": 1767175200,
+        "recorded_at": 1767175230
       }
     ]
   },

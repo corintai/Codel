@@ -187,6 +187,7 @@ fn expansion(p: &Program, id: &str, depth: u32, nodes: &mut usize) -> Result<()>
 }
 #[derive(Default)]
 struct Code {
+    visibility: BTreeMap<String, String>,
     queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
     tables: BTreeMap<String, Vec<V>>,
     steps: BTreeMap<String, StepPlan>,
@@ -346,9 +347,22 @@ impl Code {
                 let row_path = format!("{path}/{key}/{i}");
                 self.condition(g, f, &row["when"], (kind, id, &format!("{row_path}/when")))?;
                 let mut codes = BTreeSet::new();
-                for r in items(&row["results"]["reasons"]) {
-                    if !codes.insert(text(&r["code"])) {
+                for (j, r) in items(&row["results"]["reasons"]).iter().enumerate() {
+                    let code = text(&r["code"]);
+                    if !codes.insert(code) {
                         return Err(bad("duplicate reason code"));
+                    }
+                    let visibility = text(&r["visibility"]);
+                    if self
+                        .visibility
+                        .entry(code.into())
+                        .or_insert_with(|| visibility.into())
+                        != visibility
+                    {
+                        return Err(locate(
+                            bad("conflicting reason visibility"),
+                            &format!("{row_path}/results/reasons/{j}/visibility"),
+                        ));
                     }
                 }
                 for (j, intent) in items(&row["results"]["actions"]).iter().enumerate() {
@@ -488,12 +502,8 @@ impl Code {
                 self.deps.insert(id.into(), deps);
                 let window = v["window"].as_str().map(window_seconds).transpose()?;
                 let mut predicates = Vec::new();
-                let q = &v["lookup"]["equals"];
-                if q.is_object() && v["lookup"]["field"].is_null() && id.len() > 63 {
-                    return Err(bad("SQL field exceeds 63 bytes"));
-                }
                 self.value(g, f, &v["dimension_value"])?;
-                for (_, x) in pairs(q) {
+                for (_, x) in pairs(&v["lookup"]["equals"]) {
                     self.value(g, f, x)?
                 }
                 for filter in filters(v) {
@@ -657,6 +667,7 @@ pub fn compile(g: &mut Graph) -> Result<()> {
     let verified = super::flow::verify(p, None)?;
     p.step_scopes = verified.scopes;
     p.feature_types = verified.feature_types;
+    p.types.variables = verified.variables;
     p.nullable_features = verified.nullable_features;
     p.warnings.extend(verified.warnings);
     Ok(())

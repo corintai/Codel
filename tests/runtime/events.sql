@@ -9,4 +9,11 @@ INSERT INTO attempts VALUES
 ('a','reverse',80,'failed',4503599627370497,NULL,NULL), ('a','reverse',81,'failed',4503599627370496,NULL,NULL),
 ('a','missing',80,'failed',NULL,NULL,NULL),
 ('a','cancel',80,'failed',NULL,1e16,10000000000000000.0), ('a','cancel',81,'failed',NULL,1,1), ('a','cancel',82,'failed',NULL,-1e16,-10000000000000000.0),
-('a','permuted',80,'failed',NULL,1e16,10000000000000000.0), ('a','permuted',81,'failed',NULL,-1e16,-10000000000000000.0), ('a','permuted',82,'failed',NULL,1,1);
+('a','permuted',80,'failed',NULL,1e16,10000000000000000.0), ('a','permuted',81,'failed',NULL,-1e16,-10000000000000000.0), ('a','permuted',82,'failed',NULL,1,1),
+('max','x',80,'failed',9007199254740991,NULL,NULL),
+('min','x',80,'failed',-9007199254740991,NULL,NULL),
+('overflow','x',80,'failed',9007199254740992,NULL,NULL),
+('adjacent','x',80,'failed',9007199254740993,NULL,NULL),
+('underflow','x',80,'failed',-9007199254740992,NULL,NULL),
+('hidden','other',121,'failed',9007199254740992,NULL,NULL),
+('absent','x',80,'failed',NULL,NULL,NULL);

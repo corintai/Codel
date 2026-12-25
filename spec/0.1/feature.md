@@ -226,7 +226,9 @@ where:
 Lower the first eligible equality to `dimension` and `dimension_value`.
 Keep all other predicates in `when`, followed by any member predicates.
 A provider that needs a specific dimension may use another matching equality
-as its access key and must still enforce every condition.
+as its access key and must still enforce every condition. In that case,
+check the original dimension as the first filter on rows selected by
+the access key, before the remaining filters.
 
 ## Aggregation
 
@@ -252,7 +254,10 @@ are integers, otherwise `NUMBER`.
 `COUNT` ignores `field`. `DISTINCT` counts distinct non-null values.
 The optional `percentile` is an integer from 0 to 100 (default 50) and
 affects only the corresponding method. Reject unsupported methods. All
-field aggregates ignore null inputs. With no matching rows, `COUNT` is zero.
+field aggregates ignore null inputs. Validate every selected non-null
+field against its declared type before reducing it, even when a different
+value determines `MIN` or `MAX`. An invalid field raises `E_PROVIDER`.
+With no matching rows, `COUNT` is zero.
 With no non-null observations, `DISTINCT` is zero and every numeric aggregate
 returns null, including `SUM`. For three matching rows with a null field in
 each, `COUNT` is 3, `DISTINCT` is 0 and `AVG` is null.
@@ -291,7 +296,22 @@ substring search or array element comparison as in [membership](expression.md#me
 compound predicate text.
 
 Use a literal (including negative numbers) or a bare typed `facts.path`
-on the right of a predicate. Order comparisons require numbers.
+on the right of a predicate. An aggregate or temporal fact operand may
+end in a single [guarded index](expression.md#array-indices), including
+when that equality supplies the dimension. Order comparisons require numbers.
+Allow comparisons between `INTEGER` and `NUMBER` in either order. This
+does not change the field type. For example, an integer price can be
+compared with 1.5, but a stored price of 1.5 violates that declaration.
+Check each reached filter operand against its declared field type.
+Check the actual access key first, before testing equality. A non-null
+key of the wrong type raises `E_TYPE` even when it would fail equality.
+This includes a stored INTEGER outside the [exact range](context.md#numeric-values),
+even if the comparison uses a NUMBER and conversion would round the key.
+A null or absent key excludes the row without testing later filters.
+A non-null field of the wrong type raises `E_TYPE` before any time
+or aggregate checks. A row outside the chosen dimension or rejected
+by an earlier filter does not reach later filters. Preserve that order
+when pushing comparisons to a data source.
 A missing field never matches. For present fields, `status == null`
 matches only null and `status != null` matches only non-null scalars.
 A null field fails every other predicate, including `!= "paid"` and
@@ -321,10 +341,33 @@ Reject malformed windows and durations exceeding signed 64-bit seconds
 during validation and before querying.
 
 For aggregation and temporal rows, an optional `available_at_field`
-names the actual publication timestamp. Accept integer UTC Unix seconds or
-the supported timestamp strings. Exclude rows published after the evaluation
+names the actual publication timestamp. If the source supplies a
+publication field, use it even when the query omits `available_at`.
+A query that explicitly selects a different field fails with `E_BINDING`.
+For each event and publication field independently, require UTC Unix
+seconds for `INTEGER` and a supported timestamp string for `STRING`.
+A source may restrict publication to INTEGER seconds even when naming
+a publication field is optional. Enforce that restriction during binding
+whenever a field is selected. Without a declared type or restriction,
+accept either representation. Exclude rows published after the evaluation
 instant, even if the event occurred earlier. Missing or invalid publication
 times on matching rows fail with `E_AS_OF_UNAVAILABLE`.
+
+A row matches when it satisfies the entire business predicate, including
+the dimension and every remaining filter. Discard nonmatches before
+checking publication. Check publication before inspecting the event
+timestamp or applying a window. A matching row with unknown publication
+therefore fails even outside the window. A future publication skips the
+event timestamp check. A visible matching row with a missing or invalid
+event time raises `E_PROVIDER`. A binding that cannot compare the selected
+time fields according to their declared types must fail with `E_BINDING`.
+Apply this priority across the complete set of matching rows, independent
+of scan order. A type error in a reached predicate takes priority over
+time errors. Any invalid publication time takes priority over an invalid
+visible event time. Both take priority over field validation and reduction.
+Never decode an aggregate value from a row retained only to signal a time
+error. Selecting an access key or pushing predicates to a data source must
+preserve these results and errors.
 
 Use the half-open interval `[as_of - window, as_of)`. Include the lower
 boundary and exclude the cutoff itself. The binding specifies deduplication,
@@ -418,12 +461,23 @@ read requires a suitable host snapshot or recorded observation.
 
 Supply one equality per key in the [Feature contract](contracts.md#feature).
 Use a single predicate or a nonempty `all` list. Require a key name on the
-left and a bare fact path or non-null scalar literal on the right.
-Reject duplicate keys, range tests and extra filters. Match operands by
+left and a dotted fact path without indices or a non-null scalar literal on the right.
+Reject indexed operands such as `id == facts.ids[0]` during Lookup
+validation, even when the element is known to exist. Reject duplicate
+keys, range tests and extra filters. Match operands by
 name regardless of their order in `where.all`. For a composite key, supply
 each component separately. Never join the values in the policy.
-Check each effective result field, including a default
-taken from the Feature ID.
+For a source with named fields, resolve an omitted field to the full
+Feature ID. The same identifier selects the same field whether supplied
+explicitly or by default. Apply the same Catalog membership and type
+checks to both forms. Keep omission distinct for a scalar source, which
+forbids an explicit field.
+
+A storage provider's identifier length limit applies at binding time
+to the selected physical field. It does not limit a Feature ID or a
+logical field name during compilation. Never truncate the name. If the
+provider cannot bind the selected field, fail with `E_BINDING` before
+reading the source.
 
 ```yaml
 feature:

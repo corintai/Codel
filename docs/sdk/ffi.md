@@ -100,6 +100,19 @@ Go with cgo and a C compiler. Build Python and npm packages with
 in order. Each request has fresh variables and its own State transaction.
 Execution stops at the first failure. Earlier writes remain committed.
 The evaluation error message includes the zero-based index, such as `batch[1]`.
+Malformed JSON, duplicate keys and invalid request envelopes fail before
+execution. Single-request operations require an object in `facts`.
+A missing or non-object value yields an outer `E_SDK`, regardless of
+its numeric contents. The batch envelope requires an array.
+Handle validation precedes numeric input checks. A valid JSON
+number such as `1e400` can fail the input contract. Process this error
+at the affected index, giving any earlier execution failure priority.
+For `record`, `record_json` and `record_detailed`, return the usual recording
+response with `E_INPUT_SCHEMA` inside the replayable Record.
+For all input rejections, `record` and `record_json` include the error
+trace. `record_detailed` keeps tracing disabled, including with `raw: true`.
+On input rejection, `details.summary.rules` contains zero evaluated rules,
+zero matches and an empty `hits` array for every input type.
 Avoid retrying an entire batch with side effects. Use per-request execution
 when clients need individual recovery or idempotency.
 

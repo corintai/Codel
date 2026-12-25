@@ -37,7 +37,9 @@ pub(super) fn project_feature(
         let query = &c[mode];
         if query.is_null()
             || !permitted(cap)
-            || (cap != Lookup && !allowed(&c["timestamp"]))
+            || (cap != Lookup
+                && (!allowed(&c["timestamp"])
+                    || c.get("available_at").is_some_and(|v| !allowed(v))))
             || (!output.uses_string_keys() && !items(&query["keys"]).iter().all(allowed))
             || query
                 .get("dimensions")
@@ -53,6 +55,10 @@ pub(super) fn project_feature(
     }
     if c.get("aggregate").is_none() && c.get("temporal").is_none() {
         c.as_object_mut().unwrap().remove("timestamp");
+        c.as_object_mut().unwrap().remove("available_at");
+    }
+    if c.get("aggregate").is_none() {
+        c.as_object_mut().unwrap().remove("requires_available_at");
     }
     any
 }
@@ -92,7 +98,11 @@ pub(super) fn validate_catalog(data: &V) -> Result<()> {
             if kind != "feature" || entry.get("format").is_some() || entry.get("value").is_some() {
                 continue;
             }
-            if let Some(field) = entry.get("timestamp") {
+            for field in entry
+                .get("timestamp")
+                .into_iter()
+                .chain(entry.get("available_at"))
+            {
                 let ty = &entry["fields"][text(field)]["type"];
                 if !matches!(text(ty), "INTEGER" | "STRING") {
                     return Err(invalid_catalog());
@@ -162,7 +172,7 @@ impl RuntimeConfig {
                     if !redis && declared.get(id).is_none_or(Map::is_empty) {
                         return Err(bad());
                     }
-                    if let Some(field) = c.get("timestamp") {
+                    for field in c.get("timestamp").into_iter().chain(c.get("available_at")) {
                         let ty = declared
                             .get(id)
                             .and_then(|fields| fields.get(text(field)))

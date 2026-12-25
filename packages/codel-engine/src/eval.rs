@@ -12,6 +12,7 @@ pub(super) fn render(x: &V) -> Result<String> {
     scalar(x)?;
     Ok(match x {
         V::String(s) => s.clone(),
+        V::Number(n) if n.is_f64() && n.as_f64() == Some(0.0) => "0.0".into(),
         _ => x.to_string(),
     })
 }
@@ -271,17 +272,24 @@ impl Run<'_> {
         Ok(v.clone())
     }
     pub(super) async fn values(&mut self, v: &V) -> Result<V> {
-        self.values_at(v, |_, e| e).await
+        self.values_at(v, None, |_, e| e).await
     }
     pub(super) async fn values_at(
         &mut self,
         v: &V,
+        types: Option<&codel_lang::FieldTypes>,
         locate: impl Fn(&str, Error) -> Error,
     ) -> Result<V> {
         let mut out = json!({});
         for (k, x) in pairs(v) {
             let value = self.value(x).await.map_err(|e| locate(k, e))?;
             scalar(&value).map_err(|e| locate(k, e))?;
+            if types
+                .and_then(|fields| fields.get(k))
+                .is_some_and(|ty| !matches_type(&value, ty))
+            {
+                return Err(locate(k, failure(&format!("invalid assignment to {k}"))));
+            }
             out[k] = value
         }
         Ok(out)
@@ -369,7 +377,7 @@ impl Run<'_> {
                     "facts" => {
                         return lookup(&self.record.facts, &a[1..])?
                             .cloned()
-                            .ok_or_else(|| err("E_MISSING_INPUT", a.join(".")))
+                            .ok_or_else(|| err("E_MISSING_INPUT", a.join(".").replace(".[", "[")))
                     }
                     "vars" => lookup(&self.vars, &a[1..])?.cloned(),
                     "results" => lookup(&self.results, &a[1..])?.cloned(),
@@ -379,7 +387,7 @@ impl Run<'_> {
                         lookup(&x, &a[2..])?.cloned()
                     }
                 };
-                v.ok_or_else(|| err("E_RESULT_UNAVAILABLE", a.join(".")))
+                v.ok_or_else(|| err("E_RESULT_UNAVAILABLE", a.join(".").replace(".[", "[")))
             }
             E::Call(name, args) if name == "exists" => {
                 let E::FieldAccess(a) = &args[0] else {

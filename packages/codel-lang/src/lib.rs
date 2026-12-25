@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub use serde_json::{json, Value as V};
 use std::collections::{BTreeMap, BTreeSet};
 pub mod expression;
+pub mod request;
 pub use expression::*;
 pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -142,6 +143,11 @@ pub fn service_target(step: &V) -> Result<(&str, &str)> {
         .filter(|(id, op)| !id.is_empty() && !op.is_empty() && !op.contains('.'))
         .ok_or_else(|| err("E_INVALID_STRUCTURE", "expected service: name.operation"))
 }
+/// Resolve the field for a named Lookup result and its recorded call.
+/// Keep omission visible in the declaration: scalar sources forbid an explicit field.
+pub fn lookup_field<'a>(id: &'a str, lookup: &'a V) -> &'a str {
+    lookup.get("field").map_or(id, text)
+}
 pub fn text(v: &V) -> &str {
     v.as_str().unwrap_or_default()
 }
@@ -175,6 +181,19 @@ pub struct FeatureQuery {
     pub predicates: Vec<RowPredicate>,
 }
 
+impl FeatureQuery {
+    /// Resolve an alternate access key without changing the observation's
+    /// declared dimension or its positional predicate operands.
+    pub fn access_predicate(&self, allowed: impl Fn(&str) -> bool) -> Option<usize> {
+        if allowed(&self.dimension) {
+            return None;
+        }
+        self.predicates
+            .iter()
+            .position(|p| p.equality_column().is_some_and(&allowed))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowPredicate {
     pub path: Vec<String>,
@@ -195,6 +214,21 @@ impl RowPredicate {
     }
 }
 
+pub type FieldTypes = BTreeMap<String, String>;
+pub type OperationTypes = BTreeMap<(String, String), FieldTypes>;
+
+/// Execution constraints inferred from source and refined by a Catalog.
+/// Kept separate from declarations, which are part of recorded calls.
+#[derive(Debug, Clone, Default)]
+pub struct ExecutionTypes {
+    pub variables: FieldTypes,
+    pub states: FieldTypes,
+    pub params: OperationTypes,
+    pub responses: OperationTypes,
+    pub lists: FieldTypes,
+    pub string_lookups: BTreeSet<String>,
+}
+
 pub type StepScopes = BTreeMap<String, BTreeMap<String, BTreeSet<String>>>;
 
 #[derive(Debug, Clone, Default)]
@@ -207,6 +241,7 @@ pub struct Program {
     pub step_scopes: StepScopes,
     pub nullable_features: BTreeSet<String>,
     pub feature_types: BTreeMap<String, String>,
+    pub types: ExecutionTypes,
     pub language: String,
     pub input_digest: String,
     /// Non-blocking authoring diagnostics, separate from executable predicates.
@@ -215,6 +250,10 @@ pub struct Program {
     pub catalog_revision: Option<String>,
     /// Logical bindings from a resolved Catalog, independent of policy declarations.
     pub source_timestamps: BTreeMap<String, String>,
+    pub source_publications: BTreeMap<String, String>,
+    /// Types of dimension, filter and time columns consumed by each query.
+    pub row_types: BTreeMap<String, FieldTypes>,
+    pub access_predicates: BTreeMap<String, usize>,
     /// Catalog field type selected by a Lookup or aggregate, including offline providers.
     pub feature_inputs: BTreeMap<String, String>,
     pub queries: BTreeMap<String, std::sync::Arc<FeatureQuery>>,
@@ -234,6 +273,59 @@ pub struct Program {
     pub dependencies: BTreeMap<String, Vec<String>>,
 }
 impl Program {
+    /// External references in compiled expressions and executable steps.
+    /// A declared but unused data source does not force a host binding.
+    pub fn requirements(&self) -> BTreeMap<(String, String), bool> {
+        use Expression::*;
+        let mut refs = BTreeMap::new();
+        let mut queue: Vec<_> = self.expressions.values().collect();
+        while let Some(expr) = queue.pop() {
+            match expr {
+                FieldAccess(path) if path.len() >= 2 => {
+                    let kind = path[0].as_str();
+                    if matches!(kind, "feature" | "list" | "state") {
+                        let id = if kind == "list" {
+                            path[1..].join(".")
+                        } else {
+                            path[1].clone()
+                        };
+                        refs.insert((kind.to_string(), id), false);
+                    }
+                }
+                Binary(a, _, b) => {
+                    queue.push(a);
+                    queue.push(b);
+                }
+                Unary(_, a) => queue.push(a),
+                Call(_, args) => queue.extend(args),
+                _ => {}
+            }
+        }
+        for deps in self.dependencies.values() {
+            for id in deps {
+                refs.insert(("feature".into(), id.clone()), false);
+            }
+        }
+        for (_, p) in self.all("pipeline") {
+            for step in items(&p["step"])
+                .iter()
+                .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
+            {
+                if let Some(id) = step["state"].as_str() {
+                    refs.insert(("state".into(), id.into()), true);
+                } else if let Some(id) = step["model"].as_str() {
+                    refs.insert(("model".into(), id.into()), false);
+                } else if let Some(id) = step["graph"].as_str() {
+                    refs.insert(("graph".into(), id.into()), false);
+                } else if step.get("service").is_some() {
+                    let (name, _) = service_target(step).expect("compiled Service selector");
+                    refs.insert(("service".into(), name.into()), false);
+                }
+            }
+        }
+        refs
+    }
+
     /// Query identity for a request evaluated against a frozen Catalog.
     pub fn bind_query_args(&self, id: &str, source: &str, args: &mut V) {
         if let Some(ts) = self.source_timestamps.get(source) {

@@ -24,6 +24,7 @@ The [schema](schema/language.json#/definitions/table) requires `id`,
 `description` are optional.
 
 - `inputs` lists one or more unique paths in [Rule scope](context.md#expression-scope).
+  Use dotted identifiers only. Array indices are invalid here.
   Each path must be tested in at least one row.
 - `outputs` lists one or more unique targets. Each is `signal` or
   `vars.<identifier>`. An input may also be an output.

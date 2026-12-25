@@ -46,7 +46,7 @@ impl Plan<'_> {
         record: &Record,
         cancelled: impl Fn() -> bool,
     ) -> Result<Comparison> {
-        self.compare_at(0, String::new(), record, &cancelled)
+        self.compare_at(0, String::new(), record, false, &cancelled)
     }
 
     fn compare_at(
@@ -54,11 +54,18 @@ impl Plan<'_> {
         index: usize,
         id: String,
         record: &Record,
+        candidate_invalid: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Comparison> {
         check(cancelled)?;
-        let (before, after) =
-            tape::compare(self.baseline, self.candidate, record, None, cancelled)?;
+        let (before, after) = tape::compare(
+            self.baseline,
+            self.candidate,
+            record,
+            None,
+            candidate_invalid,
+            cancelled,
+        )?;
         check(cancelled)?;
         Ok(Comparison::new(
             *self,
@@ -68,6 +75,53 @@ impl Plan<'_> {
             before,
             after,
         ))
+    }
+}
+
+/// Keep per-policy numeric checks alongside a decoded row. The input
+/// adapter still has the original JSON tokens, which a Value may have lost.
+pub struct CheckedRow<T> {
+    row: T,
+    baseline_invalid: bool,
+    candidate_invalid: bool,
+}
+
+impl<T> From<T> for CheckedRow<T> {
+    fn from(row: T) -> Self {
+        Self {
+            row,
+            baseline_invalid: false,
+            candidate_invalid: false,
+        }
+    }
+}
+
+impl<T> CheckedRow<T> {
+    pub fn from_event(row: T, bytes: &[u8], plan: &EventPlan<'_>) -> Self {
+        let invalid = |p: &Policy| p.check_request_numbers(bytes, &["facts"]).is_err();
+        Self {
+            row,
+            baseline_invalid: plan.baseline.is_some_and(invalid),
+            candidate_invalid: invalid(plan.candidate),
+        }
+    }
+
+    pub fn from_record(row: T, bytes: &[u8], candidate: &Policy) -> Self {
+        Self {
+            row,
+            baseline_invalid: false,
+            candidate_invalid: candidate
+                .check_request_numbers(bytes, &["record", "facts"])
+                .is_err(),
+        }
+    }
+
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> CheckedRow<U> {
+        CheckedRow {
+            row: f(self.row),
+            baseline_invalid: self.baseline_invalid,
+            candidate_invalid: self.candidate_invalid,
+        }
     }
 }
 
@@ -179,6 +233,23 @@ impl Side {
             diagnostic: None,
             evidence: None,
         }
+    }
+
+    fn invalid_input() -> Self {
+        Self::failure(
+            vec![],
+            vec![],
+            Diagnostic {
+                code: "E_INPUT_SCHEMA".into(),
+                stage: "execute",
+                reason: None,
+                kind: String::new(),
+                resource_id: String::new(),
+                candidate_indices: vec![],
+                blocked_by: None,
+                index_source: None,
+            },
+        )
     }
 
     fn complete(record: Record, used: Vec<usize>) -> Self {
@@ -341,7 +412,7 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<()> {
 /// flight, including while the sink blocks. Progress follows sink acceptance.
 pub fn run(
     plan: Plan<'_>,
-    rows: impl IntoIterator<Item = Result<Row>>,
+    rows: impl IntoIterator<Item = Result<impl Into<CheckedRow<Row>>>>,
     mut sink: impl FnMut(&Comparison) -> Result<()>,
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool,
@@ -352,8 +423,9 @@ pub fn run(
     loop {
         check(&cancelled)?;
         let Some(row) = rows.next() else { break };
-        let Row { id, record } = row?;
-        let row = plan.compare_at(count, id, &record, &cancelled)?;
+        let input = row?.into();
+        let Row { id, record } = input.row;
+        let row = plan.compare_at(count, id, &record, input.candidate_invalid, &cancelled)?;
         sink(&row)?;
         stats.add(&row);
         count += 1;

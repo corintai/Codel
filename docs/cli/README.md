@@ -445,7 +445,12 @@ as JSON. Individual authoring commands still accept a policy directory.
 selected Registry, including provider order, argument checks, decision
 fields, expected errors and committed State values. Use `test --fixture <path>`
 to select another suite. With no suite, `test` accepts a single request
-or aligned arrays of requests and expectations.
+or aligned arrays of requests and expectations. Each case uses the
+[request number rules](../../spec/0.1/context.md) before rounding. A named
+case can assert `"error": "E_INPUT_SCHEMA"` with `"calls": []` for an
+invalid numeric override. This includes a valid JSON number outside the
+decoder's finite range. Keep the [original rejection evidence](../sdk/rust.md)
+when saving or comparing the case's Record.
 
 ```sh
 p=examples/policies/fraud

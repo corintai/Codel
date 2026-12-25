@@ -288,7 +288,11 @@ impl Policy {
                         node["window_seconds"] = json!(q.window_seconds);
                         let mut fields = BTreeSet::from([q.dimension.as_str()]);
                         fields.extend(q.field.as_deref());
-                        fields.extend(d["available_at_field"].as_str());
+                        fields.extend(
+                            d["available_at_field"].as_str().or_else(|| {
+                                p.source_publications.get(&q.entity).map(String::as_str)
+                            }),
+                        );
                         for pred in &q.predicates {
                             fields.insert(&pred.path[0]);
                             graph.expression(&owner, "/where", &pred.operand);
@@ -304,7 +308,7 @@ impl Policy {
                         let from = text(&d["from"]);
                         for k in pairs(&d["lookup"]["equals"])
                             .map(|(k, _)| k.as_str())
-                            .chain([d["lookup"]["field"].as_str().unwrap_or(id)])
+                            .chain([codel_lang::lookup_field(id, &d["lookup"])])
                         {
                             graph.link(&owner, format!("asset.{from}.fields.{k}"), "/lookup");
                         }

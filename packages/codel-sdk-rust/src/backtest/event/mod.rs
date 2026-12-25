@@ -9,8 +9,8 @@ mod prepare;
 pub use prepare::{prepare_event_observations, EventReply};
 
 use super::{
-    check, compare_sides, stats::Stats, workers, Diff, Plan, RunSummary, Side, Source, Status,
-    SCHEMA_VERSION,
+    check, compare_sides, stats::Stats, workers, CheckedRow, Diff, Plan, RunSummary, Side, Source,
+    Status, SCHEMA_VERSION,
 };
 use crate::{err, ExecutionLimits, Observation, Policy, Result, Value};
 use serde::{Deserialize, Serialize};
@@ -157,7 +157,7 @@ fn input(policy: &Policy, raw: &Value, mode: InputMode) -> (Value, Vec<String>) 
 
 fn evaluate_side(
     plan: &EventPlan<'_>,
-    policy: &Policy,
+    side: (&Policy, bool),
     row: &EventRow,
     positions: &evidence::Positions<'_>,
     cancelled: &impl Fn() -> bool,
@@ -165,6 +165,7 @@ fn evaluate_side(
     mut store: Option<&mut Store>,
 ) -> Result<(EventSide, Transaction)> {
     check(cancelled)?;
+    let (policy, invalid) = side;
     let (facts, input_fields) = input(policy, &row.facts, plan.input_mode);
     let mut tx = Transaction::default();
     if let Some(blocker) = store.as_deref().and_then(|s| s.blocked.as_ref()) {
@@ -188,6 +189,17 @@ fn evaluate_side(
                 input_fields: vec![],
                 evidence_used: vec![],
                 state: Some(StateReport::default()),
+            },
+            tx,
+        ));
+    }
+    if invalid {
+        return Ok((
+            EventSide {
+                result: Side::invalid_input(),
+                input_fields,
+                evidence_used: vec![],
+                state: store.is_some().then(StateReport::default),
             },
             tx,
         ));
@@ -267,10 +279,11 @@ fn evaluate_side(
 fn evaluate_row(
     plan: &EventPlan<'_>,
     index: usize,
-    row: EventRow,
+    checked: CheckedRow<EventRow>,
     stores: Option<&mut (Option<Store>, Store)>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<EventResult> {
+    let row = checked.row;
     let positions = row.index(plan)?;
     let (left, right) = match stores {
         Some((b, c)) => (b.as_mut(), Some(c)),
@@ -278,11 +291,21 @@ fn evaluate_row(
     };
     let baseline = plan
         .baseline
-        .map(|p| evaluate_side(plan, p, &row, &positions, cancelled, index, left))
+        .map(|p| {
+            evaluate_side(
+                plan,
+                (p, checked.baseline_invalid),
+                &row,
+                &positions,
+                cancelled,
+                index,
+                left,
+            )
+        })
         .transpose()?;
     let (candidate, tx) = evaluate_side(
         plan,
-        plan.candidate,
+        (plan.candidate, checked.candidate_invalid),
         &row,
         &positions,
         cancelled,
@@ -364,7 +387,7 @@ impl Stats {
 /// must discard any private sink prefix on failure or cancellation.
 pub fn run_events(
     plan: EventPlan<'_>,
-    rows: impl IntoIterator<Item = Result<EventRow>>,
+    rows: impl IntoIterator<Item = Result<impl Into<CheckedRow<EventRow>>>>,
     mut sink: impl FnMut(&EventResult) -> Result<()>,
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool + Sync,
@@ -372,7 +395,7 @@ pub fn run_events(
     let mut stats = Stats::default();
     let count = workers::ordered(
         plan.workers,
-        rows,
+        rows.into_iter().map(|r| r.map(Into::into)),
         |index, row| evaluate_row(&plan, index, row, None, &cancelled),
         |result| {
             sink(result)?;

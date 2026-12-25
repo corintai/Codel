@@ -9,23 +9,23 @@ Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你�
 
 [安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [交互式示例](#在终端体验-codel) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
 
-## 为什么选择 Codel？
+<a id="为什么选择-codel"></a>
+
+## 六大核心特性
 
 1. **AI 原生**　Codel 专为大语言模型（LLM）设计。AI 智能体可以借助[语言规范](../../spec/0.1/overall.md)、[模式定义](../../spec/0.1/schema/authoring.json)和[工具包](../../skills/codel-toolkit/SKILL.md)生成、修改和测试策略。
 
-2. **简洁易读**　用 YAML 描述复杂的业务决策，直接阅读策略就能看懂判断逻辑。例如，在这份[转账策略](../../examples/policies/fraud/pipelines/transfer-verification.yaml)中，风险评分为 **0.79** 时跳过身份验证，**0.80** 时需要验证，**0.95** 时拒绝转账。
+2. **简洁易读**　使用 YAML 描述复杂业务决策，让人也能轻松读懂。例如，在这份[转账策略](../../examples/policies/fraud/pipelines/transfer-verification.yaml)中，风险评分为 **0.79** 时跳过身份验证，**0.80** 时需要验证，**0.95** 时拒绝转账。
 
-3. **业务决策完备性**　一份策略就能描述完整的决策流程，从获取多源数据、计算特征、调用外部服务和模型，到执行规则并请求后续动作。Codel 原生支持[七种资源](policy-authoring.md#choosing-a-resource)。
+3. **业务决策完备性**　一份策略就能[跨数据源计算特征](policy-authoring.md#choosing-a-resource)，查询名单和关系图谱，调用外部服务和模型，更新状态并请求后续动作。
 
    `Feature` · `List` · `Service` · `Model` · `Graph` · `State` · `Action`
 
-4. **高性能**　Rust 原生引擎只需编译一次策略，多个线程即可共享编译结果。在 Apple M4 上的 [v0.1.0 基准测试](../runbooks/testing.md#performance)中，执行 100 条阈值规则的耗时中位数为 **11.83 微秒**，不含编译、轨迹记录和外部调用的耗时。
+4. **高效执行**　Rust 引擎支持多线程共享已编译的策略，执行时无需调用大语言模型。策略版本、输入、求值时间、状态和外部响应相同时，决策结果一致。在 Apple M4 上的 [v0.1.0 基准测试](../runbooks/testing.md#performance)中，执行 100 条阈值规则的耗时中位数为 **11.83 微秒**，不含编译、轨迹记录和外部调用。
 
-5. **确定性执行**　策略执行无需依赖大语言模型。对于同一版本的策略，只要输入、求值时间、状态和外部响应相同，决策结果就相同。[回放](../sdk/engine.md#replaying-an-execution)使用已记录的响应，无需再次调用外部服务。
+5. **插件扩展机制**　通过[插件](plugin-development.md)接入现有决策系统，导入规则并在本地回测策略变更。[Drools 双向转换示例](#用-codel-修改-drools-规则)展示了插件如何将修改后的策略导出为原格式。
 
-6. **Policy as Code**　策略即代码。用 Git 管理策略版本、审查差异、审计变更并回滚到历史版本。[离线测试](../../examples/test/fraud/transfer-verification/fixtures.json)既能验证决策结果，也能检查策略调用了哪些服务。
-
-7. **策略插件**　将已有决策系统中的规则导入为 Codel YAML，在本地回测策略变更。支持导出的插件还可以将修改后的策略转换回原系统的格式，供发布前审核。试试 [Drools 双向转换示例](#用-codel-修改-drools-规则)。
+6. **Policy as Code**　策略即代码。用 Git 统一管理策略和测试，审查变更，通过[离线测试](../../examples/test/fraud/transfer-verification/fixtures.json)验证决策结果和服务调用，必要时回滚到历史版本。
 
 ## 安装 CLI
 
@@ -76,6 +76,8 @@ codel execute --facts small.json      # {"outcome":"APPROVE"}
 codel explain --record review.json
 codel replay --record review.json
 ```
+
+[回放](../sdk/engine.md#replaying-an-execution)使用已记录的响应，无需再次调用外部服务。
 
 试着把 `registry.yaml` 中的 `>= 100` 改成 `> 100`，再运行 `codel test`。测试会发现，金额恰好为 100 时，决策结果发生了变化。继续之前，请将条件恢复为 `>= 100`。
 
@@ -160,6 +162,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-24 | 将性能与确定性合并为“高效执行”，紧接着介绍插件扩展机制，突出六项核心特点。 |
 | 2026-12-23 | 同步策略插件特性、Drools 双向转换演示和插件使用与开发指南。 |
 | 2026-12-22 | 更新默认安装目录与自定义路径用法。 |
 | 2026-12-22 | 首次决策和 SDK 示例共用 CLI 生成的入门策略。 |

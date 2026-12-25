@@ -452,7 +452,12 @@ fn composite_redis_keys_publish_only_logical_names_and_validate_every_operand() 
     policy.check_catalog(&copy).unwrap();
     let query = "feature: [{id: outstanding, from: account_balances, lookup: {where: {all: [account_id == facts.subject, tenant_id == 't']}}}]";
     let make = |s: &str| value(s, "feature.outstanding");
-    make(query).check_catalog(&copy).unwrap();
+    let bound = make(query).with_catalog(&copy).unwrap();
+    for subject in ["", "tenant:account"] {
+        let r = bound.record(json!({"subject":subject,"n":1}), 0, &codel::Unbound);
+        assert_eq!(r.result.as_ref().unwrap_err().code, "E_BINDING");
+        assert!(r.observations.is_empty());
+    }
     for (a, b, why) in [
         (", tenant_id == 't'", "", "keys"),
         ("tenant_id ==", "other ==", "keys"),
@@ -1594,4 +1599,941 @@ pipeline:
         panic!("expected a type error")
     };
     assert_eq!(error.code, "E_TYPE");
+}
+
+#[test]
+fn offline_operations_check_inputs_before_dispatch_and_all_success_fields() {
+    let c = catalog("risk");
+    let facts = json!({"subject":"demo","n":1});
+    for (step,count) in [
+        ("  step: [{id: a, service: borrower_records.credit, params: {id: demo}, next: end}]",1),
+        ("  step: [{id: group, parallel: [{id: a, service: borrower_records.credit, params: {id: demo}}, {id: b, service: borrower_records.credit, params: {id: other}}], next: end}]",2)
+    ] {
+        let p = policy("",step,"").with_catalog(&c).unwrap();
+        let run = |status:u16, body: Value| p.record(facts.clone(),0,&|_:&codel::Call| Ok(json!({"status":status,"body":body})));
+        for response in [json!({"overdue":false}),json!({"overdue":false,"score":null}),json!({"overdue":false,"score":"oops"}),json!({"score":10,"overdue":1})] {
+            let r = run(200,response);
+            assert_eq!(r.result.as_ref().unwrap_err().code,"E_PROVIDER");
+            assert_eq!(r.observations.len(),count);
+            assert_eq!(p.replay(&r).unwrap(),r);
+        }
+        let valid = run(200,json!({"overdue":false,"score":10}));
+        assert!(valid.result.is_ok());
+        assert_eq!(p.replay(&valid).unwrap(),valid);
+        assert!(run(503,json!({})).result.is_ok());
+    }
+    let step = r#"  step: [{id: a, service: borrower_records.income, params: {id: demo, months: "${round(null)}"}, next: end}]"#;
+    let p = policy("", step, "").with_catalog(&c).unwrap();
+    let r = p.record(facts.clone(), 0, &codel::Unbound);
+    assert_eq!(r.result.as_ref().unwrap_err().code, "E_BINDING");
+    assert!(r.observations.is_empty());
+    assert_eq!(p.replay(&r).unwrap(), r);
+    let p = policy("", &step.replace(r#", months: "${round(null)}""#, ""), "")
+        .with_catalog(&c)
+        .unwrap();
+    assert!(p
+        .execute(facts, 0, &|_: &codel::Call| Ok(
+            json!({"status":200,"body":{"monthly":10}})
+        ))
+        .is_ok());
+}
+
+#[test]
+fn indexed_predicates_keep_the_element_type_across_dimension_selection() {
+    let catalog = catalog("risk");
+    let schema = "name: test\nfields: {id: {type: STRING, required: true}, tags: {type: ARRAY, items: STRING, required: true}}";
+    for filters in [
+        "account_id == facts.id, 'status == facts.tags[0]'",
+        "'status == facts.tags[0]', account_id == facts.id",
+    ] {
+        let doc = r#"codel: "0.1"
+registry: [{when: "exists(facts.tags[0])", pipeline: p}]
+pipeline:
+  id: p
+  decision:
+    - when: feature.total > 0
+      results: {outcome: PASS}
+    - default: true
+      results: {outcome: REVIEW}
+feature:
+  - id: total
+    from: fund_reservations
+    aggregate: {method: SUM, field: amount_cents, where: {all: [FILTERS]}}
+"#
+        .replace("FILTERS", filters);
+        let build = |s: &str| Policy::compile(&["registry.yaml"], s, |_| Ok(doc.clone())).unwrap();
+        let p = build(schema).with_catalog(&catalog).unwrap();
+        let ts = catalog.describe("fund_reservations").unwrap()["timestamp"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let rec = p.record(json!({"id":"x","tags":["pending"]}),100,&|_:&codel::Call| Ok(json!({
+            "timestamp":ts,"rows":[{"account_id":"x","status":"pending","amount_cents":20,(ts.clone()):80}]
+        })));
+        assert_eq!(rec.result.as_ref().unwrap()["outcome"], "PASS");
+        assert_eq!(p.replay(&rec).unwrap(), rec);
+        rejects(
+            &catalog,
+            build(&schema.replace("items: STRING", "items: INTEGER")),
+            "STRING",
+        );
+    }
+}
+
+#[test]
+fn long_lookup_names_resolve_consistently_in_catalog_execution_and_replay() {
+    let id = "x".repeat(64);
+    let mut doc = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
+    let source = &mut doc["provider"][0]["feature_sources"]["account_balances"];
+    source["fields"][&id] = json!({"type":"INTEGER","description":"Long member name"});
+    let catalog = Bindings::from_value(&doc).unwrap().catalog();
+    let make = |asset: &str, field: Option<&str>| {
+        let suffix = field.map_or(String::new(), |name| format!(", field: {name}"));
+        let feature = format!(
+            "feature: [{{id: {id}, from: {asset}, lookup: {{where: {{all: [tenant_id == 't', account_id == facts.subject]}}{suffix}}}}}]"
+        );
+        value(&feature, &format!("feature.{id}"))
+    };
+    let facts = json!({"subject":"x","n":1});
+    let run = |p: &Policy, field: &str| {
+        let r = p.record(facts.clone(), 0, &|call: &codel::Call| {
+            assert_eq!(call.id, id);
+            assert_eq!(
+                call.args,
+                json!({"field":field,"key":{"account_id":"x","tenant_id":"t"}})
+            );
+            Ok(json!({"found":true,"value":42}))
+        });
+        assert_eq!(r.result.as_ref().unwrap()["set"]["v"], 42);
+        assert_eq!(p.replay(&r).unwrap(), r);
+    };
+    for field in [None, Some(id.as_str()), Some("outstanding")] {
+        let p = make("account_balances", field);
+        run(&p, field.unwrap_or(&id));
+        let bound = p.with_catalog(&catalog).unwrap();
+        run(&bound, field.unwrap_or(&id));
+        let error = bound
+            .execute(facts.clone(), 0, &|_: &codel::Call| {
+                Ok(json!({"found":true,"value":"bad"}))
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "E_BINDING");
+    }
+    // A scalar source uses no result member, even with a long Feature ID.
+    make("account_limits", None)
+        .check_catalog(&catalog)
+        .unwrap();
+    rejects(
+        &catalog,
+        make("account_limits", Some(&id)),
+        "scalar lookup takes no field",
+    );
+    let original = Bindings::from_value(&Bindings::decode_yaml(REDIS_BINDINGS).unwrap())
+        .unwrap()
+        .catalog();
+    for field in [None, Some(id.as_str())] {
+        rejects(
+            &original,
+            make("account_balances", field),
+            "unknown lookup field",
+        );
+    }
+}
+
+fn review_store() -> ResourceCatalog {
+    let field = |ty: &str| json!({"type":ty,"description":"test"});
+    Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+        "services":{"store":{"description":"test","operations":{
+            "primary":{"method":"GET","path":"/one","description":"primary","params":{},"response":{"ok":field("BOOLEAN")}},
+            "fallback":{"method":"GET","path":"/two","description":"secondary","params":{},"response":{"ok":field("BOOLEAN"),"v":field("NUMBER")}},
+            "consume":{"method":"POST","path":"/consume","request_body":"${data}","description":"consume",
+                "params":{"data":field("OBJECT")},"response":{"ok":field("BOOLEAN")}}
+        }}}
+    }]})).unwrap().catalog()
+}
+
+#[test]
+fn completion_recovers_only_the_current_service_shape() {
+    let source = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  step:
+    - {id: first, service: store.primary, output: service.res, next: second}
+    - {id: second, service: store.fallback, output: service.res, when: 'results.first.status == "FAILED"', next: end}
+  decision:
+    - when: 'results.second.status == "COMPLETED" && service.res.v > 0'
+      results: {outcome: APPROVE}
+    - default: true
+      results: {outcome: REVIEW}
+"#;
+    let bind = |s: &str| {
+        Policy::compile(&["registry.yaml"], "name: test\nfields: {}", |_| {
+            Ok(s.to_owned())
+        })
+        .and_then(|p| p.with_catalog(&review_store()))
+    };
+    for path in ["service.res", "vars.res"] {
+        let text = source.replace("service.res", path);
+        let p = bind(&text).unwrap();
+        for first in [200, 503] {
+            let decision = p
+                .execute(json!({}), 0, &|c: &codel::Call| {
+                    Ok(if c.args["operation"] == "primary" {
+                        json!({"status":first,"body":{"ok":true}})
+                    } else {
+                        json!({"status":200,"body":{"ok":true,"v":2}})
+                    })
+                })
+                .unwrap();
+            assert_eq!(
+                decision["outcome"],
+                if first == 200 { "REVIEW" } else { "APPROVE" }
+            );
+        }
+        assert_eq!(
+            bind(&text.replace(".v > 0", ".missing > 0"))
+                .unwrap_err()
+                .code,
+            "E_BINDING"
+        );
+        let overwritten=text.replace("next: end}",&format!("next: third}}\n    - {{id: third, service: store.primary, output: {path}, next: end}}"));
+        assert!(bind(&overwritten).is_err());
+    }
+}
+
+#[test]
+fn catalog_writers_agree_across_registry_entries_and_widen_before_execution() {
+    let pipe = r#"pipeline:
+  id: ID
+  step:
+    - {id: check, service: store.fallback, next: assign}
+    - {id: assign, rule: write_ID, when: 'results.check.status == "COMPLETED"', next: end}
+  decision:
+    - when: exists(vars.v)
+      results: {outcome: APPROVE, set: {v: "${vars.v}"}}
+    - default: true
+      results: {outcome: REVIEW}
+rule: {id: write_ID, when: "true", set: {vars.v: VALUE}}
+"#;
+    for (left, right) in [("one", "two"), ("two", "one")] {
+        for other in ["1", r#""${service.check.ok}""#] {
+            let p=Policy::compile(&["registry.yaml"],"name: test\nfields: {a: {type: BOOLEAN, required: true}}",|file| Ok(match file {
+                "registry.yaml"=>format!("codel: \"0.1\"\nregistry: [{{when: facts.a, pipeline: {left}}}, {{when: \"true\", pipeline: {right}}}]\nimport: {{pipelines: [one.yaml, two.yaml]}}"),
+                "one.yaml"=>pipe.replace("ID","one").replace("VALUE",r#""${service.check.v}""#),
+                _=>pipe.replace("ID","two").replace("VALUE",other)
+            })).unwrap();
+            let bound = p.with_catalog(&review_store());
+            if other != "1" {
+                assert_eq!(bound.unwrap_err().code, "E_BINDING");
+            } else {
+                let r = bound
+                    .unwrap()
+                    .execute(json!({"a":left=="one"}), 0, &|_: &codel::Call| {
+                        Ok(json!({"status":200,"body":{"v":1.5,"ok":true}}))
+                    })
+                    .unwrap();
+                assert_eq!(r["set"]["v"], 1.5);
+            }
+        }
+    }
+}
+
+#[test]
+fn catalog_projects_whole_response_objects_before_downstream_parameters() {
+    let p=policy("",r#"  step:
+    - {id: read, service: store.primary, output: vars.resp, next: send}
+    - {id: send, service: store.consume, when: 'results.read.status == "COMPLETED"', params: {data: "${vars.resp}"}, next: end}"#,"").with_catalog(&review_store()).unwrap();
+    let rec = p.record(json!({"subject":"u","n":1}), 0, &|_: &codel::Call| {
+        Ok(json!({"status":200,"body":{"ok":true,"extra":"private","ignored":9007199254740992_i64}}))
+    });
+    assert!(rec.result.is_ok(), "{:?}", rec.result);
+    assert_eq!(
+        rec.observations[1].call.args["params"]["data"],
+        json!({"ok":true})
+    );
+    assert_eq!(p.replay(&rec).unwrap(), rec);
+}
+
+#[test]
+fn live_model_and_redis_contracts_stop_before_dispatch_and_replay_with_catalog() {
+    let opts = json!({"provider":[{"id":"predictor","type":"http","url":"http://127.0.0.1:1",
+        "models":{"risk":{"path":"/predict","description":"score",
+            "inputs":{"a":{"type":"INTEGER","description":"first"},"z":{"type":"NUMBER","description":"last"}},
+            "outputs":{"score":{"type":"NUMBER","description":"score"}}}}}]});
+    let predict = policy(
+        "",
+        r#"  step:
+    - {id: m, model: risk, params: {a: "${round(null)}", z: "${1 / 0}"}, next: end}"#,
+        "",
+    );
+    let mut redis = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
+    for provider in redis["provider"].as_array_mut().unwrap() {
+        provider["url"] = json!("redis://127.0.0.1:1");
+    }
+    let lookup=value("feature: [{id: outstanding, from: account_balances, lookup: {where: {all: [account_id == facts.subject, tenant_id == 't']}}}]","feature.outstanding");
+    for (policy, config) in [(predict, opts), (lookup, redis)] {
+        let runtime = Runtime::from_json(config.to_string().as_bytes(), Path::new(".")).unwrap();
+        let bound = policy.with_catalog(&runtime.catalog()).unwrap();
+        let facts = json!({"subject":"bad:key","n":1});
+        let record = policy.record_runtime(facts.clone(), 10, &runtime).record;
+        assert_eq!(record.result.as_ref().unwrap_err().code, "E_BINDING");
+        assert!(record.observations.is_empty());
+        assert_eq!(bound.replay(&record).unwrap(), record);
+        assert_eq!(
+            policy.record_detailed(facts, 10, &runtime).0.result,
+            record.result
+        );
+    }
+}
+
+fn joined_catalog(second: &str) -> ResourceCatalog {
+    let field = |ty: &str| json!({"type":ty,"description":"test"});
+    Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+        "models":{"risk":{"path":"/predict","description":"score","inputs":{"n":field("INTEGER")},"outputs":{"score":field("NUMBER")}}},
+        "services":{"store":{"description":"test","operations":{
+            "primary":{"method":"GET","path":"/one","description":"test","params":{},"response":{"v":field("INTEGER"),"a":field("BOOLEAN")}},
+            "fallback":{"method":"GET","path":"/two","description":"test","params":{},"response":{"v":field(second),"b":field("BOOLEAN")}},
+            "consume":{"method":"POST","path":"/consume","request_body":"${data}","description":"test",
+                "params":{"data":field("OBJECT")},"response":{"ok":field("BOOLEAN")}}
+        }}}
+    }]})).unwrap().catalog()
+}
+
+#[test]
+fn joined_service_types_are_consumed_after_widening_or_narrowing() {
+    let doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  step:
+    - {id: seed, rule: init, next: first}
+    - {id: first, service: store.primary, output: service.res, next: second}
+    - {id: second, service: store.fallback, output: service.res, when: facts.use_backup, next: copy}
+    - {id: copy, rule: assign, when: "service.res != null", next: end}
+  decision:
+    - {when: "exists(vars.v)", results: {outcome: APPROVE, set: {v: "${vars.v}"}}}
+    - {default: true, results: {outcome: PASS}}
+rule:
+  - {id: init, when: "true", set: {vars.v: 1}}
+  - {id: assign, when: "true", set: {vars.v: "${service.res.v}"}}
+"#;
+    let bind = |source: &str, ty: &str| {
+        Policy::compile(
+            &["registry.yaml"],
+            "name: t\nfields: {use_backup: {type: BOOLEAN, required: true}}",
+            |_| Ok(source.to_owned()),
+        )
+        .unwrap()
+        .with_catalog(&joined_catalog(ty))
+    };
+    let without_seed = doc
+        .lines()
+        .filter(|s| !s.contains("id: seed") && !s.contains("id: init"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for source in [doc, &without_seed] {
+        for target in ["service.res", "vars.res"] {
+            let source = source.replace("service.res", target);
+            assert_eq!(bind(&source, "BOOLEAN").unwrap_err().code, "E_BINDING");
+            assert_eq!(
+                bind(
+                    &source
+                        .replace(&format!("{target}.v"), &format!("upper({target}.v)"))
+                        .replace("vars.v: 1", "vars.v: initial"),
+                    "NUMBER"
+                )
+                .unwrap_err()
+                .code,
+                "E_BINDING"
+            );
+            let p = bind(&source, "NUMBER").unwrap();
+            for backup in [false, true] {
+                let got = p
+                    .execute(json!({"use_backup":backup}), 0, &|c: &codel::Call| {
+                        Ok(if c.args["operation"] == "primary" {
+                            json!({"status":200,"body":{"v":2,"a":true}})
+                        } else {
+                            json!({"status":200,"body":{"v":1.5,"b":true}})
+                        })
+                    })
+                    .unwrap();
+                assert_eq!(got["set"]["v"], if backup { json!(1.5) } else { json!(2) });
+            }
+        }
+    }
+    let narrowed = without_seed.replace(
+        r#""service.res != null""#,
+        r#"'results.second.status == "COMPLETED"'"#,
+    );
+    bind(&narrowed, "BOOLEAN").unwrap();
+}
+
+#[test]
+fn completed_writer_survives_only_paths_without_replacement() {
+    let doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  step:
+    - {id: s1, service: store.primary, output: service.res, next: s2}
+    - {id: s2, service: store.fallback, output: service.res, when: facts.retry, next: end}
+  decision:
+    - when: 'GUARD && service.res.a'
+      results: {outcome: APPROVE}
+    - default: true
+      results: {outcome: REVIEW}
+"#;
+    let compile = |src: &str, child: &str| {
+        Policy::compile(
+            &["registry.yaml"],
+            "name: t\nfields: {retry: {type: BOOLEAN, required: true}}",
+            |f| {
+                Ok(if f == "registry.yaml" {
+                    src.to_owned()
+                } else {
+                    child.to_owned()
+                })
+            },
+        )
+        .and_then(|p| p.with_catalog(&joined_catalog("NUMBER")))
+    };
+    let success = r#"results.s1.status == "COMPLETED""#;
+    let skipped = r#"results.s2.status == "SKIPPED""#;
+    for target in ["service.res", "vars.res"] {
+        let src = doc.replace("service.res", target);
+        assert!(compile(&src.replace("GUARD", success), "").is_err());
+        for proof in [
+            r#"results.s2.status != "FAILED" && results.s2.status != "SKIPPED""#,
+            r#"results.s2.status != "SKIPPED" && results.s2.status != "FAILED""#,
+        ] {
+            let backup = src
+                .replace("GUARD", proof)
+                .replace(&format!("{target}.a"), &format!("{target}.b"));
+            compile(&backup, "").unwrap();
+            for insufficient in proof.split(" && ") {
+                assert!(compile(&backup.replace(proof, insufficient), "").is_err());
+            }
+        }
+        for guard in [
+            format!("{success} && {skipped}"),
+            format!("{skipped} && {success}"),
+        ] {
+            let p = compile(&src.replace("GUARD", &guard), "").unwrap();
+            let result = p
+                .execute(json!({"retry":false}), 0, &|_: &codel::Call| {
+                    Ok(json!({"status":200,"body":{"v":2,"a":true}}))
+                })
+                .unwrap();
+            assert_eq!(result["outcome"], "APPROVE");
+        }
+        let routed = src
+            .replace("GUARD", success)
+            .replace(
+                "next: s2}",
+                r#"next: choose}
+    - id: choose
+      route:
+        - {when: 'results.s1.status == "COMPLETED"', next: end}
+        - {default: true, next: s2}"#,
+            )
+            .replace("when: facts.retry, ", "");
+        compile(&routed, "").unwrap();
+        assert!(compile(
+            &routed.replace(&format!("'{success}', next: end"), "facts.retry, next: end"),
+            ""
+        )
+        .is_err());
+    }
+    let child = "pipeline: {id: child, decision: [{default: true, results: {outcome: PASS}}]}";
+    let parent = doc
+        .replace("service.res", "vars.res")
+        .replace(
+            "pipeline:\n",
+            "import: {pipelines: [child.yaml]}\npipeline:\n",
+        )
+        .replace(
+            "when: facts.retry, next: end}",
+            "when: facts.retry, next: audit}\n    - {id: audit, pipeline: child, next: end}",
+        )
+        .replace(
+            "GUARD && vars.res.a",
+            r#"results.s2.status == "COMPLETED" && vars.res.b"#,
+        );
+    compile(&parent, child).unwrap();
+    let writes = child.replace(
+        "id: child,",
+        "id: child, step: [{id: s2, service: store.primary, output: vars.res, next: end}],",
+    );
+    assert!(compile(&parent, &writes).is_err());
+    compile(&parent, &writes.replace("vars.res", "vars.other")).unwrap();
+}
+
+#[test]
+fn model_outputs_project_before_scalar_validation_and_forwarding() {
+    let p=policy("",r#"  step:
+    - {id: m, model: risk, params: {n: "${facts.n}"}, next: send}
+    - {id: send, service: store.consume, when: 'results.m.status == "COMPLETED"', params: {data: "${model.m}"}, next: end}"#,"").with_catalog(&joined_catalog("NUMBER")).unwrap();
+    for prediction in [
+        json!({"score":0.5,"extra":"hidden"}),
+        json!({"score":0.5,"extra":null}),
+        json!({"score":0.5,"extra":{"nested":false}}),
+        json!({"score":false}),
+        json!({"score":null}),
+        json!({"extra":123}),
+    ] {
+        let rec = p.record(json!({"n":1,"subject":"u"}), 0, &|c: &codel::Call| {
+            Ok(if c.kind == "model" {
+                prediction.clone()
+            } else {
+                json!({"status":200,"body":{"ok":true}})
+            })
+        });
+        if prediction["score"].is_number() {
+            assert!(rec.result.is_ok(), "{:?}", rec.result);
+            assert_eq!(
+                rec.observations[1].call.args["params"]["data"],
+                json!({"score":0.5})
+            );
+        } else {
+            assert_eq!(rec.result.as_ref().unwrap_err().code, "E_PROVIDER");
+            assert_eq!(rec.observations.len(), 1);
+        }
+        assert_eq!(p.replay(&rec).unwrap(), rec);
+    }
+}
+
+#[test]
+fn guarded_replacements_preserve_catalog_types_and_order_independent_proofs() {
+    let source = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  step:
+    - {id: init, rule: seed, next: s1}
+    - {id: s1, service: store.primary, output: service.res, next: s2}
+    - {id: s2, service: store.fallback, output: service.res, when: facts.retry, next: copy}
+    - {id: copy, rule: assign, when: 'facts.retry && service.res.b != null', next: end}
+  decision:
+    - default: true
+      results: {outcome: APPROVE, set: {v: "${vars.v}"}}
+rule:
+  - {id: seed, when: "true", set: {vars.v: 1}}
+  - {id: assign, when: "true", set: {vars.v: "${service.res.b}"}}
+"#;
+    let field = |t: &str| json!({"type":t,"description":"test"});
+    let catalog=Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+        "services":{"store":{"description":"test","operations":{
+            "primary":{"method":"GET","path":"/one","description":"test","params":{},"response":{"a":field("BOOLEAN")}},
+            "fallback":{"method":"GET","path":"/two","description":"test","params":{},"response":{"a":field("INTEGER"),"b":field("NUMBER")}}
+        }}}}]})).unwrap().catalog();
+    let bind = |doc: &str| {
+        Policy::compile(
+            &["registry.yaml"],
+            "name: t\nfields: {retry: {type: BOOLEAN, required: true}}",
+            |_| Ok(doc.to_owned()),
+        )
+        .and_then(|p| p.with_catalog(&catalog))
+    };
+    let run = |doc: &str, retry: bool| {
+        let policy = bind(doc).unwrap();
+        let rec = policy.record(json!({"retry":retry}), 0, &|call: &codel::Call| {
+            Ok(if call.args["operation"] == "primary" {
+                json!({"status":200,"body":{"a":true}})
+            } else {
+                json!({"status":200,"body":{"a":2,"b":1.5}})
+            })
+        });
+        assert_eq!(policy.replay(&rec).unwrap(), rec);
+        rec.result.unwrap()["set"]["v"].clone()
+    };
+    for target in ["service.res", "vars.res"] {
+        let doc = source.replace("service.res", target);
+        assert_eq!(run(&doc, true), 1.5);
+        assert_eq!(run(&doc, false), 1);
+        let unseeded = doc
+            .replace("vars.v: 1", "vars.other: 1")
+            .replace("    - default: true", "    - when: exists(vars.v)")
+            .replace(
+                "\nrule:",
+                "\n    - {default: true, results: {outcome: REVIEW}}\nrule:",
+            );
+        assert_eq!(run(&unseeded, true), 1.5);
+        assert_eq!(run(&unseeded, false), json!(null));
+        assert_eq!(
+            bind(&doc.replace("vars.v: 1", "vars.v: true"))
+                .unwrap_err()
+                .code,
+            "E_BINDING"
+        );
+        let common = doc.replace(&format!("{target}.b"), &format!("{target}.a"));
+        assert_eq!(run(&common, true), 2);
+        let no_guard = common.replace("facts.retry && ", "");
+        assert_eq!(bind(&no_guard).unwrap_err().code, "E_BINDING");
+        assert_eq!(
+            run(
+                &no_guard.replace("when: facts.retry", "when: {all: [\"true\"]}"),
+                false
+            ),
+            2
+        );
+        for guard in [
+            r#"results.s2.status == "COMPLETED""#,
+            r#"results.s2.status != "FAILED" && facts.retry"#,
+            r#"facts.retry && results.s2.status != "FAILED""#,
+        ] {
+            assert_eq!(
+                run(
+                    &doc.replace(&format!("facts.retry && {target}.b != null"), guard),
+                    true
+                ),
+                1.5
+            );
+        }
+        let primary = common.replace("vars.v: 1", "vars.v: false");
+        let routed = primary
+            .replace(
+                "next: s2}",
+                r#"next: choose}
+    - id: choose
+      route:
+        - {when: facts.retry, next: s2}
+        - {default: true, next: copy}"#,
+            )
+            .replace("when: facts.retry, next: copy", "next: copy");
+        for src in [primary, routed] {
+            let read = format!("facts.retry && {target}.a != null");
+            for condition in [
+                r#"!facts.retry && results.s1.status == "COMPLETED""#,
+                r#"results.s1.status == "COMPLETED" && !facts.retry"#,
+            ] {
+                assert_eq!(run(&src.replace(&read, condition), false), true);
+            }
+            assert!(bind(&src.replace(&read, r#"results.s1.status == "COMPLETED""#)).is_err());
+        }
+    }
+}
+
+#[test]
+fn model_fixture_distinguishes_prediction_fields_from_failure_envelopes() {
+    let raw = policy(
+        "",
+        r#"  step:
+    - {id: m, model: risk, params: {n: "${facts.n}"}, next: send}
+    - {id: send, service: store.consume, when: 'results.m.status == "COMPLETED"', params: {data: "${model.m}"}, next: end}"#,
+        "",
+    );
+    let field = |t: &str| json!({"type":t,"description":"test"});
+    for outputs in [
+        json!({"score":field("NUMBER")}),
+        json!({"error":field("STRING"),"score":field("NUMBER")}),
+        json!({"error":field("STRING")}),
+    ] {
+        let catalog=Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+            "models":{"risk":{"path":"/predict","description":"score","inputs":{"n":field("INTEGER")},"outputs":outputs}},
+            "services":{"store":{"description":"test","operations":{
+                "consume":{"method":"POST","path":"/consume","request_body":"${data}","description":"test",
+                "params":{"data":field("OBJECT")},"response":{"ok":field("BOOLEAN")}}
+            }}}}]})).unwrap().catalog();
+        let policy = raw.with_catalog(&catalog).unwrap();
+        for code in ["none", "E_TIMEOUT", "E_TRANSPORT"] {
+            for only_error in [false, true] {
+                let prediction = if only_error {
+                    json!({"error":code})
+                } else {
+                    json!({"score":0.5,"error":code})
+                };
+                let fixture = json!({"as_of":0,"calls":[],"responses":{"model.risk":prediction,
+                    "service.store.consume":{"status":200,"body":{"ok":true}}}});
+                let tape = codel::Fixtures::parse(fixture.to_string().as_bytes())
+                    .unwrap()
+                    .record(&policy, json!({"subject":"x","n":1}), None, None)
+                    .unwrap();
+                assert_eq!(policy.replay(&tape).unwrap(), tape);
+                if only_error && outputs.get("score").is_some() {
+                    assert_eq!(tape.observations.len(), 1);
+                    assert_eq!(
+                        tape.observations[0].response.as_ref().unwrap_err().code,
+                        code
+                    );
+                } else {
+                    assert!(tape.result.is_ok(), "{tape:?}");
+                    let mut expected = prediction;
+                    expected
+                        .as_object_mut()
+                        .unwrap()
+                        .retain(|k, _| outputs.get(k).is_some());
+                    assert_eq!(tape.observations[1].call.args["params"]["data"], expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_child_shapes_and_parallel_completion_follow_guarded_paths() {
+    let field = |t: &str| json!({"type":t,"description":"test"});
+    let catalog=Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+        "services":{"store":{"description":"test","operations":{
+            "primary":{"method":"GET","path":"/one","description":"test","params":{},"response":{"a":field("BOOLEAN")}},
+            "fallback":{"method":"GET","path":"/two","description":"test","params":{},"response":{"a":field("INTEGER"),"b":field("NUMBER"),"flag":field("BOOLEAN")}}
+        }}}}]})).unwrap().catalog();
+    let main = r#"codel: "0.1"
+import: {pipelines: [child.yaml]}
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  step:
+    - {id: init, rule: seed, next: s1}
+    - {id: s1, service: store.primary, output: vars.res, next: sub}
+    - {id: sub, pipeline: child, when: facts.retry, next: copy}
+    - {id: copy, rule: assign, when: 'facts.retry && vars.res.b != null', next: end}
+  decision:
+    - {default: true, results: {outcome: APPROVE, set: {v: "${vars.v}"}}}
+rule:
+  - {id: seed, when: "true", set: {vars.v: 1}}
+  - {id: assign, when: "true", set: {vars.v: "${vars.res.b}"}}
+"#;
+    // Reuse the caller's step ID in the child. Its status is local.
+    let child = r#"pipeline:
+  id: child
+  decision: [{default: true, results: {outcome: PASS}}]
+  step:
+    - {id: s1, service: store.fallback, output: vars.res, next: end}
+"#;
+    let bind = |src: &str, callee: &str| {
+        Policy::compile(
+            &["registry.yaml"],
+            "name: t\nfields: {retry: {type: BOOLEAN, required: true}}",
+            |name| Ok(if name == "child.yaml" { callee } else { src }.to_owned()),
+        )
+        .and_then(|p| p.with_catalog(&catalog))
+    };
+    let run = |p: Policy, retry: bool| {
+        let rec = p.record(json!({"retry":retry}), 0, &|call: &codel::Call| {
+            Ok(if call.args["operation"] == "primary" {
+                json!({"status":200,"body":{"a":true}})
+            } else {
+                json!({"status":200,"body":{"a":2,"b":1.5,"flag":true}})
+            })
+        });
+        assert_eq!(p.replay(&rec).unwrap(), rec);
+        rec.result.unwrap()
+    };
+    for flag in [true, false] {
+        assert_eq!(
+            run(bind(main, child).unwrap(), flag)["set"]["v"],
+            if flag { json!(1.5) } else { json!(1) }
+        );
+    }
+    assert_eq!(
+        bind(&main.replace("vars.v: 1", "vars.v: true"), child)
+            .unwrap_err()
+            .code,
+        "E_BINDING"
+    );
+    let guard = "facts.retry && vars.res.b != null";
+    let shared = main.replace("vars.res.b", "vars.res.a");
+    assert_eq!(run(bind(&shared, child).unwrap(), true)["set"]["v"], 2);
+    assert!(bind(&shared.replace("facts.retry && ", ""), child).is_err());
+    assert_eq!(
+        bind(
+            &main.replace(
+                guard,
+                r#"facts.retry && vars.res.b != null && vars.res.flag != null && upper(vars.res.flag) == "TRUE""#
+            ),
+            child
+        )
+        .unwrap_err()
+        .code,
+        "E_BINDING"
+    );
+    let noop = child.split("  step:").next().unwrap();
+    // Neither guard alone selects the new response. The same names may
+    // be used in separate pipelines, but statuses stay local.
+    let both = child.replace("id: child", "id: child\n  when: facts.allow");
+    let bind_flags = |src: &str, callee: &str| {
+        Policy::compile(
+        &["registry.yaml"],
+        "name: t\nfields: {retry: {type: BOOLEAN, required: true}, allow: {type: BOOLEAN, required: true}}",
+        |name| Ok(if name=="child.yaml" { callee.to_owned() } else {src.to_owned()}),
+    ).and_then(|p|p.with_catalog(&catalog))
+    };
+    let replace = main.replace("next: copy}", "next: s2}\n    - {id: s2, service: store.primary, output: vars.res, when: GUARD, next: copy}")
+        .replace("vars.v: 1",r#"vars.v: 1, vars.flag: "${facts.allow}""#);
+    let skip = r#"results.s2.status == "SKIPPED""#;
+    for condition in ["vars.flag", "facts.allow"] {
+        let src = replace.replace("GUARD", condition);
+        for weak in [
+            "facts.retry",
+            skip,
+            r#"facts.retry && results.s2.status == "COMPLETED""#,
+        ] {
+            assert!(
+                bind_flags(
+                    &src.replace(
+                        "facts.retry && vars.res.b",
+                        &format!("{weak} && vars.res.b")
+                    ),
+                    child
+                )
+                .is_err(),
+                "{weak}"
+            );
+        }
+        for strong in [
+            format!("facts.retry && {skip}"),
+            format!("{skip} && facts.retry"),
+        ] {
+            let p = bind_flags(
+                &src.replace(
+                    "facts.retry && vars.res.b",
+                    &format!("{strong} && vars.res.b"),
+                ),
+                child,
+            )
+            .unwrap();
+            for (retry, allow) in [(true, false), (true, true), (false, false), (false, true)] {
+                let rec = p.record(
+                    json!({"retry":retry,"allow":allow}),
+                    0,
+                    &|call: &codel::Call| {
+                        Ok(if call.args["operation"] == "primary" {
+                            json!({"status":200,"body":{"a":true}})
+                        } else {
+                            json!({"status":200,"body":{"a":2,"b":1.5,"flag":true}})
+                        })
+                    },
+                );
+                assert_eq!(p.replay(&rec).unwrap(), rec);
+                assert_eq!(
+                    rec.result.unwrap()["set"]["v"],
+                    if retry && !allow {
+                        json!(1.5)
+                    } else {
+                        json!(1)
+                    }
+                );
+            }
+        }
+    }
+    let old = main
+        .replace(
+            guard,
+            r#"results.sub.status == "SKIPPED" && vars.res.a != null && vars.res.a"#,
+        )
+        .replace(r#""${vars.res.b}""#, "2");
+    assert_eq!(run(bind(&old, child).unwrap(), false)["set"]["v"], 2);
+    assert!(bind(&old.replace("SKIPPED", "COMPLETED"), child).is_err());
+    let combined = |src: &str| bind_flags(src, &both);
+    assert!(combined(main).is_err());
+    assert!(combined(&main.replace(guard, "facts.allow && vars.res.b != null")).is_err());
+    let combined =
+        combined(&main.replace(guard, "facts.allow && facts.retry && vars.res.b != null")).unwrap();
+    for (retry, allow) in [(true, true), (true, false), (false, true), (false, false)] {
+        let rec = combined.record(
+            json!({"retry":retry,"allow":allow}),
+            0,
+            &|call: &codel::Call| {
+                Ok(if call.args["operation"] == "primary" {
+                    json!({"status":200,"body":{"a":true}})
+                } else {
+                    json!({"status":200,"body":{"a":2,"b":1.5,"flag":true}})
+                })
+            },
+        );
+        assert_eq!(combined.replay(&rec).unwrap(), rec);
+        assert_eq!(
+            rec.result.unwrap()["set"]["v"],
+            if retry && allow { json!(1.5) } else { json!(1) }
+        );
+    }
+    let entry = child.replace("id: child", "id: child\n  when: facts.retry");
+    let internal = child.replace("next: end", "when: facts.retry, next: end");
+    let always = child.replace("id: child", "id: child\n  when: \"true\"");
+    let unguarded = main.replace("when: facts.retry, next: copy", "next: copy");
+    for (src, callee) in [
+        (unguarded.as_str(), &entry),
+        (unguarded.as_str(), &internal),
+        (main, &always),
+    ] {
+        for flag in [false, true] {
+            assert_eq!(
+                run(bind(src, callee).unwrap(), flag)["set"]["v"],
+                if flag { json!(1.5) } else { json!(1) }
+            );
+        }
+        let old = src
+            .replace(
+                guard,
+                r#"!facts.retry && results.s1.status == "COMPLETED" && vars.res.a"#,
+            )
+            .replace(r#""${vars.res.b}""#, "2");
+        assert_eq!(run(bind(&old, callee).unwrap(), false)["set"]["v"], 2);
+        assert!(bind(&old.replace("!facts.retry && ", ""), callee).is_err());
+    }
+    let scoped = main.replace("next: s1}", "next: sub}")
+        .replace("    - {id: s1, service: store.primary, output: vars.res, next: sub}\n","")
+        .replace("when: facts.retry, next: copy}", "next: s2}\n    - {id: s2, service: store.fallback, output: vars.res, when: vars.flag, next: copy}")
+        .replace("vars.v: 1",r#"vars.v: 1, vars.flag: "${facts.retry}""#)
+        .replace(guard,r#"results.s2.status == "SKIPPED" && vars.res.a != null && vars.res.a"#)
+        .replace(r#""${vars.res.b}""#,"2");
+    let primary = child.replace("store.fallback", "store.primary");
+    for name in ["vars.flag", "facts.retry"] {
+        let src = scoped.replace("when: vars.flag", &format!("when: {name}"));
+        assert_eq!(run(bind(&src, &primary).unwrap(), false)["set"]["v"], 2);
+        assert_eq!(run(bind(&src, &primary).unwrap(), true)["set"]["v"], 1);
+        assert!(bind(&src.replace("SKIPPED", "COMPLETED"), &primary).is_err());
+    }
+    let routed=unguarded.replace("next: s1}", "next: choose}\n    - id: choose\n      route:\n        - {when: facts.retry, next: s1}\n        - {default: true, next: sub}")
+        .replace(guard,r#"facts.retry && results.s1.status == "COMPLETED" && vars.res.a"#)
+        .replace(r#""${vars.res.b}""#,"2");
+    assert_eq!(run(bind(&routed, noop).unwrap(), true)["set"]["v"], 2);
+    assert!(bind(&routed, child).is_err());
+    let prior=main.replace("when: facts.retry, next: copy}","next: s2}\n    - {id: s2, service: store.fallback, output: vars.res, when: facts.retry, next: copy}");
+    for cond in [
+        r#"!facts.retry && results.s1.status == "COMPLETED" && vars.res.a"#,
+        r#"results.s1.status == "COMPLETED" && !facts.retry && vars.res.a"#,
+    ] {
+        let src = prior
+            .replace(guard, cond)
+            .replace(r#""${vars.res.b}""#, "2");
+        assert_eq!(run(bind(&src, noop).unwrap(), false)["set"]["v"], 2);
+        assert!(bind(&src, child).is_err());
+    }
+    let parallel = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  step:
+    - id: group
+      when: facts.retry
+      parallel:
+        - {id: s1, service: store.primary}
+        - {id: s2, service: store.fallback}
+      next: end
+  decision:
+    - {when: 'GUARD && service.s1.a && service.s2.b > 0', results: {outcome: APPROVE}}
+    - {default: true, results: {outcome: REVIEW}}
+"#;
+    for cond in [
+        r#"results.group.status != "FAILED" && facts.retry"#,
+        r#"facts.retry && results.group.status != "FAILED""#,
+    ] {
+        let src = parallel.replace("GUARD", cond);
+        assert_eq!(run(bind(&src, "").unwrap(), true)["outcome"], "APPROVE");
+        assert_eq!(run(bind(&src, "").unwrap(), false)["outcome"], "REVIEW");
+        let p = bind(&src, "").unwrap();
+        let rec = p.record(json!({"retry":true}), 0, &|_: &codel::Call| {
+            Err(codel::err("E_TIMEOUT", "timeout"))
+        });
+        assert_eq!(rec.result.unwrap()["outcome"], "REVIEW");
+    }
+    for cond in [
+        r#"results.group.status != "FAILED""#,
+        "facts.retry",
+        r#"results.group.status != "FAILED" && service.s1.a && facts.retry"#,
+    ] {
+        assert!(bind(&parallel.replace("GUARD", cond), "").is_err());
+    }
 }

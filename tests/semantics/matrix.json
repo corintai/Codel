@@ -41,6 +41,46 @@
       "negative": ["Wrong parameter type", "packages/codel-sdk-rust/tests/actions.rs", "dynamic_type_failure_cancels_staged_write"],
       "boundary": ["Explicit rounding", "packages/codel-sdk-rust/tests/actions.rs", "computed_action_parameters_require_explicit_integer_rounding"]
     },
+    "context.md#facts-and-results": {
+      "positive": ["Typed request numbers", "packages/codel-sdk-rust/tests/conformance.rs", "request_numeric_types_are_selected_by_the_contract"],
+      "negative": ["Fixture and domain rounding", "packages/codel-sdk-rust/tests/language_regressions.rs", "fixtures_and_verification_domains_retain_original_request_tokens"],
+      "boundary": ["Exact decimal tokens", "packages/codel-sdk-rust/tests/language_regressions.rs", "request_tokens_are_checked_before_float_rounding"]
+    },
+    "context.md#numeric-values": {
+      "positive": ["Replay the same rejection across the C ABI", "packages/codel-ffi/src/abi_tests.rs", "abi_tests::numeric_rejections_replay_from_both_wire_forms_without_a_provider"],
+      "negative": ["Keep nested numeric tokens and reject malformed fixtures", "packages/codel-sdk-rust/tests/language_regressions.rs", "nested_rejection_evidence_preserves_numeric_spelling_and_structure"],
+      "boundary": ["Per-side errors before rounding", "packages/codel-cli/tests/contract_boundaries.rs", "event_input_errors_affect_one_side_and_one_row_only"]
+    },
+    "context.md#availability-at-a-read": {
+      "positive": ["Stronger immutable guards", "packages/codel-sdk-rust/tests/language_regressions.rs", "immutable_guard_conjunctions_survive_regrouping_but_require_all_terms"],
+      "negative": ["Router bypass", "packages/codel-sdk-rust/tests/semantics.rs", "router_bypass_requires_the_correct_immutable_guard"],
+      "boundary": ["Exact array index", "packages/codel-sdk-rust/tests/language_regressions.rs", "index_guards_are_specific_to_the_element"]
+    },
+    "context.md#request-variables": {
+      "positive": ["Simultaneous assignments", "packages/codel-sdk-rust/tests/semantics.rs", "simultaneous_assignments_and_local_score"],
+      "negative": ["Dynamic type mismatch", "packages/codel-sdk-rust/tests/language_regressions.rs", "dynamic_writes_cannot_change_declared_variable_types"],
+      "boundary": ["Overwritten Service output", "packages/codel-sdk-rust/tests/host.rs", "service_status_tracks_skips_and_failed_overwrites_independently_of_output_name"]
+    },
+    "pipeline.md#33-decision-rows-and-action-intents": {
+      "positive": ["Ordered intents", "packages/codel-sdk-rust/tests/actions.rs", "typed_intents_snapshot_and_replay"],
+      "negative": ["Conflicting visibility", "packages/codel-sdk-rust/tests/language_regressions.rs", "reason_visibility_is_consistent_even_for_unreachable_rows"],
+      "boundary": ["First argument error", "packages/codel-sdk-rust/tests/language_regressions.rs", "action_argument_errors_stop_before_later_expressions"]
+    },
+    "service.md#typed-response-fields": {
+      "positive": ["Parallel contracts", "packages/codel-sdk-rust/tests/contracts.rs", "direct_operations_check_each_parallel_member"],
+      "negative": ["Invalid offline responses", "packages/codel-sdk-rust/tests/contracts.rs", "offline_operations_check_inputs_before_dispatch_and_all_success_fields"],
+      "boundary": ["Unknown fields", "packages/codel-sdk-rust/tests/contracts.rs", "missing_service_contract_inputs_and_unknown_outputs_fail"]
+    },
+    "expression.md#value-expressions-and-interpolation": {
+      "positive": ["Scalar results", "packages/codel-sdk-rust/tests/builtins.rs", "scalar_results_and_replay"],
+      "negative": ["Invalid operands", "packages/codel-sdk-rust/tests/builtins.rs", "static_failures_include_skipped_calls"],
+      "boundary": ["Decimal and Unicode vectors", "packages/codel-sdk-rust/tests/language_regressions.rs", "interpolation_unicode_and_regex_are_deterministic"]
+    },
+    "feature.md#row-filters-and-templates": {
+      "positive": ["SQLite filters", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_prepared_aggregates"],
+      "negative": ["Missing publication times", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::late_rows_advanced_aggregates_and_expiring_lists"],
+      "boundary": ["Filter permutations and time", "packages/codel-sdk-rust/tests/language_regressions.rs", "full_predicate_precedes_publication_and_event_time"]
+    },
     "registry.md#registry-selection": {
       "positive": ["Matched case", "tests/cases.rs", "cases::authorization_precedes_deadline_and_severity"],
       "negative": ["Unmatched event", "tests/matrix.rs", "matrix::risk"],
@@ -121,6 +161,11 @@
       "negative": ["Rejected time overrides", "packages/codel-compiler/src/source.rs", "source::tests::temporal_time_override_is_invalid_in_both_schemas"],
       "boundary": ["Equivalent legacy selectors", "packages/codel-sdk-rust/tests/conformance.rs", "legacy_expression_declarations_warn_and_normalize_like_compact_source"]
     },
+    "feature.md#lookup-keys-and-fields": {
+      "positive": ["Omitted and explicit fields in both schemas", "packages/codel-compiler/src/source.rs", "source::tests::lookup_schemas_allow_long_identifiers_and_preserve_field_omission"],
+      "negative": ["Unknown and forbidden fields", "packages/codel-sdk-rust/tests/contracts.rs", "long_lookup_names_resolve_consistently_in_catalog_execution_and_replay"],
+      "boundary": ["SQL column length", "packages/codel-connectors/src/datasource.rs", "datasource::tests::sql_lookup_limit_applies_to_the_resolved_column_only"]
+    },
     "feature.md#lookup-results": {
       "positive": ["Typed lookup", "packages/codel-sdk-rust/tests/feature_groups.rs", "operators_support_typed_lookups_empty_history_and_group_dependencies"],
       "negative": ["Provider failure", "packages/codel-sdk-rust/tests/conformance.rs", "history_failure_stops_before_later_dependencies_or_actions"],
@@ -145,6 +190,101 @@
       "positive": ["Compatible Catalog", "packages/codel-sdk-rust/tests/contracts.rs", "source_calls_replay_with_a_compatible_catalog_without_relaxing_identity"],
       "negative": ["Changed query", "packages/codel-sdk-rust/tests/contracts.rs", "query_contract_is_part_of_backtest_identity"],
       "boundary": ["Same policy, new contract", "packages/codel-sdk-rust/tests/contracts.rs", "same_source_different_catalog_rechecks_record_calls_and_prepares_supplements"]
+    },
+    "overall.md#evaluation-order": {
+      "positive": ["Live and frozen first errors agree", "packages/codel-cli/tests/contract_boundaries.rs", "invalid_first_parameter_stops_live_and_offline_before_other_reads"],
+      "negative": ["Stop after invalid Action parameter", "packages/codel-sdk-rust/tests/language_regressions.rs", "action_argument_errors_stop_before_later_expressions"],
+      "boundary": ["Short-circuit proofs across terms", "packages/codel-sdk-rust/tests/language_regressions.rs", "constants_and_false_disjunctions_preserve_immutable_guard_proofs"]
+    },
+    "service.md#output-scope": {
+      "positive": ["Latest completed fallback", "packages/codel-sdk-rust/tests/contracts.rs", "completion_recovers_only_the_current_service_shape"],
+      "negative": ["Conflicting global writers", "packages/codel-sdk-rust/tests/contracts.rs", "catalog_writers_agree_across_registry_entries_and_widen_before_execution"],
+      "boundary": ["Forward a complete projected object", "packages/codel-sdk-rust/tests/contracts.rs", "catalog_projects_whole_response_objects_before_downstream_parameters"]
+    },
+    "expression.md#array-indices": {
+      "positive": ["Indexed aggregate operands", "packages/codel-sdk-rust/tests/contracts.rs", "indexed_predicates_keep_the_element_type_across_dimension_selection"],
+      "negative": ["Lookup operand in both schemas", "packages/codel-compiler/src/source.rs", "source::tests::lookup_indices_are_rejected_in_both_document_shapes"],
+      "boundary": ["Source and span after normalization", "packages/codel-cli/tests/contract_boundaries.rs", "lookup_index_diagnostic_survives_lowering"]
+    },
+    "docs/cli/backtesting.md#backtest-independent-events": {
+      "positive": ["Continue after a rejected Event", "packages/codel-cli/tests/contract_boundaries.rs", "event_input_errors_affect_one_side_and_one_row_only"],
+      "negative": ["Candidate rejects a rounded value", "packages/codel-cli/tests/contract_boundaries.rs", "comparison_checks_original_tokens_against_each_contract"],
+      "boundary": ["Batch and fixture number boundaries", "packages/codel-sdk-rust/tests/language_regressions.rs", "batch_and_fixture_numbers_are_checked_before_any_reads"]
+    },
+    "contracts.md#service-and-model": {
+      "positive": ["Forward declared Model outputs only", "packages/codel-sdk-rust/tests/contracts.rs", "model_outputs_project_before_scalar_validation_and_forwarding"],
+      "negative": ["Incompatible field types at a join", "packages/codel-sdk-rust/tests/contracts.rs", "joined_service_types_are_consumed_after_widening_or_narrowing"],
+      "boundary": ["Completion after skip, routing and child calls", "packages/codel-sdk-rust/tests/contracts.rs", "completed_writer_survives_only_paths_without_replacement"]
+    },
+    "pipeline.md#24-guard-behavior": {
+      "positive": ["Repeat an outer condition after a write", "packages/codel-sdk-rust/tests/language_regressions.rs", "repeated_outer_conditions_prove_new_writes_but_not_weaker_branches"],
+      "negative": ["Do not reuse a replaced output", "packages/codel-sdk-rust/tests/contracts.rs", "completion_recovers_only_the_current_service_shape"],
+      "boundary": ["Skip preserves the previous writer", "packages/codel-sdk-rust/tests/contracts.rs", "completed_writer_survives_only_paths_without_replacement"]
+    },
+    "docs/cli/backtesting.md#compare-historical-records-offline": {
+      "positive": ["Replay a rejected number and continue", "packages/codel-cli/tests/contract_boundaries.rs", "rejected_numbers_replay_and_compare_without_trusting_the_error_label"],
+      "negative": ["Reject malformed envelopes despite overflow", "packages/codel-cli/tests/contract_boundaries.rs", "event_overflow_does_not_relax_envelope_or_projected_fields"],
+      "boundary": ["Exact numeric rejection evidence", "packages/codel-sdk-rust/tests/language_regressions.rs", "batch_and_fixture_numbers_are_checked_before_any_reads"]
+    },
+    "feature.md#aggregation": {
+      "positive": ["Reduction parity", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_and_row_providers_share_exact_reductions_and_result_types"],
+      "negative": ["Hidden invalid extrema and mixed errors", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_reductions_validate_hidden_values_and_prioritize_time_across_rows"],
+      "boundary": ["Rows outside the window", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::late_rows_advanced_aggregates_and_expiring_lists"]
+    },
+    "feature.md#query-failures": {
+      "positive": ["Ignore future and nonmatching rows", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::late_rows_advanced_aggregates_and_expiring_lists"],
+      "negative": ["Invalid publication column type", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sql_pushdown_rejects_string_publication_columns_before_querying"],
+      "boundary": ["Publication before event time", "packages/codel-sdk-rust/tests/language_regressions.rs", "full_predicate_precedes_publication_and_event_time"]
+    },
+    "pipeline.md#4-routing-and-guarded-calls": {
+      "positive": ["Restore the selected response type", "packages/codel-sdk-rust/tests/contracts.rs", "guarded_replacements_preserve_catalog_types_and_order_independent_proofs"],
+      "negative": ["An overwritten completion is stale", "packages/codel-sdk-rust/tests/contracts.rs", "completed_writer_survives_only_paths_without_replacement"],
+      "boundary": ["Router, VETO, Table and nested Rule exits", "packages/codel-sdk-rust/tests/language_regressions.rs", "nested_guards_and_joins_preserve_only_established_writes"]
+    },
+    "contracts.md#feature": {
+      "positive": ["Read rows through the same Catalog", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_predicate_types_and_implicit_publication_match_bound_rows"],
+      "negative": ["Reject a mismatched publication type", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sql_pushdown_rejects_string_publication_columns_before_querying"],
+      "boundary": ["Check predicates before timestamps", "packages/codel-sdk-rust/tests/language_regressions.rs", "full_predicate_precedes_publication_and_event_time"]
+    },
+    "docs/examples.md#run-the-examples-locally": {
+      "positive": ["Project prediction fields", "packages/codel-sdk-rust/tests/contracts.rs", "model_outputs_project_before_scalar_validation_and_forwarding"],
+      "negative": ["Reject a rounded sibling under a stricter contract", "packages/codel-cli/tests/contract_boundaries.rs", "rejected_fixture_keeps_sibling_tokens_for_stricter_candidate"],
+      "boundary": ["Distinguish a prediction named error from a failure", "packages/codel-sdk-rust/tests/contracts.rs", "model_fixture_distinguishes_prediction_fields_from_failure_envelopes"]
+    },
+    "context.md#scalar-arrays": {
+      "positive": ["Project a nested sibling before validation", "packages/codel-cli/tests/contract_boundaries.rs", "projected_overflow_preserves_nested_siblings_on_each_side"],
+      "negative": ["Distinguish overflow from malformed messages", "packages/codel-ffi/src/abi_tests.rs", "abi_tests::overflow_in_facts_does_not_relax_wire_validation"],
+      "boundary": ["Retain nested tokens in rejected arrays", "packages/codel-sdk-rust/tests/language_regressions.rs", "nested_rejection_evidence_preserves_numeric_spelling_and_structure"]
+    },
+    "pipeline.md#21-calls": {
+      "positive": ["Carry guarded response types through child calls and parallel groups", "packages/codel-sdk-rust/tests/contracts.rs", "shared_child_shapes_and_parallel_completion_follow_guarded_paths"],
+      "negative": ["Reject bypasses at multi-way joins", "packages/codel-sdk-rust/tests/language_regressions.rs", "multi_exit_writes_require_all_path_conditions"],
+      "boundary": ["Match SQL and exported Catalog for mixed numeric comparisons and visibility", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sql_access_keys_numeric_operands_and_time_types_match_the_exported_catalog"]
+    },
+    "docs/sdk/ffi.md#async-calls-batches-and-replay": {
+      "positive": ["Verify original and inherited inputs across Record round trips", "packages/codel-cli/tests/contract_boundaries.rs", "inherited_and_accepted_numbers_survive_record_replay_and_candidate_checks"],
+      "negative": ["Preserve prior commits and rejection tapes on invalid numbers", "packages/codel-ffi/src/abi_tests.rs", "abi_tests::numeric_errors_preserve_batch_commits_record_shapes_and_wire_precedence"],
+      "boundary": ["Recheck inherited array items against a stricter candidate", "packages/codel-sdk-rust/tests/language_regressions.rs", "inherited_array_numbers_are_checked_again_after_replay"]
+    },
+    "docs/sdk/rust.md#reusing-input-across-simulations": {
+      "positive": ["Apply replacements before numeric validation and replay direct rejections", "packages/codel-cli/tests/contract_boundaries.rs", "effective_fixture_fields_and_direct_rejections_round_trip"],
+      "negative": ["Keep ABI envelope errors and trace modes stable", "packages/codel-ffi/src/abi_tests.rs", "abi_tests::record_envelope_and_trace_do_not_depend_on_number_spelling"],
+      "boundary": ["Carry original digits through consecutive simulations", "packages/codel-sdk-rust/tests/language_regressions.rs", "numeric_evidence_survives_chained_simulation_and_rejection"]
+    },
+    "docs/runtime/catalog.md#migrate-bindings-and-snapshots": {
+      "positive": ["Bind SQL and offline comparisons to the same field types", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sql_access_keys_numeric_operands_and_time_types_match_the_exported_catalog"],
+      "negative": ["Reject invalid key values and missing publication columns", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::stored_access_keys_are_typed_before_filters_and_visibility"],
+      "boundary": ["Reject invalid publication types before querying", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sql_pushdown_rejects_string_publication_columns_before_querying"]
+    },
+    "context.md#evaluation-scope": {
+      "positive": ["Read guarded writes across ordered exits in either operand order", "packages/codel-sdk-rust/tests/language_regressions.rs", "disjunctions_cover_only_guaranteed_writes_across_ordered_exits"],
+      "negative": ["Preserve a wide integer through a nonnumeric rejection", "packages/codel-sdk-rust/tests/language_regressions.rs", "wide_integers_survive_non_numeric_candidates_and_nested_arrays"],
+      "boundary": ["Compare stored integer limits and optional publication fields with exported Catalog rows", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_integer_boundaries_match_exported_catalog"]
+    },
+    "docs/sdk/rust.md#providing-data": {
+      "positive": ["Record the same effective fields independently of fixture expectations", "packages/codel-sdk-rust/tests/language_regressions.rs", "fixture_recording_is_independent_of_case_expectations"],
+      "negative": ["Reject wide integer tokens on the next ABI simulation", "packages/codel-ffi/src/abi_tests.rs", "abi_tests::wide_integers_survive_recording_against_a_string_schema"],
+      "boundary": ["Recheck recorded integer digits in an independent backtest", "packages/codel-cli/tests/contract_boundaries.rs", "backtest_preserves_wide_integer_rejections_after_string_validation"]
     },
     "docs/runtime/connectors.md#event-aggregation": {
       "positive": ["SQLite queries", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_prepared_aggregates"],

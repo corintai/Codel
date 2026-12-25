@@ -8,6 +8,7 @@ pub use inspect::UsageIndex;
 mod catalog;
 pub mod coverage;
 mod fixtures;
+mod request;
 mod verify;
 pub use fixtures::Fixtures;
 mod engine;
@@ -142,50 +143,7 @@ impl Policy {
     #[cfg(feature = "runtime")]
     pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
         let original = self.original();
-        let types = catalog.checked_feature_types(original, &self.requirements())?;
-        let mut p = (**original).clone();
-        p.feature_types = types;
-        p.catalog_revision = Some(catalog.revision().to_owned());
-        p.source_timestamps.clear();
-        p.feature_inputs.clear();
-        for (id, query) in &p.queries {
-            if p.get("feature", id)?["enabled"] == false {
-                continue;
-            }
-            if let Some(source) = catalog.describe(&query.entity) {
-                if let Some(field) = &query.field {
-                    if let Some(ty) = source["fields"][field]["type"].as_str() {
-                        p.feature_inputs.insert(id.clone(), ty.into());
-                    }
-                }
-                if let Some(timestamp) = source["timestamp"].as_str() {
-                    p.source_timestamps
-                        .insert(query.entity.clone(), timestamp.into());
-                }
-            }
-        }
-        for (id, decl) in p.resources.get("feature").into_iter().flatten() {
-            if decl["type"] != "LOOKUP" || decl["enabled"] == false {
-                continue;
-            }
-            let field = decl["lookup"]["field"].as_str().unwrap_or(id);
-            if let Some(source) = catalog.describe(codel_lang::text(&decl["from"])) {
-                let output = source.get("value").unwrap_or(&source["fields"][field]);
-                if let Some(ty) = output["type"].as_str() {
-                    p.feature_inputs.insert(id.clone(), ty.into());
-                }
-            }
-        }
-        for kind in ["list", "model", "state", "action"] {
-            for d in p
-                .resources
-                .get_mut(kind)
-                .into_iter()
-                .flat_map(|group| group.values_mut())
-            {
-                catalog.bind_declaration(kind, d);
-            }
-        }
+        let p = catalog.bind_program(original)?;
         Ok(Self(Arc::new(p), Some(original.clone())))
     }
 
@@ -283,54 +241,7 @@ impl Policy {
     /// External references in compiled expressions and executable steps.
     /// A declared but unused data source does not force a host binding.
     pub fn requirements(&self) -> BTreeMap<(String, String), bool> {
-        use codel_lang::Expression::*;
-        let mut refs = BTreeMap::new();
-        let mut queue: Vec<_> = self.0.expressions.values().collect();
-        while let Some(expr) = queue.pop() {
-            match expr {
-                FieldAccess(path) if path.len() >= 2 => {
-                    let kind = path[0].as_str();
-                    if matches!(kind, "feature" | "list" | "state") {
-                        let id = if kind == "list" {
-                            path[1..].join(".")
-                        } else {
-                            path[1].clone()
-                        };
-                        refs.insert((kind.to_string(), id), false);
-                    }
-                }
-                Binary(a, _, b) => {
-                    queue.push(a);
-                    queue.push(b);
-                }
-                Unary(_, a) => queue.push(a),
-                Call(_, args) => queue.extend(args),
-                _ => {}
-            }
-        }
-        for deps in self.0.dependencies.values() {
-            for id in deps {
-                refs.insert(("feature".into(), id.clone()), false);
-            }
-        }
-        for (_, p) in self.resources("pipeline") {
-            for step in items(&p["step"])
-                .iter()
-                .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
-            {
-                if let Some(id) = step["state"].as_str() {
-                    refs.insert(("state".into(), id.into()), true);
-                } else if let Some(id) = step["model"].as_str() {
-                    refs.insert(("model".into(), id.into()), false);
-                } else if let Some(id) = step["graph"].as_str() {
-                    refs.insert(("graph".into(), id.into()), false);
-                } else if step.get("service").is_some() {
-                    let (name, _) = service_target(step).expect("compiled Service selector");
-                    refs.insert(("service".into(), name.into()), false);
-                }
-            }
-        }
-        refs
+        self.0.requirements()
     }
     pub fn registry(&self) -> &[Value] {
         items(&self.0.registry)
@@ -639,13 +550,7 @@ impl Policy {
                 "baseline and candidate require the same Catalog revision",
             ));
         }
-        candidate.simulate(
-            record.facts.clone(),
-            record.as_of,
-            record.limits.clone(),
-            &self.resolved_record(record).observations,
-            false,
-        )
+        candidate.simulate_tape(record, &self.resolved_record(record).observations, false)
     }
     /// Pass the business object described by the input schema directly.
     /// Its fields are available as `facts.*` without an envelope or a required routing key.
@@ -699,6 +604,11 @@ impl Policy {
                         .keys()
                         .all(|(kind, _)| !matches!(kind.as_str(), "state" | "service"))
                 {
+                    if let Some(program) = provider.bound_program(&self.0)? {
+                        let mut bound = self.clone();
+                        bound.0 = program;
+                        return bound.execute_model_batches(requests, as_of, &reader);
+                    }
                     return self.execute_model_batches(requests, as_of, &reader);
                 }
             }

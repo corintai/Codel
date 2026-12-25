@@ -44,7 +44,7 @@ fn predicates(value: &V) -> &[V] {
 
 // Compile only direct, non-null scalar equalities into provider bindings.
 // Keep quoted strings literal even if their contents look like templates.
-fn equality(predicate: &V) -> Result<Option<(String, V)>> {
+fn equality(predicate: &V, allow_index: bool) -> Result<Option<(String, V)>> {
     use Expression as E;
     let E::Binary(left, Operator::Eq, right) = ExpressionParser::predicate(text(predicate))? else {
         return Ok(None);
@@ -57,7 +57,12 @@ fn equality(predicate: &V) -> Result<Option<(String, V)>> {
     }
     let value = match *right {
         E::FieldAccess(parts) if parts.len() > 1 && parts[0] == "facts" => {
-            V::String(format!("${{{}}}", parts.join(".")))
+            if !allow_index && parts.iter().any(|part| part.starts_with('[')) {
+                return Err(super::check::bad(
+                    "lookup.where requires a fact path without array indices",
+                ));
+            }
+            V::String(format!("${{{}}}", E::FieldAccess(parts).render()))
         }
         E::Literal(V::String(s)) => V::String(s.replace("${", "$${")),
         E::Literal(x) if x.is_number() || x.is_boolean() => x,
@@ -78,12 +83,26 @@ fn equality(predicate: &V) -> Result<Option<(String, V)>> {
 
 fn lookup(op: &mut V) -> Result<()> {
     let mut bindings = Object::new();
-    for predicate in predicates(&op["where"]) {
-        let (column, value) = equality(predicate)?.ok_or_else(|| {
-            super::check::bad("lookup.where requires column == facts.path or a scalar literal")
-        })?;
+    for (index, predicate) in predicates(&op["where"]).iter().enumerate() {
+        let locate = |mut e: codel_lang::Error| {
+            e.field = if op["where"].is_string() {
+                "/lookup/where".into()
+            } else {
+                format!("/lookup/where/all/{index}")
+            };
+            e
+        };
+        let (column, value) = equality(predicate, false)
+            .and_then(|pair| {
+                pair.ok_or_else(|| {
+                    super::check::bad(
+                        "lookup.where requires column == facts.path or a scalar literal",
+                    )
+                })
+            })
+            .map_err(locate)?;
         if bindings.insert(column, value).is_some() {
-            return Err(super::check::bad("duplicate lookup key in where"));
+            return Err(locate(super::check::bad("duplicate lookup key in where")));
         }
     }
     let map = op.as_object_mut().expect("validated lookup");
@@ -116,7 +135,7 @@ fn event(out: &mut Object, op: &V, group: Option<&V>) -> Result<()> {
     let mut filters = predicates(&source["where"]).to_vec();
     let mut dimension = None;
     for (i, predicate) in filters.iter().enumerate() {
-        if let Some((column, value)) = equality(predicate)? {
+        if let Some((column, value)) = equality(predicate, true)? {
             dimension = Some((i, column, value));
             break;
         }
@@ -168,8 +187,10 @@ pub(super) fn expand(doc: &mut V, expansion: &mut Expansion) -> Result<()> {
         for (index, item) in features.iter_mut().enumerate() {
             let id = text(&item["id"]);
             expansion.record_item("feature", id, index);
-            lower(item, None)
-                .map_err(|e| e.stage("validate").at("", &format!("/feature/{index}")))?;
+            lower(item, None).map_err(|mut e| {
+                e.field = format!("/feature/{index}{}", e.field);
+                e.stage("validate")
+            })?;
         }
     }
     let Some(V::Array(groups)) = doc.as_object_mut().unwrap().remove("feature_group") else {

@@ -154,6 +154,12 @@ pub fn evaluate_tape(
     trace: bool,
     answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
+    if let Some(record) = input
+        .number_rejection(p, trace)
+        .map_err(|e| (Box::new(e), vec![]))?
+    {
+        return Ok(record);
+    }
     evaluate_event(
         p,
         input.facts.clone(),
@@ -162,6 +168,10 @@ pub fn evaluate_tape(
         trace,
         answer,
     )
+    .map(|mut record| {
+        record.inherit_input_numbers(input);
+        record
+    })
 }
 
 /// Evaluate one independent request with a frozen clock and budget. The

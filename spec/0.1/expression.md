@@ -44,12 +44,23 @@ set:
 - Surrounding text, including spaces, or multiple substitutions produce
   a string. Evaluate substitutions left to right. Preserve strings,
   render Booleans as `true` or `false`, integers in base ten and numbers
-  using the shortest round-tripping decimal spelling. Null, arrays and
+  using the decimal rules below. Null, arrays and
   objects in text raise `E_TYPE`. A whole expression may return them
   only where the destination permits them.
 - Plain text stays literal. `vars.label` holds the text `facts.amount`.
   Write `$${` to emit a literal `${`. Thus `vars.example` holds the text
   `${facts.amount}`. Never scan inserted values again.
+
+For NUMBER, choose the shortest significant decimal digits that round
+back to the same binary64 value using nearest, ties to even. Among equally
+short choices use the closest, then the even last digit. Render both zeros
+as `0.0`. For a nonzero magnitude with normalized decimal exponent from
+−5 through 15 use fixed notation and append `.0` to whole numbers.
+Otherwise use one digit before the optional decimal point, lowercase
+`e`, a mandatory exponent sign and no leading exponent zeros.
+Prefix negative values with `-`. Examples in order are
+`1.0`, `0.00001`, `1e-6`, `1000000000000000.0` and `1e+16`.
+These rules apply to text interpolation, independently of JSON transport.
 
 [YAML decoding](overall.md#writing-strings) applies indentation, folding
 and trailing line breaks before substitution. `vars.summary` contains one line break between
@@ -84,10 +95,16 @@ arrays and objects, such as `service.lookup.items[0].score`. For optional
 Service fields see [output scope](service.md#output-scope).
 `exists(service.lookup.items[0])` is invalid.
 
-Guard optional elements with `exists(facts.scores[0])` or
-`vars.items[0] != null`. An out-of-range index makes both tests false.
-A direct read raises `E_MISSING_INPUT` for facts and `E_RESULT_UNAVAILABLE`
-for other outputs. Indexing a non-array raises `E_TYPE`. Bare binding paths retain their own grammar.
+Prove each fact element with `exists(facts.scores[0])` before an ordinary
+read, even for a required array. The test also proves the parent path.
+Another index or a test of the array alone gives no such proof.
+Reject an unguarded read with `E_INVALID_REF`. For a Service response
+stored in `vars.lookup`, test `vars.lookup.items[0] != null`.
+Both tests are false out of range. Missing dynamic output elements raise
+`E_RESULT_UNAVAILABLE` on ordinary reads. Indexing a non-array raises
+`E_TYPE`. Table inputs, State keys, Graph starts and Lookup keys use
+dotted paths without indices. See [Feature predicates](feature.md#row-filters-and-templates)
+for aggregate and temporal operands.
 
 ## Conditions
 
@@ -255,7 +272,7 @@ set:
 
 ### Text functions
 
-Each call takes one `STRING`. Use Unicode default case conversion and
+Each call takes one `STRING`. Use Unicode 17.0.0 default case conversion and
 the Unicode `White_Space` property, independent of the machine locale.
 Preserve the input's normalization form unless changed by the mapping
 itself. Case conversion can change the number of scalar values.
@@ -471,7 +488,10 @@ With a string on the left, `contains` searches for a substring and
 Unicode text without normalization. Every string contains the empty string.
 See [membership](#membership) for array operands.
 
-`regex` follows Rust regex search semantics with a literal Unicode pattern.
+`regex` follows Rust regex 1.13.2 search semantics with Unicode 16.0.0
+character tables and a literal Unicode pattern. For example, `\d` matches
+`٣` and `[0-9]` does not. Case conversion and regex case folding use their
+respective tables. Keep these results independent of the host locale.
 Use `^` and `$` for a whole-string match and `(?i)` for case-insensitive matching. An empty
 pattern matches. Reject dynamic patterns, look-around and backreferences.
 Compile patterns even in skipped operands.

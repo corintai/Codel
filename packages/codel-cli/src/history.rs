@@ -3,7 +3,7 @@ use serde_json::json;
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 pub fn simulate(
     policy: &Policy,
-    facts: Value,
+    input: Vec<u8>,
     time: &super::RequestTime,
     path: &Path,
     case: Option<&str>,
@@ -16,16 +16,27 @@ pub fn simulate(
         if strict {
             return Err("--strict-evidence requires an observation array".into());
         }
-        return Ok(codel::Fixtures::parse(&bytes)?.record(policy, facts, time.cutoff, case)?);
+        return Ok(codel::Fixtures::parse(&bytes)?.record_json(
+            policy,
+            &input,
+            time.cutoff,
+            case,
+        )?);
     }
     if case.is_some() {
         return Err("--fixture-case requires a synthetic fixture suite".into());
     }
     let tape: Vec<codel::Observation> = codel::strict_json(&bytes)?;
-    if strict {
-        return Ok(policy.simulate_strict(facts, time.as_of, Default::default(), &tape, true)?);
-    }
-    Ok(policy.simulate(facts, time.as_of, Default::default(), &tape, true)?)
+    let Ok(facts) = policy.parse_facts(&input) else {
+        return Ok(policy.rejected_input(&input, time.as_of)?);
+    };
+    let mut record = if strict {
+        policy.simulate_strict(facts, time.as_of, Default::default(), &tape, true)?
+    } else {
+        policy.simulate(facts, time.as_of, Default::default(), &tape, true)?
+    };
+    policy.retain_record_numbers(&mut record, &input)?;
+    Ok(record)
 }
 type Counts = BTreeMap<String, usize>;
 fn count(map: &mut Counts, key: &str) {
@@ -72,12 +83,16 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path, strict: bool) -> 
     let mut actions = [Counts::new(), Counts::new()];
     let mut output_fields = Counts::new();
     for file in paths {
-        let raw: Value = codel::strict_json(&fs::read(&file)?)?;
-        let rows = match raw {
-            Value::Array(xs) => xs,
-            x => vec![x],
+        let bytes = fs::read(&file)?;
+        codel_lang::check_unique_json(&bytes)?;
+        let raw: &serde_json::value::RawValue = serde_json::from_slice(&bytes)?;
+        let rows: Vec<&serde_json::value::RawValue> = if raw.get().starts_with('[') {
+            serde_json::from_str(raw.get())?
+        } else {
+            vec![raw]
         };
-        for row in rows {
+        for item in rows {
+            let row: Value = serde_json::from_str(item.get())?;
             let index = total;
             total += 1;
             // Labels are supplied by the journal owner. They never enter execution.
@@ -98,6 +113,18 @@ pub fn compare(base: &Policy, candidate: &Policy, path: &Path, strict: bool) -> 
                 None
             };
             let rec: Record = serde_json::from_value(row)?;
+            base.check_record_numbers(item.get().as_bytes(), &["facts"], &rec)?;
+            if let Err(error) = candidate.check_request_numbers(item.get().as_bytes(), &["facts"]) {
+                // Always verify the original tape, even when the candidate
+                // rejects the request before its first read.
+                base.replay(&rec)?;
+                if let Err(e) = &rec.result {
+                    count(&mut errors, &format!("baseline:{}", e.code));
+                } else {
+                    count(&mut errors, &format!("candidate:{}", error.code));
+                }
+                continue;
+            }
             let compared = if strict {
                 base.compare_record_strict(candidate, &rec)
             } else {

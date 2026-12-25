@@ -133,7 +133,8 @@ pub fn prepare_event_observations(
     // Ambiguity can shorten the verified prefix. A new or substituted
     // invocation would silently use evidence from the other policy.
     for (policy, verified) in plan.policies().zip(prefixes) {
-        let (side, _) = super::evaluate_side(plan, policy, &row, &index, &|| false, 0, None)?;
+        let (side, _) =
+            super::evaluate_side(plan, (policy, false), &row, &index, &|| false, 0, None)?;
         for (i, &offset) in side.result.observations_used.iter().enumerate() {
             if verified.get(i) != Some(&positions[offset]) {
                 return Err(invalid());
