@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -36,6 +37,19 @@ class Metadata(unittest.TestCase):
         for bad in [0, str(data["build"]), True, 20261215123]:
             with self.assertRaises(SystemExit):
                 version.validate({**data, "build": bad})
+
+    def test_bump_updates_all_workspace_versions_in_lockfile(self):
+        with contextlib.chdir(ROOT):
+            workspace = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]
+            target = version.bump(workspace["package"]["version"], "patch")
+            edits = version.replacements({"version": target})
+            packages = tomllib.loads(edits[Path("Cargo.lock")])["package"]
+            local = {p["name"]: p["version"] for p in packages if "source" not in p}
+            for member in workspace["members"]:
+                package = tomllib.loads((Path(member) / "Cargo.toml").read_text())["package"]
+                if package.get("version") == {"workspace": True}:
+                    self.assertEqual(local[package["name"]], target, member)
+            self.assertEqual(local["codel-tests"], "0.0.0")
 
     def test_recommendation(self):
         for old, first, expected in [
