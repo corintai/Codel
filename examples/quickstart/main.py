@@ -10,7 +10,8 @@ from examples.test import scenario_graph
 from examples.test.inventory import ROOT, DOMAINS, START, groups, plan
 from examples.test.contracts import verify
 from examples.test.run import check_bindings, select_groups
-from examples.test.scenario_databases import NEO4J, configuration, required, handle_termination, check_tools, prerequisites
+from examples.test.scenario_databases import (DOCKER_ONLY, NEO4J, check_tools, configuration, fixture_label,
+                                              handle_termination, prerequisites, required)
 from .engine import build, explain, session, source
 from .menu import choose, comparison_text, explore, numbered, request_line, summary
 
@@ -34,7 +35,8 @@ def select(suites):
             print(f"\n{DOMAINS[domain]}")
             default = next(k for k, g in options.items() if g["pipeline"] == START[domain])
             for number, group in options.items():
-                suffix = " [Neo4j]" if group.get("fixtures", {}).get("neo4j") else " [SQL]" if group.get("requires_env") else ""
+                label = fixture_label(group)
+                suffix = f" [{label}]" if label else ""
                 if number == default:
                     suffix += " [Recommended]"
                 print(f'  {number:>2}. {group["title_en"]}{suffix}')
@@ -59,9 +61,9 @@ def setup(selection, args):
         return True, configuration(keys, interactive=not (args.all or args.group))
     if not args.all and sys.stdin.isatty():
         print("External bindings for this selection: " + ", ".join(keys))
-        if NEO4J in keys:
-            print("Neo4j always uses a disposable Docker container.")
-            if keys == [NEO4J]:
+        if DOCKER_ONLY.intersection(keys):
+            print("Neo4j, Redis and ClickHouse always use disposable Docker containers.")
+            if DOCKER_ONLY.issuperset(keys):
                 if choose("D Disposable Docker  ·  S Skip", ["d", "s"], "s") == "s":
                     return False, None
                 check_tools(keys, False)
@@ -152,8 +154,8 @@ def main():
     parser.add_argument("--group", help="Select a Pipeline ID in the chosen domain")
     parser.add_argument("--case", help="Run through a case ID or display name in the selected group")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--configured", action="store_true", help="use temporary SQL databases on test servers and Docker for Neo4j")
-    mode.add_argument("--docker", "--external", action="store_true", help="include disposable SQL and Neo4j databases (Docker and psql)")
+    mode.add_argument("--configured", action="store_true", help="use temporary SQL databases on test servers and Docker for Neo4j, Redis and ClickHouse")
+    mode.add_argument("--docker", "--external", action="store_true", help="include disposable databases (Docker and psql)")
     parser.add_argument("--cli", help="use a compatible Codel binary instead of building from source")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
@@ -174,7 +176,7 @@ def main():
     print("Amounts: _cents in cents, _bps in basis points. Grants and approvals come from the host.")
     print("Inspect a case to see provider calls and skipped steps.")
     if not args.group and not args.docker and not args.configured:
-        print("[SQL] uses Docker or a test server. [Neo4j] requires Docker. Batch runs skip both by default.")
+        print("[SQL] uses Docker or a test server. [Neo4j] and [Docker] require Docker. Batch runs skip both by default.")
     status = 0
     try:
         cli = resolve_cli(args.cli)

@@ -41,7 +41,7 @@ class MenuTests(unittest.TestCase):
             with patch("builtins.input", side_effect=["scenario", domain, "1", "p"]), redirect_stdout(output):
                 args = choose()
             self.assertIn("Codel Test Suite", output.getvalue())
-            self.assertIn("42 scenarios, 112 cases", output.getvalue())
+            self.assertIn("44 scenarios, 118 cases", output.getvalue())
             self.assertIn("12 scenarios, 37 cases", output.getvalue())
             self.assertIn("Choose scenario groups", output.getvalue())
             self.assertTrue(output.getvalue().isascii())
@@ -79,7 +79,7 @@ class MenuTests(unittest.TestCase):
             self.assertEqual(check.command[-4:], ["--policy", "risk", "--group", group])
         self.assertEqual(self.select("scenario", "security", "*", ""), ["scenario", "--domain", "security"])
         all_cases = list(plan(options(["scenario"]), Path("out")))[-1]
-        self.assertEqual(all_cases.expected_cases, {"risk": 37, "fraud": 40, "security": 14, "agent-governance": 21})
+        self.assertEqual(all_cases.expected_cases, {"risk": 37, "fraud": 46, "security": 14, "agent-governance": 21})
 
     def test_no_run_on_cancel_preview_or_no_terminal(self):
         with patch("runner.execute") as execute, patch("runner.tempfile.mkdtemp") as create, \

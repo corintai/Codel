@@ -8,6 +8,8 @@ import:
     - pipelines/login.yaml
     - pipelines/card_velocity.yaml
     - pipelines/city_payment.yaml
+    - pipelines/device_score.yaml
+    - pipelines/refund_velocity.yaml
     - pipelines/account-takeover.yaml
     - pipelines/fraud-ring.yaml
     - pipelines/identity-fraud.yaml
@@ -63,6 +65,20 @@ registry:
     when:
       all:
         - facts.operation == "payment.city"
+        - exists(facts.subject)
+        - trim(facts.subject) != ""
+
+  - pipeline: device_score
+    when:
+      all:
+        - facts.operation == "device.score"
+        - exists(facts.device_id)
+        - trim(facts.device_id) != ""
+
+  - pipeline: refund_velocity
+    when:
+      all:
+        - facts.operation == "refund.velocity"
         - exists(facts.subject)
         - trim(facts.subject) != ""
 

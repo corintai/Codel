@@ -1,5 +1,6 @@
 import { term } from "./labels"
 import { createContext, useContext } from "react"
+import type { Dependency, PolicyIndex } from "./policyIndex"
 import * as zh from "./zh"
 
 export type Example = {
@@ -16,6 +17,8 @@ export type Scenario = {
   resources: string[]
   examples: Example[]
   stateful: boolean
+  containers: string[]
+  kafka: boolean
 }
 export type Domain = { id: string; title: string; groups: Scenario[] }
 export type Catalog = { version: string; domains: Domain[] }
@@ -58,13 +61,26 @@ export type Execution = {
   profile: { events: ProfileEvent[] }
   observations: { call: { id: string; kind: string; binding?: string; operation?: string; args?: unknown }; response: object }[]
 }
+export type Service = {
+  service: string
+  state: "starting" | "ready" | "cleaning" | "removed" | "cleanupFailed" | "failed"
+  host?: string
+  elapsed: number
+  timeline?: { state: Service["state"]; elapsed: number }[]
+}
+export type Progress = {
+  services: Service[]
+  phase?: "evaluating" | "dispatching" | "verifying"
+}
 export type ResponseData = {
+  problem?: "prepare" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
+  deliveries?: { topic: string; provider: string; message: { delivery_id: string } }[]
   checks: { id: string; passed: boolean | null; outcome: string }[]
   record?: Execution
   error?: string
   failed?: string
 }
-export type Run = Selection & ResponseData & { id: string; source: string; time: string; status?: number }
+export type Run = Selection & ResponseData & { mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 export const Language = createContext("en-US")
@@ -81,6 +97,46 @@ export function useLabels() {
     hint: (s: Scenario) => t(s.hint_en, zh.scenarios[s.pipeline]?.[1]),
     name: (c: Example) => t(c.name_en, zh.cases[c.id]),
   }
+}
+
+// Search and filters use the entire inventory. Local mode only limits the
+// unfiltered list, so providers remain discoverable before switching modes.
+export function filterLibrary(catalog: Catalog, indexes: Record<string, PolicyIndex>,
+  { docker, query, resource, driver }: { docker: boolean; query: string; resource: string; driver: string }) {
+  const search = query.trim().toLowerCase()
+  const filtered = !!(search || resource || driver)
+  const external = new Set<string>()
+  const drivers = new Set<string>()
+  const resources = new Set<string>()
+  let count = 0
+  let total = 0
+  const domains = catalog.domains.map(domain => {
+    const groups = domain.groups.flatMap(scenario => {
+      const deps: Dependency[] = indexes[domain.id]?.dependencies(scenario.pipeline)
+        ?? scenario.resources.map(kind => ({ kind }))
+      // CLI fixture metadata is available even while policy files are loading.
+      for (const key of scenario.containers) {
+        external.add(key)
+        if (!deps.some(d => d.driver === key)) deps.push({ kind: key === "neo4j" ? "graph" : "feature", driver: key })
+      }
+      if (scenario.kafka && !deps.some(d => d.driver === "kafka")) deps.push({ kind: "action", driver: "kafka" })
+      for (const dep of deps) {
+        if (!driver || dep.driver === driver) resources.add(dep.kind)
+        if (dep.driver && (!resource || dep.kind === resource)) drivers.add(dep.driver)
+      }
+      if (!docker && !filtered && scenario.containers.length) return []
+      total += scenario.examples.length
+      if ((resource || driver) && !deps.some(d =>
+        (!resource || resource === d.kind) && (!driver || driver === d.driver))) return []
+      const byProvider = search && deps.some(d => d.driver && [d.driver, term(d.driver, "en-US"), term(d.driver, "zh-CN")]
+        .some(name => name.toLowerCase().includes(search)))
+      const cases = scenario.examples.filter(c => !search || byProvider || searchHaystack(domain, scenario, c).includes(search))
+      count += cases.length
+      return cases.length ? [{ scenario, cases }] : []
+    })
+    return { domain, groups }
+  }).filter(item => item.groups.length)
+  return { domains, drivers: [...drivers].sort(), resources: [...resources].sort(), external, filtered, search, count, total }
 }
 
 export function searchHaystack(d: Domain, s: Scenario, c: Example) {

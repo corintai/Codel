@@ -5,10 +5,46 @@ import { createElement as h } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { createServer } from "vite"
 import { formatDateTime } from "./src/utils/dateTimeFormat.ts"
+import { cases, scenarios } from "./src/zh.ts"
+
+test("both run modes have Chinese scenario names, hints and case names", () => {
+  for (const name of ["risk", "fraud", "security", "agent-governance"]) {
+    const groups = JSON.parse(readFileSync("../examples/test/" + name + "/cases.json", "utf8")).groups
+    for (const group of groups) {
+      assert.ok(scenarios[group.pipeline]?.[0] && scenarios[group.pipeline][1], group.pipeline)
+      for (const example of group.examples) assert.ok(cases[example.id], example.id)
+    }
+  }
+})
+
+test("Docker streams preserve service history and reject incomplete results", async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { readJob } = await vite.ssrLoadModule("/src/DockerStatus.tsx")
+  const chunks = [
+    '{"service":"kaf', 'ka","state":"ready","host":"127.0.0.1:12345","elapsed":4}\n{"phase":"verifying"}\n',
+    '{"service":"kafka","state":"removed","elapsed":6}\n{"result":{"deliveries":[]}}\n',
+  ]
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+      controller.close()
+    },
+  })
+  const states = []
+  const result = await readJob(new Response(stream), value => states.push(value))
+  assert.equal(states[0].services[0].state, "ready")
+  assert.equal(states[1].phase, "verifying")
+  assert.equal(result.progress.services[0].host, "127.0.0.1:12345")
+  assert.deepEqual(result.progress.services[0].timeline.map(s => s.state), ["ready", "removed"])
+  await assert.rejects(readJob(new Response(""), () => {}), /Incomplete Docker run/)
+})
 
 test("shared controls expose local labels, status and keyboard semantics", async t => {
   const vite = await createServer({
-    server: { middlewareMode: true, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
   const { DesignAlert, DesignBadge, DesignButton, DesignTabs } = await vite.ssrLoadModule("/src/components/design.tsx")

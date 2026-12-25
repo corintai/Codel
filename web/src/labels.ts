@@ -13,6 +13,7 @@ const terms: Record<string, [string, string]> = {
   parallel_member: ["Parallel step", "并行步骤"], step: ["Step", "步骤"], score: ["Score", "评分"],
   skipped: ["Skipped", "跳过"], veto: ["Veto", "否决"], service_failed: ["Service failed", "服务失败"],
   memory: ["In memory", "内存"], sqlite: ["SQLite", "SQLite"], http: ["HTTP", "HTTP"],
+  clickhouse: ["ClickHouse", "ClickHouse"], neo4j: ["Neo4j", "Neo4j"], postgres: ["PostgreSQL", "PostgreSQL"], risingwave: ["RisingWave", "RisingWave"],
   kafka: ["Kafka", "Kafka"], mysql: ["MySQL", "MySQL"], redis: ["Redis", "Redis"],
   true: ["Yes", "是"], false: ["No", "否"],
 }

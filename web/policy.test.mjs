@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync, readdirSync } from "node:fs"
 import { execFileSync } from "node:child_process"
+import { createServer } from "vite"
 import { expressionLinks, indexPolicy } from "./src/policyIndex.ts"
 import { fixture, suite } from "./src/regression.ts"
 
@@ -11,7 +12,7 @@ function domainIndex(domain) {
     .filter(f => f.endsWith(".yaml")).map(f => [f, readFileSync(root + f, "utf8")]))
   const config = "../examples/config/" + domain + "/"
   const source = readFileSync(config + "bindings.yaml", "utf8")
-  const catalog = JSON.parse(readFileSync(config + "catalog.json", "utf8"))
+  const catalog = domain === "risk" ? JSON.parse(readFileSync(config + "catalog.json", "utf8")) : {}
   const extra = JSON.parse(execFileSync(process.execPath, ["bindings.mjs"], { input: JSON.stringify({ source, catalog }) }))
   return indexPolicy({ ...files, ...extra })
 }
@@ -38,6 +39,39 @@ test("example definitions, references, rows, nested steps and driver filters", (
     assert.equal(file.invalid, false, path)
     for (const token of file.tokens)
       if (token.target) assert.ok(idx.symbols.has(token.target), path + " → " + token.target)
+  }
+})
+
+test("Local mode can discover all providers, including nested Docker dependencies", async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { filterLibrary } = await vite.ssrLoadModule("/src/model.ts")
+  const domains = ["risk", "fraud", "security", "agent-governance"].map(id => {
+    const { groups } = JSON.parse(readFileSync("../examples/test/" + id + "/cases.json", "utf8"))
+    for (const group of groups) {
+      group.resources = []
+      group.containers = [group.requires_env].flat().filter(Boolean).map(key => key.split("_")[2].toLowerCase())
+    }
+    return { id, groups }
+  })
+  const indexes = Object.fromEntries(domains.map(d => [d.id, domainIndex(d.id)]))
+  const filter = (options, loaded = indexes) => filterLibrary({ domains }, loaded,
+    { query: "", driver: "", resource: "", docker: false, ...options })
+  assert.equal(filter({}).count, 80)
+  assert.equal(filter({ docker: true }).count, 118)
+  assert.deepEqual(filter({}).drivers, ["clickhouse", "http", "kafka", "memory", "mysql", "neo4j", "postgres", "redis", "risingwave", "sqlite"])
+  assert.deepEqual(filter({ resource: "graph" }).drivers, ["neo4j"])
+  assert.equal(filter({ query: "PostgreSQL" }).count, 2)
+  for (const [driver, count] of Object.entries({ redis: 3, clickhouse: 3, neo4j: 24, mysql: 3, postgres: 2, risingwave: 3 })) {
+    assert.equal(filter({ driver }, {}).count, count)
+    for (const docker of [false, true]) {
+      const result = filter({ driver, docker })
+      assert.equal(result.total, 118)
+      assert.equal(result.count, count)
+      assert.ok(result.domains.every(d => d.groups.every(g => g.scenario.containers.includes(driver))))
+    }
   }
 })
 

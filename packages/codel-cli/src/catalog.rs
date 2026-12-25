@@ -21,7 +21,7 @@ pub enum Command {
         /// Require this SQL provider and ignore other connections.
         #[arg(long)]
         provider: Option<String>,
-        /// List SQL and HTTP endpoint variable names without resolving or connecting.
+        /// List SQL, key-value, graph and HTTP endpoint variables without connecting.
         #[arg(long, requires = "bindings", conflicts_with = "provider")]
         plan: bool,
     },
@@ -140,7 +140,7 @@ fn endpoint_plan(source: &Path) -> Report {
         .collect();
     let mut endpoints = Vec::new();
     for p in value["provider"].as_array().into_iter().flatten() {
-        if !matches!(p["type"].as_str(), Some("sql" | "http" | "graph")) {
+        if !matches!(p["type"].as_str(), Some("sql" | "kv" | "http" | "graph")) {
             continue;
         }
         let field = if p.get("url").is_some() {

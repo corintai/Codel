@@ -61,7 +61,24 @@ nav { flex: 1; overflow: auto; scrollbar-width: thin; margin: 4px -6px 0; paddin
 .no-matches { padding: 16px 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px }
 .local { padding: 16px 8px; border-top: 1px solid var(--cc-border); font-size: 12px }
 main { padding: 20px 24px 24px; min-width: 0; flex: 1; max-width: 1410px; margin: 0 auto }
-.history { margin-left: auto; color: var(--cc-text-soft) }
+.run-mode { margin-left: auto; margin-right: 6px }
+.run-mode .design-select { border-color: var(--cc-border); background: var(--cc-panel) }
+.docker-status {
+  background: var(--cc-panel); border: 1px solid var(--cc-border); border-radius: 8px;
+  padding: 10px 14px; margin: 16px 0 -4px; color: var(--cc-muted); font-size: 13px;
+}
+.service-line, .confirmed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.service-line strong { color: var(--cc-text-soft); font-weight: 600; margin-right: 4px }
+.service { background: var(--cc-soft); border-radius: 6px; padding: 3px 8px }
+.service[data-state="ready"], .confirmed { color: var(--cc-success) }
+.service[data-state="cleanupFailed"], .service[data-state="failed"] { color: var(--cc-danger) }
+.confirmed { margin-left: auto }
+.service ol { margin: 6px 0; padding-left: 20px }
+.docker-status > details { margin-top: 8px; overflow-wrap: anywhere }
+.docker-status summary { cursor: pointer }
+.docker-status > details summary { color: var(--cc-link) }
+.docker-status pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px }
+.history { color: var(--cc-text-soft) }
 .history small { border: 1px solid var(--cc-border); background: var(--cc-panel); min-width: 20px }
 .heading { margin: 12px 0 4px; justify-content: space-between; flex-wrap: wrap }
 .heading h2 { font-size: 20px; min-width: 0 }
@@ -214,6 +231,7 @@ dialog aside { position: static; height: auto; flex: 1; min-height: 0; padding-t
 .record-meta { overflow-wrap: anywhere }
 .export details { width: 100%; min-width: 0; margin-top: 0 }
 .fields dt { min-width: 0; flex-shrink: 1 }
+.docker-required { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 12px; color: var(--cc-link) }
 .scenario-row { display: flex; align-items: center }
 .scenario-row button:first-child { padding-right: 5px }
 .scenario-row button.peek { width: 32px; padding: 8px; flex: none; color: var(--cc-muted) }

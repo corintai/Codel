@@ -1151,6 +1151,121 @@
           }
         }
       ]
+    },
+    {
+      "category": "Fraud Prevention",
+      "title": "Device risk lookup on Redis",
+      "title_en": "Device risk lookup on Redis",
+      "pipeline": "device_score",
+      "requires_env": "CORINT_SCENARIO_REDIS_URL",
+      "hint_en": "Review devices scoring 80 or higher. Hold the request if the device has no score.",
+      "hint": "Review devices scoring 80 or higher. Hold the request if the device has no score.",
+      "examples": [
+        {
+          "id": "known-device-score",
+          "name": "Known device",
+          "name_en": "Known device",
+          "request": {
+            "operation": "device.score",
+            "device_id": "known"
+          },
+          "expected": {
+            "outcome": "PASS",
+            "actions": [],
+            "set": {
+              "risk_score": 12
+            }
+          }
+        },
+        {
+          "id": "device-score-at-threshold",
+          "name": "Score at the review threshold",
+          "name_en": "Score at the review threshold",
+          "request": {
+            "operation": "device.score",
+            "device_id": "flagged"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "actions": [],
+            "set": {
+              "risk_score": 80
+            }
+          }
+        },
+        {
+          "id": "missing-device-score",
+          "name": "Device not in Redis",
+          "name_en": "Device not in Redis",
+          "request": {
+            "operation": "device.score",
+            "device_id": "unknown"
+          },
+          "expected": {
+            "outcome": "HOLD",
+            "actions": []
+          }
+        }
+      ]
+    },
+    {
+      "category": "Fraud Prevention",
+      "title": "Refund frequency on ClickHouse",
+      "title_en": "Refund frequency on ClickHouse",
+      "pipeline": "refund_velocity",
+      "requires_env": "CORINT_SCENARIO_CLICKHOUSE_URL",
+      "hint_en": "Review accounts with at least three refund requests in the last hour. Older requests do not count.",
+      "hint": "Review accounts with at least three refund requests in the last hour. Older requests do not count.",
+      "examples": [
+        {
+          "id": "occasional-refund",
+          "name": "One recent refund",
+          "name_en": "One recent refund",
+          "request": {
+            "operation": "refund.velocity",
+            "subject": "occasional"
+          },
+          "expected": {
+            "outcome": "PASS",
+            "actions": [],
+            "set": {
+              "requests_1h": 1
+            }
+          }
+        },
+        {
+          "id": "frequent-refunds",
+          "name": "Three recent refunds",
+          "name_en": "Three recent refunds",
+          "request": {
+            "operation": "refund.velocity",
+            "subject": "frequent"
+          },
+          "expected": {
+            "outcome": "REVIEW",
+            "actions": [],
+            "set": {
+              "requests_1h": 3
+            }
+          }
+        },
+        {
+          "id": "old-refunds-only",
+          "name": "Only older refunds",
+          "name_en": "Only older refunds",
+          "request": {
+            "operation": "refund.velocity",
+            "subject": "inactive"
+          },
+          "expected": {
+            "outcome": "PASS",
+            "actions": [],
+            "set": {
+              "requests_1h": 0
+            }
+          }
+        }
+      ]
     }
   ]
 }

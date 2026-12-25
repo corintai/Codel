@@ -72,10 +72,13 @@ same operation. Choose **Export request** and **Export observations**,
 then open **Replay offline** for the `codel explain` command that
 replays those replies in order.
 
-The simulator lists the 80 local cases from the four example inventories.
-Use the [terminal tour](#test-database-bindings) for the 32 cases requiring
-Neo4j or an external SQL database. Filter by resource and provider type
-to find scenarios with matching dependencies, including nested calls.
+The **Local** mode starts with 80 cases and returns actions without delivery.
+Switch to **Docker** beside **Run history** for all 118 cases, including
+the 38 that read MySQL, PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse. Search and
+resource filters cover all 118 cases in either mode, including nested
+calls. For example, search for `Neo4j` or choose it under **Provider type**.
+Selecting a case marked **Docker** switches modes. Containers start only
+when you select **Run simulation**.
 **Resources** shows the features evaluated and calls recorded in the
 actual execution. Select a binding or provider to inspect its declaration.
 
@@ -83,9 +86,40 @@ The loopback server builds the CLI on startup and invokes
 `codel explain --no-daemon --profile --facts /dev/stdin` with the selected
 example policy and test bindings. It sends the request on stdin and reads
 the record from stdout or diagnostics from stderr. Each run has a temporary
-Codel home, SQLite files and a local mock. Actions are never delivered.
+Codel home, SQLite files and a local mock.
 Stateful scenarios replay preceding cases in order. Only the edited step
 skips the example checks. Edits leave the repository untouched.
+
+Under **Fraud Prevention**, search for **Redis** to look up a device
+risk score. Set `device_id` to `known`, `flagged` or `unknown` to get
+a score of 12, a score of 80 or a missing value. Search for **ClickHouse**
+to count refund requests in the last hour. The accounts `occasional`,
+`frequent` and `inactive` have one, three and zero qualifying requests.
+A score of 80 or three recent refunds triggers review.
+
+For Docker mode, install the Docker CLI and add `psql` to your PATH for
+PostgreSQL and RisingWave. On macOS install Colima. The first request
+that needs a container starts the default Colima profile if necessary.
+On Linux start the local Docker Engine at `/var/run/docker.sock`.
+The server accepts one Docker run at a time. It pulls missing images,
+starts only the required services on loopback ports and loads synthetic
+data. Open the service name under **Containers** to see startup and
+cleanup times. Runs with no external dependencies need no containers.
+
+Search for **Model alert**, select it and run the simulation. After
+the explanation, the CLI runs the selected request with
+`execute --action-mode DISPATCH` against an isolated copy of the State
+from before that step. Earlier steps only prepare State. The simulator
+checks that the decisions agree, consumes the message from the temporary
+Kafka broker and compares the key, request ID, action and parameters
+with the receipt and expected payload. Expand **Consumed message** to
+inspect the event on `agent.disclosure.review`. Companion HTTP deliveries
+go to the local mock. Other actions are only shown in the decision.
+
+The worker removes its containers and anonymous volumes on completion,
+errors or cancellation. Colima, cached images and other containers remain
+available. Run `CODEL_WEB_DOCKER_TEST=1 npm --prefix web test` to check
+all cases and the edited transfer and failure paths with real containers.
 
 **Run history** keeps the latest 20 runs in the tab until you clear it or
 reload. Timestamps use your browser's local time zone. Clearing history
@@ -145,7 +179,7 @@ Quickstart reuses `target/example-tests/scenario.sqlite` and `quota.sqlite`.
 The script locks these dedicated files, clears their tables and views before
 and after each group, and starts and stops the loopback Mock for the group. A group selected with
 `--group` automatically uses disposable Docker containers for external SQL
-dependencies unless you specify `--configured`. A selected graph group needs Docker in either mode. The CLI receives the prepared
+dependencies unless you specify `--configured`. Neo4j, Redis and ClickHouse groups need Docker in either mode. The CLI receives the prepared
 bindings and evaluates requests. It does not install test data.
 
 ## Inputs and Outputs
@@ -163,9 +197,16 @@ original language.
 
 ## Test database bindings
 
-For `[Neo4j]`, choose `d` to start Docker or `s` to skip. Batch runs share one
+For `[Docker]` and `[Neo4j]`, choose `d` to start Docker or `s` to skip. Batch runs share one
 disposable graph and replace its data before each group. The fixture loader
-never writes to a configured graph server.
+never writes to a configured graph server. Redis and ClickHouse also use
+disposable containers even with `--configured`. Both clients run inside
+their containers. Try either group directly.
+
+```sh
+./quickstart.sh -p fraud --group device_score
+./quickstart.sh -p fraud --group refund_velocity
+```
 
 For scenarios marked `[SQL]`, choose `d` for disposable Docker containers,
 `c` for your own test servers or `s` to skip. The default is skip.
@@ -206,13 +247,13 @@ Batch runs report missing names and exit without prompting.
 ## FAQ
 
 **How do I run without prompts?** Use `./quickstart.sh --all` for 80 local
-cases. It skips 24 Neo4j and 8 external SQL cases before provisioning.
+cases. It skips 24 Neo4j, 3 Redis and 11 external SQL cases before provisioning.
 A baseline mismatch or execution error returns a nonzero exit code.
 
 **How do I run database scenarios with Docker?** Start Docker and install `psql`.
 Use `./quickstart.sh --docker` for the menu or `./quickstart.sh --all --docker`
-for all 112 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL, RisingWave and
-Neo4j containers as needed and removes them on exit. It ignores
+for all 118 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL, RisingWave,
+Neo4j, Redis and ClickHouse containers as needed and removes them on exit. It ignores
 existing scenario database URLs.
 
 **Can I reuse a build?** Pass `--cli ./target/debug/codel` for a CLI
@@ -224,6 +265,6 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
-| 2026-12-25 | Document the web simulator, policy navigation and offline replay. |
+| 2026-12-25 | Document the web simulator, Docker mode, Kafka delivery, policy navigation and offline replay. |
 | 2026-12-22 | Select cases by stable ID. |
 | 2026-12-20 | Document the tour, database configuration and automatic cleanup. |

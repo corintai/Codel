@@ -421,6 +421,14 @@ function Comparison({ current, runs }: { current: Run; runs: Run[] }) {
 
 function Failure({ run }: { run: Run }) {
   const { t, name } = useLabels()
+  const problems = {
+    prepare: t("Check the Docker CLI and database tools. PostgreSQL and RisingWave require psql.", "请检查 Docker CLI 和数据库工具。PostgreSQL 和 RisingWave 需要 psql。"),
+    startup: t("Container startup failed. Check the local Docker engine, image downloads and Colima on macOS.", "容器启动失败。请检查本地 Docker 引擎、镜像下载以及 macOS 上的 Colima。"),
+    evaluating: t("Codel could not evaluate this request.", "Codel 无法执行该请求。"),
+    dispatching: t("Codel could not confirm delivery to the local broker.", "Codel 未能确认本地 Kafka 投递结果。"),
+    verifying: t("Could not verify the message read from Kafka.", "无法验证从 Kafka 回读的消息。"),
+    cleanup: t("Cleanup failed. Check the local Docker engine and container ID.", "清理失败，请检查本地 Docker 引擎和容器 ID。"),
+  }
   const failed = run.scenario.examples.find(e => e.id === run.failed)
   let parsed: Record<string, unknown> | undefined
   if (run.error) {
@@ -431,7 +439,10 @@ function Failure({ run }: { run: Run }) {
   }
   return <div role="alert" className="failure">
     <h3>{t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
-    {run.status === 413 ? t("Request exceeds 256 KiB.", "请求超过 256 KiB。")
+    {run.problem ? <>
+      <p>{problems[run.problem]} {run.status === 504 && t("Timed out.", "操作超时。")}</p>
+      {run.error && <details><summary>{t("Diagnostics", "诊断信息")}</summary><pre>{run.error}</pre></details>}
+    </> : run.status === 413 ? t("Request exceeds 256 KiB.", "请求超过 256 KiB。")
       : run.status === 429 ? t("Too many concurrent simulations. Retry in a moment.", "并发模拟请求过多，请稍后重试。")
       : run.status === 504 ? t("CLI timed out.", "CLI 执行超时。")
       : parsed ? <>

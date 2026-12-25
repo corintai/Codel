@@ -17,8 +17,8 @@ class ScenarioContracts(unittest.TestCase):
         self.suites = {domain: groups(domain) for domain in DOMAINS}
 
     def test_inventory_and_documented_counts(self):
-        self.assertEqual(inventory(), (33, 80, 32))
-        self.assertEqual(inventory(external=True), (42, 112, 0))
+        self.assertEqual(inventory(), (33, 80, 38))
+        self.assertEqual(inventory(external=True), (44, 118, 0))
         self.assertIn(coverage_table(), (ROOT.parent / "docs/runbooks/testing.md").read_text())
         for domain, rows in self.suites.items():
             self.assertFalse(db.required(select_groups(rows, [START[domain]])))

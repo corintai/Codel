@@ -146,7 +146,7 @@ to a scenario, run one of these commands from the repository root.
 
 Quickstart uses synthetic data and displays actions without sending them.
 Run `./quickstart.sh --all` for 80 local cases without Docker or
-`./quickstart.sh --all --docker` for all 112 with Docker and `psql`.
+`./quickstart.sh --all --docker` for all 118 with Docker and `psql`.
 The [database guide](docs/guides/quickstart.md#test-database-bindings)
 covers setup and automatic cleanup.
 
@@ -164,6 +164,13 @@ Open [the simulator](http://127.0.0.1:4173) to try 80 local cases. The UI
 defaults to English and also supports Simplified Chinese. Change `installment` to `4000` in the first request,
 run it and compare the result with the original. The [simulator guide](docs/guides/quickstart.md#web-simulator)
 covers CLI execution, state and history.
+
+Choose **Docker** for all 118 cases. Install the Docker CLI and `psql`,
+plus Colima on macOS or a local Docker Engine on Linux. The simulator
+starts Colima when needed, shows container status and removes each run's
+containers. Search for **Redis** to check device scores or **ClickHouse**
+to count recent refund requests. Try **Model alert** to send a message to a temporary Kafka
+broker and inspect the message read back from the topic.
 
 ## Use the SDKs
 

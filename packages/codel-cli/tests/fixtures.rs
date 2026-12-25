@@ -44,7 +44,7 @@ fn examples() -> &'static Path {
 fn domain_registries_have_offline_baselines_and_routed_examples() {
     for (domain, routes, cases) in [
         ("risk", 12, 37),
-        ("fraud", 14, 40),
+        ("fraud", 16, 46),
         ("security", 6, 14),
         ("agent-governance", 10, 21),
     ] {

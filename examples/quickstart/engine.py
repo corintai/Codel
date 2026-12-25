@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from examples.test.fixtures import fixture_directory, reset_tables
 from examples.test.run import ROOT, policy_command, providers
-from examples.test.scenario_databases import databases
+from examples.test.scenario_databases import DOCKER_ONLY, databases
 from examples.test import scenario_graph
 
 
@@ -47,18 +47,19 @@ def session(keys, configured, domain, group, graph=None):
             ):
                 del env[key]
         env.update(CODEL_HOME=tmp, CODEL_NO_DAEMON="1")
-        sql = [key for key in keys if key != scenario_graph.URL]
-        if sql:
-            target = "Docker containers" if configured is None else "isolated test databases"
+        databases_needed = [key for key in keys if key != scenario_graph.URL]
+        if databases_needed:
+            docker = configured is None or DOCKER_ONLY.issuperset(databases_needed)
+            target = "Docker containers" if docker else "isolated test databases"
             print(f"Preparing synthetic data in {target}...", flush=True)
-        with databases(sql, configured) as urls:
+        with databases(databases_needed, configured) as urls:
             if scenario_graph.URL in keys:
                 if graph is None:
                     raise ValueError("Neo4j requires a disposable fixture.")
                 graph.seed(domain, group["fixtures"]["neo4j"])
                 env.update(graph.env)
             yield {**env, **urls}
-        if sql:
+        if databases_needed:
             print("Removed temporary databases.")
 
 

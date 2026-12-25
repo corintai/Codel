@@ -701,7 +701,7 @@ impl Source {
         {
             return Err(invalid());
         }
-        config_env_key(&config.url)?;
+        let variable = config_env_key(&config.url)?;
         let db = if config.driver == "redis" {
             let prefix = config
                 .key_prefix
@@ -717,7 +717,13 @@ impl Source {
             {
                 return Err(invalid());
             }
-            tokio::sync::OnceCell::new_with(Some(Self::connect(&config)?))
+            // Validate literal URLs now. Other pipelines in the same registry
+            // can run without resolving an unused Redis environment variable.
+            if variable.is_some() {
+                tokio::sync::OnceCell::new()
+            } else {
+                tokio::sync::OnceCell::new_with(Some(Self::connect(&config)?))
+            }
         } else {
             dialect::Dialect::new(&config.driver)?;
             if config.key_prefix.is_some() || config.url.trim().is_empty() {
@@ -968,13 +974,16 @@ impl Source {
     ) -> Result<V> {
         let m = &prepared.mapping;
         let strict = prepared.strict;
-        if let Some(Database::Redis(client)) = self.db.get() {
+        if self.config.driver == "redis" {
             let key = m.redis_key(
                 self.config.key_prefix.as_deref().ok_or_else(invalid)?,
                 &c.args["key"],
             )?;
             let read = m.redis.as_ref().ok_or_else(invalid)?;
             let cmd = read.command(&key);
+            let Database::Redis(client) = self.database().await? else {
+                return Err(invalid());
+            };
             let mut conn = client
                 .get_multiplexed_async_connection()
                 .await
@@ -1577,6 +1586,25 @@ mod tests {
                 .unwrap(),
             "balance:a:b"
         );
+    }
+
+    #[test]
+    fn redis_defers_environment_resolution_but_validates_prefix_and_literal_url() {
+        let mut config = missing_url("redis");
+        config.default_schema = None;
+        config.key_prefix = Some("device_risk:".into());
+        let source = Source::open(config.clone()).unwrap();
+        assert!(!source.db.initialized());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(matches!(runtime.block_on(source.database()), Err(e) if e.code == "E_BINDING"));
+        assert!(!source.db.initialized());
+        config.key_prefix = Some("invalid".into());
+        assert!(Source::open(config.clone()).is_err());
+        config.key_prefix = Some("valid:".into());
+        config.url = "http://localhost".into();
+        assert!(Source::open(config).is_err());
     }
 
     #[test]

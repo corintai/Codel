@@ -1,0 +1,5 @@
+feature:
+  - id: device_risk_score
+    from: device_scores
+    lookup:
+      where: device_id == facts.device_id

@@ -139,6 +139,34 @@ provider:
         lookup:
           keys: [payment_id]
 
+  - id: devices_redis
+    type: kv
+    driver: redis
+    url: '${CORINT_SCENARIO_REDIS_URL}'
+    key_prefix: "device_risk:"
+    feature_sources:
+      device_scores:
+        description: "Most recent fraud risk score by device"
+        lookup:
+          keys: [device_id]
+        value: {type: INTEGER, description: "Device risk score from 0 to 100"}
+
+  - id: refunds_clickhouse
+    type: sql
+    driver: clickhouse
+    url: '${CORINT_SCENARIO_CLICKHOUSE_URL}'
+    default_schema: default
+    feature_sources:
+      refund_requests:
+        description: "Submitted refund requests by account"
+        fields:
+          subject: {type: STRING, description: "Account ID"}
+          occurred_at: {type: INTEGER, description: "Submission time in Unix seconds"}
+        timestamp: occurred_at
+        aggregate:
+          dimensions: [subject]
+          methods: [COUNT]
+
   - id: scenario_neo4j
     type: graph
     driver: neo4j

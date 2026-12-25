@@ -1,0 +1,18 @@
+import:
+  features: [features/refund_velocity.yaml]
+
+pipeline:
+  id: refund_velocity
+  name: "Refund frequency on ClickHouse"
+  decision:
+    - when: feature.refund_requests_1h >= 3
+      results:
+        outcome: REVIEW
+        set:
+          requests_1h: "${feature.refund_requests_1h}"
+
+    - default: true
+      results:
+        outcome: PASS
+        set:
+          requests_1h: "${feature.refund_requests_1h}"

@@ -85,10 +85,10 @@ class AcceptanceTests(unittest.TestCase):
         for mode in ("full", "all"):
             check = next(j for j in plan(options([mode]), self.out) if j.name == "quickstart")
             self.assertEqual(check.needs, ("build",))
-            batch = "80 passed, 0 failed, 32 skipped"
+            batch = "80 passed, 0 failed, 38 skipped"
             navigation = "Quickstart editing, trace and State isolation passed"
             validate(check, batch + "\n" + navigation)
-            for partial in (batch, navigation, "79 passed, 1 failed, 32 skipped\n" + navigation):
+            for partial in (batch, navigation, "79 passed, 1 failed, 38 skipped\n" + navigation):
                 with self.assertRaises(ValueError):
                     validate(check, partial)
 

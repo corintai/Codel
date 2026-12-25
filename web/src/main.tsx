@@ -7,19 +7,20 @@ import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider
 import { lazy, Suspense, useEffect, useRef, useState, useLayoutEffect } from "react"
 import { createRoot } from "react-dom/client"
 import {
-  Bot, Braces, Check, ChevronDown, ChevronRight, CodeXml, FileCode2, FolderCode, Globe, History,
+  Bot, Box, Braces, Check, ChevronDown, ChevronRight, CodeXml, FileCode2, FolderCode, Globe, History,
   Landmark, LoaderCircle, LockKeyhole, Menu, Play, RotateCcw, ShieldCheck, SlidersHorizontal,
   Terminal, Trash2, ChevronLeft, Monitor, Sun, Moon,
 } from "lucide-react"
 import logo from "../../assets/brand/codel-logo.png"
 import { checkRequest, isEdited } from "./request"
 import {
-  format, Language, pretty, searchHaystack, useLabels,
-  type Catalog, type Run, type Selection,
+  filterLibrary, format, Language, pretty, useLabels,
+  type Catalog, type Progress, type Run, type Selection,
 } from "./model"
 import Result from "./Result"
+import { DockerStatus, readJob } from "./DockerStatus"
 import { PolicyContext, Source, usePolicies } from "./links"
-import type { Dependency, PolicyIndex } from "./policyIndex"
+import type { PolicyIndex } from "./policyIndex"
 import "./style.css"
 
 const PolicyDrawer = lazy(() => import("./PolicyDrawer"))
@@ -31,6 +32,7 @@ const icons: Record<string, typeof Bot> = {
 }
 
 type LibraryProps = {
+  docker: boolean
   catalog: Catalog
   selected: Selection
   choose: (next: Selection) => void
@@ -48,33 +50,14 @@ type LibraryProps = {
 }
 
 function Library({
-  catalog, selected, choose, preview, busy, query, setQuery, driver, setDriver, indexes, resource, setResource, filterOpen, setFilterOpen,
+  docker, catalog, selected, choose, preview, busy, query, setQuery, driver, setDriver, indexes, resource, setResource, filterOpen, setFilterOpen,
 }: LibraryProps) {
   const { t, domainName, title, name, label, plural } = useLabels()
   const [open, setOpen] = useState(selected.domain.id)
   useEffect(() => { setOpen(selected.domain.id) }, [selected.domain])
-  const all = catalog.domains.flatMap(d => d.groups)
-  const total = all.reduce((n, g) => n + g.examples.length, 0)
-  const dependencies = new Map(catalog.domains.flatMap(domain => domain.groups.map(group => {
-    const deps: Dependency[] = indexes[domain.id]?.dependencies(group.pipeline) ?? group.resources.map(kind => ({ kind }))
-    return [group, deps] as const
-  })))
-  const deps = [...dependencies.values()].flat()
-  const resources = [...new Set(deps.filter(d => !driver || d.driver === driver).map(d => d.kind))].sort()
-  const drivers = [...new Set(deps.flatMap(d => d.driver && (!resource || d.kind === resource) ? [d.driver] : []))].sort()
-  const search = query.trim().toLowerCase()
-  const domains = catalog.domains.map(domain => ({
-    domain,
-    groups: domain.groups.filter(s => (!resource && !driver) || dependencies.get(s)?.some(d =>
-      (!resource || resource === d.kind) && (!driver || driver === d.driver)))
-      .map(scenario => ({
-        scenario,
-        cases: scenario.examples.filter(c => !search || searchHaystack(domain, scenario, c).includes(search)),
-      }))
-      .filter(item => item.cases.length),
-  })).filter(item => item.groups.length)
-  const count = domains.flatMap(d => d.groups).reduce((n, g) => n + g.cases.length, 0)
-  const filtered = !!(search || resource || driver)
+  const { domains, drivers, resources, external, filtered, search, count, total } =
+    filterLibrary(catalog, indexes, { docker, query, resource, driver })
+  const showDocker = !docker && domains.some(d => d.groups.some(g => g.scenario.containers.length))
   const hidden = filtered && !domains.some(d => d.groups.some(g => g.cases.includes(selected.example)))
   const filterActive = filterOpen || !!resource || !!driver
 
@@ -99,9 +82,12 @@ function Library({
       <DesignSelect value={resource} label={t("Resource type", "资源类型")} onChange={setResource}
         options={[["", t("All resource types", "全部资源类型")], ...resources.map((key): [string, string] => [key, label(key)])]}/>
       <DesignSelect value={driver} label={t("Provider type", "提供方类型")} onChange={setDriver}
-        options={[["", t("All providers", "全部提供方")], ...drivers.map((key): [string, string] => [key, label(key)])]}/>
+        options={[["", t("All providers", "全部提供方")], ...drivers.map((key): [string, string] =>
+          [key, !docker && external.has(key) ? label(key) + " · Docker" : label(key)])]}/>
     </>}
-    {hidden && <p className="filtered-note" role="status">{t("Current case is outside the filters. Your request is preserved.", "当前用例不在筛选结果中，已保留请求。")}</p>}
+    {showDocker ? <p className="filtered-note" role="status">
+      {t("Selecting a Docker case switches modes. Containers start only when you run it.", "选择标有 Docker 的用例会切换模式。点击运行后才会启动容器。")}
+    </p> : hidden && <p className="filtered-note" role="status">{t("Current case is outside the filters. Your request is preserved.", "当前用例不在筛选结果中，已保留请求。")}</p>}
     <nav>
       {domains.map(({ domain, groups }) => {
         const Icon = icons[domain.id] ?? FolderCode
@@ -116,7 +102,11 @@ function Library({
               <div className="scenario-row">
                 <button aria-current={scenario === selected.scenario ? "true" : undefined}
                   disabled={busy} onClick={() => choose({ domain, scenario, example: cases[0] })}>
-                  {title(scenario)}<small>{cases.length}</small>
+                  <span>{title(scenario)}
+                    {!docker && scenario.containers.length > 0 && <span className="docker-required">
+                      <Box size={12}/>Docker · {scenario.containers.map(label).join(", ")}
+                    </span>}
+                  </span><small>{cases.length}</small>
                 </button>
                 <DesignIconButton className="peek" aria-haspopup="dialog" label={t("View policy", "查看策略") + " · " + scenario.pipeline}
                   onClick={() => preview({ domain, scenario, example: cases[0] })}><FileCode2 size={14}/></DesignIconButton>
@@ -138,13 +128,16 @@ function Library({
       </div>}
     </nav>
     <div className="local" role="status">
-      <Terminal size={15}/>
-      {filtered ? `${count} / ${total}` : count} {plural(filtered ? total : count, "local case", "local cases", "个本地用例")}
+      {filtered ? <SlidersHorizontal size={15}/> : docker ? <Box size={15}/> : <Terminal size={15}/>}
+      {filtered ? `${count} / ${total}` : count} {docker || filtered ? plural(total, "case", "cases", "个用例") : plural(count, "local case", "local cases", "个本地用例")}
     </div>
   </aside>
 }
 
 function Simulator({ catalog }: { catalog: Catalog }) {
+  const [mode, setMode] = useState("local")
+  const [progress, setProgress] = useState<Progress>()
+  const docker = mode === "docker"
   const { t, title, hint, name, domainName, plural } = useLabels()
   const [savedWidth, saveWidth] = usePreference("codel.library.width", "264")
   const [folded, setFolded] = usePreference("codel.library.folded", "false")
@@ -159,8 +152,9 @@ function Simulator({ catalog }: { catalog: Catalog }) {
   const max = Math.min(416, viewport - 760)
   const width = limit(Number(savedWidth) || 264, 210, Math.max(210, max))
   const first = catalog.domains[0]
+  const initial = first.groups.find(group => !group.containers.length)!
   const [selected, setSelected] = useState<Selection>({
-    domain: first, scenario: first.groups[0], example: first.groups[0].examples[0],
+    domain: first, scenario: initial, example: initial.examples[0],
   })
   const { domain, scenario, example } = selected
   const original = pretty(example.request)
@@ -185,9 +179,21 @@ function Simulator({ catalog }: { catalog: Catalog }) {
   function choose(selection: Selection, previous?: Run) {
     setDrawer(undefined)
     if (busy || (!previous && selection.example === example)) return
+    if (previous) setMode(previous.mode)
+    else if (selection.scenario.containers.length) setMode("docker")
     setSelected(selection)
     setSource(previous?.source ?? pretty(selection.example.request))
     setRun(previous)
+  }
+
+  function switchMode(value: string) {
+    if (busy || value === mode) return
+    setMode(value)
+    setDriver(""); setResource(""); setRun(undefined)
+    if (value === "local" && scenario.containers.length) {
+      const fallback = domain.groups.find(group => !group.containers.length)!
+      choose({ domain, scenario: fallback, example: fallback.examples[0] })
+    }
   }
 
   // Wait until the result has its final height before calculating the scroll target.
@@ -205,17 +211,19 @@ function Simulator({ catalog }: { catalog: Catalog }) {
     inFlight.current = true
     setBusy(true)
     const next: Run = {
-      domain, scenario, example, source, checks: [],
+      domain, scenario, example, source, mode, checks: [],
       id: crypto.randomUUID(), time: formatDateTime(),
     }
     try {
+      if (docker) setProgress({ services: [] })
       const response = await fetch("/api/run", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ domain: domain.id, pipeline: scenario.pipeline, case: example.id, source }),
+        body: JSON.stringify({ domain: domain.id, pipeline: scenario.pipeline, case: example.id, source, mode }),
       })
-      if (response.ok) Object.assign(next, await response.json())
+      if (response.ok) Object.assign(next, docker ? await readJob(response, setProgress) : await response.json())
       else next.status = response.status
     } catch { next.status = 0 }
+    setProgress(undefined)
     revealResult.current = fromUser
     setRun(next)
     setHistory(old => [next, ...old].slice(0, 20))
@@ -227,7 +235,7 @@ function Simulator({ catalog }: { catalog: Catalog }) {
   useEffect(() => { void submitRef.current(false) }, [])
 
   const library = <Library
-    catalog={catalog} selected={selected} choose={choose} busy={busy}
+    docker={docker} catalog={catalog} selected={selected} choose={choose} busy={busy}
     preview={selection => {
       setDrawer(undefined)
       setPreview({ symbol: "pipeline." + selection.scenario.pipeline, selection: selection.scenario === scenario ? undefined : selection })
@@ -257,6 +265,11 @@ function Simulator({ catalog }: { catalog: Catalog }) {
         <button className="mobile" aria-haspopup="dialog" onClick={() => setDrawer("library")}><Menu size={16}/>{t("Scenarios", "场景库")}</button>
         <Source to="file.registry.yaml">{domainName(domain)}</Source><ChevronRight size={14}/>
         <Source to={pipeline}><code>{scenario.pipeline}</code></Source>
+        <div className="run-mode">
+          <DesignSelect compact disabled={busy} label={t("Run mode", "运行模式")} value={mode}
+            icon={docker ? <Box size={16}/> : <Terminal size={16}/>} onChange={switchMode}
+            options={[["local", t("Local", "本地")], ["docker", "Docker"]]}/>
+        </div>
         <button className="history" aria-haspopup="dialog" title={historyLabel} aria-label={`${historyLabel} (${history.length})`}
           disabled={busy} onClick={() => setDrawer("history")}>
           <History size={16}/><span className="history-label">{historyLabel}</span> <small>{history.length}</small>
@@ -267,6 +280,7 @@ function Simulator({ catalog }: { catalog: Catalog }) {
         <DesignButton className="outline" aria-haspopup="dialog" onClick={() => showSource(pipeline)}><FolderCode size={16}/>{policyLabel}</DesignButton>
       </div>
       <p className="hint">{hint(scenario)}</p>
+      {docker && <DockerStatus scenario={scenario} progress={progress} run={run}/>}
       <div className="workspace">
         <section className="panel request" aria-busy={busy}>
           <div className="panel-title"><h2><Braces size={18}/>{t("Request", "构造请求")}</h2>
@@ -305,7 +319,8 @@ function Simulator({ catalog }: { catalog: Catalog }) {
             stale={stale} restore={() => setSource(run!.source)}/>
         </div>
       </div>
-      <footer><ShieldCheck size={15}/>{t("Local simulation with synthetic data. Actions are returned without delivery.", "使用本地模拟数据运行，动作仅展示，不会发送。")}</footer>
+      <footer><ShieldCheck size={15}/>{docker ? t("Temporary containers are removed after each run. Kafka messages stay in the local broker. HTTP actions use a local mock.", "每次运行后自动清理临时容器。Kafka 消息仅投递到本地代理，HTTP 动作使用本地模拟服务。")
+        : t("Local simulation with synthetic data. Actions are returned without delivery.", "使用本地模拟数据运行，动作仅展示，不会发送。")}</footer>
     </main>
     {drawer && <DesignDialog className={drawer === "library" ? "library-dialog" : "history-dialog"} close={() => setDrawer(undefined)} title={drawer === "library" ? t("Scenarios", "场景库") : historyLabel}>
       {drawer === "library" ? library :
@@ -320,7 +335,7 @@ function Simulator({ catalog }: { catalog: Catalog }) {
               <span>
                 {title(item.scenario)} · {name(item.example)}
                 <small className="record-meta">
-                  {item.time}
+                  {item.time} · {item.mode === "docker" ? "Docker" : t("Local", "本地")}
                   {typeof subject === "string" && " · " + subject}
                   {elapsed != null && " · " + (elapsed / 1000).toFixed(2) + " ms"}
                   {itemEdited && ` · ${t("Edited", "已修改")}`}

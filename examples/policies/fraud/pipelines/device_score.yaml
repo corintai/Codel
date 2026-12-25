@@ -1,0 +1,22 @@
+import:
+  features: [features/device_score.yaml]
+
+pipeline:
+  id: device_score
+  name: "Device risk lookup on Redis"
+  decision:
+    - when: feature.device_risk_score == null
+      results:
+        outcome: HOLD
+
+    - when: feature.device_risk_score >= 80
+      results:
+        outcome: REVIEW
+        set:
+          risk_score: "${feature.device_risk_score}"
+
+    - default: true
+      results:
+        outcome: PASS
+        set:
+          risk_score: "${feature.device_risk_score}"

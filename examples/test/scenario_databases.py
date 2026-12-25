@@ -14,18 +14,23 @@ import warnings
 
 if __package__:
     from .scenario_graph import URL as NEO4J
-    from .resources import container, defer_interrupts, handle_termination
+    from .resources import container, defer_interrupts, handle_termination, wait_for_service
 else:
     from scenario_graph import URL as NEO4J
-    from resources import container, defer_interrupts, handle_termination
+    from resources import container, defer_interrupts, handle_termination, wait_for_service
 
 MYSQL = "CORINT_SCENARIO_MYSQL_URL"
 POSTGRES = "CORINT_SCENARIO_POSTGRES_URL"
 RISINGWAVE = "CORINT_SCENARIO_RISINGWAVE_URL"
+REDIS = "CORINT_SCENARIO_REDIS_URL"
+CLICKHOUSE = "CORINT_SCENARIO_CLICKHOUSE_URL"
+DOCKER_ONLY = {NEO4J, REDIS, CLICKHOUSE}
 # Ephemeral tests need no disk compactor, which can fail to start on small Docker VMs.
 RISINGWAVE_ENV = {"ENABLE_TELEMETRY": "false", "RW_SINGLE_NODE_IN_MEMORY": "true"}
-DRIVERS = {NEO4J: "neo4j", MYSQL: "mysql", POSTGRES: "postgres", RISINGWAVE: "risingwave"}
-PROVIDERS = {NEO4J: "scenario_neo4j", MYSQL: "bureau_mysql", POSTGRES: "card_postgres", RISINGWAVE: "payments_risingwave"}
+DRIVERS = {NEO4J: "neo4j", MYSQL: "mysql", POSTGRES: "postgres", RISINGWAVE: "risingwave",
+           REDIS: "redis", CLICKHOUSE: "clickhouse"}
+PROVIDERS = {NEO4J: "scenario_neo4j", MYSQL: "bureau_mysql", POSTGRES: "card_postgres",
+             RISINGWAVE: "payments_risingwave", REDIS: "devices_redis", CLICKHOUSE: "refunds_clickhouse"}
 
 
 def required(groups):
@@ -40,9 +45,18 @@ def required(groups):
     return list(dict.fromkeys(keys))
 
 
+def fixture_label(group):
+    keys = required([group])
+    if NEO4J in keys:
+        return "Neo4j"
+    if DOCKER_ONLY.intersection(keys):
+        return "Docker"
+    return "SQL" if keys else ""
+
+
 def prerequisites(keys, configured):
     tools = set()
-    if NEO4J in keys or (keys and not configured):
+    if DOCKER_ONLY.intersection(keys) or (keys and not configured):
         tools.add("docker")
     if configured and MYSQL in keys:
         tools.add("mysql")
@@ -63,8 +77,8 @@ def check_tools(keys, configured):
 
 def configuration(keys, interactive):
     """Never read a secret from a redirected stream or fall back to echoed input."""
-    # Neo4j seeds are restricted to disposable Docker instances.
-    keys = tuple(key for key in keys if key != NEO4J)
+    # These fixtures may write only to containers owned by this run.
+    keys = tuple(key for key in keys if key not in DOCKER_ONLY)
     if any(key not in PROVIDERS for key in keys):
         raise ValueError("Unsupported scenario binding. Check the case definition.")
     urls = {key: os.environ.get(key, "").strip() for key in keys}
@@ -105,6 +119,8 @@ def connection(key, url):
 
 
 def fixture(key):
+    if key == CLICKHOUSE:
+        return (Path(__file__).parent / "fraud/clickhouse.sql").read_text()
     if key == MYSQL:
         return """
             CREATE TABLE credit_bureau_reports(application_id BIGINT PRIMARY KEY, inquiries_3m BIGINT);
@@ -151,7 +167,12 @@ def sql(session, statement, timeout=30):
 
 def disposable(stack, key, *, host_port="", password=None):
     password = password or secrets.token_hex(16)
-    if key == MYSQL:
+    if key == CLICKHOUSE:
+        cid, host = container(stack, "clickhouse/clickhouse-server:25.8-alpine", 8123,
+                              {"CLICKHOUSE_PASSWORD": password}, host_port)
+        url = f"http://default:{password}@{host}"
+        session = (["docker", "exec", "-i", cid, "clickhouse-client", "--multiquery"], {})
+    elif key == MYSQL:
         cid, host = container(stack, "mysql:8.4", 3306, {"MYSQL_DATABASE": "bureau", "MYSQL_ROOT_PASSWORD": password}, host_port)
         url = f"mysql://root:{password}@{host}/bureau"
         session = (["docker", "exec", "-i", cid, "sh", "-c",
@@ -233,15 +254,27 @@ def fixture_stack():
             raise RuntimeError("\n".join(failures)) from None
 
 
+def redis_fixture(stack):
+    cid, host = container(stack, "redis:7-alpine", 6379, {})
+    command = ["docker", "exec", cid, "redis-cli", "-e"]
+    wait_for_service("Redis startup timed out", [*command, "PING"], 60)
+    subprocess.run([*command, "MSET", "device_risk:known", "12", "device_risk:flagged", "80"],
+                   capture_output=True, check=True, timeout=10)
+    return "redis://" + host
+
+
 @contextmanager
 def databases(keys, configured=None, *, disposable_options=None):
-    """None selects disposable containers. A supplied mapping always uses isolated databases."""
+    """Use disposable containers, or isolated databases for configurable SQL providers."""
     with fixture_stack() as stack:
         env = {}
         for key in dict.fromkeys(keys):
             if key not in PROVIDERS or key == NEO4J:
                 raise ValueError(f"Unknown SQL test binding {key}.")
-            if configured is None:
+            if key == REDIS:
+                env[key] = redis_fixture(stack)
+                continue
+            if configured is None or key in DOCKER_ONLY:
                 url, session = disposable(stack, key, **(disposable_options or {}).get(key, {}))
             else:
                 url, session = isolated(stack, key, configured[key])

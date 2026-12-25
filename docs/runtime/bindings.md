@@ -302,7 +302,7 @@ the runtime reads the environment. Names match `[A-Za-z_][A-Za-z0-9_]*`.
 Embedded references, shell defaults and recursive expansion are unsupported.
 Policy expressions such as `${facts.subject}` use a separate evaluator.
 A missing or blank environment value fails when the adapter resolves it.
-[SQL queries](connectors.md#sql-and-redis) resolve their URL on first use. To run with a
+[SQL queries and Redis lookups](connectors.md#sql-and-redis) resolve URL variables on first use. To run with a
 local HTTP mock and an isolated State file, supply the following binding
 and set both variables.
 

@@ -102,7 +102,7 @@ cd Codel
 | 这台设备可以导出客户数据吗？ | `./quickstart.sh -p security --group export_data` |
 | 智能体可以预留第三次调用的额度吗？ | `./quickstart.sh -p agent-governance --group quota` |
 
-入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --all` 可执行 80 个本地用例，无需 Docker。安装 Docker 和 `psql` 后，运行 `./quickstart.sh --all --docker` 可执行全部 112 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
+入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --all` 可执行 80 个本地用例，无需 Docker。安装 Docker 和 `psql` 后，运行 `./quickstart.sh --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
 
 ## 在浏览器中体验策略模拟器
 
@@ -114,6 +114,8 @@ npm --prefix web start
 ```
 
 打开[策略模拟器](http://127.0.0.1:4173)即可体验 80 个本地用例。界面默认为英文，可切换为简体中文。将首个请求的 `installment` 改为 `4000`，运行后与原始结果对比。[模拟器指南](quickstart.md#web-simulator)介绍了 CLI 执行方式、状态和运行历史。
+
+切换到 **Docker** 可体验全部 118 个用例。安装 Docker CLI 和 `psql`，在 macOS 上安装 Colima，在 Linux 上使用本机 Docker Engine。模拟器会按需启动 Colima，显示容器状态，并在每次运行结束后清理本次创建的容器。搜索 **Redis** 可查询设备风险分，搜索 **ClickHouse** 可统计最近一小时的退款申请。试试**模型告警**用例，可向临时 Kafka 实例投递消息并查看从主题回读的内容。
 
 ## 使用 SDK
 

@@ -271,7 +271,7 @@ cache keys, runtime reuse, limits and automatic shutdown.
 
 ## Check SQL schemas on demand
 
-To inspect SQL and HTTP endpoint declarations locally, run
+To inspect SQL, Redis, graph and HTTP endpoint declarations locally, run
 
 ```sh
 codel catalog check --plan --bindings examples/config/fraud/bindings.yaml
@@ -321,8 +321,8 @@ An invalid or missing selected file fails the request. The CLI no longer
 discovers a policy's sibling `bindings.yaml`. To migrate, pass its path with
 `--bindings` or move it and any relative assets to a trusted runtime home.
 Use only policies authorized to use that home's providers.
-SQL Feature and List queries resolve each provider's URL on first use.
-An unused SQL query source needs no connection credentials. Facts-only
+SQL queries and Redis lookups resolve URL variables on first use.
+Unused query sources need no connection credentials. Facts-only
 execution skips ambient bindings. Action simulation, dispatch and recovery
 still require explicit binding paths. Fixtures, compilation and replay
 never open live connections.

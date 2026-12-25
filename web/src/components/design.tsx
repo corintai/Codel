@@ -30,12 +30,12 @@ export function DesignIconButton({ label, children, className = "", ...props }: 
   </Tooltip.Root>
 }
 
-export function DesignSelect({ value, onChange, label, options, icon, compact = false }: {
+export function DesignSelect({ value, onChange, label, options, icon, disabled, compact = false }: {
   value: string; onChange: (next: string) => void; label: string; options: [string, string][]
-  icon?: ReactNode; compact?: boolean
+  icon?: ReactNode; disabled?: boolean; compact?: boolean
 }) {
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
-  return <Select.Root value={value || "__all"} onValueChange={next => onChange(next === "__all" ? "" : next)}>
+  return <Select.Root disabled={disabled} value={value || "__all"} onValueChange={next => onChange(next === "__all" ? "" : next)}>
     <Select.Trigger className={"design-select " + (compact ? "compact" : "design-field")}
       ref={setTrigger} aria-label={label}>
       {icon}<Select.Value/><Select.Icon asChild><ChevronDown size={14}/></Select.Icon>

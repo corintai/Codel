@@ -229,14 +229,14 @@ and XGBoost available.
 
 ## Business cases
 
-Run `./scripts/test.sh scenario` for all 112 cases. This is equivalent to
+Run `./scripts/test.sh scenario` for all 118 cases. This is equivalent to
 `./scripts/test.sh scenario --docker`. Limit the run with
 `--domain risk`, `fraud`, `security` or `agent-governance`. Repeat `--group`
 with the pipeline IDs shown in parentheses in the menu. The original
 scenario titles are also accepted for existing scripts. Groups run in file
-order to preserve shared counters. Groups marked `SQL` or `Neo4j` use disposable Docker containers by default.
-Only selected providers start. Fraud database tests also need `psql`.
-Local groups require neither. Neo4j always uses an isolated Docker container,
+order to preserve shared counters. Groups marked `SQL`, `Docker` or `Neo4j` use disposable Docker containers by default.
+Only selected providers start. Only PostgreSQL and RisingWave need `psql`.
+Local groups require neither. Neo4j, Redis and ClickHouse always use isolated Docker containers,
 including with `--configured`. The integration suite separately tests graph
 traversal, data replacement, interruption and cleanup.
 
@@ -253,7 +253,7 @@ The [four domain policies](../examples.md#domain-policies) share a
 root, run `python3 -B examples/test/run.py test` for the 80 local cases. SQLite supplies Feature data.
 The loopback HTTP server handles Service and Model calls.
 Run `python3 -B tests/runtime/example_databases.py` with Docker and `psql`
-to include the other 32 cases. The [database setup](../../examples/test/scenario_databases.py)
+to include the other 38 cases. The [database setup](../../examples/test/scenario_databases.py)
 creates temporary instances and removes them on exit. The test runner
 forwards cancellation to the active process group, waits for the job to
 clean up and stops any remaining processes in that group. A second
@@ -269,17 +269,17 @@ routing fields for each policy. The Fraud Registry routes other event types to `
 `payment.decide` requests with the required facts.
 
 Run `python3 -B examples/test/inventory.py` to regenerate the table. The
-runtime tests compare it with the checked-in copy. Local, Neo4j and SQL
+runtime tests compare it with the checked-in copy. Local, Neo4j, Redis and SQL
 sum to the live case count. Baselines count first-level offline scenario
 directories. Comparisons reuse named variations for single-case groups.
 
-| Domain | Groups | Local | Neo4j | SQL | Baselines | Fact variants | Provider variants | Comparisons |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| [risk](../../examples/test/risk/cases.json) | 12 | 28 | 6 | 3 | 7 | 13 | 39 | 5 |
-| [fraud](../../examples/test/fraud/cases.json) | 14 | 23 | 12 | 5 | 10 | 15 | 46 | 5 |
-| [security](../../examples/test/security/cases.json) | 6 | 9 | 5 | 0 | 5 | 10 | 33 | 3 |
-| [agent-governance](../../examples/test/agent-governance/cases.json) | 10 | 20 | 1 | 0 | 9 | 21 | 48 | 6 |
-| Total | 42 | 80 | 24 | 8 | 31 | 59 | 166 | 19 |
+| Domain | Groups | Local | Neo4j | Redis | SQL | Baselines | Fact variants | Provider variants | Comparisons |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| [risk](../../examples/test/risk/cases.json) | 12 | 28 | 6 | 0 | 3 | 7 | 13 | 39 | 5 |
+| [fraud](../../examples/test/fraud/cases.json) | 16 | 23 | 12 | 3 | 8 | 10 | 15 | 46 | 5 |
+| [security](../../examples/test/security/cases.json) | 6 | 9 | 5 | 0 | 0 | 5 | 10 | 33 | 3 |
+| [agent-governance](../../examples/test/agent-governance/cases.json) | 10 | 20 | 1 | 0 | 0 | 9 | 21 | 48 | 6 |
+| Total | 44 | 80 | 24 | 3 | 11 | 31 | 59 | 166 | 19 |
 
 `./scripts/test.sh scenario` writes `scenarios.json` next to the report.
 For a local run use `python3 -B examples/test/run.py test --coverage coverage.json`.
