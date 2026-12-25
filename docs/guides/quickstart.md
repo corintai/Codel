@@ -12,6 +12,94 @@ need network access to download dependencies.
 Explore credit risk, fraud prevention, data security or agent governance.
 The English menus show what each scenario checks and which Pipeline runs.
 
+## Web simulator
+
+The [standalone web app](../../web/) runs on macOS and Linux. From the
+checkout, use Node.js 22.13 or later, npm, Python 3.11 or later and stable
+Rust with Cargo.
+
+```sh
+npm --prefix web ci
+npm --prefix web start
+```
+
+Open [127.0.0.1:4173](http://127.0.0.1:4173). English is the default.
+The language menu remembers your choice of English or Simplified Chinese
+in this browser. Use the theme menu to switch between **Light**, **Dark**
+and **System**. The default follows the system appearance. Both settings
+also update other open simulator tabs on the same origin.
+
+The page starts by running **Low debt burden**. Change
+`installment` from `1000` to `4000`, select **Run simulation**, then open
+**Compare** to see where the trace diverges.
+
+Open **View policy** to explore the policy in a right-hand drawer.
+For example, select `feature.max_days_late` to open its definition in
+`features/repayment.yaml`. Select the count beside the definition to find
+its uses. Follow `loan_repayments` to the catalog and select the source
+name there to see its binding. Select `repayments` to preview up to 20
+synthetic rows. The preview uses a fresh sample database. Binding previews
+omit connection settings and credentials.
+
+Search by file or symbol and press Enter to jump to the first match.
+Use Alt+Left and Alt+Right to revisit locations. Drag the drawer and
+file tree edges to resize them. The browser remembers those widths.
+To preview another scenario without replacing the current request, use
+the file icon next to its name in the scenario list. Select the scenario
+name in the drawer to load it. Escape closes the drawer and returns focus
+to the control that opened it.
+
+On desktop, hover over the scenario divider or focus it with Tab to
+reveal the collapse button. Drag the divider or use the arrow keys to
+resize the directory. Double-click or press Enter to reset its width.
+On smaller screens, **Scenarios** opens the directory on demand.
+
+Search by English or Chinese name in either language, or search for an
+outcome such as `REVIEW`. Select a matching case to load its request.
+In the JSON editor, press Command+Enter on macOS or Ctrl+Enter on Linux
+to run it. In **Overview** or **Trace**, select a decision row, rule, step
+or action to open its source. **Trace** groups events by scope, shows
+comparison operands and lists skipped conditions. **Raw** lets you fold
+the CLI response.
+
+**Compare** shows changed request and output fields alongside the first
+different trace event. You can export the current case even after one run.
+Choose **Export regression case** and **Export fixture**. Open **Verify
+offline** for the commands to run with [`codel verify`](../cli/agent-tools.md#bounded-verification).
+The fixture format accepts one response per call key. For example,
+`beneficiary-verification-offline` receives two different replies for the
+same operation. Choose **Export request** and **Export observations**,
+then open **Replay offline** for the `codel explain` command that
+replays those replies in order.
+
+The simulator lists the 80 local cases from the four example inventories.
+Use the [terminal tour](#test-database-bindings) for the 32 cases requiring
+Neo4j or an external SQL database. Filter by resource and provider type
+to find scenarios with matching dependencies, including nested calls.
+**Resources** shows the features evaluated and calls recorded in the
+actual execution. Select a binding or provider to inspect its declaration.
+
+The loopback server builds the CLI on startup and invokes
+`codel explain --no-daemon --profile --facts /dev/stdin` with the selected
+example policy and test bindings. It sends the request on stdin and reads
+the record from stdout or diagnostics from stderr. Each run has a temporary
+Codel home, SQLite files and a local mock. Actions are never delivered.
+Stateful scenarios replay preceding cases in order. Only the edited step
+skips the example checks. Edits leave the repository untouched.
+
+**Run history** keeps the latest 20 runs in the tab until you clear it or
+reload. Timestamps use your browser's local time zone. Clearing history
+asks for confirmation and keeps the current request and result open.
+Downloaded records include requests and resource responses. Use
+synthetic data. Press Ctrl-C in the terminal to stop the app.
+
+To reuse a CLI built from this checkout and select another port, run
+`npm --prefix web run build` followed by
+`python3 -m web.server --cli ./target/debug/codel --port 4180`.
+Run `npm --prefix web run design:check` for the shared control, theme and
+date format checks. Run `npm --prefix web test` for the complete suite,
+including integration tests against the CLI.
+
 ## Steps
 
 1. From the repository root, run `./quickstart.sh`. Press Enter twice for
@@ -136,5 +224,6 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-25 | Document the web simulator, policy navigation and offline replay. |
 | 2026-12-22 | Select cases by stable ID. |
 | 2026-12-20 | Document the tour, database configuration and automatic cleanup. |

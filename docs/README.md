@@ -11,6 +11,7 @@
 
 ## Run and compare
 
+- [Try the web simulator](guides/quickstart.md#web-simulator) with local example policies.
 - [Use policy plugins](cli/plugins.md) or [develop a plugin with the Drools example](guides/plugin-development.md).
 - [Install the CLI](cli/README.md#installation), [reuse the daemon](cli/README.md#reuse-a-policy-across-shell-calls) or [embed an SDK](sdk/README.md).
 - [Bind providers](runtime/bindings.md), [choose a connector](runtime/connectors.md) and [publish a Catalog](runtime/catalog.md).
@@ -28,6 +29,7 @@
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-25 | Link the local web simulator guide. |
 | 2026-12-23 | Add the plugin usage and development guides. |
 | 2026-12-22 | Link the Chinese version of the project README. |
 | 2026-12-21 | Index the Rust packages and release README sources. |

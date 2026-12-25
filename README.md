@@ -150,6 +150,21 @@ Run `./quickstart.sh --all` for 80 local cases without Docker or
 The [database guide](docs/guides/quickstart.md#test-database-bindings)
 covers setup and automatic cleanup.
 
+## Try the web simulator
+
+From the repository root on macOS or Linux, use Node.js 22.13+, npm,
+Python 3.11+ and stable Rust with Cargo.
+
+```sh
+npm --prefix web ci
+npm --prefix web start
+```
+
+Open [the simulator](http://127.0.0.1:4173) to try 80 local cases. The UI
+defaults to English and also supports Simplified Chinese. Change `installment` to `4000` in the first request,
+run it and compare the result with the original. The [simulator guide](docs/guides/quickstart.md#web-simulator)
+covers CLI execution, state and history.
+
 ## Use the SDKs
 
 Load a policy once and evaluate multiple requests in your application.

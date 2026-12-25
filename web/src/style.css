@@ -1,0 +1,266 @@
+@import "./components/design.css";
+:root {
+  font: 14px/1.5 Inter, "SF Pro Text", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  color: var(--cc-text); background: var(--cc-navigation-bg);
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+button, select, input { font: inherit; color: inherit }
+button, input, select { background: transparent; border: 0; padding: 0; min-width: 0 }
+button, select { cursor: pointer }
+button, h2, h3, .tools, header, header code, .local, .search, .heading,
+.breadcrumbs, .panel-title, .json-head, .verdict, .verdict span, footer, .action span, .compare,
+.failure-summary {
+  display: flex; align-items: center; gap: 8px;
+}
+button { justify-content: center; font-weight: 500 }
+button:hover:not(:disabled) { color: var(--cc-link) }
+button:disabled { opacity: .75; cursor: not-allowed }
+button:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--cc-link); outline-offset: 2px }
+svg { flex-shrink: 0; stroke-width: 1.8 }
+h1, h2, h3, h4, p, dl, pre { margin: 0 }
+h1 { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+h2 { font-size: 16px; font-weight: 600 }
+h3 { font-size: 13px; font-weight: 600 }
+h4 { font-size: 12px; font-weight: 600; color: var(--cc-muted); margin: 12px 0 4px }
+code, pre { font-family: var(--mono); overflow-wrap: anywhere }
+p, small, footer, .breadcrumbs, .local, .tools, .expected { color: var(--cc-muted); font-size: 13px }
+small { font-size: 12px; font-weight: 450 }
+h3 small, .history small, .tabs small, .chips small { background: var(--cc-soft); padding: 1px 6px; border-radius: 5px; font-size: 11px }
+#root { min-height: 100vh; background: var(--cc-workspace-bg) }
+header {
+  height: 48px; padding: 0 16px; gap: 12px; border-bottom: 1px solid var(--cc-border);
+  background: var(--cc-workspace-bg);
+}
+header img { flex: none; height: auto }
+header h1 { border-left: 1px solid var(--cc-border); padding-left: 12px; margin-right: auto }
+header code { font-size: 12px; color: var(--cc-muted) }
+.layout { display: flex; align-items: stretch }
+.desktop { position: relative; flex: none }
+aside { position: sticky; top: 0; display: flex; flex-direction: column; height: calc(100dvh - 58px); padding: 20px 12px 0 }
+aside h2 { margin-left: 8px }
+.search { display: flex; align-items: center; color: var(--cc-muted); margin: 12px 0; padding: 0 10px; gap: 8px; min-height: 36px }
+.search input { outline: none; min-width: 0; width: 100%; font-size: 13px; color: var(--cc-text) }
+.search input::placeholder { color: var(--cc-muted) }
+.search .icon-button { margin-right: -8px }
+aside .design-select { margin-bottom: 8px }
+nav { flex: 1; overflow: auto; scrollbar-width: thin; margin: 4px -6px 0; padding: 0 6px }
+.domain, .scenarios button { width: 100%; text-align: left; justify-content: flex-start; border-radius: 8px }
+.domain { padding: 11px 8px; font-weight: 600; gap: 10px }
+.domain:disabled { opacity: 1 }
+.domain svg:last-child { width: 15px; height: 15px; margin-left: auto; color: var(--cc-muted) }
+.scenarios { margin: 0 0 6px 16px; border-left: 1px solid var(--cc-border); padding-left: 9px }
+.scenarios button { padding: 8px 10px; font-size: 13px; color: var(--cc-text-soft); font-weight: 450; margin: 1px 0 }
+.scenarios small { margin-left: auto; color: var(--cc-muted) }
+.scenarios button:hover:enabled { background: var(--cc-soft) }
+.chips button[aria-pressed=true] { color: var(--cc-link); background: var(--cc-primary-soft); font-weight: 550 }
+.chips button[aria-pressed=true] small { color: inherit; background: var(--cc-primary-soft) }
+.matched-cases { margin: 2px 0 6px 10px; padding-left: 8px; border-left: 1px dashed var(--cc-border) }
+.matched-cases button { padding: 5px 8px; font-size: 12px; gap: 6px }
+.matched-cases span { min-width: 0; overflow-wrap: anywhere }
+.no-matches { padding: 16px 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px }
+.local { padding: 16px 8px; border-top: 1px solid var(--cc-border); font-size: 12px }
+main { padding: 20px 24px 24px; min-width: 0; flex: 1; max-width: 1410px; margin: 0 auto }
+.history { margin-left: auto; color: var(--cc-text-soft) }
+.history small { border: 1px solid var(--cc-border); background: var(--cc-panel); min-width: 20px }
+.heading { margin: 12px 0 4px; justify-content: space-between; flex-wrap: wrap }
+.heading h2 { font-size: 20px; min-width: 0 }
+.hint { font-size: 14px }
+.workspace { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 20px }
+.result-slot { display: flex; flex-direction: column; min-width: 0; container-type: inline-size }
+.result-slot > .panel { flex: 1 }
+.panel {
+  display: flex; flex-direction: column; min-width: 0; background: var(--cc-panel);
+  border: 1px solid var(--cc-border); border-radius: 8px;
+}
+.panel-title { justify-content: space-between; min-height: 52px; padding: 8px 16px; border-bottom: 1px solid var(--cc-border) }
+.expected { display: flex; gap: 8px; align-items: center; font-size: 12px }
+.presets { padding: 18px 16px 16px }
+.presets p { margin-top: 10px }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px }
+.chips button { font-size: 12px; padding: 6px 10px; gap: 4px; text-align: left; color: var(--cc-text-soft); border-radius: 8px; border: 1px solid var(--cc-border) }
+.chips button[aria-pressed=true] { border-color: var(--cc-primary-border) }
+.chips button:hover:enabled { border-color: var(--cc-primary-border) }
+.json-head { flex-wrap: wrap; justify-content: space-between; padding: 0 16px 9px }
+.tools { gap: 12px; font-size: 12px }
+.tools button { gap: 4px; min-height: 32px }
+.tools svg { width: 15px; height: 15px }
+.result .tools { gap: 5px }
+.result .tools svg { width: 16px; height: 16px }
+.editor { flex: 1; margin: 0 16px; background: var(--cc-panel); border: 1px solid var(--cc-border-strong); border-radius: 8px; overflow: hidden }
+.editor:focus-within { border-color: var(--cc-primary-strong) }
+.editor .cm-editor { height: 100%; min-height: 232px; outline: none; background: transparent }
+.editor .cm-scroller { font: 13px/1.8 var(--mono); max-height: 45vh; overflow: auto }
+.editor .cm-content { padding: 12px 0 }
+.editor .cm-gutters { border: none; padding: 0 8px; background: transparent; color: var(--cc-muted) }
+.editor .cm-line { padding-right: 12px }
+.request > p { margin: 9px 20px 0; font-size: 12px }
+.error { color: var(--cc-danger) }
+.primary { margin: 16px; min-height: 40px }
+.shortcut { font: 12px/1 var(--mono); padding: 3px 5px; border-radius: 4px; background: var(--cc-primary-hover) }
+.empty { min-height: 250px; flex: 1; display: grid; place-content: center; justify-items: center; color: var(--cc-muted); gap: 14px; padding: 24px; text-align: center }
+.verdict { border-radius: 9px; margin: 16px 16px 8px; padding: 6px 0; gap: 12px; flex-wrap: wrap }
+.verdict strong { display: block; font-size: 18px; line-height: 1.35 }
+.verdict span:not(.error) { color: var(--cc-muted); font-size: 12px; gap: 5px }
+.verdict > span { margin-left: auto; font-variant-numeric: tabular-nums }
+.tabs { display: flex; margin: 0 16px; gap: 16px; border-bottom: 1px solid var(--cc-border); overflow: auto; scrollbar-width: thin }
+.tabs button { flex: none; padding: 12px 0 10px; font-size: 13px; white-space: nowrap; color: var(--cc-muted); border-bottom: 2px solid transparent; gap: 5px }
+.tabs button:focus-visible { outline-offset: -2px }
+.tabs button[aria-selected=true] { color: var(--cc-text); border-color: var(--cc-primary); font-weight: 600 }
+.tabs button[aria-selected=true] small { background: var(--cc-primary-soft); color: var(--cc-link) }
+.details { padding: 12px 16px 16px; font-size: 13px; overflow: auto; max-height: max(400px, 52vh); overflow-wrap: anywhere }
+.details h3 { margin: 16px 0 8px }
+dl > div, .condition { display: flex; align-items: baseline; gap: 12px; justify-content: space-between; padding: 7px 0 }
+dt { color: var(--cc-muted); flex-shrink: 0 }
+dd { text-align: right; margin: 0; font-weight: 500 }
+.rule-summary { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center }
+.rule-tags { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px }
+.rule-tags code { background: var(--cc-soft); color: var(--cc-link); padding: 1px 6px; border-radius: 5px; font-size: 11px }
+.fields, .action, pre, .trace-diff { border-radius: 8px; background: var(--cc-soft); padding: 4px 12px; font-size: 12px }
+.fields div + div, .trace-diff div + div { border-top: 1px solid var(--cc-border) }
+.fields dd { font-weight: 600; color: var(--cc-link) }
+.diff-list dd { font-weight: 500; color: var(--cc-text) }
+.trace-diff { padding: 8px 12px }
+.trace-diff > div { padding: 5px 0 }
+.trace-diff code { display: block; margin-top: 2px }
+.trace-diff b { color: var(--cc-link) }
+.action { padding: 10px 12px; margin-bottom: 4px }
+.action svg { color: var(--cc-link) }
+pre { background: var(--cc-code); white-space: pre-wrap; padding: 12px; line-height: 1.65; margin-top: 8px }
+details { margin-top: 14px }
+summary { cursor: pointer; font-weight: 550; padding-bottom: 5px }
+.trace-branch { padding: 5px 0 4px 12px; margin-top: 3px; border-left: 2px solid var(--cc-border) }
+.trace-branch summary { font-size: 12px }
+.trace-event { display: flex; align-items: baseline; gap: 9px; padding: 4px 0; font-size: 12px }
+.trace-event > small { font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto }
+.trace-event > small:first-child { margin-left: 0; min-width: 18px; text-align: right }
+.trace b { color: var(--cc-text-soft) }
+.trace code, .condition code { display: block }
+.compare { margin-top: 15px; flex-wrap: wrap }
+.compare-time { margin-left: auto; font-variant-numeric: tabular-nums }
+.restore-inline { margin-bottom: 4px }
+.stale, .failure { background: var(--cc-warning-bg); color: var(--cc-warning); padding: 9px 20px; font-size: 13px }
+.stale button { display: inline; margin-left: 6px; text-decoration: underline }
+.failure { margin: 16px; border-radius: 8px; padding: 14px 16px }
+.failure-summary { flex-wrap: wrap; margin-top: 8px; color: var(--cc-warning); font-size: 13px }
+.failure-summary code { background: var(--cc-warning-bg); padding: 1px 6px; border-radius: 4px; font-weight: 600 }
+.failure-field { font-size: 12px }
+footer { margin-top: 16px; font-size: 12px }
+dialog aside { position: static; height: auto; flex: 1; min-height: 0; padding-top: 0 }
+.records { overflow: auto; padding: 18px }
+.records > button:not(.design-button) { justify-content: space-between; width: 100%; padding: 12px 10px; border-radius: 8px; text-align: left; border-bottom: 1px solid var(--cc-border) }
+.records button[aria-current=true] { background: var(--cc-primary-soft) }
+.records small { display: block }
+.records .clear-history { justify-content: center; margin: 12px 0 0 auto }
+.spin { animation: spin 1s linear infinite }
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (max-width: 1180px) {
+  main { padding: 24px 18px }
+  .workspace { gap: 12px }
+  .tabs { gap: 12px }
+  .tabs button { font-size: 12px }
+}
+@media (max-width: 1023px) {
+  .layout { display: block }
+  .desktop, dialog aside h2 { display: none }
+  .mobile { display: flex; color: var(--cc-link); margin-right: 8px }
+}
+@media (max-width: 760px) {
+  header { padding: 0 8px; gap: 6px }
+  header img { width: 78px }
+  header h1 { font-size: 14px; padding-left: 6px }
+  header code, .breadcrumbs > svg, .history-label, .shortcut { display: none }
+  header .design-select.compact { width: 36px; padding: 0; justify-content: center }
+  header .design-select.compact > :not(:first-child) { display: none }
+  main { padding: 16px 12px }
+  .workspace { grid-template-columns: minmax(0, 1fr); margin-top: 15px }
+  .breadcrumbs { font-size: 12px; gap: 4px; flex-wrap: wrap }
+  .history { gap: 4px }
+  .tabs { gap: 14px }
+  .heading { margin-top: 12px }
+  .hint { font-size: 13px }
+  .panel-title, .presets, .json-head, .details { padding-inline: 14px }
+  .editor, .primary, .verdict, .tabs { margin-inline: 14px }
+  .verdict { padding: 12px; gap: 8px }
+  .editor .cm-scroller { font-size: 12px }
+  .tools { gap: 8px }
+}
+@container (max-width: 520px) {
+  .tabs { justify-content: space-between; gap: 6px }
+  .tabs button { font-size: 12px }
+  .tabs small { display: none }
+}
+@container (max-width: 378px) {
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 0 }
+}
+.source-link { display: inline-flex; max-width: 100%; gap: 3px; vertical-align: baseline; font: inherit; color: var(--cc-link); overflow-wrap: anywhere; text-align: left }
+.source-link:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: 3px }
+.source-link svg { align-self: center }
+.source-link small { color: inherit; background: var(--cc-primary-soft) }
+.breadcrumbs { flex-wrap: wrap }
+@media (max-width: 760px) {
+  .breadcrumbs .source-link:has(code) { display: none }
+}
+.binding-path { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; margin: 6px 0 }
+.details .tools { justify-content: flex-end; gap: 12px }
+.response-view.editor { margin: 8px 0 0 }
+.response-view .cm-scroller { max-height: max(310px, 42vh) }
+.response-view .cm-gutters { padding: 0 3px }
+.condition > span { min-width: 0 }
+.condition code.operands { font-size: 12px; color: var(--cc-muted); margin-top: 3px }
+.details .export { display: flex; gap: 8px; align-items: center; margin-top: 16px; flex-wrap: wrap; font-size: 12px; color: var(--cc-muted) }
+.details .export button { color: var(--cc-link) }
+.filtered-note { color: var(--cc-muted); font-size: 12px; padding-top: 10px }
+.record-meta { overflow-wrap: anywhere }
+.export details { width: 100%; min-width: 0; margin-top: 0 }
+.fields dt { min-width: 0; flex-shrink: 1 }
+.scenario-row { display: flex; align-items: center }
+.scenario-row button:first-child { padding-right: 5px }
+.scenario-row button.peek { width: 32px; padding: 8px; flex: none; color: var(--cc-muted) }
+@media (hover: hover) {
+  .scenario-row:not(:hover,:focus-within) .peek { opacity: 0 }
+}
+@media (min-width: 1024px) {
+  body { padding: 4px }
+  #root { min-height: calc(100vh - 8px); border: 1px solid var(--cc-border); border-radius: 16px; overflow: clip }
+  .mobile { display: none }
+}
+.scenario-row:has([aria-current]), .matched-cases button[aria-current] {
+  background: var(--cc-workspace-selection-bg); border-radius: 8px; position: relative;
+}
+.scenario-row:has([aria-current])::before, .matched-cases button[aria-current]::before {
+  content: ""; position: absolute; inset: 6px auto 6px 0; width: 2px; background: var(--cc-primary)
+}
+.scenarios button[aria-current] { color: var(--cc-text); font-weight: 600 }
+.scenario-row button:first-child { flex: 1; overflow-wrap: anywhere }
+.matched-cases .badge { margin-left: auto; font-size: 11px; padding: 1px 4px }
+.breadcrumbs button { min-height: 32px }
+.details .design-select { margin-top: 6px }
+.details .tools { flex-wrap: wrap }
+.history { color: var(--cc-text-soft) }
+.records .record-meta { margin-top: 4px }
+.records button { min-width: 0; gap: 12px }
+.records button > span:first-child { min-width: 0; overflow-wrap: anywhere }
+details summary { overflow-wrap: anywhere }
+.response-view.editor { background: var(--cc-code) }
+.editor .cm-content { caret-color: var(--cc-text) }
+.editor .cm-content[contenteditable=false] { color: var(--cc-text-soft) }
+.editor .cm-foldPlaceholder { background: var(--cc-soft); color: var(--cc-text); border-color: var(--cc-border-strong) }
+.request[aria-busy=true] .editor { background: var(--cc-soft) }
+@media (max-width: 420px) {
+  .json-head { gap: 4px }
+  .tools button { font-size: 12px }
+  .panel-title { gap: 4px }
+  .expected { gap: 4px }
+  .expected .badge { padding-inline: 4px }
+  .verdict > span { margin-left: 0 }
+}
+
+.design-button:disabled { color: var(--cc-muted); background: var(--cc-soft); opacity: 1 }
+.design-button.primary:disabled { border-color: var(--cc-border) }
+@media (forced-colors: active) {
+  .editor:focus-within, .search:focus-within { outline: 2px solid Highlight }
+}
+@media (pointer: coarse) {
+  .design-button, .icon-button, .chips button, .scenarios button { min-height: 40px }
+}
