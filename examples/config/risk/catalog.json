@@ -1,6 +1,6 @@
 {
   "schema_version": 12,
-  "revision": "a2dd1df0ffaf2a32ba720aade74324bea06d104641f9b757ae6cb211545476b7",
+  "revision": "a79abc07f0c1c379569fae78b7a2fd0bd866fc2089c50f958229e7ff461ef702",
   "destinations": {
     "affordability_review": {
       "description": "Manual review queue for repayment capacity",
@@ -103,6 +103,7 @@
           "type": "STRING"
         }
       },
+      "requires_available_at": false,
       "timestamp": "event_timestamp"
     },
     "loan_repayments": {
@@ -132,6 +133,7 @@
           "type": "STRING"
         }
       },
+      "requires_available_at": false,
       "timestamp": "occurred_at"
     },
     "payroll_deposits": {
@@ -169,6 +171,7 @@
           "type": "STRING"
         }
       },
+      "requires_available_at": false,
       "timestamp": "occurred_at"
     },
     "payroll_deposits_history": {

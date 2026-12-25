@@ -178,12 +178,25 @@
         "available_at": {"$ref": "common.json#/definitions/identifier"}
       }
     },
+    "lookupOperand": {
+      "not": {
+        "type": "string",
+        "pattern": "^\\s*[A-Za-z_][A-Za-z0-9_]*\\s*==\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\["
+      }
+    },
     "lookup": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "where": {"$ref": "external.json#/definitions/rowFilter"},
-        "field": {"$ref": "common.json#/definitions/identifier"}
+        "where": {
+          "description": "Validate one equality per Lookup key. The right operand must be a non-null scalar literal or a dotted fact path without array indices.",
+          "allOf": [
+            {"$ref": "external.json#/definitions/rowFilter"},
+            {"$ref": "#/definitions/lookupOperand"}
+          ],
+          "properties": {"all": {"items": {"$ref": "#/definitions/lookupOperand"}}}
+        },
+        "field": {"$ref": "common.json#/definitions/lookupField"}
       },
       "required": ["where"]
     },

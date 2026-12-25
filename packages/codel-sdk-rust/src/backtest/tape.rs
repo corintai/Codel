@@ -7,6 +7,7 @@ pub(super) fn compare(
     candidate: &Policy,
     record: &Record,
     extra: Option<&[Supplement]>,
+    candidate_invalid: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(Side, Side)> {
     let resolved = baseline.resolved_record(record);
@@ -23,6 +24,11 @@ pub(super) fn compare(
                 .collect(),
             ..Evidence::default()
         });
+    }
+    if candidate_invalid {
+        let mut after = Side::invalid_input();
+        after.evidence = extra.map(|_| Evidence::default());
+        return Ok((before, after));
     }
     if super::same_policy(baseline, candidate, record) {
         return Ok((before.clone(), before));
@@ -128,14 +134,33 @@ impl Policy {
                 "record requires its original Catalog",
             ));
         }
-        let resolved = self.resolved_record(record);
-        self.simulate_resolved(
+        self.simulate_tape(record, &self.resolved_record(record).observations, true)
+    }
+
+    pub(crate) fn simulate_tape(
+        &self,
+        record: &Record,
+        observations: &[Observation],
+        strict: bool,
+    ) -> Result<Record> {
+        if let Some(rejection) = record.number_rejection(&self.0, false)? {
+            return Ok(rejection);
+        }
+        let simulate = if strict {
+            Self::simulate_resolved
+        } else {
+            Self::simulate
+        };
+        let mut next = simulate(
+            self,
             record.facts.clone(),
             record.as_of,
             record.limits.clone(),
-            &resolved.observations,
+            observations,
             false,
-        )
+        )?;
+        next.inherit_input_numbers(record);
+        Ok(next)
     }
 
     /// Verify the historical decision positionally before strict simulation.
@@ -152,14 +177,7 @@ impl Policy {
         if super::same_policy(self, candidate, record) {
             return Ok(verified);
         }
-        let resolved = self.resolved_record(record);
-        candidate.simulate_resolved(
-            record.facts.clone(),
-            record.as_of,
-            record.limits.clone(),
-            &resolved.observations,
-            false,
-        )
+        candidate.simulate_tape(record, &self.resolved_record(record).observations, true)
     }
 }
 

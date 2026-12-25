@@ -546,7 +546,10 @@ cannot contact a live service, persist State or dispatch Actions.
 2. Open `fixtures.json`. Its `responses` map supplies one synthetic reply
    per call key. Examples include `service.borrower_records.income`, `lookup.outstanding`,
    `feature.pending` and `commit`. A reply such as `{"error":"E_TIMEOUT"}`
-   simulates a provider failure. A missing reply fails the run.
+   simulates a provider failure. For a Model, use a standalone error
+   object to simulate failure. An object with other keys is a prediction.
+   If the sole declared output is a STRING named `error`, the standalone
+   object also represents a prediction. A missing reply fails the run.
    For row arrays the offline provider binds `timestamps` by logical source,
    for example `{"fund_reservations":"event_timestamp"}`. With a Catalog,
    the suite can omit this map. Any supplied value must match the Catalog.

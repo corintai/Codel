@@ -190,7 +190,7 @@ See the [credit decision fragment](overall.md#decision-results).
 | Field in `results` | Contract |
 |---|---|
 | `outcome` | Required. One of the [five outcomes](overall.md#signals-and-outcomes). |
-| `reasons` | Optional nonempty ordered list. Each reason has a code matching `^[A-Z][A-Z0-9_]*$` and `PUBLIC` or `INTERNAL` visibility. Reject duplicates and conflicting visibility. The first code is primary. Only public codes may leave the trusted boundary. |
+| `reasons` | Optional nonempty ordered list. Each reason has a code matching `^[A-Z][A-Z0-9_]*$` and `PUBLIC` or `INTERNAL` visibility. Reject duplicate codes within a row. Each code must have a single visibility across all decision rows in the resolved policy, including unreachable rows and child Pipelines. Conflicts raise `E_INVALID_STRUCTURE`. The first code is primary. Only public codes may leave the trusted boundary. |
 | `set` | Optional nonempty map from plain [identifiers](expression.md#operator-precedence) to [scalar values](expression.md#value-expressions-and-interpolation). Never writes to `vars`. |
 | `actions` | Optional ordered list of [typed intents](action.md). Each Action ID occurs at most once per row. |
 

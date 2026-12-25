@@ -13,41 +13,41 @@ or let an agent spend a budget.
 
 [Install](#install-the-cli) · [First decision](#run-your-first-decision) · [Interactive examples](#try-codel-in-your-terminal) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
 
-## Why Codel?
+<a id="why-codel"></a>
 
-1. **AI-native.** Codel is designed for LLMs. AI agents use the
+## Six core features
+
+1. **AI-native.** Codel is designed for LLMs. AI agents can use the
    [language specification](spec/0.1/overall.md), [schemas](spec/0.1/schema/authoring.json)
    and [toolkit](skills/codel-toolkit/SKILL.md) to generate, edit and test policies.
 
-2. **Readable YAML.** You can follow complex business rules directly in the
-   policy. In this [transfer policy](examples/policies/fraud/pipelines/transfer-verification.yaml),
+2. **Simple, readable YAML.** Reviewers can follow complex decisions directly
+   in the policy. In this [transfer policy](examples/policies/fraud/pipelines/transfer-verification.yaml),
    a risk score of **0.79** skips identity verification, **0.80** requires it
    and **0.95** declines the transfer.
 
-3. **End-to-end business decisions.** A single policy can compute features
-   across data sources, call external services and models, evaluate rules and
-   request follow-up actions. Codel supports [seven resource types](docs/guides/policy-authoring.md#choosing-a-resource).
+3. **End-to-end business decisions.** One policy can [compute features across
+   data sources](docs/guides/policy-authoring.md#choosing-a-resource), check
+   lists, query graphs, call services and models, update state and request
+   follow-up actions.
 
    `Feature` · `List` · `Service` · `Model` · `Graph` · `State` · `Action`
 
-4. **High performance.** The native Rust engine compiles a policy once and
-   shares it across threads. In the [v0.1.0 benchmark](docs/runbooks/testing.md#performance)
-   on an Apple M4, evaluating 100 threshold rules took **11.83 µs** at the
-   median, excluding compilation, tracing and external calls.
+4. **Efficient execution.** The Rust engine shares compiled policies across
+   threads and runs without an LLM. For the same policy revision, inputs,
+   evaluation time, state and external responses, the decision is deterministic.
+   In the [v0.1.0 benchmark](docs/runbooks/testing.md#performance) on an Apple M4,
+   100 threshold rules took **11.83 µs** at the median, excluding compilation,
+   tracing and external calls.
 
-5. **Deterministic execution.** Policies run without an LLM. The same policy
-   revision produces the same decision given the same inputs, evaluation
-   time, state and external responses. [Replay](docs/sdk/engine.md#replaying-an-execution)
-   uses recorded responses without calling providers again.
+5. **Plugin extensibility.** Use [plugins](docs/guides/plugin-development.md)
+   to import rules from existing decision systems and backtest changes locally.
+   The [Drools example](#edit-drools-rules-with-codel) shows how a plugin
+   can also export edits back to the original format.
 
-6. **Policy as Code.** Version policies in Git, review diffs, audit changes
-   and roll back to a previous revision. [Offline tests](examples/test/fraud/transfer-verification/fixtures.json)
-   check both the decision and which services the policy called.
-
-7. **Policy plugins.** Import rules from an existing decision system as
-   Codel YAML and backtest changes locally. Plugins that support export
-   can turn edits back into the source format for review. Try the
-   [Drools example](#edit-drools-rules-with-codel).
+6. **Policy as Code.** Keep policies and tests together in Git. Review
+   changes, run [offline tests](examples/test/fraud/transfer-verification/fixtures.json)
+   to verify decisions and service calls, and roll back to any previous revision.
 
 ## Install the CLI
 
@@ -111,6 +111,9 @@ codel execute --facts small.json      # {"outcome":"APPROVE"}
 codel explain --record review.json
 codel replay --record review.json
 ```
+
+[Replay](docs/sdk/engine.md#replaying-an-execution) uses recorded responses
+without calling providers again.
 
 Try changing `>= 100` to `> 100` in `registry.yaml`. Run `codel test`
 again. It catches the change at exactly 100. Restore `>= 100` before

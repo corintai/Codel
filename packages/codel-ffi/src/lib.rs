@@ -1,6 +1,6 @@
 //! Synchronous JSON ABI. Handles are process-local and never reused.
 use codel::{err, Call, Engine, Record, Result, Snapshot, Value};
-use serde_json::json;
+use serde_json::{json, value::RawValue};
 use std::{
     collections::BTreeMap,
     ffi::{c_char, c_void, CStr, CString},
@@ -108,7 +108,13 @@ fn emit(id: u32, step: codel::Progress) -> Result<Value> {
         }
     }
 }
-fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Value> {
+fn dispatch(
+    mut req: Value,
+    raw: &[u8],
+    input: Option<&RawValue>,
+    cb: Option<Callback>,
+    context: usize,
+) -> Result<Value> {
     let op = req["op"].as_str().ok_or_else(bad)?.to_owned();
     if op == "spec" {
         return Ok(codel::spec::FILES
@@ -345,9 +351,10 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         if op == "recover_actions" {
             return rt.recover_actions(journal, request_id);
         }
+        let as_of = req["as_of"].as_i64().ok_or_else(bad)?;
         return policy.dispatch(
-            req["facts"].clone(),
-            req["as_of"].as_i64().ok_or_else(bad)?,
+            policy.parse_facts(input.ok_or_else(bad)?.get().as_bytes())?,
+            as_of,
             rt,
             request_id,
             journal,
@@ -359,10 +366,6 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         return Ok(json!(catalog.revision()));
     }
     if matches!(op.as_str(), "replay" | "simulate") {
-        let tape: Record = match req["record"].take() {
-            Value::String(raw) => codel::strict_json(raw.as_bytes()).map_err(|_| bad())?,
-            value => serde_json::from_value(value).map_err(|_| bad())?,
-        };
         let bound;
         let policy = if let Some(catalog) = req.get_mut("catalog").filter(|c| !c.is_null()) {
             bound = policy.with_catalog(&codel::ResourceCatalog::try_from(catalog.take())?)?;
@@ -370,6 +373,24 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         } else {
             policy
         };
+        let record = req["record"].take();
+        let (tape, bytes, path): (Record, &[u8], &[&str]) = match &record {
+            Value::String(text) => (
+                codel::strict_json(text.as_bytes()).map_err(|_| bad())?,
+                text.as_bytes(),
+                &["facts"],
+            ),
+            _ => (
+                serde_json::from_value(record).map_err(|_| bad())?,
+                raw,
+                &["record", "facts"],
+            ),
+        };
+        if op == "replay" {
+            policy.check_record_numbers(bytes, path, &tape)?;
+        } else {
+            policy.check_request_numbers(bytes, path)?;
+        }
         return if op == "simulate" {
             policy.simulate_record(&tape)?.result
         } else {
@@ -397,7 +418,39 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         Some(runtime) => runtime,
         None => &callback,
     };
-    let facts = req["facts"].take();
+    let input = input.ok_or_else(bad)?.get();
+    if op == "execute_batch" {
+        let rows: Vec<&RawValue> = serde_json::from_str(input).map_err(|_| bad())?;
+        let mut batch = Vec::with_capacity(rows.len());
+        for (index, row) in rows.into_iter().enumerate() {
+            match policy.parse_facts(row.get().as_bytes()) {
+                Ok(value) => batch.push(value),
+                Err(mut error) => {
+                    // A lexical rejection is a row error. Preserve earlier commits
+                    // and give any earlier evaluation failure precedence.
+                    if !batch.is_empty() {
+                        policy.execute_batch(batch, as_of, provider)?;
+                    }
+                    error.message = format!("batch[{index}] {}", error.message);
+                    return Err(error);
+                }
+            }
+        }
+        return policy
+            .execute_batch(batch, as_of, provider)
+            .map(Value::Array);
+    }
+    let input = input.as_bytes();
+    let facts = match policy.parse_facts(input) {
+        Ok(value) => value,
+        Err(_) if matches!(op.as_str(), "record" | "record_json" | "record_detailed") => {
+            let tape = policy
+                .rejected_input_with_trace(input, as_of, op != "record_detailed")?
+                .into();
+            return record_response(&op, &req, tape, codel::ExecutionDetails::empty());
+        }
+        Err(e) => return Err(e),
+    };
     match op.as_str() {
         "start" if runtime.is_some() => {
             let rt = runtime.as_ref().ok_or_else(bad)?;
@@ -416,17 +469,9 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             Ok(json!({"result":policy.execute(facts,as_of,&guarded)?}))
         }
         "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
-        "execute_batch" => {
-            let Value::Array(batch) = facts else {
-                return Err(bad());
-            };
-            policy
-                .execute_batch(batch, as_of, provider)
-                .map(Value::Array)
-        }
         "execute" => policy.execute(facts, as_of, provider),
         "record_detailed" => {
-            let (record, details) = match runtime.as_ref() {
+            let (mut record, details) = match runtime.as_ref() {
                 Some(rt) => {
                     let proofs = codel::Proofs::default();
                     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -445,32 +490,39 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
                     (record.into(), details)
                 }
             };
-            // JavaScript needs the raw tape to preserve numeric wire types.
-            let tape = if req["raw"] == true {
-                Value::String(serde_json::to_string(&record).map_err(|_| bad())?)
-            } else {
-                json!(record)
-            };
-            Ok(json!({"record": tape, "details": {
-                "pipeline": details.pipeline, "features": details.features,
-                "summary": details.summary, "truncated": details.truncated
-            }}))
+            policy.retain_record_numbers(&mut record.record, input)?;
+            record_response(&op, &req, record, details)
         }
         "record" | "record_json" => {
-            let tape = match runtime.as_ref() {
+            let mut tape = match runtime.as_ref() {
                 Some(rt) => policy.record_runtime(facts, as_of, rt),
                 None => policy.record(facts, as_of, provider).into(),
             };
-            if op == "record_json" {
-                serde_json::to_string(&tape)
-                    .map(Value::String)
-                    .map_err(|_| bad())
-            } else {
-                Ok(json!(tape))
-            }
+            policy.retain_record_numbers(&mut tape.record, input)?;
+            record_response(&op, &req, tape, Default::default())
         }
         _ => Err(bad()),
     }
+}
+
+fn record_response(
+    op: &str,
+    req: &Value,
+    record: codel::RuntimeRecord,
+    details: codel::ExecutionDetails,
+) -> Result<Value> {
+    let tape = if op == "record_json" || (op == "record_detailed" && req["raw"] == true) {
+        Value::String(serde_json::to_string(&record).map_err(|_| bad())?)
+    } else {
+        json!(record)
+    };
+    if op != "record_detailed" {
+        return Ok(tape);
+    }
+    Ok(json!({"record": tape, "details": {
+        "pipeline": details.pipeline, "features": details.features,
+        "summary": details.summary, "truncated": details.truncated
+    }}))
 }
 /// # Safety
 /// Use the supplied sink only within its callback. Response must be valid NUL-terminated UTF-8 JSON.
@@ -481,6 +533,37 @@ pub unsafe extern "C" fn codel_reply(sink: *mut c_void, response: *const c_char)
             codel::strict_json(CStr::from_ptr(response).to_bytes()).ok();
     }
 }
+
+// Validate the whole wire format, including duplicate keys, before
+// dispatch. Delay only request numbers until the handle and operation
+// have been checked and the correct input contract is known.
+fn decode_request(raw: &[u8]) -> Result<(Value, Option<Box<RawValue>>)> {
+    let mut fields: BTreeMap<String, Box<RawValue>> = codel::strict_json(raw).map_err(|_| bad())?;
+    let op: String =
+        serde_json::from_str(fields.get("op").ok_or_else(bad)?.get()).map_err(|_| bad())?;
+    let facts = if matches!(
+        op.as_str(),
+        "execute_batch"
+            | "execute"
+            | "record"
+            | "record_json"
+            | "record_detailed"
+            | "dispatch"
+            | "start"
+    ) {
+        let input = fields.remove("facts").ok_or_else(bad)?;
+        // Validate the envelope before decoding any request numbers.
+        let start = if op == "execute_batch" { '[' } else { '{' };
+        if !input.get().starts_with(start) {
+            return Err(bad());
+        }
+        Some(input)
+    } else {
+        None
+    };
+    Ok((serde_json::to_value(fields).map_err(|_| bad())?, facts))
+}
+
 /// # Safety
 /// Request must be NUL-terminated and callback must obey codel.h. Release the returned pointer once.
 #[no_mangle]
@@ -493,8 +576,9 @@ pub unsafe extern "C" fn codel_invoke(
         if request.is_null() {
             return Err(bad());
         }
-        let req = codel::strict_json(CStr::from_ptr(request).to_bytes()).map_err(|_| bad())?;
-        dispatch(req, cb, context)
+        let raw = CStr::from_ptr(request).to_bytes();
+        let (req, input) = decode_request(raw)?;
+        dispatch(req, raw, input.as_deref(), cb, context)
     })
     .unwrap_or_else(|_| Err(err("E_SDK", "SDK failure")));
     let wire = match response {
@@ -519,7 +603,11 @@ mod tests {
     use super::*;
     #[test]
     fn pending_tokens_are_owned_single_use_and_released_by_close() {
-        let invoke = |v| dispatch(v, None, 0);
+        let invoke = |v: Value| {
+            let raw = serde_json::to_vec(&v).unwrap();
+            let (req, input) = decode_request(&raw)?;
+            dispatch(req, &raw, input.as_deref(), None, 0)
+        };
         let root = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/policies/case-review"

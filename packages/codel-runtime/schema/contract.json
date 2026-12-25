@@ -75,6 +75,7 @@
           "additionalProperties": {"$ref": "#/definitions/param"}
         },
         "response": {
+          "description": "The complete logical response of this operation. Check field types across all possible last writers when calls share an output.",
           "type": "object",
           "minProperties": 1,
           "propertyNames": {
@@ -140,10 +141,19 @@
       },
       "required": ["dimensions"]
     },
+    "publicationRequirement": {
+      "if": {"required": ["requires_available_at"]},
+      "then": {
+        "required": ["aggregate"],
+        "not": {"required": ["available_at"]},
+        "if": {"properties": {"requires_available_at": {"const": true}}},
+        "then": {"not": {"anyOf": [{"required": ["lookup"]}, {"required": ["temporal"]}]}}
+      }
+    },
     "eventTime": {
       "if": {"anyOf": [{"required": ["aggregate"]}, {"required": ["temporal"]}]},
       "then": {"required": ["timestamp"]},
-      "else": {"not": {"required": ["timestamp"]}}
+      "else": {"not": {"anyOf": [{"required": ["timestamp"]}, {"required": ["available_at"]}]}}
     },
     "feature": {
       "type": "object",
@@ -154,13 +164,15 @@
           "type": "string",
           "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$"
         },
+        "available_at": {"$ref": "#/definitions/feature/properties/timestamp"},
+        "requires_available_at": {"type": "boolean", "description": "Aggregate publication columns must be INTEGER seconds. True requires the query to name one, false makes it optional."},
         "lookup": {"$ref": "#/definitions/lookup"},
         "aggregate": {"$ref": "#/definitions/query"},
         "temporal": {"$ref": "#/definitions/temporal"}
       },
       "required": ["type"],
       "minProperties": 2,
-      "allOf": [{"$ref": "#/definitions/eventTime"}]
+      "allOf": [{"$ref": "#/definitions/eventTime"}, {"$ref": "#/definitions/publicationRequirement"}]
     },
     "list": {
       "type": "object",
@@ -230,6 +242,7 @@
           "additionalProperties": {"$ref": "#/definitions/field"}
         },
         "outputs": {
+          "description": "Project each prediction to these fields and require every declared output to be present, non-null and correctly typed.",
           "type": "object",
           "minProperties": 1,
           "propertyNames": {

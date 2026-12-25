@@ -9,6 +9,13 @@ pub struct ExecutionDetails {
     pub truncated: bool,
 }
 
+impl ExecutionDetails {
+    /// A request rejected before evaluation still has a zero-rule summary.
+    pub fn empty() -> Self {
+        Tree::default().finish()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Tree {
     output: ExecutionDetails,

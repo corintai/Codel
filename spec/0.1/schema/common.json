@@ -10,6 +10,7 @@
     "int32": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
     "signal": {"enum": ["APPROVE", "DECLINE", "REVIEW", "HOLD", "PASS"]},
     "condition": {
+      "description": "A single term keeps its meaning in all or any. Established immutable conditions apply after joins and combine across nested guarded writes. Exclude bypasses on every incoming path at a multi-way join. A disjunction establishes a write only when every alternative guarantees it, in either order. Skipped replacements preserve earlier guarded writes.",
       "oneOf": [
         {
           "allOf": [{"$ref": "#/definitions/text"}],
@@ -61,6 +62,7 @@
       "pattern": "^(?:(?:[^$]|\\$(?!\\{|\\$\\{)|\\$\\$\\{|\\$\\{(?=\\s*[^\\s}])(?:[^{}\"']|\"(?:[^\"\\\\]|\\\\[\\s\\S])*\"|'(?:[^'\\\\]|\\\\[\\s\\S])*')+\\})*)(?![\\s\\S])"
     },
     "params": {
+      "description": "Evaluate and check each argument against the bound signature in ASCII key order. Stop before evaluating the next argument on failure.",
       "type": "object",
       "propertyNames": {"$ref": "#/definitions/identifier"},
       "additionalProperties": {"$ref": "#/definitions/parameter"}
@@ -73,9 +75,9 @@
       ]
     },
     "factString": {
-      "description": "Feature binding. Each substitution must reference one fact path.",
+      "description": "Feature binding. Each substitution references a fact path. An optional terminal index must fit unsigned 32 bits and have a presence proof.",
       "type": "string",
-      "pattern": "^(?:(?:[^$]|\\$(?!\\{|\\$\\{)|\\$\\$\\{|\\$\\{\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\})*)(?![\\s\\S])"
+      "pattern": "^(?:(?:[^$]|\\$(?!\\{|\\$\\{)|\\$\\$\\{|\\$\\{\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+(?:\\[(?:0|[1-9][0-9]{0,9})\\])?\\s*\\})*)(?![\\s\\S])"
     },
     "boundScalar": {
       "oneOf": [
@@ -83,8 +85,12 @@
         {"$ref": "#/definitions/factString"}
       ]
     },
+    "lookupField": {
+      "description": "For named results, omission selects the full Feature ID. Scalar sources forbid this property. Provider length limits apply at binding.",
+      "allOf": [{"$ref": "#/definitions/identifier"}]
+    },
     "lookupColumn": {
-      "description": "Lookup dimension value. Text interpolation is forbidden.",
+      "description": "Lookup key value. A substitution must be a single dotted fact path without array indices. Text interpolation is forbidden.",
       "oneOf": [
         {"type": ["number", "boolean"]},
         {"type": "string", "pattern": "^(?:(?:[^$]|\\$(?!\\{|\\$\\{)|\\$\\$\\{)*|\\$\\{\\s*facts(?:\\.[A-Za-z_][A-Za-z0-9_]*)+\\s*\\})(?![\\s\\S])"}

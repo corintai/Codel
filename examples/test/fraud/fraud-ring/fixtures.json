@@ -6,9 +6,9 @@
     "list.flagged_payout_instruments": ["card_3"],
     "list.fraud_linked_accounts": [],
     "feature.devices": [
-      {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
-      {"account_id": "a9", "device": "d1", "at": "2025-12-31T22:01:00Z"},
-      {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"}
+      {"account_id": "a9", "device": "d0", "at": 1767218460},
+      {"account_id": "a9", "device": "d1", "at": 1767218460},
+      {"account_id": "a9", "device": "d0", "at": 1767218460}
     ]
   },
   "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],
@@ -66,10 +66,10 @@
         "graph.fraud_account_links": {"complete": true, "count": 0},
         "list.flagged_payout_instruments": [],
         "feature.devices": [
-          {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
-          {"account_id": "a9", "device": "d1", "at": "2025-12-31T22:01:00Z"},
-          {"account_id": "a9", "device": "d0", "at": "2025-12-31T22:01:00Z"},
-          {"account_id": "a9", "device": "d2", "at": "2025-12-31T22:10:00Z"}
+          {"account_id": "a9", "device": "d0", "at": 1767218460},
+          {"account_id": "a9", "device": "d1", "at": 1767218460},
+          {"account_id": "a9", "device": "d0", "at": 1767218460},
+          {"account_id": "a9", "device": "d2", "at": 1767219000}
         ]
       },
       "calls": ["graph.fraud_account_links", "list.flagged_payout_instruments", "feature.devices"],

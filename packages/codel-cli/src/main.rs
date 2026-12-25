@@ -446,22 +446,24 @@ impl Evaluation {
         &self,
         identity: &mut Value,
     ) -> Result<(Policy, Value, RequestTime), Box<dyn std::error::Error>> {
+        let (policy, bytes, time) = self.load_raw(identity)?;
+        let facts = policy.parse_facts(&bytes)?;
+        Ok((policy, facts, time))
+    }
+
+    fn load_raw(
+        &self,
+        identity: &mut Value,
+    ) -> Result<(Policy, Vec<u8>, RequestTime), Box<dyn std::error::Error>> {
         let policy = self.policy.load()?;
-        let facts = codel::strict_json(&input_bytes(
+        let bytes = input_bytes(
             &self.policy.source.root.join(&self.facts),
             identity,
             "facts_sha256",
-        )?)
-        .map_err(|e| {
-            codel::err(
-                "E_INPUT_SCHEMA",
-                format!("invalid request JSON at {}:{}", e.line(), e.column()),
-            )
-            .stage("execute")
-        })?;
+        )?;
         Ok((
             policy,
-            facts,
+            bytes,
             RequestTime::at(SystemTime::now(), self.as_of),
         ))
     }
@@ -826,8 +828,13 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Check { root } => check::run(&root),
         Command::Catalog(command) => catalog::run(command, home),
         Command::Validate(source) => {
-            let src = codel::read_source(&source.root, source.entry_in(&source.root)?)?;
-            Ok(json!({"documents":codel::validate(&src)?.len()}))
+            let entry = source.entry_in(&source.root)?;
+            let src = codel::read_source(&source.root, entry)?;
+            let docs = codel::validate(&src).map_err(|mut e| {
+                e.source = entry.to_owned();
+                e
+            })?;
+            Ok(json!({"documents":docs.len()}))
         }
         Command::Resolve(source) => Ok(codel::resolve(
             &source.root,
@@ -871,7 +878,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             request_id,
             journal,
         } => {
-            let (policy, facts, time) = evaluation.load(identity)?;
+            let (policy, input, time) = evaluation.load_raw(identity)?;
             let policy = if let Some(path) = catalog {
                 let c = frozen_catalog(&path)?;
                 identity["catalog_revision"] = json!(c.revision());
@@ -887,7 +894,13 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let journal = journal.ok_or("DISPATCH requires --journal")?;
                 let runtime =
                     codel::Runtime::load(&bindings.ok_or("DISPATCH requires --bindings")?)?;
-                return Ok(policy.dispatch(facts, time.as_of, &runtime, &request_id, &journal)?);
+                return Ok(policy.dispatch(
+                    policy.parse_facts(&input)?,
+                    time.as_of,
+                    &runtime,
+                    &request_id,
+                    &journal,
+                )?);
             }
             if request_id.is_some() || journal.is_some() {
                 return Err("--request-id and --journal require DISPATCH".into());
@@ -900,7 +913,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let decision = if let Some(path) = fixture {
                     let rec = history::simulate(
                         &policy,
-                        facts,
+                        input,
                         &time,
                         &path,
                         fixture_case.as_deref(),
@@ -911,7 +924,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     identity["mode"] = json!("fixture");
                     rec.result?
                 } else {
-                    policy.execute(facts, time.as_of, &Unbound)?
+                    policy.execute(policy.parse_facts(&input)?, time.as_of, &Unbound)?
                 };
                 if simulate {
                     let path = bindings.ok_or("SIMULATE requires --bindings")?;
@@ -920,6 +933,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 return Ok(decision);
             }
             identity["as_of"] = json!(time.as_of);
+            let facts = policy.parse_facts(&input)?;
             identity["mode"] = json!(if offline { "unbound" } else { "execute" });
             if offline {
                 return Ok(policy.execute(facts, time.as_of, &Unbound)?);
@@ -980,7 +994,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             bindings,
             profile,
         } => {
-            let (policy, facts, time) = evaluation.load(identity)?;
+            let (policy, input, time) = evaluation.load_raw(identity)?;
             let policy = if let Some(path) = catalog {
                 let c = frozen_catalog(&path)?;
                 identity["catalog_revision"] = json!(c.revision());
@@ -996,10 +1010,17 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 "execute"
             });
             let mut diagnostics = None;
+            // An invalid request envelope has no facts object to replay.
+            // Decide this before choosing a fixture or decoding numbers.
+            if input.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+                return Err(codel::err("E_INPUT_SCHEMA", "request must be an object")
+                    .stage("execute")
+                    .into());
+            }
             let rec: codel::RuntimeRecord = if let Some(path) = fixture {
                 history::simulate(
                     &policy,
-                    facts,
+                    input,
                     &time,
                     &path,
                     fixture_case.as_deref(),
@@ -1007,13 +1028,13 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     identity,
                 )?
                 .into()
-            } else {
+            } else if let Ok(facts) = policy.parse_facts(&input) {
                 let runtime = if offline {
                     None
                 } else {
                     evaluation.runtime(&policy, bindings, home)?
                 };
-                if profile || runtime.is_some() {
+                let mut tape: codel::RuntimeRecord = if profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
                     let proofs = codel::Proofs::default();
                     let until = Instant::now() + Duration::from_secs(30);
@@ -1034,7 +1055,12 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     runtime.attach_evidence(record, proofs.into_inner().expect("exclusive proofs"))
                 } else {
                     policy.record(facts, time.as_of, &Unbound).into()
-                }
+                };
+                policy.retain_record_numbers(&mut tape.record, &input)?;
+                tape
+            } else {
+                // Syntax and duplicate keys still fail before recording.
+                policy.rejected_input(&input, time.as_of)?.into()
             };
             identity["as_of"] = json!(rec.record.as_of);
             if let Some(path) = record {
@@ -1053,13 +1079,14 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             catalog,
         } => {
             let mut policy = policy.load()?;
-            let rec: Record =
-                codel::strict_json(&input_bytes(&record, identity, "record_sha256")?)?;
+            let bytes = input_bytes(&record, identity, "record_sha256")?;
+            let rec: Record = codel::strict_json(&bytes)?;
             if let Some(path) = catalog {
                 let c = frozen_catalog(&path)?;
                 identity["catalog_revision"] = json!(c.revision());
                 policy = policy.with_catalog(&c)?;
             }
+            policy.check_record_numbers(&bytes, &["facts"], &rec)?;
             identity["mode"] = json!("replay");
             identity["as_of"] = json!(rec.as_of);
             Ok(policy.replay(&rec)?.result?)
@@ -1072,7 +1099,9 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             rtol,
         } => {
             let policy = policy.load()?;
-            let saved: codel::RuntimeRecord = codel::strict_json(&fs::read(record)?)?;
+            let bytes = fs::read(record)?;
+            let saved: codel::RuntimeRecord = codel::strict_json(&bytes)?;
+            policy.check_request_numbers(&bytes, &["facts"])?;
             let runtime = codel::Runtime::load(&bindings)?;
             let n = policy.reverify_models(&runtime, &saved, atol, rtol)?;
             if n == 0 {
@@ -1148,7 +1177,9 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 }
                 report
             } else {
-                let (policy, facts, time) = evaluation.load(identity)?;
+                let (policy, bytes, time) = evaluation.load_raw(identity)?;
+                let facts = policy.parse_facts(&bytes)?;
+                candidate.check_request_numbers(&bytes, &[])?;
                 tools::diff(&policy, &candidate, facts, time.as_of)?
             };
             let result = history::save(report.as_deref(), data)?;

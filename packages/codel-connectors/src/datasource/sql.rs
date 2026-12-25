@@ -14,6 +14,37 @@ pub(super) enum Type {
 }
 
 impl Type {
+    // SQLite affinities do not enforce the logical scalar contract.
+    // Null is handled independently by predicate and reduction semantics.
+    fn sqlite_invalid(self, col: &str) -> String {
+        let max = codel_lang::MAX_INT;
+        let range = format!("{col} NOT BETWEEN -{max} AND {max}");
+        let bad = match self {
+            Self::Integer => format!("typeof({col}) <> 'integer' OR {range}"),
+            Self::Number => format!(
+                "typeof({col}) NOT IN ('integer','real') OR (typeof({col}) = 'integer' AND {range}) OR abs(CAST({col} AS REAL)) > 1.7976931348623157e308"
+            ),
+            Self::Boolean => format!("typeof({col}) <> 'integer' OR {col} NOT IN (0,1)"),
+            Self::Text => format!("typeof({col}) <> 'text'"),
+        };
+        format!("({col} IS NOT NULL AND ({bad}))")
+    }
+
+    // Validate the stored value in its native type, independently of
+    // comparison parameter promotion. SQL BIGINT is wider than INTEGER.
+    fn invalid_predicate(self, dialect: Dialect, field: &str) -> Option<String> {
+        let col = dialect.quote(field);
+        if dialect == Dialect::Sqlite {
+            return Some(self.sqlite_invalid(&col));
+        }
+        let max = codel_lang::MAX_INT;
+        (self == Self::Integer).then(|| {
+            format!(
+            "({col} IS NOT NULL AND ({col} NOT BETWEEN -{max} AND {max} OR FLOOR({col}) <> {col}))"
+        )
+        })
+    }
+
     pub fn numeric(self) -> bool {
         matches!(self, Self::Integer | Self::Number)
     }
@@ -32,6 +63,15 @@ impl Type {
             V::Number(n) if n.is_i64() => Ok(Self::Integer),
             V::Number(_) => Ok(Self::Number),
             _ => Err(invalid()),
+        }
+    }
+    // Comparison accepts either numeric width. Keep the column type for
+    // storage validation and use the wider type only for the operand.
+    fn comparison_type(self) -> Self {
+        if self.numeric() {
+            Self::Number
+        } else {
+            self
         }
     }
     fn accepts(self, value: &V) -> bool {
@@ -57,6 +97,34 @@ pub(super) struct Events {
     pub columns: BTreeMap<String, Type>,
 }
 
+// SQL pushdown compares Unix seconds, never provider-specific string casts.
+// An undeclared physical publication column is implicitly INTEGER.
+pub(super) fn check_publication_type(entity: &Entity, field: &str) -> Result<()> {
+    if entity
+        .columns
+        .get(field)
+        .is_some_and(|ty| *ty != Type::Integer)
+    {
+        return Err(err(
+            "E_BINDING",
+            format!("SQL publication column {field} must be INTEGER seconds"),
+        ));
+    }
+    Ok(())
+}
+
+// Highest priority wins across matching rows, regardless of scan order.
+pub(super) fn check_flag(flag: u64) -> Result<()> {
+    match flag {
+        0 => Ok(()),
+        4 => Err(err("E_TYPE", "invalid predicate input")),
+        3 => Err(history()),
+        2 => Err(err("E_PROVIDER", "invalid event timestamp")),
+        1 => Err(err("E_PROVIDER", "invalid aggregate input")),
+        _ => Err(invalid()),
+    }
+}
+
 impl Events {
     pub(super) fn from_query(
         q: &FeatureQuery,
@@ -65,6 +133,11 @@ impl Events {
         timestamp: &str,
     ) -> Result<Self> {
         let mut columns = BTreeMap::new();
+        // An alternate access key moves the original equality into the
+        // filter list. It must still participate in physical column grants.
+        if let Some(ty) = entity.columns.get(&q.dimension) {
+            columns.insert(q.dimension.clone(), *ty);
+        }
         let column_type = |name: &str, inferred: Type| -> Result<Type> {
             let ty = if entity.columns.is_empty() {
                 inferred
@@ -102,6 +175,9 @@ impl Events {
             if a != b {
                 return Err(invalid());
             }
+        }
+        if let Some(field) = declared.or(entity.available_at.as_deref()) {
+            check_publication_type(entity, field)?;
         }
         Ok(Self {
             timestamp: timestamp.to_owned(),
@@ -148,12 +224,14 @@ impl Builder {
         };
         for key in &m.keys {
             if let Some(e) = &m.events {
-                b.filter(
-                    key,
-                    "=",
-                    e.dimension_type,
-                    Slot::Dimension(e.dimension_type),
-                );
+                if let Some(i) = m.key_predicate {
+                    let ty = *e.columns.get(key).ok_or_else(invalid)?;
+                    let param = ty.comparison_type();
+                    b.filter(key, "=", param, Slot::Predicate(i, param));
+                } else {
+                    let param = e.dimension_type.comparison_type();
+                    b.filter(key, "=", param, Slot::Dimension(param));
+                }
             } else {
                 // ClickHouse needs a concrete wire type in the SQL template.
                 let ty = m
@@ -243,7 +321,7 @@ impl Template {
 
     pub fn events(cfg: &Config, m: &Mapping, q: &FeatureQuery) -> Result<Self> {
         let e = m.events.as_ref().ok_or_else(invalid)?;
-        if m.keys[0] != q.dimension {
+        if m.key_predicate.is_none() && m.keys[0] != q.dimension {
             return Err(invalid());
         }
         let mut b = Builder::new(cfg, m)?;
@@ -269,25 +347,61 @@ impl Template {
         };
         // Push every condition or reject the binding. Partial aggregation
         // cannot be repaired after the database has discarded source rows.
+        let window_start = b.predicates.len();
         if let Some(seconds) = q.window_seconds {
             b.filter(&e.timestamp, ">=", Type::Integer, Slot::Start(seconds));
         }
         b.filter(&e.timestamp, "<", Type::Integer, Slot::Cutoff);
+        // Preserve malformed matching rows through the window filter. A future
+        // publication hides even a corrupt event timestamp. SQLite INTEGER
+        // affinity alone does not guarantee an integer storage class.
+        let window = b.predicates.split_off(window_start).join(" AND ");
+        let bad_time = |name: &str| {
+            let col = b.dialect.quote(name);
+            if b.dialect == Dialect::Sqlite {
+                format!("typeof({col}) <> 'integer'")
+            } else {
+                format!("{col} IS NULL")
+            }
+        };
+        let bad_event = bad_time(&e.timestamp);
+        let visible = format!("({bad_event} OR ({window}))");
+        let mut flag = String::new();
         if let Some(col) = &e.available_at {
-            // Keep unknown publication times in the query so they cannot
-            // silently turn incomplete history into a successful zero count.
+            let bad_publication = bad_time(col);
             let column = b.dialect.quote(col);
             b.slots.push(Slot::Cutoff);
             let cutoff = b.dialect.parameter(b.slots.len(), Type::Integer);
-            b.predicates
-                .push(format!("({column} IS NULL OR {column} <= {cutoff})"));
-            if reduce.is_some() {
-                projection.push_str(&format!(", {column}"));
-            } else {
-                projection.push_str(&format!(", COUNT(*) - COUNT({column})"));
+            b.predicates.push(format!(
+                "({bad_publication} OR ({visible} AND {column} <= {cutoff}))"
+            ));
+            flag.push_str(&format!(" WHEN {bad_publication} THEN 3"));
+        } else {
+            b.predicates.push(visible);
+        }
+        flag.push_str(&format!(" WHEN {bad_event} THEN 2"));
+        // MIN/MAX must check every candidate, including values SQLite
+        // would silently discard by sorting different storage classes.
+        if let Some(name) = q.field.as_ref().filter(|_| q.method != "COUNT") {
+            let col = b.dialect.quote(name);
+            let ty = *e.columns.get(name).ok_or_else(invalid)?;
+            if b.dialect == Dialect::Sqlite {
+                flag.push_str(&format!(" WHEN {} THEN 1", ty.sqlite_invalid(&col)));
+            } else if ty == Type::Integer {
+                let max = codel_lang::MAX_INT;
+                flag.push_str(&format!(" WHEN {col} NOT BETWEEN -{max} AND {max} THEN 1"));
             }
         }
+        let mut checks = Vec::new();
+        if m.key_predicate.is_some() {
+            checks.push(e.dimension_type.invalid_predicate(b.dialect, &q.dimension));
+            let param = e.dimension_type.comparison_type();
+            b.filter(&q.dimension, "=", param, Slot::Dimension(param));
+        }
         for (i, filter) in q.predicates.iter().enumerate() {
+            if Some(i) == m.key_predicate {
+                continue;
+            }
             // Repeated conjuncts use a single SQL slot. Keep the original
             // index to bind later fact operands from the observation.
             if q.predicates[..i].contains(filter) {
@@ -297,6 +411,7 @@ impl Template {
                 return Err(invalid());
             };
             let ty = *e.columns.get(field).ok_or_else(invalid)?;
+            checks.push(ty.invalid_predicate(b.dialect, field));
             let op = match filter.op {
                 Operator::Eq => "=",
                 Operator::Ne => "<>",
@@ -306,6 +421,7 @@ impl Template {
                 Operator::Ge if ty.numeric() => ">=",
                 _ => return Err(err("E_BINDING", "unsupported SQL predicate")),
             };
+            let ty = ty.comparison_type();
             let slot = match &filter.operand {
                 Expression::Literal(V::Null)
                     if matches!(filter.op, Operator::Eq | Operator::Ne) =>
@@ -328,6 +444,53 @@ impl Template {
             };
             b.filter(field, op, ty, slot);
         }
+        // An access key is the first logical predicate. SQL can coerce
+        // or discard malformed keys even before the window and filters run.
+        // Keep physical scope predicates outside this diagnostic branch.
+        let bad_key = e
+            .columns
+            .get(&m.keys[0])
+            .and_then(|ty| ty.invalid_predicate(b.dialect, &m.keys[0]));
+        if let Some(bad) = &bad_key {
+            b.predicates[0] = format!("({} OR {bad})", b.predicates[0]);
+        }
+        if bad_key.is_some() || checks.iter().any(Option::is_some) {
+            // A malformed filter value is an error only if the dimension
+            // and all preceding filters match. Keep diagnostic rows even
+            // outside the time window. Preserve positional parameter order.
+            let filters = b.predicates.split_off(window_start + 1);
+            let time = b.predicates.pop().ok_or_else(invalid)?;
+            let malformed = bad_key
+                .iter()
+                .chain(checks.iter().flatten())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            b.predicates.push(format!("({time} OR {malformed})"));
+            let mut passes = String::from("CASE");
+            if let Some(bad) = bad_key {
+                passes.push_str(&format!(" WHEN {bad} THEN 1"));
+            }
+            for (bad, test) in checks.iter().zip(filters) {
+                if let Some(bad) = bad {
+                    passes.push_str(&format!(" WHEN {bad} THEN 1"));
+                }
+                passes.push_str(&format!(" WHEN NOT COALESCE(({test}), FALSE) THEN 0"));
+            }
+            passes.push_str(" ELSE 1 END = 1");
+            b.predicates.push(passes);
+            flag.insert_str(0, &format!(" WHEN {malformed} THEN 4"));
+        }
+        let mut flag = format!("CASE{flag} ELSE 0 END");
+        if reduce.is_none() {
+            flag = format!("COALESCE(MAX({flag}), 0)");
+        }
+        // Guard decoding as well as reduction. An invalid timestamp must
+        // win even if the retained diagnostic row contains an oversized int.
+        if reduce.is_some() || matches!(q.method.as_str(), "MIN" | "MAX") {
+            projection = format!("CASE WHEN {flag} = 0 THEN {projection} END");
+        }
+        projection.push_str(&format!(", {flag}"));
         let mut template = b.finish(projection, String::new(), Some(q.method.clone()));
         template.reduce = reduce;
         Ok(template)

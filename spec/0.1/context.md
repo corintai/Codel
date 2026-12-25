@@ -31,12 +31,38 @@ optional string descriptions. Use `BOOLEAN`, `STRING`, `INTEGER`, `NUMBER`,
 Only arrays declare `items` and only objects declare nested `fields`.
 
 Use the declared type to decode request numbers, including array items
-and nested fields. For `INTEGER`, accept an integral decoded numeric value
+and nested fields. For `INTEGER`, require the exact mathematical value of the JSON token to be integral and
 within the [exact range](#numeric-values), including `100000`, `100000.0`
 and `1e5`. Store it as an integer. Reject fractions and out-of-range values.
 For `NUMBER`, use finite binary64. Normalize negative zero to zero.
-Integer tokens must fit the exact range before conversion. Quoted numbers
-remain strings. These rules apply at the request boundary only. They do
+An integer token (no decimal point or exponent) must fit the exact range
+before conversion, even when it exceeds the host integer width. Check
+the original digits and exponent before binary64 rounding. Reject
+`99.9999999999999999` and `1e-999` for INTEGER even if they round to 100
+and 0. Reject `18446744073709551616` for NUMBER. A syntactically valid
+number outside the finite range, such as `1e400`, is an input error for
+both numeric types. Preserve the original digits for validation even if
+the decoder cannot represent the number. A host that supplies
+already decoded values must enforce these checks during decoding. When
+evaluating multiple requests, apply the checks to every request. When
+comparing policies, check the original tokens against each input contract
+independently. An intermediate contract that expects a STRING and rejects
+an integer must still preserve the integer spelling for a subsequent
+NUMBER check. A number accepted by one policy can be invalid for another.
+For example, if one contract rejects a fractional integer field, another
+may accept it as a NUMBER but reject a different field. Retain the digits
+of both fields until each contract has checked the input. This includes
+accepted requests and fields inherited from the original request. A
+replacement field supplies its own digits and supersedes the entire
+previous value, including any nested numbers. Check JSON syntax and key
+uniqueness throughout the request before replacement. Check numeric
+types on the effective fields after replacement. Reusing an intermediate
+evaluation must preserve the same validation result as checking that
+effective input directly, even after a rejection or a change of contract.
+When selecting
+declared fields, apply that selection recursively before validating the
+selected data. An unselected number cannot invalidate its siblings.
+Quoted numbers remain strings. These rules apply at the request boundary only. They do
 not permit narrowing a computed number or changing the type of a policy
 literal.
 
@@ -109,7 +135,14 @@ its fields. Skips preserve the previous value and prove no fresh write.
 
 Collect writer types across the entire policy, including call outputs
 to `vars`, before checking any caller. A dynamic writer cannot erase a known
-type constraint. Declaration alone gives no guarantee of presence.
+type constraint. A Rule or Table assignment consumes its value. Check
+each dynamic value against the known writer type before evaluating the
+next assignment. A mismatch raises `E_TYPE` and applies none of the
+assignments. A NUMBER target also accepts an INTEGER. Merge known INTEGER
+and NUMBER writers as NUMBER. Include types learned from the bound fields
+of each caller, even across mutually exclusive Registry entries. Use the
+same merged types to check reads and assignments at execution. Declaration
+alone gives no guarantee of presence.
 Reject unknown variables, incompatible known writer types and traversal
 of a known scalar. For a typed response, check the first field against
 its declared keys and use any [declared Service field types](service.md#typed-response-fields). For raw responses or unknown field types, check the
@@ -148,6 +181,38 @@ At minimum, recognize direct presence and completion tests, non-null
 branches of direct variable comparisons, negation,
 short-circuit implications and repeated identical immutable guards across
 branches, including identical `all`, `any` and `not` groups.
+For a guard formed by `all` or `&&`, recognize its immutable conjuncts
+when all have been established on the current path, regardless of grouping,
+order or additional terms. A literal `true` needs no further proof,
+including in a single-element `all`. Reapply already established guards
+to new writes after control flow rejoins, including Router, VETO Ruleset
+and Table exits. Combine the conditions for reaching a step and matching
+a Rule. A step guarded by `facts.a` that calls a Rule guarded by `facts.b`
+establishes that Rule's writes under `facts.a && facts.b`. For example, if a Registry entry proves `facts.a` and a
+called Rule writes `vars.x` under the same condition, the caller may read
+`vars.x` after that call on this path.
+A false `any` or `||` proves each alternative false, including under
+negation and on the remaining path after a decision row misses. For
+example, excluding A, B and C also excludes A and B. A true disjunction
+does not identify the matching alternative. Conversely, establishing one
+alternative proves the disjunction. After a multi-way join, exclude each
+path independently. For example, a first Router arm that writes under
+`facts.a` still establishes the write under `facts.a` after later
+arms and the default rejoin it. The same rule applies to a first matching
+Table row or terminating VETO rule. For a later arm, account for preceding
+matches that would bypass the write. A default write requires all earlier
+arms to miss. An intervening step that writes an unrelated variable
+preserves these conditions. For example, if the first two arms test
+`facts.a` and `facts.b`, and each writes `vars.x` under `facts.d`, then
+`(facts.a || facts.b) && facts.d` suffices. Reversing the alternatives
+or joining directly at the decision preserves this proof. If both writes
+are unconditional, `facts.b || facts.a` alone suffices. When the default bypasses
+the write, `facts.d` alone does not suffice.
+
+A write guarded by `all: [facts.a, facts.b]`
+can be read under `facts.b && facts.c && facts.a`. Neither `facts.a`
+alone nor `facts.a && (facts.b || facts.c)` suffices. Never move a test
+ahead of an earlier read to prove it safe. Keep runtime short-circuit order.
 Calls over literals and immutable facts preserve guard immutability.
 A call that reads `vars` cannot establish an immutable guard. Drop a proof when a write can change its subject. A variable
 written on only one incoming path needs a fresh presence test unless

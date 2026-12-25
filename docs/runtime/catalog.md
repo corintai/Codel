@@ -33,6 +33,16 @@ represents [event time](../../spec/0.1/feature.md#event-time) for the source.
 Remove time selectors from policies and regenerate the Catalog. Keep
 `available_at` for publication visibility. A missing event time binding
 fails with `E_BINDING`, even if a column is named `event_timestamp`.
+Refresh older snapshots of SQL event sources that use a binding-level
+`available_at` so offline rows inherit the same publication field.
+When an append-only event source has no default publication column,
+the Catalog reports `requires_available_at: true`. Supply an INTEGER
+column in the aggregate's `available_at`. Current SQL event sources
+without a default report `requires_available_at: false`. They allow
+omission and still require INTEGER seconds for an explicit column.
+Refresh older snapshots to carry this check into offline binding.
+This optional metadata changes the Catalog revision. Keep the original
+snapshot for historical replay. See [publication visibility](../../spec/0.1/feature.md#time-windows).
 
 For v11 replace the old list of supported modes with one `match_type` per
 logical List. Publish two names if consumers need distinct modes.

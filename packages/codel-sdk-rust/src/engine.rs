@@ -210,7 +210,7 @@ impl Snapshot {
         let policy = Policy::load(root, Policy::entry_for_files(root, entry, input)?, input)?;
         let runtime = bindings.map(|path| policy.runtime(path)).transpose()?;
         let policy = match &runtime {
-            Some(rt) => policy.with_runtime_actions(rt),
+            Some(rt) => policy.with_runtime_types(rt)?,
             None => policy,
         };
         Ok(Self { policy, runtime })
@@ -495,7 +495,7 @@ impl Engine {
                 }
             };
             #[cfg(feature = "runtime")]
-            let policy = policy.with_runtime_actions(&runtime);
+            let policy = policy.with_runtime_types(&runtime)?;
             Ok(Snapshot {
                 policy,
                 #[cfg(feature = "runtime")]
@@ -532,7 +532,7 @@ impl Engine {
             let runtime = Runtime::from_bindings(bindings, &base)?;
             policy.check_runtime(&runtime)?;
             Ok(Snapshot {
-                policy: policy.with_runtime_actions(&runtime),
+                policy: policy.with_runtime_types(&runtime)?,
                 runtime: Some(runtime),
             })
         })

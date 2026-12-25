@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "common/executable.rs"]
+mod executable;
+
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -12,7 +15,7 @@ use std::{
 fn installation() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir_all(tmp.path().join("bin")).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_codel"), tmp.path().join("bin/codel")).unwrap();
+    executable::copy_cli(&tmp.path().join("bin/codel"));
     tmp
 }
 

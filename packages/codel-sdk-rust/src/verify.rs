@@ -224,6 +224,10 @@ impl Policy {
         }
         let contract = self.input_contract().to_string();
         let policies: Vec<_> = std::iter::once(self).chain(candidates).collect();
+        for policy in &policies {
+            policy.check_request_numbers(bytes, &["facts"])?;
+            policy.check_domains(bytes)?;
+        }
         let mut seen = BTreeSet::new();
         let mut guards = Vec::new();
         for a in &suite.assertions {

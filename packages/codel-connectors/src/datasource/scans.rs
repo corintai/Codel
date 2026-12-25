@@ -114,7 +114,6 @@ impl Source {
         &self,
         sql: &str,
         values: Vec<V>,
-        visibility: bool,
         mut reducer: codel_engine::NumericAggregate<'_>,
         slot: Option<Slot<'_>>,
         reused: Option<Arc<Scan>>,
@@ -129,12 +128,15 @@ impl Source {
             return reducer.finish();
         }
         let mut pending = slot.map(|s| (s, Vec::new()));
+        let mut flag = 0;
+        let mut numeric = Ok(());
         self.query_each(sql, values, |row| {
-            if visibility && row.get(1).is_none_or(V::is_null) {
-                return Err(history());
+            flag = flag.max(row.get(1).and_then(V::as_u64).ok_or_else(invalid)?);
+            if flag != 0 || numeric.is_err() {
+                return Ok(());
             }
             let n = row.first().ok_or_else(invalid)?;
-            reducer.push(n)?;
+            numeric = reducer.push(n);
             if let Some((_, saved)) = &mut pending {
                 if saved.len() < MAX_SAMPLES {
                     saved.push(n.clone());
@@ -146,6 +148,8 @@ impl Source {
             Ok(())
         })
         .await?;
+        sql::check_flag(flag)?;
+        numeric?;
         let result = reducer.finish()?;
         if let Some((s, saved)) = pending {
             s.insert(Scan::Values(saved));

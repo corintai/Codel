@@ -141,11 +141,11 @@
       "responses": {
         "graph.guarantor_links": {"complete": true, "count": 0},
         "service.borrower_records.income": {"status": 200, "body": {"monthly": 550000}},
-        "feature.payroll_p25": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": "2025-09-01T00:00:00Z", "posted_at": "2025-09-01T01:00:00Z"}],
+        "feature.payroll_p25": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": 1756684800, "posted_at": 1756688400}],
         "feature.payroll_days": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": "2025-09-01T00:00:00Z", "posted_at": "2025-09-01T01:00:00Z"}],
-        "feature.payer_count": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": "2025-09-01T00:00:00Z", "posted_at": "2025-09-01T01:00:00Z"}],
-        "feature.payroll_spread": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": "2025-09-01T00:00:00Z", "posted_at": "2025-09-01T01:00:00Z"}],
-        "feature.mean_pay": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": "2025-09-01T00:00:00Z", "posted_at": "2025-09-01T01:00:00Z"}],
+        "feature.payer_count": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": 1756684800, "posted_at": 1756688400}],
+        "feature.payroll_spread": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": 1756684800, "posted_at": 1756688400}],
+        "feature.mean_pay": [{"subject": "linked", "income_cents": 550000, "payer": "employer", "occurred_at": 1756684800, "posted_at": 1756688400}],
         "state.renewal_flags": {"found": true, "value": 2, "revision": "r2"}
       },
       "calls": [

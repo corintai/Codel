@@ -244,10 +244,8 @@ fn run(
     let reports = if dataset.events {
         let rows = rows.map(|bytes| {
             let (raw, _) = bytes.map_err(evaluation_error)?;
-            input::decode_event(
-                serde_json::from_slice(&raw)
-                    .map_err(|_| err("E_DATASET", "invalid frozen event").stage("evaluate"))?,
-            )
+            let event = input::decode_event(input::row_value(&raw)?)?;
+            Ok(backtest::CheckedRow::from_event(event, &raw, &event_plan))
         });
         let sink = |row: &backtest::EventResult| {
             write_row(
@@ -285,13 +283,17 @@ fn run(
                 .map_err(invalid)?
                 .map(|r| r.observations)
                 .unwrap_or_default();
-            Ok(backtest::SupplementedRow {
-                row: Row {
-                    id: envelope.id,
-                    record: envelope.record,
+            Ok(backtest::CheckedRow::from_record(
+                backtest::SupplementedRow {
+                    row: Row {
+                        id: envelope.id,
+                        record: envelope.record,
+                    },
+                    observations,
                 },
-                observations,
-            })
+                &original,
+                &candidate,
+            ))
         });
         let sink = |row: &Comparison| {
             write_row(
@@ -316,7 +318,7 @@ fn run(
         } else {
             backtest::run(
                 plan,
-                rows.map(|input| input.map(|v| v.row)),
+                rows.map(|input| input.map(|v| v.map(|s| s.row))),
                 sink,
                 progress,
                 cancelled,

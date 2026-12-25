@@ -41,12 +41,24 @@ target/debug/codel backtest --policy "$p" --baseline "$p" \
 cat "$work/results/summary.json"
 ```
 
+For a well-formed request object, `explain --record` also saves a
+replayable rejection when input validation fails, including decimal
+overflow and underflow that violates the input type. The command still
+returns `E_INPUT_SCHEMA`. With `--fixture-case`, a replacement supersedes
+the entire original field before validation. Malformed JSON and duplicate
+keys fail before recording, including in replaced fields. A top-level
+array, scalar or null fails before recording with or without fixtures.
+
 Use a new output directory under an existing parent. The command validates
 and spools the dataset privately, verifies each baseline by strict replay,
 then compares the candidate on that request's frozen inputs. It never
 loads bindings, dispatches Actions or writes production State. A missing
 call or ambiguous reply excludes the pair even if the policy handles a Service failure.
-Replay alone cannot prove that a Record came from production.
+A verified baseline rejection counts as a row error, including a numeric
+`E_INPUT_SCHEMA` with no observations. Continue with later rows. Reject an
+inconsistent tape even if it claims an input error. The same distinction
+applies to `diff --records`. Replay alone cannot prove that a Record came
+from production.
 
 On exit 0, read the manifest path from stdout. Verify the five file hashes
 in `manifest.json` and check `summary.json` for exclusions before using
@@ -114,8 +126,18 @@ target/debug/codel backtest --policy examples/policies/risk \
 Add `--baseline DIR` to simulate both policies on each request. Omit it
 for candidate decisions and coverage alone. Each side starts fresh at
 the row time. The default input check is strict. Use `--project-facts` to
-select each policy's declared fields before validation. Missing required
-fields still cause a per-side error.
+select each policy's declared fields recursively before validation.
+An overflow in a discarded nested field leaves its siblings intact. Missing required
+fields still cause a per-side error. A number outside one policy's input
+contract also fails only that side of the Event. This includes overflows
+such as `1e400`. Malformed JSON, duplicate keys and invalid envelope fields
+still invalidate the dataset. For Record comparisons
+the original must pass baseline verification. A stricter candidate can
+reject a number without interrupting the remaining comparisons. The
+[request number rules](../../spec/0.1/context.md) apply to the digits in
+the dataset. Keep [original numeric fields](../sdk/rust.md#replay) on
+both accepted and rejected Records, including inherited fixture fields. Previously rounded values in older Records
+cannot recover lost precision.
 
 Prepare [frozen observations](../sdk/rust.md#independent-events)
 for external calls, State reads and commits. A reached gap gives `missing`.

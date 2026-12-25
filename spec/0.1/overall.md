@@ -334,7 +334,8 @@ resources directly without redeclaring them.
 Evaluate steps and rows in control-flow order, operands left to right
 and computed map entries in ascending ASCII key order. Use this order
 for Rule and Table assignments, selected response fields, Action
-parameters and effective Service and Model parameters. Stop at the first unhandled error. Do not issue speculative
+parameters and effective Service and Model parameters. Evaluate and
+type-check each entry before starting the next. Stop at the first unhandled error. Do not issue speculative
 calls or reorder observable operations. Only independent reads in an explicit
 [parallel group](pipeline.md#25-parallel-reads) may overlap. Process the
 group's replies in declaration order. Apply [Feature dependency order](feature.md#identity-and-dependencies)

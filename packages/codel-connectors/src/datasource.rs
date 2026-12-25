@@ -121,15 +121,12 @@ enum RedisRead {
 }
 
 impl RedisPlan {
-    fn select(&self, field: Option<&V>, id: &str) -> Result<RedisRead> {
-        let name = match field {
-            Some(f) => f.as_str().ok_or_else(invalid)?,
-            None => id,
-        };
+    fn select(&self, id: &str, lookup: &V) -> Result<RedisRead> {
+        let name = codel_lang::lookup_field(id, lookup);
         let select =
             |fields: &BTreeMap<String, String>| fields.get(name).cloned().ok_or_else(invalid);
         Ok(match self {
-            Self::Value(ty) if field.is_none() => RedisRead::Value(ty.clone()),
+            Self::Value(ty) if lookup.get("field").is_none() => RedisRead::Value(ty.clone()),
             Self::Value(_) => return Err(invalid()),
             Self::Hash(fields) => RedisRead::Hash(name.into(), select(fields)?),
             Self::Json(fields) => RedisRead::Json(name.into(), select(fields)?),
@@ -218,8 +215,40 @@ impl Config {
         redis: Option<RedisPlan>,
     ) -> Result<()> {
         let timestamp = contract["timestamp"].as_str();
+        if let Some(entity) = self.entities.get(id) {
+            if (entity.append_only || entity.available_at.is_some())
+                && (contract.get("aggregate").is_none()
+                    || entity.field.is_some()
+                    || contract.get("lookup").is_some()
+                    || contract.get("temporal").is_some())
+            {
+                return Err(err(
+                    "E_BINDING",
+                    format!("{id}: SQL event visibility requires an aggregate-only event source"),
+                ));
+            }
+        }
         if contract.get("aggregate").is_some() {
             let entity = self.entities.get(id).ok_or_else(invalid)?;
+            // Reject impossible raw event mappings before exporting a catalog.
+            // A publication column may still be supplied by the Feature.
+            if entity.field.is_none()
+                && (entity.visible_at.is_some()
+                    || entity.watermark.is_some()
+                    || entity.source_revision.is_some()
+                    || entity.expires_at.is_some()
+                    || entity.found.is_some()
+                    || entity.json
+                    || entity.cache_ttl_seconds != 0)
+            {
+                return Err(err(
+                    "E_BINDING",
+                    format!("{id}: incompatible SQL event mapping"),
+                ));
+            }
+            if let (None, Some(field)) = (&entity.field, &entity.available_at) {
+                sql::check_publication_type(entity, field)?;
+            }
             if entity.field.is_none()
                 && timestamp.and_then(|name| entity.columns.get(name)) != Some(&sql::Type::Integer)
             {
@@ -321,7 +350,7 @@ impl Config {
                         .redis
                         .as_ref()
                         .ok_or_else(invalid)?
-                        .select(lookup.get("field"), id)?,
+                        .select(id, lookup)?,
                 ),
                 current: true,
                 ..Mapping::default()
@@ -352,7 +381,7 @@ impl Config {
                 if entity.field.is_some() {
                     return Err(invalid());
                 }
-                let field = lookup["field"].as_str().unwrap_or(id);
+                let field = codel_lang::lookup_field(id, lookup);
                 m.field = Some(field.into());
                 m.keys = lookup["equals"]
                     .as_object()
@@ -368,6 +397,20 @@ impl Config {
             "feature" => {
                 let dimension = d["dimension"].as_str().ok_or_else(invalid)?;
                 m.keys.push(dimension.into());
+                if let (Some(dataset), Some(query)) = (self.queries.get(logical), plan) {
+                    let dims = if d["type"] == "TEMPORAL" {
+                        &dataset.temporal
+                    } else {
+                        &dataset.aggregate
+                    };
+                    if !dims.iter().any(|k| k == dimension) {
+                        let index = query
+                            .access_predicate(|col| dims.iter().any(|k| k == col))
+                            .ok_or_else(invalid)?;
+                        m.keys[0] = query.predicates[index].path[0].clone();
+                        m.key_predicate = Some(index);
+                    }
+                }
                 if d["type"] == "AGGREGATION" && entity.field.is_none() {
                     let q = plan
                         .ok_or_else(|| err("E_BINDING", "aggregation requires a compiled query"))?;
@@ -381,27 +424,6 @@ impl Config {
                         .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
                     m.events = Some(Events::from_query(q, d, entity, timestamp)?);
                 } else {
-                    // TEMPORAL and pre-grouped event histories use a row-array snapshot.
-                    if let (Some(dataset), Some(query)) = (self.queries.get(logical), plan) {
-                        let dims = if d["type"] == "TEMPORAL" {
-                            &dataset.temporal
-                        } else {
-                            &dataset.aggregate
-                        };
-                        if !dims.iter().any(|k| k == dimension) {
-                            let (i, k) = query
-                                .predicates
-                                .iter()
-                                .enumerate()
-                                .find_map(|(i, p)| {
-                                    let col = p.equality_column()?;
-                                    dims.iter().any(|k| k == col).then_some((i, col))
-                                })
-                                .ok_or_else(invalid)?;
-                            m.keys[0] = k.to_owned();
-                            m.key_predicate = Some(i);
-                        }
-                    }
                     m.field = Some(entity.field.as_deref().unwrap_or("records").into());
                     m.json = true;
                 }
@@ -1005,8 +1027,7 @@ impl Source {
                 Some(input),
                 c.declaration["percentile"].as_u64().unwrap_or(50),
             )?;
-            let visibility = m.events.as_ref().is_some_and(|e| e.available_at.is_some());
-            self.reduce(sql, values, visibility, reducer, slot, reused)
+            self.reduce(sql, values, reducer, slot, reused)
                 .await
                 .map(|value| json!({"aggregate":method,"value":value}))
         } else if let Some(data) = reused {
@@ -1017,11 +1038,12 @@ impl Source {
         } else {
             self.query(sql, values).await.and_then(|mut rows| {
                 if let Some(method) = &template.aggregate {
-                    if m.events.as_ref().is_some_and(|e| e.available_at.is_some())
-                        && rows.first_mut().and_then(Vec::pop).and_then(|n| n.as_u64()) != Some(0)
-                    {
-                        return Err(history());
-                    }
+                    sql::check_flag(
+                        rows.first_mut()
+                            .and_then(Vec::pop)
+                            .and_then(|f| f.as_u64())
+                            .ok_or_else(invalid)?,
+                    )?;
                     sql::result(method, rows)
                 } else if m.expires_at.is_some() {
                     if rows.len() > 10000 || rows.iter().any(|r| r.len() != 1) {
@@ -1577,6 +1599,30 @@ mod tests {
             let mut bad = missing_url(driver);
             bad.url = "${URL}/db".into();
             assert!(Source::open(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn sql_lookup_limit_applies_to_the_resolved_column_only() {
+        for driver in ["sqlite", "mysql", "postgres", "risingwave", "clickhouse"] {
+            let config = missing_url(driver);
+            let access = |id: &str, field: Option<&str>| {
+                let mut d = json!({"from":"reports","lookup":{"equals":{"id":1}}});
+                if let Some(name) = field {
+                    d["lookup"]["field"] = json!(name);
+                }
+                config.sql_access("lookup", id, &d, None)
+            };
+            let max = "x".repeat(63);
+            let long = "x".repeat(64);
+            for field in [None, Some(max.as_str())] {
+                assert!(access(&max, field).unwrap().1.contains(&max));
+            }
+            for field in [None, Some(long.as_str())] {
+                assert_eq!(access(&long, field).unwrap_err().code, "E_BINDING");
+            }
+            assert_eq!(access("short", Some(&long)).unwrap_err().code, "E_BINDING");
+            assert!(access(&long, Some("score")).unwrap().1.contains("score"));
         }
     }
 

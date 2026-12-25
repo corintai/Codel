@@ -5,14 +5,14 @@
     "list.blocked_devices": ["d3"],
     "list.blocked_device_families": {"match_type": "PREFIX", "entries": ["emulator-"]},
     "feature.failures_10m": [
-      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:50:00Z"},
-      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:51:10Z"},
-      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:53:10Z"},
-      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:57:40Z"},
-      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:59:59Z"},
-      {"user_id": "u7", "status": "failed", "at": "2025-12-31T23:49:59Z"},
-      {"user_id": "u7", "status": "success", "at": "2025-12-31T23:58:00Z"},
-      {"user_id": "u9", "status": "failed", "at": "2025-12-31T23:59:00Z"}
+      {"user_id": "u7", "status": "failed", "at": 1767225000},
+      {"user_id": "u7", "status": "failed", "at": 1767225070},
+      {"user_id": "u7", "status": "failed", "at": 1767225190},
+      {"user_id": "u7", "status": "failed", "at": 1767225460},
+      {"user_id": "u7", "status": "failed", "at": 1767225599},
+      {"user_id": "u7", "status": "failed", "at": 1767224999},
+      {"user_id": "u7", "status": "success", "at": 1767225480},
+      {"user_id": "u9", "status": "failed", "at": 1767225540}
     ]
   },
   "calls": ["list.blocked_devices", "list.blocked_device_families", "feature.failures_10m"],

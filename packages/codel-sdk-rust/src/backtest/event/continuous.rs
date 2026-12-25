@@ -244,7 +244,7 @@ impl Store {
 pub fn run_continuous(
     plan: EventPlan<'_>,
     initial: &InitialState,
-    rows: impl IntoIterator<Item = Result<EventRow>>,
+    rows: impl IntoIterator<Item = Result<impl Into<super::CheckedRow<EventRow>>>>,
     mut sink: impl FnMut(&EventResult) -> Result<()>,
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool,
@@ -259,9 +259,9 @@ pub fn run_continuous(
     let mut count = 0;
     for row in rows {
         check(&cancelled)?;
-        let row = row?;
-        row.check_order(previous)?;
-        previous = Some(row.as_of);
+        let row = row?.into();
+        row.row.check_order(previous)?;
+        previous = Some(row.row.as_of);
         let result = evaluate_row(&plan, count, row, Some(&mut stores), &cancelled)?;
         check(&cancelled)?;
         sink(&result)?;

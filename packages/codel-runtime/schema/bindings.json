@@ -185,13 +185,35 @@
         "watermark": {"type": "string"},
         "source_revision": {"type": "string"},
         "found": {"type": "string"},
-        "available_at": {"type": "string"},
+        "available_at": {"type": "string", "description": "For SQL event aggregation, this column must hold INTEGER Unix seconds."},
         "json": {"type": "boolean"},
         "append_only": {"type": "boolean"},
         "cache_ttl_seconds": {"type": "integer", "minimum": 0},
         "description": {"$ref": "contract.json#/definitions/description"}
       },
-      "allOf": [{"$ref": "contract.json#/definitions/eventTime"}],
+      "allOf": [
+        {"$ref": "contract.json#/definitions/eventTime"},
+        {
+          "if": {"required": ["aggregate"], "not": {"required": ["field"]}},
+          "then": {
+            "properties": {
+              "visible_at": false, "expires_at": false, "found": false,
+              "watermark": false, "source_revision": false,
+              "json": {"const": false}, "cache_ttl_seconds": {"const": 0}
+            }
+          }
+        },
+        {
+          "if": {"anyOf": [
+            {"required": ["available_at"]},
+            {"required": ["append_only"], "properties": {"append_only": {"const": true}}}
+          ]},
+          "then": {
+            "required": ["aggregate"],
+            "not": {"anyOf": [{"required": ["field"]}, {"required": ["lookup"]}, {"required": ["temporal"]}]}
+          }
+        }
+      ],
       "anyOf": [{"required": ["lookup"]}, {"required": ["aggregate"]}, {"required": ["temporal"]}]
     },
     "list": {
@@ -208,7 +230,7 @@
         "watermark": {"type": "string"},
         "source_revision": {"type": "string"},
         "found": {"type": "string"},
-        "available_at": {"type": "string"},
+        "available_at": {"type": "string", "description": "For SQL event aggregation, this column must hold INTEGER Unix seconds."},
         "fields": {"type": "object", "additionalProperties": {"$ref": "contract.json#/definitions/field/properties/type"}},
         "json": {"type": "boolean"},
         "append_only": {"type": "boolean"},

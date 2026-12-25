@@ -27,7 +27,7 @@ struct Case {
     name: String,
     as_of: Option<i64>,
     #[serde(default)]
-    facts: Fields,
+    facts: BTreeMap<String, Box<serde_json::value::RawValue>>,
     #[serde(default)]
     responses: Fields,
     calls: Vec<String>,
@@ -80,32 +80,115 @@ impl Fixtures {
         as_of: Option<i64>,
         name: Option<&str>,
     ) -> Result<Record> {
-        let case = name
-            .map(|name| {
-                self.cases
-                    .iter()
-                    .find(|c| c.name == name)
-                    .ok_or_else(|| invalid(format!("unknown fixture case: {name}")))
-            })
-            .transpose()?;
-        self.evaluate(policy, facts, as_of, case)
+        self.record_with_source(policy, facts, as_of, name, None)
+    }
+
+    /// For JSON callers, retain the original digits of fields inherited
+    /// from the base request. Case overrides always replace the entire field.
+    pub fn record_with_source(
+        &self,
+        policy: &Policy,
+        facts: Value,
+        as_of: Option<i64>,
+        name: Option<&str>,
+        source: Option<&[u8]>,
+    ) -> Result<Record> {
+        let case = self.case(name)?;
+        match source {
+            Some(raw) => self.record_source(policy, raw, as_of, case, Some(&facts)),
+            None => self.evaluate(policy, facts, as_of, case),
+        }
+    }
+
+    fn case(&self, name: Option<&str>) -> Result<Option<&Case>> {
+        name.map(|name| {
+            self.cases
+                .iter()
+                .find(|c| c.name == name)
+                .ok_or_else(|| invalid(format!("unknown fixture case: {name}")))
+        })
+        .transpose()
+    }
+
+    /// Check the entire JSON structure first. Apply the input contract
+    /// only after the selected case has replaced whole top-level fields.
+    pub fn record_json(
+        &self,
+        policy: &Policy,
+        raw: &[u8],
+        as_of: Option<i64>,
+        name: Option<&str>,
+    ) -> Result<Record> {
+        self.record_source(policy, raw, as_of, self.case(name)?, None)
+    }
+
+    fn record_source(
+        &self,
+        policy: &Policy,
+        raw: &[u8],
+        as_of: Option<i64>,
+        case: Option<&Case>,
+        supplied: Option<&Value>,
+    ) -> Result<Record> {
+        use codel_lang::request;
+        use serde_json::value::RawValue;
+        codel_lang::check_unique_json(raw).map_err(|_| request::invalid())?;
+        let mut fields: BTreeMap<String, &RawValue> =
+            serde_json::from_slice(raw).map_err(|_| request::invalid())?;
+        if let Some(row) = case {
+            for (name, value) in &row.facts {
+                *fields
+                    .get_mut(name)
+                    .ok_or_else(|| invalid(format!("unknown fact override: {name}")))? = value;
+            }
+        }
+        if let Some(facts) = supplied {
+            if facts.as_object().map(|m| m.len()) != Some(fields.len())
+                || fields.iter().any(|(key, token)| {
+                    facts.get(key).is_none()
+                        || !case.is_some_and(|row| row.facts.contains_key(key))
+                            && !request::matches_decoded(token, facts.get(key))
+                })
+            {
+                return Err(request::invalid());
+            }
+        }
+        // RawValue serialization keeps the digits of both inherited and
+        // replacement fields, even when they are outside binary64 range.
+        let merged = serde_json::to_vec(&fields).map_err(|_| request::invalid())?;
+        let time = case
+            .and_then(|row| row.as_of)
+            .or(as_of)
+            .unwrap_or(self.as_of);
+        let facts = match policy.parse_facts(&merged) {
+            Ok(facts) => facts,
+            Err(_) => return policy.rejected_input(&merged, time),
+        };
+        let mut record = self.record_effective(policy, facts, time, case)?;
+        policy.retain_record_numbers(&mut record, &merged)?;
+        Ok(record)
     }
 
     fn evaluate(
         &self,
         policy: &Policy,
-        mut facts: Value,
+        facts: Value,
         as_of: Option<i64>,
         case: Option<&Case>,
     ) -> Result<Record> {
-        if let Some(row) = case {
-            for (field, value) in &row.facts {
-                *facts
-                    .get_mut(field)
-                    .ok_or_else(|| invalid(format!("unknown fact override: {field}")))? =
-                    value.clone();
-            }
-        }
+        // Only verify checks expectations. All recording paths apply the
+        // same raw overrides and retain the same rejection evidence.
+        let raw = serde_json::to_vec(&facts).map_err(|_| codel_lang::request::invalid())?;
+        self.record_source(policy, &raw, as_of, case, None)
+    }
+
+    fn record_effective(
+        &self,
+        policy: &Policy,
+        facts: Value,
+        time: i64,
+        case: Option<&Case>,
+    ) -> Result<Record> {
         let reply = |id: &str| {
             case.and_then(|row| row.responses.get(id))
                 .or_else(|| self.responses.get(id))
@@ -113,7 +196,20 @@ impl Fixtures {
         let provider = |call: &Call| {
             let id = key(call);
             let response = reply(&id).ok_or_else(|| invalid(format!("missing reply for {id}")))?;
-            if let Some(code) = response["error"].as_str() {
+            // A prediction may itself contain a string named "error".
+            // Only a standalone failure envelope simulates a failed Model.
+            let prediction = call.kind == "model"
+                && (response.as_object().is_some_and(|m| m.len() > 1)
+                    || policy
+                        .0
+                        .types
+                        .responses
+                        .get(&(call.id.clone(), String::new()))
+                        .is_some_and(|fields| {
+                            fields.len() == 1
+                                && fields.get("error").is_some_and(|ty| ty == "STRING")
+                        }));
+            if let Some(code) = response["error"].as_str().filter(|_| !prediction) {
                 return Err(err(code, "simulated provider failure"));
             }
             if call.kind == "feature" {
@@ -172,10 +268,6 @@ impl Fixtures {
             }
             Ok(response.clone())
         };
-        let time = case
-            .and_then(|row| row.as_of)
-            .or(as_of)
-            .unwrap_or(self.as_of);
         let record = policy.record(facts, time, &provider);
         // A missing fixture reply is a test setup error, even for a recoverable outage.
         for obs in &record.observations {

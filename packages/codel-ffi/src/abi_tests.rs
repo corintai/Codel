@@ -331,3 +331,260 @@ pipeline:
     );
     assert_eq!(call(json!({"op":"close","handle":id})), json!({"ok":null}));
 }
+
+#[test]
+fn raw_numbers_are_checked_before_single_and_batch_execution() {
+    with_policy(|id| {
+        for (op, facts) in [
+            ("execute", r#"{"amount":99.9999999999999999}"#),
+            ("execute", r#"{"amount":1e400}"#),
+            ("execute_batch", r#"[{"amount":0},{"amount":1e400}]"#),
+            ("execute_batch", r#"[{"amount":0},{"amount":1e-999}]"#),
+        ] {
+            let request = format!(r#"{{"op":"{op}","handle":{id},"as_of":0,"facts":{facts}}}"#);
+            let result = invoke(&request, Some(reply));
+            assert_eq!(result["error"]["code"], "E_INPUT_SCHEMA");
+        }
+    });
+}
+
+#[test]
+fn numeric_rejections_replay_from_both_wire_forms_without_a_provider() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/policies/parallel-table");
+    let p = codel::Policy::load_repository(&root).unwrap();
+    with_policy(|id| {
+        for token in ["1.5", "1e-999", "1e400"] {
+            let suite=r#"{"as_of":1,"calls":[],"responses":{},"cases":[{"name":"bad","facts":{"amount":TOKEN},"error":"E_INPUT_SCHEMA","calls":[]}]}"#.replace("TOKEN",token);
+            let record = codel::Fixtures::parse(suite.as_bytes())
+                .unwrap()
+                .record(&p, json!({"amount":1}), None, Some("bad"))
+                .unwrap();
+            for saved in [
+                json!(record),
+                json!(serde_json::to_string(&record).unwrap()),
+            ] {
+                let got = call(json!({"op":"replay","handle":id,"record":saved}));
+                assert_eq!(got["error"]["code"], "E_INPUT_SCHEMA", "{got}");
+            }
+        }
+    });
+}
+
+#[test]
+fn overflow_in_facts_does_not_relax_wire_validation() {
+    with_policy(|id| {
+        for (fields, code) in [
+            (r#""as_of":1,"facts":{"amount":HUGE}"#, "E_INPUT_SCHEMA"),
+            (r#""as_of":1e400,"facts":{"amount":HUGE}"#, "E_SDK"),
+            (r#""as_of":1,"facts":{"amount":HUGE,"amount":1}"#, "E_SDK"),
+            (r#""as_of":1,"facts":{"amount":1e+}"#, "E_SDK"),
+        ] {
+            let fields = fields.replace("HUGE", &"9".repeat(320));
+            let req = format!(r#"{{"op":"execute","handle":{id},{fields}}}"#);
+            assert_eq!(invoke(&req, None)["error"]["code"], code);
+        }
+    });
+}
+
+#[test]
+fn numeric_errors_preserve_batch_commits_record_shapes_and_wire_precedence() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COMMITS: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn state(_: usize, request: *const c_char, sink: *mut c_void) {
+        // SAFETY: the request and sink are live for this synchronous callback.
+        let bytes = unsafe { CStr::from_ptr(request) }.to_bytes();
+        let call = serde_json::from_slice::<Value>(bytes).unwrap_or_default();
+        let reply = if call["kind"] == "commit" {
+            COMMITS.fetch_add(1, Ordering::SeqCst);
+            c"{\"ok\":{\"committed\":true}}"
+        } else {
+            c"{\"ok\":{\"found\":false}}"
+        };
+        unsafe { codel_reply(sink, reply.as_ptr()) }
+    }
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/policies/case-review"
+    );
+    let handle = call(json!({"op":"compile","root":root}))["ok"]["handle"].clone();
+    assert!(handle.is_number());
+    let good: Value =
+        serde_json::from_str(include_str!("../../../tests/bindings/request.json")).unwrap();
+    let mut invalid = good.clone();
+    invalid["age_hours"] = json!("TOKEN");
+    let run = |op: &str, facts: Value, token: &str| {
+        let wire = json!({"op":op,"handle":handle,"as_of":0,"facts":facts})
+            .to_string()
+            .replace("\"TOKEN\"", token);
+        invoke(&wire, Some(state))
+    };
+    for token in [
+        "1.5",
+        "1e-999",
+        "1e400",
+        "99.9999999999999999",
+        &"9".repeat(320),
+        "\"bad\"",
+    ] {
+        COMMITS.store(0, Ordering::SeqCst);
+        let out = run("execute_batch", json!([good, invalid, good]), token);
+        assert_eq!(out["error"]["code"], "E_INPUT_SCHEMA", "{out}");
+        assert!(out["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("batch[1] "));
+        assert_eq!(COMMITS.load(Ordering::SeqCst), 1);
+        let out = run("execute_batch", json!([{}, invalid]), token);
+        assert!(out["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("batch[0] "));
+        for op in ["record", "record_json", "record_detailed"] {
+            let out = run(op, invalid.clone(), token);
+            let tape = match op {
+                "record_json" => serde_json::from_str(out["ok"].as_str().unwrap()).unwrap(),
+                "record_detailed" => out["ok"]["record"].clone(),
+                _ => out["ok"].clone(),
+            };
+            assert_eq!(tape["result"]["Err"]["code"], "E_INPUT_SCHEMA", "{out}");
+            assert_eq!(tape["observations"], json!([]));
+            for saved in [tape.clone(), json!(tape.to_string())] {
+                let replay = call(json!({"op":"replay","handle":handle,"record":saved}));
+                assert_eq!(replay["error"]["code"], "E_INPUT_SCHEMA", "{replay}");
+            }
+        }
+        assert_eq!(COMMITS.load(Ordering::SeqCst), 1);
+    }
+    COMMITS.store(0, Ordering::SeqCst);
+    let out = run("execute_batch", json!([good, invalid]), "1e+");
+    assert_eq!(out["error"]["code"], "E_SDK");
+    assert_eq!(COMMITS.load(Ordering::SeqCst), 0);
+    call(json!({"op":"close","handle":handle}));
+    for op in [
+        "execute",
+        "execute_batch",
+        "record",
+        "record_json",
+        "record_detailed",
+        "start",
+    ] {
+        for owner in [Value::Null, json!("1"), handle.clone(), json!(u64::MAX)] {
+            let mut req = json!({"op":op,"handle":owner,"as_of":0,"facts":invalid});
+            if owner.is_null() {
+                req.as_object_mut().unwrap().remove("handle");
+            }
+            if op == "execute_batch" {
+                req["facts"] = json!([good, invalid]);
+            }
+            let out = invoke(&req.to_string().replace("\"TOKEN\"", "1e400"), Some(state));
+            assert_eq!(out["error"]["code"], "E_SDK", "{out}");
+        }
+    }
+    assert_eq!(COMMITS.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn record_envelope_and_trace_do_not_depend_on_number_spelling() {
+    with_policy(|id| {
+        for op in [
+            "record",
+            "record_detailed",
+            "record_json",
+            "execute",
+            "start",
+            "dispatch",
+        ] {
+            for facts in [
+                "1.5",
+                "1e400",
+                "[1.5]",
+                "[1e400]",
+                "null",
+                "false",
+                r#""text""#,
+            ] {
+                let wire = format!(r#"{{"op":"{op}","handle":{id},"facts":{facts},"as_of":1}}"#);
+                assert_eq!(invoke(&wire, None)["error"]["code"], "E_SDK", "{wire}");
+            }
+        }
+        for raw in [true, false] {
+            for num in [r#""bad""#, "1.5", "1e400", "1e-999", "99.9999999999999999"] {
+                let wire = format!(
+                    r#"{{"op":"record_detailed","raw":{raw},"handle":{id},"facts":{{"amount":{num}}},"as_of":1}}"#
+                );
+                let out = invoke(&wire, None);
+                assert_eq!(
+                    out["ok"]["details"]["summary"],
+                    json!({"rules":{"evaluated":0,"matched":0,"hits":[]}}),
+                    "{out}"
+                );
+                let saved = &out["ok"]["record"];
+                let rec = if raw {
+                    serde_json::from_str(saved.as_str().unwrap()).unwrap()
+                } else {
+                    saved.clone()
+                };
+                assert_eq!(rec["trace_enabled"], false, "{out}");
+                assert_eq!(rec["trace"], json!([]));
+                assert_eq!(rec["observations"], json!([]));
+                assert_eq!(rec["result"]["Err"]["code"], "E_INPUT_SCHEMA");
+                assert_eq!(
+                    call(json!({"op":"replay","handle":id,"record":saved}))["error"]["code"],
+                    "E_INPUT_SCHEMA"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn wide_integers_survive_recording_against_a_string_schema() {
+    let register = |ty: &str| {
+        let policy = codel::Policy::compile(
+            &["registry.yaml"],
+            &format!("name: test\nfields: {{n: {{type: {ty}, required: true}}}}"),
+            |_| {
+                Ok(r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline: {id: main, decision: [{default: true, results: {outcome: APPROVE}}]}"#
+                    .into())
+            },
+        )
+        .unwrap();
+        Handle::Fixed(Arc::new(Snapshot {
+            policy,
+            runtime: None,
+        }))
+        .register()
+        .unwrap()["handle"]
+            .clone()
+    };
+    let mid = register("STRING");
+    let last = register("NUMBER");
+    for token in ["18446744073709551616", "-9223372036854775809"] {
+        for op in ["record", "record_json", "record_detailed"] {
+            let wire =
+                format!(r#"{{"op":"{op}","handle":{mid},"facts":{{"n":{token}}},"as_of":1}}"#);
+            let out = invoke(&wire, None);
+            let rec = if op == "record_detailed" {
+                &out["ok"]["record"]
+            } else {
+                &out["ok"]
+            };
+            for (action, handle) in [("replay", &mid), ("simulate", &last)] {
+                let res = call(json!({"op":action,"handle":handle,"record":rec}));
+                assert_eq!(
+                    res["error"]["code"], "E_INPUT_SCHEMA",
+                    "{action} {wire} {res}"
+                );
+            }
+        }
+    }
+    for handle in [mid, last] {
+        assert_eq!(
+            call(json!({"op":"close","handle":handle})),
+            json!({"ok":null})
+        );
+    }
+}

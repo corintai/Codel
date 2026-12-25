@@ -20,6 +20,11 @@ fn price() -> codel::Result<codel::Value> {
 }
 ```
 
+For raw request JSON, call `policy.parse_facts(bytes)?` before execution.
+It checks duplicate keys and number tokens against the [input contract](../../spec/0.1/context.md#facts-and-results).
+If another parser supplies an already rounded JSON value, the SDK cannot
+recover the original digits. Check those tokens in the host decoder.
+
 `validate` checks one source. `resolve` reads the Registry closure. `check_sources`
 can check editor files in memory and compile a Registry with an input contract.
 Check the returned `linked` flag and `policy` separately. `Policy::from_sources`
@@ -152,6 +157,8 @@ For [synthetic provider suites](../examples.md#run-the-examples-locally),
 use `Fixtures::parse(bytes)` and `suite.verify(&policy, &facts, &expected, None)`
 to check the baseline and named cases. Use `suite.record(&policy, facts,
 None, Some("manual review"))` to inspect one case in the transfer example.
+All three fixture recording methods return a replayable rejection for
+invalid effective fields. Only verification checks the case expectations.
 The offline provider resolves replies by resource and operation. It never
 loads live bindings.
 
@@ -160,6 +167,27 @@ the execution trace and the decision or error. Protect the entire record as
 sensitive data. `Policy::replay` requires the same revision, uses recorded responses
 and never invokes a live provider. An inconsistent replay yields `E_REPLAY`.
 Authenticate stored records separately if tamper resistance is required.
+
+### Reusing input across simulations
+
+For numeric input rejections, `rejected_facts` maps numeric fields to
+their original JSON text, including enclosing objects and arrays.
+Use `Fixtures::record_json` to apply case overrides to raw JSON before
+decoding numbers. Case overrides replace entire fields. If the request
+was already decoded, `Fixtures::record_with_source` checks inherited
+fields against the supplied JSON.
+Decoded `facts` may contain rounded values or null on overflow.
+`numeric_facts` preserves fractional digits that round to an integer and
+integer tokens wider than the decoder's integer types. This allows the
+next candidate to validate the original digits even after an intervening
+STRING rejection. JSON callers recording decoded values can supply the original
+request through `Policy::retain_record_numbers`. Replay checks these
+optional maps against `facts`. Preserve and protect them like the request.
+Records produced by `simulate_record`, `compare_record` and
+`compare_record_strict` retain the evidence for the next comparison.
+For example, a fractional input rounded to 100 by two NUMBER policies
+still fails a subsequent INTEGER contract.
+Older Records cannot recover digits already lost during decoding.
 
 When recording with `Policy::with_catalog`, keep the snapshot identified by
 `record.catalog_revision`. Use `with_catalog` with that snapshot before

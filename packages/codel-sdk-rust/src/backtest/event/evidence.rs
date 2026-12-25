@@ -119,7 +119,7 @@ fn scalar(v: &Value) -> bool {
 
 fn valid_lookup(call: &Call) -> bool {
     let lookup = &call.declaration["lookup"];
-    let field = lookup["field"].as_str().unwrap_or(&call.id);
+    let field = codel_lang::lookup_field(&call.id, lookup);
     let key = &call.args["key"];
     let expected = &lookup["equals"];
     call.args.as_object().is_some_and(|o| o.len() == 2)

@@ -24,7 +24,7 @@ use std::{
     collections::BTreeMap,
     future::Future,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime},
 };
 /// Decoding never opens connectors. Activation and live SQL checks are explicit.
@@ -95,6 +95,8 @@ pub struct RuntimeConfig {
 
 #[derive(Default)]
 pub struct Runtime {
+    // Keep only the latest projection. A runtime can serve many revisions.
+    bound: Mutex<Option<Arc<Program>>>,
     config: RuntimeConfig,
     sources: Map<Source>,
     models: Map<codel_inference::Model>,
@@ -259,6 +261,9 @@ struct BoundEvaluation<'a> {
     scans: Option<EvaluationScans>,
 }
 impl Provider for BoundEvaluation<'_> {
+    fn bound_program(&self, p: &Program) -> Result<Option<Arc<Program>>> {
+        self.runtime.bound_program(p)
+    }
     fn action_parameter_type(&self, to: &str, key: &str) -> Option<&str> {
         self.runtime.action_parameter_type(to, key)
     }
@@ -430,6 +435,7 @@ impl Runtime {
             return Err(invalid());
         }
         self.config.registry.register(name, None)?;
+        *self.bound.get_mut().expect("exclusive runtime") = None;
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
@@ -445,6 +451,7 @@ impl Runtime {
             return Err(invalid());
         }
         self.config.registry.register(name, Some(allowed))?;
+        *self.bound.get_mut().expect("exclusive runtime") = None;
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
@@ -978,7 +985,7 @@ impl Runtime {
                 .resource("lookup", logical(c))
                 .ok_or_else(invalid)?
                 .output;
-            let field = c.declaration["lookup"]["field"].as_str().unwrap_or(&c.id);
+            let field = codel_lang::lookup_field(&c.id, &c.declaration["lookup"]);
             let ty = output
                 .value
                 .as_ref()
@@ -1007,6 +1014,25 @@ impl Runtime {
     }
 }
 impl Provider for Runtime {
+    fn bound_program(&self, p: &Program) -> Result<Option<Arc<Program>>> {
+        if self.config.contracts.is_empty() || p.catalog_revision.is_some() {
+            return Ok(None);
+        }
+        let mut cache = self.bound.lock().map_err(|_| invalid())?;
+        if let Some(bound) = cache.as_ref() {
+            if bound.revision == p.revision && bound.input_digest == p.input_digest {
+                return Ok(Some(bound.clone()));
+            }
+        }
+        let mut program = self
+            .config
+            .catalog()
+            .project_program(p, Some(&self.config))?;
+        self.bind_action_types(&mut program);
+        let bound = Arc::new(program);
+        *cache = Some(bound.clone());
+        Ok(Some(bound))
+    }
     fn action_parameter_type(&self, to: &str, key: &str) -> Option<&str> {
         self.config.deliveries.get(to)?;
         self.config.contracts.get(to)?["params"][key]["type"].as_str()

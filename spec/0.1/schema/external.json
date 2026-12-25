@@ -28,6 +28,7 @@
       ]
     },
     "aggregationFeature": {
+      "description": "Validate the stored access key, including the exact INTEGER range, before equality. Check reached filters in order, including a displaced dimension. Apply source publication type restrictions even for optional fields. Numeric comparisons allow mixed widths while stored fields and both timestamps retain their declared types. For matching rows use the source publication field when omitted. Check publication before visible event times, then validate every selected field before reduction. COUNT ignores field.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -157,7 +158,7 @@
           "additionalProperties": {"$ref": "common.json#/definitions/lookupColumn"},
           "minProperties": 1
         },
-        "field": {"$ref": "common.json#/definitions/identifier"}
+        "field": {"$ref": "common.json#/definitions/lookupField"}
       },
       "required": ["equals"]
     },
