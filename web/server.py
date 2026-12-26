@@ -32,10 +32,17 @@ def routes(domain):
                                               input=json.dumps(content).encode(), timeout=10))
 
 
+def compatible_cli(cli):
+    try:
+        explain = subprocess.check_output([cli, "explain", "--help"], text=True, timeout=10, stderr=subprocess.PIPE)
+        status = subprocess.check_output([cli, "action-status", "--help"], text=True, timeout=10, stderr=subprocess.PIPE)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "--execution-id" in status and all(flag in explain for flag in ("--plan-actions", "--failure-profile"))
+
+
 def catalog(cli):
-    help_text = subprocess.check_output([cli, "explain", "--help"], text=True)
-    status_help = subprocess.check_output([cli, "action-status", "--help"], text=True)
-    if "--execution-id" not in status_help or not all(flag in help_text for flag in ("--plan-actions", "--failure-profile")):
+    if not compatible_cli(cli):
         raise RuntimeError("Playground requires a Codel CLI with execution-based delivery. Rebuild with cargo build -p codel-cli.")
     domains = []
     for domain, title in DOMAINS.items():
@@ -345,15 +352,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send(result)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cli", type=Path, help="Existing Codel executable (builds from source by default)")
-    parser.add_argument("--port", type=int, default=3200)
-    args = parser.parse_args()
-    executable = args.cli.resolve() if args.cli else build()
-    with handle_termination(), Server(args.port, executable, catalog(executable)) as server:
+def serve(port, executable):
+    with handle_termination(), Server(port, executable, catalog(executable)) as server:
         print(f"Codel Playground: http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, help="Existing Codel executable (builds from source by default)")
+    parser.add_argument("--port", type=int, default=3200)
+    args = parser.parse_args()
+    serve(args.port, args.cli.resolve() if args.cli else build())

@@ -26,7 +26,7 @@ export function PolicyEdit({ file, original, source, busy, cancel, run }: Policy
   }
   const parts = diff && diffLines(original, text, { maxEditLength: 1000 })
   return <>
-    <div className="source-status">
+    <div className="source-status policy-edit-tools">
       <span>{t("Temporary copy", "临时副本")}</span>
       <DesignButton onClick={() => compare(!diff)}>{diff ? t("Edit", "编辑") : t("Diff", "对比")}</DesignButton>
       <DesignButton onClick={() => change(original)} disabled={text === original}>{t("Reset", "重置")}</DesignButton>

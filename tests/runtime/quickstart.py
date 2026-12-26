@@ -38,7 +38,8 @@ def tour(cli, *args, keys="", alias=None):
 
 def main(cli):
     selected = tour(cli, "-p", "agent-governance", "--group", "quota", "--case", "quota-exhausted")
-    if "3 passed, 0 failed, 0 skipped" not in selected or "Quota exhausted  →  HOLD" not in selected:
+    exhausted = "→  HOLD  (expected HOLD)  ·  Next: REQUEST_MORE_QUOTA"
+    if "3 passed, 0 failed, 0 skipped" not in selected or exhausted not in selected:
         raise AssertionError(selected)
     log = tour(cli, "--all")
     groups, local, skipped = inventory()
@@ -57,9 +58,9 @@ def main(cli):
         if text not in loan:
             raise AssertionError(loan)
     # Re-evaluating the second authorization must keep the first commit only.
-    quota = tour(cli, alias="tour-cli", keys='4\n2\n2\ne\n1\n"task"\ne\n1\n"other"\n0\n0\nq\n')
+    quota = tour(cli, alias="tour-cli", keys='4\n2\n2\ne\n1\n"TASK-20260318-042"\ne\n1\n"other"\n0\n0\nq\n')
     for text in ["Original → edited: APPROVE → APPROVE", '"reserved": 2', '"reserved": 1',
-                 "Quota exhausted  →  HOLD", "3 passed, 0 failed, 0 skipped"]:
+                 exhausted, "3 passed, 0 failed, 0 skipped"]:
         if text not in quota:
             raise AssertionError(quota)
     skipped = tour(cli, keys="1\n5\nq\n")

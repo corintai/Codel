@@ -3,8 +3,8 @@
 ## Audience
 
 For anyone trying the [example policies](../examples.md) from a checkout.
-Use Bash, Python 3.11+ and stable Rust with Cargo. The first build may
-need network access to download dependencies.
+Use Bash and Python 3.11+. Building the CLI from source also requires
+stable Rust with Cargo. The first build may need network access.
 
 ## Feature Overview
 
@@ -19,14 +19,23 @@ the bundled examples. You can edit requests and synthetic inputs. Policy
 authoring, team workflows and production administration stay outside
 this web application.
 
-The [standalone web app](../../web/) runs on macOS and Linux. From the
-checkout, use Node.js 22.13 or later, npm, Python 3.11 or later and stable
-Rust with Cargo.
+The [standalone web app](../../web/) runs on macOS and Linux. Install
+Node.js 22.13 or later, npm and Python 3.11 or later. From the checkout, run
 
 ```sh
-npm --prefix web ci
-npm --prefix web start
+./scripts/start.sh
 ```
+
+This starts only Playground. It installs web dependencies on first use,
+builds the web app and uses a compatible `codel` on `PATH`. If the CLI is
+missing or incompatible, the launcher builds it from source with stable
+Rust and Cargo. Playground invokes the CLI over standard input and output
+as needed. No separate daemon is required.
+
+Use `./scripts/start.sh --help` for web options. An explicit `--cli`
+takes precedence and must point to a compatible executable.
+`npm --prefix web start` runs the same launcher. Run `./quickstart.sh`
+separately for the terminal menu or `./quickstart.sh --help` for scenario options.
 
 Open [127.0.0.1:3200](http://127.0.0.1:3200). English is the default.
 The language menu remembers your choice of English or Simplified Chinese
@@ -204,8 +213,7 @@ Downloaded records include requests and resource responses. Use
 synthetic data. Press Ctrl-C in the terminal to stop the app.
 
 To reuse a CLI built from this checkout and select another port, run
-`npm --prefix web run build` followed by
-`python3 -m web.server --cli ./target/debug/codel --port 4180`.
+`./scripts/start.sh --cli ./target/debug/codel --port 4180`.
 Run `npm --prefix web run design:check` for the shared control, theme and
 date format checks. Run `npm --prefix web test` for the complete suite,
 including integration tests against the CLI.

@@ -276,6 +276,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
   }, [history, position])
   const treeLabel = visible ? t("Hide files", "隐藏目录") : t("Show files", "显示目录")
   const version = file?.source.match(/^revision: (.+)$/m)?.[1]
+  const isEditing = !!tryDraft && editing === current?.file
   return <DesignDialog className="source-drawer" dialogRef={dialog} close={close}
     title={t("Policy explorer", "策略浏览器") + " · " + domainName(domain)} style={{ width }}>
     {!small && <VerticalResizeDivider reset={() => setLayout({ ...layout, width: 0 })} label={t("Resize drawer", "调整抽屉宽度")} width={width} min={660} max={viewport}
@@ -296,7 +297,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           <DesignIconButton label={t("Back", "返回上一处")} disabled={position === 0} onClick={() => move(-1)}><ArrowLeft/></DesignIconButton>
           <DesignIconButton label={t("Forward", "前进")} disabled={position >= history.length - 1} onClick={() => move(1)}><ArrowRight/></DesignIconButton>
           <code title={current.file}>{current.file}</code>
-          {tryDraft && /^[^/]+\/[^/]+\.yaml$/.test(current.file) && <DesignButton disabled={busy}
+          {tryDraft && !isEditing && /^[^/]+\/[^/]+\.yaml$/.test(current.file) && <DesignButton disabled={busy}
             onClick={() => edit(current.file)}>{t("Edit", "编辑")}</DesignButton>}
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
             onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>
@@ -305,7 +306,8 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
         </div>
         <div className="source-status">
           <Reference topic={referenceTopic(current.file)}>{t("Syntax", "语法文档")}</Reference>
-          <span>{t("Read only", "只读")}</span><span>{t("Line", "行")} {lineNumber(file, current)}</span>
+          {!isEditing && <span>{t("Read only", "只读")}</span>}
+          <span>{t("Line", "行")} {lineNumber(file, current)}</span>
           {copied !== undefined && <span role="status">{copied ? <><Check size={12}/>{t("Copied", "已复制")}</> : t("Copy failed", "复制失败")}</span>}
           {scenario && <button disabled={busy} onClick={() => choose(scenario)}><Play size={13}/>{title(scenario)}</button>}
           {version && <button title={t("Copy catalog revision", "复制资源目录版本") + " · " + version} onClick={() => copy(version)}>
@@ -332,9 +334,9 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           })}
         </div>}
         {sample && <Sample key={sample} table={sample} close={() => change({ sample: "" })}/>}
-        {editing === current.file && tryDraft ? <PolicyEdit key={editing} file={editing} busy={busy}
-          cancel={() => edit(undefined)} original={original?.files.get(editing)?.source ?? file.source}
-          source={file.source} run={value => tryDraft(editing, value)}/> : <SourceView index={index} current={current} file={file} jump={navigate} request={request}
+        {isEditing ? <PolicyEdit key={current.file} file={current.file} busy={busy}
+          cancel={() => edit(undefined)} original={original?.files.get(current.file)?.source ?? file.source}
+          source={file.source} run={value => tryDraft(current.file, value)}/> : <SourceView index={index} current={current} file={file} jump={navigate} request={request}
           preview={sample => change({ sample, references: "" })}
           references={references => change({ references, sample: "" })}/>}
       </section>

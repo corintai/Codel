@@ -11,7 +11,7 @@ to apply and what action to request. Run the same policy in the CLI and
 your application to decide whether to approve a loan, challenge a login
 or let an agent spend a budget.
 
-[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [Interactive examples](#try-codel-in-your-terminal) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
+[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [CLI test cases](#try-codel-in-your-terminal) · [Web Playground](#try-codel-playground) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
 
 <a id="why-codel"></a>
 
@@ -51,8 +51,38 @@ or let an agent spend a budget.
 
 ## Install the CLI
 
-On macOS or Linux (glibc), run the following in Bash. Prebuilt binaries
-support x64 and ARM64. No Rust toolchain is required.
+Choose one installation method. [Build from GitHub](#build-from-github)
+to work with the latest examples and Playground, or
+[install a prebuilt binary](#install-a-prebuilt-binary) to run policies
+without a Rust toolchain. Both methods below install `codel` in
+`~/.corint/bin` by default.
+
+### Build from GitHub
+
+On macOS or Linux, install Git, [stable Rust with Cargo](https://rustup.rs/)
+and a C compiler and linker. On macOS, run `xcode-select --install` for
+the command line tools. On Debian or Ubuntu, install `git` and
+`build-essential`. The first build downloads dependencies from crates.io.
+
+```sh
+git clone https://github.com/corintai/Codel.git
+cd Codel
+cargo install --locked --path packages/codel-cli --root "$HOME/.corint"
+export PATH="$HOME/.corint/bin:$PATH"
+codel --version
+```
+
+Keep this checkout for the [terminal examples](#try-codel-in-your-terminal)
+and [Web Playground](#try-codel-playground). Python and Node.js are optional
+for the CLI itself.
+
+### Install a prebuilt binary
+
+The [installer](scripts/install.sh) supports macOS and Linux (glibc) on
+x64 and ARM64. It needs Bash, `curl`, `tar`, `awk` and either `sha256sum`
+or `shasum`. It downloads the matching archive from
+[GitHub Releases](https://github.com/corintai/Codel/releases/latest)
+and verifies its SHA-256 checksum before installing the executable.
 
 ```sh
 curl -fsSL https://corint.ai/codel/install | bash
@@ -60,31 +90,37 @@ export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-The [installer](scripts/install.sh) verifies the archive's SHA-256 checksum
-and installs `codel` in `~/.corint/bin`. Add the `export` line to your shell
-profile so this directory comes before older installations. To choose a
-different root, pass `--prefix /absolute/path` to the installer and use
-that root's `bin` directory in PATH.
-
 You can also use `brew install corintai/tap/codel` or
-`npm install -g @corint/codel-cli` (Node.js 18+).
-See the [installation guide](docs/cli/README.md#installation) to inspect
-the script, pin a version or download an archive.
+`npm install -g @corint/codel-cli` (Node.js 18+). See the
+[installation guide](docs/cli/README.md#installation) to inspect the script,
+pin a version, change the install directory or install an archive manually.
+
+### Verify your installation
+
+For either method above, add the `export PATH` line to your shell profile
+(such as `~/.zshrc` or `~/.bashrc`) to keep it across sessions. Run
+`command -v codel` to check which binary your shell uses. The CLI is ready
+to use without starting a service.
 
 ## Run your first decision
 
-Start in a working directory where `demo/` does not exist. Run
-`codel init --help`, then use the matching command below to generate a
-starter policy. You don't need to clone the repository.
+Both installations include a starter policy. In a directory where
+`demo/` does not exist, create the example and run its test. This works
+without a checkout, a database or credentials.
 
-| Option shown by `codel init --help` | Create the demo |
-|---|---|
-| `--root` (release v0.1.1) | `codel init --root demo` |
-| `--policy` ([current source](docs/cli/README.md#build-from-source)) | `codel init --policy demo` |
+```sh
+mkdir demo && cd demo
+codel init
+codel test                            # {"outcome":"REVIEW"}
+codel execute                         # {"outcome":"REVIEW"}
+printf '%s\n' '{"amount":99}' > small.json
+codel execute --facts small.json      # {"outcome":"APPROVE"}
+```
 
-The CLI creates the policy, input schema, sample request and expected
-result in `demo/`. No database, credentials or AI service is required.
-The rule in `demo/registry.yaml` sends amounts of 100 or more to review.
+`codel init` generates the policy, input schema, sample request and
+expected result. `codel test` checks the request in `request.json`
+against `expected.json`. The sample amount is 100, exactly the threshold
+for review in `registry.yaml`.
 
 ```yaml
 decision:
@@ -94,96 +130,152 @@ decision:
     results: {outcome: APPROVE}
 ```
 
-From the parent of `demo/`, test the sample and try a smaller amount.
-
-```sh
-cd demo
-codel test
-codel execute                         # {"outcome":"REVIEW"}
-printf '%s\n' '{"amount":99}' > small.json
-codel execute --facts small.json      # {"outcome":"APPROVE"}
-```
-
-`codel test` checks the original request (`amount: 100`) against
-`expected.json`. To inspect and replay that decision, run
+To inspect and [replay](docs/sdk/engine.md#replaying-an-execution) the
+original decision without calling providers again, run these commands
+in `demo/`.
 
 ```sh
 codel explain --record review.json
 codel replay --record review.json
 ```
 
-[Replay](docs/sdk/engine.md#replaying-an-execution) uses recorded responses
-without calling providers again.
-
 Try changing `>= 100` to `> 100` in `registry.yaml`. Run `codel test`
-again. It catches the change at exactly 100. Restore `>= 100` before
-continuing.
+again. It catches the change at exactly 100. Restore `>= 100` and run
+`cd ..` to return to the parent directory.
 
 The `codel: "0.1"` header in `registry.yaml` selects the [language version](spec/versions.json)
 independently of the [CLI and SDK release](version.json).
 
 ## Try Codel in your terminal
 
-The [interactive quickstart](docs/guides/quickstart.md) builds the CLI
-from source. With Git, Bash, Python 3.11+ and stable Rust with Cargo installed, run
+### Get the example files
+
+The terminal scenarios and Web Playground live in the repository.
+If you built from source, return to your `Codel` directory. If you
+installed a binary and have no checkout, use Git to get the examples.
 
 ```sh
 git clone https://github.com/corintai/Codel.git
 cd Codel
-./quickstart.sh
 ```
 
-Press Enter twice to start with the loan affordability check. Inspect the policy,
-edit a request and compare the decision with the original. To go straight
-to a scenario, run one of these commands from the repository root.
+### Run a test case
+
+The [interactive examples](docs/guides/quickstart.md#steps) require
+Bash and Python 3.11+. From the repository root, use the installed CLI.
+
+```sh
+./quickstart.sh --cli codel
+```
+
+Press Enter twice for **Credit Risk → Loan affordability check**.
+Select case **3** to see why a monthly installment of $2,001 triggers
+`REVIEW`. Press **t** to inspect the trace or **e** to edit `installment`.
+Enter `2000` to see the decision change to `APPROVE`. Press **q** to quit.
+
+To replay the first three cases without the menu, run
+
+```sh
+./quickstart.sh --cli codel -p risk --group underwrite --case above-40-percent
+```
+
+The script runs through the selected case in order. Omit `--case` to run
+the full scenario. If the installed CLI is older than the examples, omit
+`--cli codel` to build from this checkout using the
+[source prerequisites](#build-from-github).
 
 | Business question | Command |
 |---|---|
-| How much monthly debt can the applicant afford? | `./quickstart.sh -p risk --group underwrite` |
-| Can we refund 601 when only 600 remains? | `./quickstart.sh -p fraud --group refund` |
-| Can this device export customer data? | `./quickstart.sh -p security --group export_data` |
-| Can an agent reserve a third call? | `./quickstart.sh -p agent-governance --group quota` |
+| How much monthly debt can the applicant afford? | `./quickstart.sh --cli codel -p risk --group underwrite` |
+| Can we refund 601 when only 600 remains? | `./quickstart.sh --cli codel -p fraud --group refund` |
+| Can this device export customer data? | `./quickstart.sh --cli codel -p security --group export_data` |
+| Can an agent reserve a third call? | `./quickstart.sh --cli codel -p agent-governance --group quota` |
 
 Quickstart uses synthetic data and displays actions without sending them.
-Run `./quickstart.sh --all` for 80 local cases without Docker or
-`./quickstart.sh --all --docker` for all 118 with Docker and `psql`.
+Run `./quickstart.sh --cli codel --all` for 80 local cases without Docker or
+`./quickstart.sh --cli codel --all --docker` for all 118 with Docker and `psql`.
 The [database guide](docs/guides/quickstart.md#test-database-bindings)
 covers setup and automatic cleanup.
 
 ## Try Codel Playground
 
-From the repository root on macOS or Linux, use Node.js 22.13+, npm,
-Python 3.11+ and stable Rust with Cargo.
+[Codel Playground](web/) is a local web app for trying policies with
+synthetic data. It calls the CLI on demand over standard input and output.
+**Local** mode runs 80 cases without Docker and previews actions without
+sending them.
+
+On macOS or Linux, install Bash, Python 3.11+, Node.js 22.13+ and npm.
+[Get the example files](#get-the-example-files) if needed, then run this
+command from the `Codel` directory.
 
 ```sh
-npm --prefix web ci
-npm --prefix web start
+./scripts/start.sh
 ```
 
-Open [Codel Playground](http://127.0.0.1:3200) to try 80 local cases. The UI
-defaults to English and also supports Simplified Chinese. Change `installment` to `4000` in the first request,
-run it and compare the result with the original. The [Playground guide](docs/guides/quickstart.md#codel-playground)
-covers CLI execution, state and history.
+The script starts only the web app. It installs web dependencies on first
+use and looks for `codel` on your `PATH`. If the CLI is missing or
+incompatible, the script [builds it from source](#build-from-github).
+You can also choose a port or specify a compatible CLI explicitly.
 
-Follow the first-run tips or open **Scenario guide** for the policy design,
-expected outcomes and language reference. After a run, choose **Get code**
-to copy CLI, Python or TypeScript examples and download a project you can
-replay offline. The ZIP includes your request and recorded responses.
-Use synthetic data. Under **Run history**, you can opt to keep recent runs
-and test data across reloads in this tab.
+```sh
+./scripts/start.sh --port 4180
+./scripts/start.sh --cli "$HOME/.corint/bin/codel"
+```
 
-Choose **Docker** for all 118 cases. Install the Docker CLI and `psql`,
-plus Colima on macOS or a local Docker Engine on Linux. Playground
-starts Colima when needed and shows container status. By default, it removes
-containers after each run. Choose **Reuse in this tab** to keep them
-until you end the session or leave it idle for ten minutes.
+Open the URL printed in the terminal (default [http://127.0.0.1:3200](http://127.0.0.1:3200)).
+The interface defaults to English. Select **简体中文** in the language menu
+to switch to Chinese. Press Ctrl+C to stop the server. Run `./quickstart.sh`
+separately for the interactive terminal examples.
 
-Open **Resources** to inspect bindings and edit synthetic data. Use
-**Trace** to follow the steps, rule matches and comparisons behind a
-decision. **What-if** previews input changes without delivering actions.
-Search for **Redis** to check device scores or **ClickHouse**
-to count recent refund requests. Try **Update for an external recipient** to send a message to a temporary Kafka
-broker and inspect the message read back from the topic.
+### See why $1 changes a decision
+
+1. Select **Credit Risk → Loan affordability check → Low debt burden**.
+   Click the book icon to open the **Scenario guide**. Suppose the applicant
+   earns $10,000 a month and already pays $2,000 a month toward other loans.
+2. Set `installment` to `2000` and select **Run simulation**. Monthly payments
+   reach exactly 40% of income. **Overview** shows `APPROVE`.
+3. Change `installment` to `2001` and run again. **Compare** shows what
+   changed. In **Trace**, open decision row 4 to see the strict `> 40%`
+   check in the policy drawer. The result is now `REVIEW`.
+4. Open **What-if**, select `facts.installment` and enter `4000`. At 60%
+   the preview shows `DECLINE`. **Find boundaries** probes the selected
+   range without delivering actions. **Apply to editor** copies the change
+   into the request.
+
+**Request** shows the input used for that run. **Response** lets you copy
+the CLI response. Select an action in **Overview** to see its parameters
+and delivery status in **Actions**. To try a policy change, open a decision
+row in **Trace**, choose **Edit**, then **Run with changes**. This runs a
+temporary copy. **Check all** tests every case in the current scenario.
+
+### Save a test or replay a run
+
+- In **Compare** or after a **What-if** preview, select **Export test case**.
+  Choose **Basic checks** for the outcome, output fields and required actions,
+  or **Strict checks** for the full decision, rule events and resource calls.
+  Download the ZIP and follow its `README.md` for offline verification or
+  ordered replay.
+- Choose **Get code → Download project** for a [replayable project](docs/guides/playground-export.md)
+  with the policy, request, recorded responses and CLI, Python and TypeScript
+  examples. In **Run history**, choose **Keep in this tab** to retain recent
+  runs and test data across reloads.
+
+### Try Docker services
+
+Switch **Local** to **Docker** to access all 118 cases across 44 scenarios.
+Install the Docker CLI and either Colima on macOS or Docker Engine on Linux.
+PostgreSQL and RisingWave also require `psql`. Playground starts Colima
+and the required containers on demand and shows their status.
+
+Open **Resources** to inspect bindings and edit test data. Search for
+**Redis** to try device scoring or **ClickHouse** to count recent refunds.
+Run **Update for an external recipient** in Docker mode, then open **Actions**
+to inspect the message read back from the temporary Kafka broker.
+
+By default, **Reuse in this tab** keeps containers until you select **End
+session** or the session is idle for ten minutes. To remove containers after each run,
+choose **Clean up after run**. See the [Playground guide](docs/guides/quickstart.md#codel-playground)
+for more examples.
 
 ## Use the SDKs
 

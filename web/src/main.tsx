@@ -629,7 +629,10 @@ function Workspace({ lang, setLang }: { lang: string; setLang: (lang: string) =>
   }, [])
   const renderHeader = ({ page, navigate, runMode }: HeaderProps) => (
     <header>
-      <img src={logo} alt="Codel" width="96" height="32"/>
+      <a href="https://github.com/corintai/Codel" target="_blank" rel="noopener noreferrer"
+        aria-label={t("Codel on GitHub (opens in a new tab)", "Codel GitHub 项目主页（在新标签页打开）")}>
+        <img src={logo} alt="Codel" width="96" height="32"/>
+      </a>
       <h1 className="visually-hidden">{page === undefined ? "Codel Playground" : resources + " · Codel Playground"}</h1>
       <nav className="page-nav" aria-label={t("Main navigation", "主导航")}>
         <button aria-label="Codel Playground" aria-current={page === undefined ? "page" : undefined} disabled={!catalog} onClick={() => navigate(undefined)}>Playground</button>

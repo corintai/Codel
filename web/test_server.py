@@ -17,10 +17,33 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from examples.test.inventory import inventory
+from scripts import start
 from web import docker_run, fixtures, server as playground
 from web.docker_run import Runtime, engine
 from web.sessions import Sessions, Worker, local_socket
 from web.server import Server, build, catalog, policy_files, sample_tables, select, simulate, sources
+
+
+class LauncherTests(unittest.TestCase):
+    def test_compatible_cli_needs_no_cargo(self):
+        with patch("scripts.start.shutil.which", return_value="/bin/codel") as which, \
+                patch("scripts.start.compatible_cli", return_value=True), patch("scripts.start.build") as build_cli:
+            self.assertEqual(start.select_cli(None), Path("/bin/codel"))
+            which.assert_called_once_with("codel")
+            build_cli.assert_not_called()
+
+    def test_build_only_when_auto_detection_fails(self):
+        for installed in (None, "/bin/old-codel"):
+            with self.subTest(installed=installed), patch("scripts.start.shutil.which", side_effect=[installed, "/bin/cargo"]), \
+                    patch("scripts.start.compatible_cli", return_value=False), patch("scripts.start.build") as build_cli:
+                self.assertEqual(start.select_cli(None), build_cli.return_value)
+                build_cli.assert_called_once_with()
+
+    def test_incompatible_explicit_cli_is_not_replaced(self):
+        with patch("scripts.start.compatible_cli", return_value=False), patch("scripts.start.build") as build_cli:
+            with self.assertRaisesRegex(ValueError, "incompatible"):
+                start.select_cli(os.path.realpath("/bin/sh"))
+            build_cli.assert_not_called()
 
 
 class SimulatorTests(unittest.TestCase):

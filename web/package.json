@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "start": "npm run build && cd .. && python3 -m web.server",
+    "start": "cd .. && ./scripts/start.sh",
     "design:check": "node --experimental-strip-types --test design.test.mjs",
     "test": "node --experimental-strip-types --test request.test.mjs policy.test.mjs design.test.mjs && cd .. && python3 -m unittest web.test_server"
   },
