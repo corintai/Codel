@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from case_contracts import CONTRACTS
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -66,6 +67,9 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
             resume.set()
     report = json.loads(subprocess.check_output([cli, "action-status", *common]))
     assert report["request_id"] == "request-1"
+    assert re.fullmatch(r"ex_[0-9A-Za-z]{6}_[0-9A-Za-z]{11}", report["execution_id"])
+    assert all(re.fullmatch(r"dl_[A-Za-z0-9]{6}_[A-Za-z0-9]{11}", r["delivery_id"])
+               for r in report["dispatch_receipts"])
     assert all(body["request_id"] == "request-1" for body in effects.values())
     # Recreate the previous on-disk key after a crash. Recovery must preserve
     # the transaction, saved request ID and both delivery keys.
@@ -77,6 +81,7 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     report = json.loads(subprocess.check_output([cli, "recover-actions", "--bindings", bindings, *common]))
     assert report["complete"] and report["state_committed"]
     assert report["request_id"] == original["request_id"]
+    assert report["execution_id"] == original["execution_id"]
     assert [r["delivery_id"] for r in report["dispatch_receipts"]] == [
         r["delivery_id"] for r in original["dispatch_receipts"]]
     with sqlite3.connect(journal) as db:

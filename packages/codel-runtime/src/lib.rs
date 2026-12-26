@@ -1,6 +1,7 @@
 //! Codel's optional standard Provider. Bindings are trusted deployment input,
 //! deliberately separate from the compiled policy and replay tape.
 mod actions;
+pub use actions::CommittedDeliveries;
 mod evidence;
 mod freshness;
 mod home;
@@ -261,6 +262,9 @@ struct BoundEvaluation<'a> {
     scans: Option<EvaluationScans>,
 }
 impl Provider for BoundEvaluation<'_> {
+    fn parallel_timed(&self, calls: &[Call], durations: &mut [Option<u64>]) -> Vec<Result<V>> {
+        codel_engine::parallel_calls(self, calls, Some(durations))
+    }
     fn bound_program(&self, p: &Program) -> Result<Option<Arc<Program>>> {
         self.runtime.bound_program(p)
     }

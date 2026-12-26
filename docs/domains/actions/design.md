@@ -148,7 +148,7 @@ the whole decision implicitly. The receiver gets an envelope like
 ```json
 {
   "request_id": "transfer-17",
-  "delivery_id": "<sha256>",
+  "delivery_id": "dl_jGMVZB_0TBakHBmja5",
   "action": "OPEN_MANUAL_REVIEW",
   "params": {"operation": "transfer.submit"}
 }
@@ -187,7 +187,7 @@ Each envelope has the same `request_id` and its own stable `delivery_id`.
 ```json
 {
   "request_id": "agent-review-17",
-  "delivery_id": "<sha256>",
+  "delivery_id": "dl_jGMVZB_0TBakHBmja6",
   "action": "NOTIFY_REVIEWER",
   "params": {
     "recipient_group": "disclosure_on_call",
@@ -266,6 +266,11 @@ that share a receiver. Reuse it for every attempt, status lookup and recovery.
 The report, journal and outgoing messages carry the same value. The policy
 does not generate or read it.
 
+Codel assigns an `execution_id` (for example `ex_Nuf7B5_0TBe7qYcOpM`)
+before evaluating a new journaled request. Dispatch, status and recovery
+reports share this ID. Older journal entries without it replay unchanged.
+Each provider delivery has a separate [delivery ID](#delivery-and-recovery).
+
 For an HTTP host such as Corint Decision, persist the first execution's
 `request_id` with the caller's `Idempotency-Key` before releasing a result.
 A retry can have its own trace header. Use the saved response body's
@@ -320,9 +325,26 @@ protocol breaks its guarantees.
 
 ### Delivery and recovery
 
-Each receipt names its `action`, logical destination `to` and `provider`. Compute `delivery_id` as the
-lowercase SHA-256 hex digest of the compact JSON array
-`[request_id, action_id, provider_id]` in UTF-8. Never use the array index. Preserve the original request
+Each receipt names its `action`, logical destination `to` and `provider`.
+Codel allocates one case-sensitive `delivery_id` per provider when it prepares
+the plan. A new ID has 21 characters, for example `dl_jGMVZB_0TBakHBmja5`.
+The six-character Base62 segment identifies the generating process. The last
+11 Base62 characters encode 41 bits of wall-clock milliseconds since
+2024-01-01 UTC, 10 random node bits and 12 sequence bits. The policy's
+`as_of` has no effect on this clock. Cross-process uniqueness is probabilistic.
+
+Read the ID from the receipt or message. Keep the exact value, including
+case, as the HTTP idempotency key, Kafka record key or RabbitMQ message ID.
+Recovery reuses the saved key, including the original SHA-256 key in older
+journals. Receivers must accept both formats while old receipts remain.
+
+Rust hosts sending an already committed decision can call
+`Policy::plan_committed_actions` once and retry `send()` on the same plan.
+It skips acknowledged providers. Each call to the one-shot
+`deliver_committed_actions` creates a fresh plan with fresh IDs.
+Use journaled dispatch for recovery across restarts.
+
+Preserve the original request
 identity and destination identity across retries. Reject reuse for a different
 request, revision or destination. Persist individual success immediately.
 If Kafka accepts a case and the audit webhook fails, retry only the webhook.
@@ -441,6 +463,7 @@ of each delivered message.
 
 | Date | Changes |
 |---|---|
+| 2026-12-26 | Allocate Base62 delivery IDs once per provider and retain existing keys on recovery. |
 | 2026-12-22 | Explain pending Action validation during recovery. |
 | 2026-12-18 | Move destination selection to each intent and use the Catalog parameter signature. |
 | 2026-12-18 | Distinguish transfer IDs from operation names and document fixed signals. |

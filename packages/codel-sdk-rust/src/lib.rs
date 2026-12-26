@@ -9,6 +9,8 @@ mod catalog;
 pub mod coverage;
 mod fixtures;
 mod request;
+mod response;
+pub use response::Execution;
 mod verify;
 pub use fixtures::Fixtures;
 mod engine;
@@ -30,8 +32,8 @@ pub use codel_compiler::{
     structured_condition, validate,
 };
 pub use codel_engine::{
-    BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, Metrics, Observation,
-    OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
+    generate_id, BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, IdKind,
+    Metrics, Observation, OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
 };
 pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
@@ -67,8 +69,9 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, Bindings, Capability, ManagedList, Proofs, QueryTrace,
-    ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome, RuntimeRecord,
+    config_env_key, resolve_config_value, Bindings, Capability, CommittedDeliveries, ManagedList,
+    Proofs, QueryTrace, ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome,
+    RuntimeRecord,
 };
 
 #[cfg(feature = "runtime")]
@@ -171,8 +174,19 @@ impl Policy {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
-    /// Send the approved intents from a previously committed host result once.
-    /// The caller supplies the original request ID and owns confirmation and retries.
+    /// Allocate delivery IDs once. Keep the plan and call `send` again on retry.
+    #[cfg(feature = "runtime")]
+    pub fn plan_committed_actions<'a>(
+        &self,
+        runtime: &'a Runtime,
+        decision: &'a Value,
+        request_id: &'a str,
+    ) -> Result<CommittedDeliveries<'a>> {
+        runtime.plan_committed_actions(self.original(), decision, request_id)
+    }
+
+    /// Send a committed host result once with fresh delivery IDs.
+    /// For retries use `plan_committed_actions` or journaled `dispatch`.
     #[cfg(feature = "runtime")]
     pub async fn deliver_committed_actions(
         &self,
@@ -509,6 +523,16 @@ impl Policy {
         metrics: &Metrics,
     ) -> (Record, Vec<Value>) {
         codel_engine::profile(&self.0, provider, facts, as_of, metrics)
+    }
+    /// Profile once, including the selected pipeline and its nested conditions.
+    pub fn profile_detailed(
+        &self,
+        facts: Value,
+        as_of: i64,
+        provider: &dyn Provider,
+        metrics: &Metrics,
+    ) -> (Record, Vec<Value>, ExecutionDetails) {
+        codel_engine::profile_detailed(&self.0, provider, facts, as_of, metrics)
     }
     /// Offline evaluation. Only exact recorded calls, in order, may supply data.
     /// A candidate may skip calls. An unrecorded call invalidates the comparison

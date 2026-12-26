@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import json
 from case_contracts import CONTRACTS
 import os
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -83,6 +84,9 @@ def test_delivery():
         assert report["complete"] and report["state_committed"], report
         assert report == run(*dispatch) == run("recover-actions")
         event, job = report["dispatch_receipts"]
+        assert event["delivery_id"] != job["delivery_id"]
+        assert all(re.fullmatch(r"dl_[A-Za-z0-9]{6}_[A-Za-z0-9]{11}", r["delivery_id"])
+                   for r in (event, job))
         assert kafka("get-offsets", "--topic", "risk") == "risk:0:1"
         line = kafka("console-consumer", "--topic", "risk", "--from-beginning",
                      "--max-messages", "1", "--property", "print.key=true")

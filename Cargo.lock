@@ -636,6 +636,7 @@ version = "0.1.3"
 dependencies = [
  "chrono",
  "codel-lang",
+ "getrandom 0.3.4",
  "num-bigint 0.4.8",
  "num-rational",
  "num-traits",

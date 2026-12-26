@@ -16,6 +16,9 @@ pub(super) enum Phase {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Entry {
     pub request_id: String,
+    // Pre-ID journals replay unchanged. Recovery is not a new execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_id: Option<String>,
     pub request_hash: String,
     pub namespace: String,
     pub phase: Phase,
@@ -34,6 +37,9 @@ impl Entry {
     pub fn report(&self) -> V {
         let mut report =
             json!({"request_id":self.request_id,"phase":self.phase,"complete":self.done()});
+        if let Some(id) = &self.execution_id {
+            report["execution_id"] = json!(id);
+        }
         if self.phase == Phase::Committed {
             report["state_committed"] = json!(self.commit.is_some());
             report["decision"] = self.decision.clone();

@@ -108,19 +108,27 @@ fn receiver(responses: Vec<&'static str>) -> (String, std::thread::JoinHandle<Ve
                 if line == "\r\n" {
                     break;
                 }
-                lines.push(line.trim().to_lowercase());
+                lines.push(line.trim().to_owned());
             }
-            let header = |key: &str| lines.iter().find_map(|l| l.strip_prefix(key)).unwrap();
-            let mut data = vec![0; header("content-length: ").parse().unwrap()];
+            let header = |key: &str| {
+                lines
+                    .iter()
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                    .unwrap()
+                    .1
+                    .trim()
+            };
+            let mut data = vec![0; header("content-length").parse().unwrap()];
             reader.read_exact(&mut data).unwrap();
             let body: V = serde_json::from_slice(&data).unwrap();
-            let key = header("idempotency-key: ");
+            let key = header("idempotency-key");
             assert_eq!(
                 key,
                 body.get("delivery_id")
                     .unwrap_or(&body["properties"]["message_id"])
             );
-            calls.push((lines[0].clone(), body));
+            calls.push((lines[0].to_ascii_lowercase(), body));
             if reply != "DROP" {
                 let code = if reply == "FAILED" {
                     "400 Bad Request"
@@ -244,6 +252,27 @@ fn dispatch_retries_ignore_object_order_but_keep_array_order() {
 }
 
 #[test]
+fn host_retries_keep_the_original_provider_ids() {
+    let dir = tempdir().unwrap();
+    let (url, worker) = receiver(vec!["OK", "FAILED", "OK"]);
+    let rt = runtime(dir.path(), &config(&url));
+    let p = program();
+    let decision =
+        json!({"actions":[{"action":"open_case","params":{"count":1,"internal":"private"}}]});
+    let mut plan = rt.plan_committed_actions(&p, &decision, "rq_test").unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    assert!(wait(until, plan.send()).is_err());
+    wait(until, plan.send()).unwrap();
+    wait(until, plan.send()).unwrap();
+    let calls = worker.join().unwrap();
+    assert_ne!(calls[0].1["delivery_id"], calls[1].1["delivery_id"]);
+    assert_eq!(calls[1], calls[2]);
+    for (_, body) in calls {
+        assert!(body["delivery_id"].as_str().unwrap().starts_with("dl_"));
+    }
+}
+
+#[test]
 fn recover_only_failed_provider_after_restart() {
     let dir = tempdir().unwrap();
     let path = dir.path();
@@ -314,6 +343,10 @@ fn recover_only_failed_provider_after_restart() {
     let calls = worker.join().unwrap();
     assert_eq!(calls[0].0, "post /case http/1.1");
     assert_eq!(calls[1].0, "post /audit http/1.1");
+    assert_eq!(
+        first["dispatch_receipts"][1]["delivery_id"],
+        calls[2].1["delivery_id"]
+    );
     assert_ne!(calls[0].1["delivery_id"], calls[1].1["delivery_id"]);
     assert_eq!(calls[1].1["params"], json!({"count":1}));
     assert_eq!(calls[1], calls[2]);
@@ -336,8 +369,11 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
         let (decision, commit) = codel_engine::prepare(&p, &rt, json!({"id":"A"}), 7).unwrap();
         let call = rt.bind_commit(&commit.unwrap()).unwrap();
         let tx = digest(&json!(["codel.actions", "d1", "frozen"]));
-        let receipts = rt.config.plan(&p, &decision, "d1").unwrap();
+        let mut receipts = rt.config.plan(&p, &decision).unwrap();
+        // A journal prepared before the ID format change must keep its old key.
+        receipts[0].delivery_id = digest(&json!(["d1", "open_case", "web"]));
         let entry = Entry {
+            execution_id: None,
             request_id: "d1".into(),
             namespace: String::new(),
             request_hash: "frozen".into(),
@@ -382,6 +418,10 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
     assert_eq!(report["dispatch_receipts"][0]["attempts"], 2);
     assert_eq!(load_count(path), 1);
     let calls = worker.join().unwrap();
+    assert_eq!(
+        calls[0].1["delivery_id"],
+        digest(&json!(["d1", "open_case", "web"]))
+    );
     assert_eq!(calls[0], calls[1]);
 }
 
@@ -399,8 +439,9 @@ fn confirmed_conflict_withholds_intents() {
         .unwrap();
     let journal = Journal::open(&db, true).unwrap();
     let commit = Some(rt.bind_commit(&commit.unwrap()).unwrap());
-    let receipts = rt.config.plan(&p, &decision, "d2").unwrap();
+    let receipts = rt.config.plan(&p, &decision).unwrap();
     let mut entry = Entry {
+        execution_id: None,
         request_id: "d2".into(),
         namespace: String::new(),
         request_hash: "hash".into(),
@@ -470,8 +511,12 @@ fn only_bound_actions_create_receipts() {
         json!([{"action":"local"}, {"action":"open_case","params":{"count":1,"internal":"private"}}])
     );
     assert_eq!(report["dispatch_receipts"].as_array().unwrap().len(), 1);
-    let key = digest(&json!(["d1", "open_case", "web"]));
-    assert_eq!(report["dispatch_receipts"][0]["delivery_id"], key);
+    let key = report["dispatch_receipts"][0]["delivery_id"]
+        .as_str()
+        .unwrap();
+    assert!(regex::Regex::new("^dl_[0-9A-Za-z]{6}_[0-9A-Za-z]{11}$")
+        .unwrap()
+        .is_match(key));
     assert_eq!(report["request_id"], "d1");
     assert_eq!(
         worker.join().unwrap()[0].1,
@@ -560,6 +605,7 @@ fn interrupted_evaluation_never_reissues_calls_or_commits() {
     Journal::open(&db, true)
         .unwrap()
         .save(&Entry {
+            execution_id: None,
             request_id: "lost".into(),
             namespace: String::new(),
             request_hash: "original".into(),

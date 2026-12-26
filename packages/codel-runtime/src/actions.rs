@@ -222,7 +222,7 @@ impl RuntimeConfig {
         Ok(())
     }
 
-    fn plan(&self, p: &Program, decision: &V, request_id: &str) -> Result<Vec<Receipt>> {
+    fn plan(&self, p: &Program, decision: &V) -> Result<Vec<Receipt>> {
         let mut receipts = vec![];
         for intent in items(&decision["actions"]) {
             let action = text(&intent["action"]);
@@ -237,7 +237,9 @@ impl RuntimeConfig {
                     to: to.into(),
                     provider: provider.into(),
                     destination: target.fingerprint()?,
-                    delivery_id: digest(&json!([request_id, action, provider])),
+                    // Allocate once per provider, before the first attempt. The
+                    // journal keeps this exact key through retries and upgrades.
+                    delivery_id: codel_engine::generate_id(codel_engine::IdKind::Delivery)?,
                     attempts: 0,
                     status: Status::Pending,
                     error: None,
@@ -440,22 +442,21 @@ impl RuntimeConfig {
     }
 }
 
-impl Runtime {
-    /// One-shot delivery for a host that already committed this decision.
-    /// The host owns scheduling and confirmation. Never evaluate or commit again.
-    pub async fn deliver_committed_actions(
-        &self,
-        p: &Program,
-        decision: &V,
-        request_id: &str,
-    ) -> Result<()> {
-        if request_id.is_empty() {
-            return Err(invalid());
-        }
-        let receipts = self.config.plan(p, decision, request_id)?;
-        for receipt in receipts {
-            let provider = self.config.pending_provider(&receipt)?;
-            let body = message(request_id, decision, &receipt, provider)?;
+/// In-memory delivery plan for an already committed decision. Keep this
+/// instance for retries. Use journaled dispatch for recovery after a restart.
+pub struct CommittedDeliveries<'a> {
+    runtime: &'a Runtime,
+    decision: &'a V,
+    request_id: &'a str,
+    pending: std::vec::IntoIter<Receipt>,
+}
+
+impl CommittedDeliveries<'_> {
+    /// Resume at the first unconfirmed provider, reusing the original IDs.
+    pub async fn send(&mut self) -> Result<()> {
+        while let Some(receipt) = self.pending.as_slice().first() {
+            let provider = self.runtime.config.pending_provider(receipt)?;
+            let body = message(self.request_id, self.decision, receipt, provider)?;
             let send = provider.live()?.send(&receipt.delivery_id, &body);
             tokio::time::timeout(
                 Duration::from_millis(provider.timeout_ms.unwrap_or(10000)),
@@ -463,8 +464,40 @@ impl Runtime {
             )
             .await
             .map_err(|_| err("E_DELIVERY_UNKNOWN", "delivery timed out"))??;
+            self.pending.next();
         }
         Ok(())
+    }
+}
+
+impl Runtime {
+    pub fn plan_committed_actions<'a>(
+        &'a self,
+        p: &Program,
+        decision: &'a V,
+        request_id: &'a str,
+    ) -> Result<CommittedDeliveries<'a>> {
+        if request_id.is_empty() {
+            return Err(invalid());
+        }
+        Ok(CommittedDeliveries {
+            runtime: self,
+            decision,
+            request_id,
+            pending: self.config.plan(p, decision)?.into_iter(),
+        })
+    }
+
+    /// One shot only. Each invocation creates new delivery IDs.
+    pub async fn deliver_committed_actions(
+        &self,
+        p: &Program,
+        decision: &V,
+        request_id: &str,
+    ) -> Result<()> {
+        self.plan_committed_actions(p, decision, request_id)?
+            .send()
+            .await
     }
 
     /// A journal belongs to a single trusted deployment and State namespace.
@@ -511,6 +544,7 @@ impl Runtime {
         }
         self.config.check_actions(p, true)?;
         let mut entry = Entry {
+            execution_id: Some(codel_engine::generate_id(codel_engine::IdKind::Execution)?),
             request_id: request_id.into(),
             request_hash,
             namespace: self.config.state_namespace.clone(),
@@ -526,7 +560,7 @@ impl Runtime {
         let request = self.evaluation(SystemTime::now(), until, None);
         let prepared =
             codel_engine::prepare(p, &request, facts, as_of).and_then(|(decision, commit)| {
-                entry.receipts = self.config.plan(p, &decision, request_id)?;
+                entry.receipts = self.config.plan(p, &decision)?;
                 let commit = commit.as_ref().map(|c| self.bind_commit(c)).transpose()?;
                 if let Some(call) = &commit {
                     entry.state_destination = Some(self.state_identity(call)?);

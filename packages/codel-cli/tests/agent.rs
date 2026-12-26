@@ -25,6 +25,55 @@ fn generated_policy_runs_the_readme_walkthrough() {
 }
 
 #[test]
+fn decision_response_does_not_change_execution_or_replay() {
+    let dir = demo();
+    let root = dir.path();
+    let response = cli(root, &["explain", "--response", "--as-of", "100"], true);
+    assert_eq!(response.as_object().unwrap().len(), 3);
+    let compact = cli(root, &["execute", "--response", "--as-of", "100"], true);
+    assert_eq!(compact.as_object().unwrap().len(), 2);
+    assert_eq!(response["decision"], compact["decision"]);
+    for body in [&response, &compact] {
+        let id = body["execution_id"].as_str().unwrap();
+        assert!(id.starts_with("ex_") && id.len() == 21);
+    }
+    assert_ne!(response["execution_id"], compact["execution_id"]);
+    assert_eq!(response["decision"], cli(root, &["execute"], true));
+    let trace = &response["trace"];
+    assert_eq!(trace["as_of"], 100);
+    assert_eq!(trace["pipeline"]["id"], "review");
+    assert_eq!(trace["pipeline"]["decision"]["row"], 0);
+    assert_eq!(trace["summary"]["rules"]["evaluated"], 0);
+    assert_eq!(trace["truncated"], false);
+    let mut profiled = cli(
+        root,
+        &[
+            "explain",
+            "--response",
+            "--profile",
+            "--as-of",
+            "100",
+            "--record",
+            "tape.json",
+        ],
+        true,
+    );
+    let tape = profiled.as_object_mut().unwrap().remove("record").unwrap();
+    assert_ne!(profiled["execution_id"], response["execution_id"]);
+    assert_eq!(profiled["decision"], response["decision"]);
+    assert_eq!(profiled["trace"], response["trace"]);
+    assert_eq!(tape["revision"], trace["revision"]);
+    assert!(tape["profile"]["registry"].is_object());
+    assert!(tape["trace"].is_array());
+    let saved: Value = serde_json::from_slice(&fs::read(root.join("tape.json")).unwrap()).unwrap();
+    assert!(saved.get("profile").is_none() && saved.get("decision").is_none());
+    assert_eq!(
+        cli(root, &["replay", "--record", "tape.json"], true),
+        response["decision"]
+    );
+}
+
+#[test]
 fn duplicate_keys_and_unchecked_assertions_are_errors() {
     let d = demo();
     let p = d.path();

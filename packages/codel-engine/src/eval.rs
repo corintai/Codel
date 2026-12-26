@@ -464,6 +464,9 @@ impl Run<'_> {
                 if matches!(op, And | Or) {
                     if boolean(&a)? == (*op == Or) {
                         if let Some(log) = self.diagnostics.as_mut() {
+                            if let Some(tree) = &mut self.details {
+                                tree.skip(log.len());
+                            }
                             log.push(json!({"kind":"skip","reason":"short_circuit","operator":format!("{op:?}"),"operand":"right"}));
                         }
                         return Ok(a);

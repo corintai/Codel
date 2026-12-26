@@ -135,6 +135,9 @@ enum Command {
     },
     /// Run a policy on a request and print the decision.
     Execute {
+        /// Include the execution ID and public decision, without a trace.
+        #[arg(long)]
+        response: bool,
         #[command(flatten)]
         evaluation: Evaluation,
         /// Read a synthetic fixture suite or an exact observation array.
@@ -210,9 +213,12 @@ enum Command {
     Explain {
         #[command(flatten)]
         evaluation: Evaluation,
-        /// Include condition operands, timings and cache metrics in stdout.
+        /// Include the execution tree, condition operands, timings and cache metrics in stdout.
         #[arg(long, conflicts_with = "fixture")]
         profile: bool,
+        /// Return execution ID, public decision and trace. With --profile, also include the private profiled record.
+        #[arg(long, conflicts_with = "fixture")]
+        response: bool,
         /// Write the record to this path, relative to the working directory.
         #[arg(long)]
         record: Option<PathBuf>,
@@ -868,6 +874,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             bindings,
         } => Ok(codel::Runtime::load(&bindings)?.recover_actions(&journal, &request_id)?),
         Command::Execute {
+            response,
             evaluation,
             fixture,
             fixture_case,
@@ -894,17 +901,28 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let journal = journal.ok_or("DISPATCH requires --journal")?;
                 let runtime =
                     codel::Runtime::load(&bindings.ok_or("DISPATCH requires --bindings")?)?;
-                return Ok(policy.dispatch(
+                let mut report = policy.dispatch(
                     policy.parse_facts(&input)?,
                     time.as_of,
                     &runtime,
                     &request_id,
                     &journal,
-                )?);
+                )?;
+                if response {
+                    if let Some(decision) = report.get_mut("decision") {
+                        *decision = codel::Execution::public_decision(decision)?;
+                    }
+                }
+                return Ok(report);
             }
             if request_id.is_some() || journal.is_some() {
                 return Err("--request-id and --journal require DISPATCH".into());
             }
+            let execution = response.then(codel::Execution::new).transpose()?;
+            let output = |decision: Value| match execution {
+                Some(run) => run.response(&decision),
+                None => Ok(decision),
+            };
             let simulate = matches!(action_mode, ActionMode::Simulate);
             if fixture.is_some() || simulate {
                 if !simulate && bindings.is_some() {
@@ -928,23 +946,29 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 };
                 if simulate {
                     let path = bindings.ok_or("SIMULATE requires --bindings")?;
-                    return Ok(policy.simulate_actions(&path, &decision)?);
+                    let mut plan = policy.simulate_actions(&path, &decision)?;
+                    if response {
+                        let mut body = output(decision)?;
+                        body["dispatch_plan"] = plan["dispatch_plan"].take();
+                        return Ok(body);
+                    }
+                    return Ok(plan);
                 }
-                return Ok(decision);
+                return Ok(output(decision)?);
             }
             identity["as_of"] = json!(time.as_of);
             let facts = policy.parse_facts(&input)?;
             identity["mode"] = json!(if offline { "unbound" } else { "execute" });
             if offline {
-                return Ok(policy.execute(facts, time.as_of, &Unbound)?);
+                return Ok(output(policy.execute(facts, time.as_of, &Unbound)?)?);
             }
 
             if let Some(runtime) = evaluation.runtime(&policy, bindings, home)? {
                 let until = Instant::now() + Duration::from_secs(30);
                 let request = runtime.evaluation(time.started, until, None);
-                return Ok(policy.execute(facts, time.as_of, &request)?);
+                return Ok(output(policy.execute(facts, time.as_of, &request)?)?);
             }
-            Ok(policy.execute(facts, time.as_of, &Unbound)?)
+            Ok(output(policy.execute(facts, time.as_of, &Unbound)?)?)
         }
         Command::Test {
             evaluation,
@@ -993,6 +1017,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             catalog,
             bindings,
             profile,
+            response,
         } => {
             let (policy, input, time) = evaluation.load_raw(identity)?;
             let policy = if let Some(path) = catalog {
@@ -1010,6 +1035,8 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 "execute"
             });
             let mut diagnostics = None;
+            let execution = response.then(codel::Execution::new).transpose()?;
+            let mut response_details = None;
             // An invalid request envelope has no facts object to replay.
             // Decide this before choosing a fixture or decoding numbers.
             if input.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
@@ -1034,7 +1061,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 } else {
                     evaluation.runtime(&policy, bindings, home)?
                 };
-                let mut tape: codel::RuntimeRecord = if profile || runtime.is_some() {
+                let mut tape: codel::RuntimeRecord = if response || profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
                     let proofs = codel::Proofs::default();
                     let until = Instant::now() + Duration::from_secs(30);
@@ -1042,11 +1069,20 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                         let request = runtime.evaluation(time.started, until, Some(&proofs));
                         if profile {
                             let metrics = codel::Metrics::default();
-                            let (record, events) =
-                                policy.profile(facts, time.as_of, &request, &metrics);
+                            let (record, events, details) =
+                                policy.profile_detailed(facts, time.as_of, &request, &metrics);
                             diagnostics = Some(
-                                json!({"events":events,"metrics":metrics.snapshot(),"cache":runtime.cache_stats()}),
+                                json!({"events":events,"metrics":metrics.snapshot(),"cache":runtime.cache_stats(),
+                                    "registry":details.registry,"pipeline":details.pipeline,"truncated":details.truncated}),
                             );
+                            if response {
+                                response_details = Some(details);
+                            }
+                            record
+                        } else if response {
+                            let (record, details) =
+                                policy.record_detailed(facts, time.as_of, &request);
+                            response_details = Some(details);
                             record
                         } else {
                             policy.record(facts, time.as_of, &request)
@@ -1067,11 +1103,22 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 fs::write(path, serde_json::to_vec(&rec)?)?;
             }
             rec.record.result.as_ref().map_err(Clone::clone)?;
-            let mut output = json!(rec);
-            if let Some(diagnostics) = diagnostics {
-                output["profile"] = diagnostics;
+            let recording = || {
+                let mut tape = json!(rec);
+                if let Some(diagnostics) = diagnostics {
+                    tape["profile"] = diagnostics;
+                }
+                tape
+            };
+            if let (Some(execution), Some(details)) = (execution, response_details) {
+                let mut body = policy.decision_response(execution, &rec.record, details)?;
+                if profile {
+                    body["record"] = recording();
+                }
+                Ok(body)
+            } else {
+                Ok(recording())
             }
-            Ok(output)
         }
         Command::Replay {
             policy,
