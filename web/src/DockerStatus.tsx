@@ -40,7 +40,7 @@ export function DockerStatus({ scenario, run, progress, session, busy }: {
     cleanupFailed: t("Cleanup failed", "清理失败"), failed: t("Failed to start", "启动失败"),
   }
   const phases = {
-    evaluating: t("Evaluating policy", "正在运行策略"), dispatching: t("Sending to Kafka", "正在投递到 Kafka"),
+    evaluating: t("Evaluating policy", "正在运行策略"), dispatching: t("Sending actions", "正在投递动作"),
     verifying: t("Reading back messages", "正在回读消息"),
   }
   const services = (progress ?? run?.progress)?.services ?? []

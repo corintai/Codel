@@ -1,4 +1,4 @@
-import { useLabels, type Execution } from "./model"
+import { useLabels, type ResponseData, type Execution } from "./model"
 
 export const operators: Record<string, string> = {
   Ge: "≥", Gt: ">", Le: "≤", Lt: "<", Ne: "≠", Eq: "=", In: "in", NotIn: "not in",
@@ -6,7 +6,7 @@ export const operators: Record<string, string> = {
 
 // Comparisons have no scope of their own. Only attach adjacent evidence,
 // and keep repeated evaluations of the same expression distinct.
-export function conditions(record: Execution) {
+export function conditions(record: Execution | NonNullable<ResponseData["partial"]>) {
   const occurrences = new Map<string, number>()
   return record.profile.events.flatMap((event, i, events) => {
     if (event.kind !== "condition") return []
@@ -28,7 +28,7 @@ export function conditionDiff(before: Execution, after: Execution) {
   return Array.from(new Set([...base.keys(), ...next.keys()])).flatMap(key => {
     const a = base.get(key), b = next.get(key)
     if (a?.status === b?.status) return []
-    return [{ condition: (a ?? b)!, from: a?.status, to: b?.status }]
+    return [{ condition: (a ?? b)!, from: a?.status, to: b?.status, previous: a?.operands, current: b?.operands }]
   })
 }
 

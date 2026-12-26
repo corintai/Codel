@@ -58,7 +58,7 @@ function CodeExamples({ version, run, stale, selected, set }: {
       const response = await fetch("/api/project", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: item.mode, case: item.example.id, domain: item.domain.id,
-          pipeline: item.scenario.pipeline, record: item.recordJson, source: item.source }),
+          pipeline: item.scenario.pipeline, record: item.recordJson, draft: item.draft, source: item.source }),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
@@ -77,6 +77,8 @@ function CodeExamples({ version, run, stale, selected, set }: {
     <h3>{t("1. Download and unzip the example", "1. 下载并解压示例")}</h3>
     <p>{t("The ZIP includes the policy, your request, recorded responses and three runnable examples. Replay uses local files and never sends actions.",
       "压缩包包含策略、请求、资源响应和三种可运行示例。回放只读取本地文件，不会发送动作。")}</p>
+    <p>{t("The request and internal reasons may be sensitive. Use Import in Decision Studio to check the ZIP offline.",
+      "请求和内部决策原因可能含有敏感信息。可在 Decision Studio 中导入 ZIP 并离线验证。")}</p>
     <div className="guide-export">
       <DesignButton variant="primary" disabled={!run?.recordJson || busy || stale} onClick={() => run && void download(run)}>
         {busy ? <LoaderCircle className="spin" size={16}/> : <Download size={16}/>}{t("Download project", "下载示例项目")}
@@ -93,7 +95,7 @@ function CodeExamples({ version, run, stale, selected, set }: {
       onClick={() => set(i)}>{id}</button>)}</div>
     {install ? <>
       <p>{selected === 0
-        ? t("On macOS or Linux (glibc), run in Bash to install the CLI version in version.txt.", "在 macOS 或 Linux（glibc）上用 Bash 安装 version.txt 指定的 CLI 版本。")
+        ? t("For a development build, use the CLI that started Playground. For a published release, use Bash on macOS or Linux (glibc).", "开发版本请使用启动 Playground 的 CLI。正式发布后可在 macOS 或 Linux（glibc）上用 Bash 安装。")
         : t("Install once if needed. For an existing installation, match the version in version.txt.", "按需安装一次。已安装时，请检查版本与 version.txt 一致。")}</p>
       <CodeBlock key={install} text={install}/>
     </> : <p>{t("The installer requires a stable release. Use the CLI build listed in version.txt.", "安装脚本仅支持正式版。请使用 version.txt 中列出的 CLI 构建版本。")}</p>}
@@ -146,7 +148,9 @@ export default function PlaygroundGuide({ selection, version, run, stale, close,
         </div>)}</div>
         <p>{t("After a run, open Trace to follow the steps and inspect each comparison. Use What-if to change one input.",
           "运行后，打开执行轨迹查看每一步和条件比较结果。用假设分析调整输入。")}</p>
-        <div className="guide-export">
+        <p>{t("The request and internal reasons may be sensitive. Use Import in Decision Studio to check the ZIP offline.",
+      "请求和内部决策原因可能含有敏感信息。可在 Decision Studio 中导入 ZIP 并离线验证。")}</p>
+    <div className="guide-export">
           <DesignButton onClick={() => change(1)}>{t("Get the code", "获取代码")}<ArrowRight size={15}/></DesignButton>
           {canTour && <DesignButton variant="ghost" onClick={tour}><BookOpen size={15}/>{t("Show first-run tips", "显示新手引导")}</DesignButton>}
         </div>

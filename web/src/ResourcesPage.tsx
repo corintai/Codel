@@ -14,6 +14,7 @@ function FixtureEditor({ catalog, driver, keys, values, save, busy }: {
   const { t } = useLabels()
   const fields = Object.entries(catalog.fields).filter(([, field]) => field.driver === driver &&
     (driver === "sqlite" ? keys.includes(field.metric.split(".")[0])
+      : driver === "http" ? field.metric === "fault" || keys.includes("borrower_records")
       : driver !== "neo4j" || keys.includes(field.key)))
   const [saved, setSaved] = useState(false)
   const [draft, edit] = useState<Record<string, string>>({})
@@ -34,12 +35,18 @@ function FixtureEditor({ catalog, driver, keys, values, save, busy }: {
     <h2>{t("Test data", "测试数据")}{changed && <small>{t("Modified", "已修改")}</small>}</h2>
     <p>{t("Saved values apply to subsequent runs in this tab. Changes to a database may restart its container.",
       "保存后对当前标签页后续运行生效。修改数据库测试数据可能重启对应容器。")}</p>
+    {driver === "http" && <p>{t("These settings apply to all local HTTP mocks. Action failures require Docker mode.", "此设置应用于全部本地 HTTP 模拟服务，动作故障仅在 Docker 模式生效。")}</p>}
+    {driver === "redis" && <p>{t("Set empty to 1 to simulate missing keys.", "将 empty 设为 1 可模拟键缺失。")}</p>}
     {driver === "neo4j" && <p>{t("Use 0 to remove all relationships for a graph, 1 to restore them.", "0 表示移除该图的所有关系，1 表示恢复。")}</p>}
     {fields.map(([id, field]) => <label className="fixture" key={id}>
       <span><small>{field.metric}</small><code>{field.key}</code></span>
       <small>{t("Default", "默认")} {field.value}</small>
+      {id === "http.fault.mode" ? <DesignSelect label={t("All loopback HTTP providers", "所有本地 HTTP 服务")}
+        value={draft[id] ?? String(values[id] ?? 0)} onChange={v => { edit({ ...draft, [id]: v }); setSaved(false) }}
+        options={[["0", t("Normal", "正常")], ["1", "HTTP 503"], ["2", t("Timeout", "超时")],
+          ["3", t("Bad model output", "模型响应异常")], ["4", t("Action 503", "动作投递 503")]]}/> :
       <DesignInput type="number" required min={0} max={field.max} step={1} aria-label={field.metric + " " + field.key}
-        value={draft[id] ?? values[id] ?? field.value} onChange={e => { setSaved(false); edit({ ...draft, [id]: e.target.value }) }}/>
+        value={draft[id] ?? values[id] ?? field.value} onChange={e => { setSaved(false); edit({ ...draft, [id]: e.target.value }) }}/>}
     </label>)}
     {!valid && <DesignAlert danger>{t("Enter a whole number in the allowed range.", "请输入范围内的整数。")}</DesignAlert>}
     <div className="tools">
@@ -123,7 +130,7 @@ export default function ResourcesPage({ catalog, unavailable, indexes, selected,
               {index.symbols.has(id) && <Source to={id}>{t("Catalog", "资源目录")}</Source>}</div>
             {index.schemas.has(id) && <details><summary>{t("Schema", "结构")}</summary>
               <JsonBlock compact source={pretty(index.schemas.get(id))} label={t("Schema", "结构") + " · " + id}/></details>}
-            {index.tables.has(id) && samples[keys[i]] && <details><summary>{t("Original rows", "原始数据")} · {keys[i]}</summary>
+            {driver === "sqlite" && samples[keys[i]] && <details><summary>{t("Original rows", "原始数据")} · {keys[i]}</summary>
               <JsonBlock compact source={pretty(samples[keys[i]])} label={t("Original rows", "原始数据") + " · " + keys[i]}/></details>}
           </div>)}
         </section>

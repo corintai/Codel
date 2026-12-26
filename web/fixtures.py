@@ -18,11 +18,15 @@ def define(driver, metric, maximum, **rows):
 define("sqlite", "profiles.credit_points", 1000, gold=780, silver=705, basic=590, overdue=705)
 define("sqlite", "balances.outstanding", 100000000, acct_4=800000)
 define("sqlite", "customer_scores.customer_trust_score", 100, **{"customer/001": 90, "trusted/001": 90})
-define("mysql", "inquiries_3m", 1000, **{"1": 2, "6": 5})
-define("redis", "device_risk", 100, known=12, flagged=80)
-define("clickhouse", "refunds_1h", 100, occasional=1, frequent=3, inactive=0)
-define("postgres", "declines_10m", 100, **{"card-regular": 1, "card-burst": 3})
-define("risingwave", "successful_payments_7d", 10000, sim_pay_000001=4, sim_pay_000067=0)
+define("mysql", "inquiries_3m", 1000, **{str(k): n for k, (_, n) in db.BUREAU_REPORTS.items()})
+define("http", "fault", 4, mode=0)
+define("http", "credit", 1000, score=700)
+define("http", "income", 100000000, monthly=600000)
+define("redis", "empty", 1, enabled=0)
+define("redis", "device_risk", 100, **{"DEV-92B7F1": 79, "DEV-3A65C8": 80})
+define("clickhouse", "refunds_1h", 100, **{"CUST-70431": 2, "CUST-92816": 3, "CUST-65297": 0})
+define("postgres", "declines_10m", 100, **{"CARD-6F412A": 2, "CARD-9B507D": 3})
+define("risingwave", "successful_payments_7d", 10000, **{k: n for k, (_, n) in db.CITY_HISTORY.items()})
 define("neo4j", "links_enabled", 1, author_network=1, fraud_account_links=1,
        restricted_account_links=1, guarantor_links=1, session_links=1)
 
@@ -53,6 +57,8 @@ def consumed(record, values, group):
     used = set()
     for observation in record["observations"]:
         call = observation["call"]
+        if call.get("binding") == "device_scores":
+            used.add("redis.empty.enabled")
         if call["kind"] == "graph":
             graph = group.get("fixtures", {}).get("neo4j")
             if graph:
@@ -63,6 +69,18 @@ def consumed(record, values, group):
             continue
         args = call.get("args") or {}
         dimensions = args.get("key") or {}
+        if call.get("binding") == "city_payment_counts":
+            payment = dimensions.get("payment_id")
+            history = db.CITY_HISTORY.get(payment)
+            if history and history[0] == dimensions.get("city_code"):
+                used.add(f"{metric}.{payment}")
+            continue
+        if call.get("binding") == "credit_bureau_reports":
+            application = dimensions.get("application_id")
+            report = db.BUREAU_REPORTS.get(application)
+            if report and report[0] == dimensions.get("applicant_id"):
+                used.add(f"{metric}.{application}")
+            continue
         key = next(iter(dimensions.values())) if len(dimensions) == 1 else args.get("dimension")
         if key is None:
             used.update(k for k in values if k.startswith(metric + "."))
@@ -86,7 +104,11 @@ def seed_database(stack, key, changes):
     rows = {f["key"]: changes.get(name, f["value"]) for name, f in FIELDS.items()
             if f["driver"] == db.DRIVERS[key]}
     if key == db.REDIS:
-        return db.redis_fixture(stack, known=rows["known"], flagged=rows["flagged"])
+        if changes.get("redis.empty.enabled"):
+            cid, host = db.container(stack, "redis:7-alpine", 6379, {}, "")
+            db.wait_for_service("Redis startup timed out", ["docker", "exec", cid, "redis-cli", "-e", "PING"], 60)
+            return "redis://" + host
+        return db.redis_fixture(stack, known=rows["DEV-92B7F1"], flagged=rows["DEV-3A65C8"])
     url, session = db.disposable(stack, key)
     statements = [db.fixture(key)]
     if changes:

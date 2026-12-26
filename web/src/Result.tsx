@@ -1,6 +1,6 @@
 import { DesignBadge, DesignButton, DesignIconButton, DesignSelect, DesignTabs } from "./components/design"
 import { outcomeTone } from "./labels"
-import { useContext, useMemo, useRef } from "react"
+import { useContext, useMemo, useRef, useState } from "react"
 import { tabOrder, useMenu, type ResultTab } from "./navigation"
 import {
   Activity, ArrowRight, CircleCheck, CirclePause, CircleX, Clock3,
@@ -8,7 +8,9 @@ import {
 } from "lucide-react"
 import { isEdited, sameValue } from "./request"
 import { format, pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
-import { Trace, TraceLink } from "./Trace"
+import Actions from "./Actions"
+import { ConditionChanges } from "./ConditionChanges"
+import { Trace } from "./Trace"
 import { downloadRun, fixture, suite } from "./regression"
 import { PolicyContext, Source } from "./links"
 import { CopyJson, JsonBlock, JsonValue } from "./components/JsonView"
@@ -33,6 +35,7 @@ function Overview({ run }: { run: Run }) {
   const response = useMemo<DecisionResponse | undefined>(
     () => run.responseJson ? JSON.parse(run.responseJson) : undefined, [run.responseJson])
   const decision = response?.decision ?? record.result.Ok
+  const internal = response ? record.result.Ok.reasons?.filter(r => r.visibility !== "PUBLIC") ?? [] : []
   const tree = response?.trace.pipeline
   const summary = response?.trace.summary.rules
   // Previous sessions and truncated trees can still use the final top-level row event.
@@ -63,6 +66,7 @@ function Overview({ run }: { run: Run }) {
         <dt>{t("Veto", "否决规则")}</dt>
         <dd className="rule-tags">{vetoes.map((id, i) => <Source key={i} to={"rule." + id}><code>{id}</code></Source>)}</dd>
       </div>}
+      {run.requestId && <div><dt>{t("Request ID", "请求 ID")}</dt><dd><code>{run.requestId}</code></dd></div>}
       {response?.execution_id && <div><dt>{t("Execution ID", "执行 ID")}</dt><dd><code>{response.execution_id}</code></dd></div>}
       <div><dt>{t("Resource calls", "资源调用")}</dt><dd>{record.observations.length}</dd></div>
     </dl>
@@ -70,6 +74,10 @@ function Overview({ run }: { run: Run }) {
       <h3>{t("Reasons", "决策原因")}</h3>
       {decision.reasons.map((reason, i) => <p key={i}><code>{reason.code}</code> · {label(reason.visibility)}</p>)}
     </>}
+    {!!internal.length && <details>
+      <summary>{t("Internal reasons · local only", "内部原因 · 仅本地调试")} · {internal.length}</summary>
+      {internal.map((reason, i) => <p key={i}><Source to={rowKey}><code>{reason.code}</code></Source></p>)}
+    </details>}
     {!!fields.length && <>
       <h3>{t("Output fields", "输出字段")}</h3>
       <dl className="fields">{fields.map(([key, value]) =>
@@ -209,9 +217,10 @@ function downloadJson(name: string, json: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-function Regression({ run }: { run: Run }) {
+export function Regression({ run }: { run: Run }) {
   const { t } = useLabels()
   const record = run.record!
+  const [strict, setStrict] = useState("basic")
   const data = fixture(record)
   const filename = run.example.id
   const mode = data ? "verify" : "explain"
@@ -219,7 +228,9 @@ function Regression({ run }: { run: Run }) {
     ? `--suite ${filename}.suite.json --fixture ${filename}.fixture.json`
     : `--as-of ${record.as_of} --facts "$PWD/${filename}.facts.json" --fixture "$PWD/${filename}.observations.json"`
   return <div className="export">
-    {data && <DesignButton className="outline" onClick={() => downloadJson(filename + ".suite.json", suite(record, run.source))}>
+    {data && <DesignSelect label={t("Assertions", "断言")} value={strict || "basic"} onChange={setStrict}
+      options={[["basic",t("Basic checks", "基础校验")],["strict",t("Decision, rules and resource calls", "严格校验决策、规则与资源调用")]]}/>}
+    {data && <DesignButton className="outline" onClick={() => downloadJson(filename + ".suite.json", suite(record, run.source, strict === "strict"))}>
       <Download size={14}/>{t("Export regression case", "导出回归用例")}
     </DesignButton>}
     {data ? <DesignButton className="outline" onClick={() => downloadJson(filename + ".fixture.json", pretty(data))}>
@@ -255,13 +266,9 @@ function Comparison({ current, runs }: { current: Run; runs: Run[] }) {
   const rightOutcome = right.result.Ok.outcome
   const leftElapsed = left.profile.events.find(e => e.kind === "decision")?.elapsed_us
   const rightElapsed = right.profile.events.find(e => e.kind === "decision")?.elapsed_us
-  const diff = right.trace.findIndex((event, i) => !sameValue(event, left.trace[i]))
-  const first = diff < 0 && left.trace.length > right.trace.length ? right.trace.length : diff
   const fixtureDiffs = objectDiff(pretty(base.fixtures ?? {}), pretty(current.fixtures ?? {}))
   const reqDiffs = objectDiff(base.source, current.source)
   const outDiffs = objectDiff(pretty(left.result.Ok.set ?? {}), pretty(right.result.Ok.set ?? {}))
-  const leftEvent = first !== -1 ? left.trace[first] : undefined
-  const rightEvent = first !== -1 ? right.trace[first] : undefined
   return <>
     <span>{t("Compare with", "对比基准")}</span>
     <DesignSelect value={base.id} label={t("Compare with", "对比基准")} onChange={setKey}
@@ -290,6 +297,7 @@ function Comparison({ current, runs }: { current: Run; runs: Run[] }) {
         <code>{key}</code> · {before == null ? t("Default", "默认") : <JsonValue value={before}/>} → {after == null ? t("Default", "默认") : <JsonValue value={after}/>}
       </div>)}
     </>}
+    <ConditionChanges before={left} after={right}/>
     {!!outDiffs.length && <>
       <h3>{t("Output field changes", "输出字段变化")}</h3>
       <dl className="fields diff-list">{outDiffs.map(({ key: k, before, after }) => <div key={k}>
@@ -297,17 +305,6 @@ function Comparison({ current, runs }: { current: Run; runs: Run[] }) {
         <dd><code><JsonValue value={before}/></code> → <code><JsonValue value={after}/></code></dd>
       </div>)}</dl>
     </>}
-    <h3>{first === -1 ? t("Identical trace events", "执行事件一致") : t("First different event", "首个不同事件") + " #" + (first + 1)}</h3>
-    {first !== -1 && <div className="trace-diff">
-      <div>
-        <small>{t("Baseline", "基准")}{leftEvent ? ` · ${leftEvent.path.join(" / ") || "registry"}` : ""}</small>
-        <code>{leftEvent ? <><b>{label(leftEvent.event)}</b> <TraceLink run={base} trace={left.trace} index={first}/></> : "—"}</code>
-      </div>
-      <div>
-        <small>{t("Current", "当前")}{rightEvent ? ` · ${rightEvent.path.join(" / ") || "registry"}` : ""}</small>
-        <code>{rightEvent ? <><b>{label(rightEvent.event)}</b> <TraceLink trace={right.trace} index={first}/></> : "—"}</code>
-      </div>
-    </div>}
     {[base, current].map((item, i) => <details key={item.id} open={i === 1}>
       <summary>
         {i ? t("Current", "当前") : t("Baseline", "基准")} · {item.time} · {name(item.example)}
@@ -330,10 +327,11 @@ function Comparison({ current, runs }: { current: Run; runs: Run[] }) {
 function Failure({ run }: { run: Run }) {
   const { t, name } = useLabels()
   const problems = {
+    planning: t("Could not prepare action payloads.", "无法生成动作投递参数。"),
     prepare: t("Check the Docker CLI and database tools. PostgreSQL and RisingWave require psql.", "请检查 Docker CLI 和数据库工具。PostgreSQL 和 RisingWave 需要 psql。"),
     startup: t("Container startup failed. Check the local Docker engine, image downloads and Colima on macOS.", "容器启动失败。请检查本地 Docker 引擎、镜像下载以及 macOS 上的 Colima。"),
     evaluating: t("Codel could not evaluate this request.", "Codel 无法执行该请求。"),
-    dispatching: t("Codel could not confirm delivery to the local broker.", "Codel 未能确认本地 Kafka 投递结果。"),
+    dispatching: t("Could not confirm action delivery.", "无法确认动作投递结果。"),
     verifying: t("Could not verify the message read from Kafka.", "无法验证从 Kafka 回读的消息。"),
     cleanup: t("Cleanup failed. Check the local Docker engine and container ID.", "清理失败，请检查本地 Docker 引擎和容器 ID。"),
   }
@@ -351,7 +349,7 @@ function Failure({ run }: { run: Run }) {
     ? <JsonBlock compact label={t("Diagnostics", "诊断信息")} source={format(run.error)}/>
     : <pre>{run.error}</pre>)
   return <div role="alert" className="failure">
-    <h3>{t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
+    <h3>{run.record ? t("Decision preserved", "已保留决策结果") : t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
     {run.problem ? <>
       <p>{problems[run.problem]} {run.status === 504 && t("Timed out.", "操作超时。")}</p>
       {run.error && <details><summary>{t("Diagnostics", "诊断信息")}</summary>{diagnostics}</details>}
@@ -398,6 +396,7 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
     raw: [run.responseJson ? t("Response", "原始响应") : t("Record", "执行记录")],
     trace: [t("Trace", "执行轨迹")],
     resources: [t("Resources", "资源调用"), record.observations.length],
+    actions: [t("Actions", "动作"), record.result.Ok.actions?.length],
     compare: [t("Compare", "对比"), comparable || undefined],
   }
   // Each JSON tab keeps its own scroll container and CodeMirror instances for this run.
@@ -417,6 +416,7 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
       </div>
       {elapsed != null && <span title={t("Engine time", "引擎耗时")}><Clock3 size={14}/>{(elapsed / 1000).toFixed(2)} ms</span>}
     </div>
+    {run.problem && <Failure run={run}/>}
     <DesignTabs id="decision" tabs={tabOrder.map(id => tabs[id])} label={t("Decision details", "决策明细")}
       value={tabOrder.indexOf(tab)} change={index => setTab(tabOrder[index])}/>
     {tab === "overview" && panel(tab, <Overview run={run}/>)}
@@ -438,6 +438,7 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
       copyLabel={t("Copy response", "复制响应")}/>)}
     {tab === "trace" && panel(tab, <Trace record={record}/>)}
     {tab === "resources" && panel(tab, <Resources record={record}/>)}
+    {tab === "actions" && panel(tab, <Actions run={run}/>)}
     {tab === "compare" && panel(tab, <><Comparison current={run} runs={runs}/><Regression run={run}/></>)}
   </>
 }
@@ -474,7 +475,14 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
         <button onClick={restore}>{t("Restore input", "恢复请求")}</button></div>}
       <PolicyContext.Provider value={{ ...policies, open: (symbol, context) => policies.open(symbol, context ?? run) }}>
       {run.record ? <Details key={run.id} run={run} runs={runs} stale={stale} restore={restore}
-        tab={tab} setTab={setTab}/> : <Failure run={run}/>}
+        tab={tab} setTab={setTab}/> : <div className="details">
+          <Failure run={run}/>
+          {run.partial && <>
+            <h3>{t("Trace up to failure", "失败前的执行轨迹")}</h3>
+            <Trace record={run.partial}/>
+            <JsonBlock compact label={t("Resource calls", "资源调用")} source={pretty(run.partial.observations)}/>
+          </>}
+        </div>}
       </PolicyContext.Provider>
     </>}
   </section>

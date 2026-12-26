@@ -132,12 +132,13 @@ provider:
     feature_sources:
       city_payment_counts:
         table: feature_fc_0RkMgAJ0yEy
-        description: "Same-city payment statistics for the user, indexed by payment ID."
+        description: "Same-city payment statistics for the user, indexed by payment ID and city."
         fields:
           payment_id: {type: STRING, description: "Payment ID"}
+          city_code: {type: STRING, description: "City at checkout"}
           user_city_successful_payment_count_7d: {type: INTEGER, description: "Successful payments by this user in the current city over the past seven days"}
         lookup:
-          keys: [payment_id]
+          keys: [payment_id, city_code]
 
   - id: devices_redis
     type: kv

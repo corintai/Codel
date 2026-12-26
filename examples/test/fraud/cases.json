@@ -89,8 +89,8 @@
         },
         {
           "id": "returning-customer-discount",
-          "name": "Lower risk score for a returning customer",
-          "name_en": "Lower risk score for a returning customer",
+          "name": "Lower transfer to an existing payee",
+          "name_en": "Lower transfer to an existing payee",
           "request": {
             "operation": "transfer.check",
             "subject": "split",
@@ -108,7 +108,8 @@
               "mean_30d_cny": 2500,
               "payees_1h": 3
             }
-          }
+          },
+          "coverage_name": "Lower risk score for a returning customer"
         },
         {
           "id": "first-transfer",
@@ -163,8 +164,8 @@
         },
         {
           "id": "two-risk-indicators",
-          "name": "Two risk indicators",
-          "name_en": "Two risk indicators",
+          "name": "Restricted account and stolen ID",
+          "name_en": "Restricted account and stolen ID",
           "request": {
             "operation": "application.verify",
             "subject": "blocked",
@@ -182,12 +183,13 @@
                 "action": "STOP_APPLICATION"
               }
             ]
-          }
+          },
+          "coverage_name": "Two risk indicators"
         },
         {
           "id": "suspected-impersonation",
-          "name": "Suspected impersonation",
-          "name_en": "Suspected impersonation",
+          "name": "SIM swap and face mismatch",
+          "name_en": "SIM swap and face mismatch",
           "request": {
             "operation": "application.verify",
             "subject": "normal",
@@ -206,7 +208,8 @@
                 "action": "STOP_APPLICATION"
               }
             ]
-          }
+          },
+          "coverage_name": "Suspected impersonation"
         },
         {
           "id": "identity-mismatch",
@@ -264,8 +267,8 @@
         },
         {
           "id": "card-change-only",
-          "name": "Card change only",
-          "name_en": "Card change only",
+          "name": "SIM swap only",
+          "name_en": "SIM swap only",
           "testOnly": true,
           "request": {
             "operation": "application.verify",
@@ -281,7 +284,8 @@
                 "action": "CONTINUE_APPLICATION"
               }
             ]
-          }
+          },
+          "coverage_name": "Card change only"
         }
       ]
     },
@@ -432,20 +436,21 @@
     },
     {
       "category": "Fraud Prevention",
-      "title": "Login risk",
-      "title_en": "Login risk",
+      "legacy_title": "Login risk",
+      "title": "Suspicious sign-ins",
+      "title_en": "Suspicious sign-ins",
       "pipeline": "login",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
       "fixtures": {
         "neo4j": "restricted_account_links"
       },
-      "hint_en": "See how account age, failed logins and device links affect login risk.",
-      "hint": "Compare login failures per day of account age, list matches and device links.",
+      "hint_en": "Compare a one-day-old account with six failed attempts, a device linked to a restricted account and a blocked account.",
+      "hint": "Compare a one-day-old account with six failed attempts, a device linked to a restricted account and a blocked account.",
       "examples": [
         {
           "id": "normal-login",
-          "name": "Normal login",
-          "name_en": "Normal login",
+          "name": "Established account signs in",
+          "name_en": "Established account signs in",
           "request": {
             "operation": "login.check",
             "subject": "normal"
@@ -453,12 +458,13 @@
           "expected": {
             "outcome": "PASS",
             "actions": []
-          }
+          },
+          "coverage_name": "Normal login"
         },
         {
           "id": "rapid-login-attempts",
-          "name": "Rapid login attempts",
-          "name_en": "Rapid login attempts",
+          "name": "Six failures on a new account",
+          "name_en": "Six failures on a new account",
           "request": {
             "operation": "login.check",
             "subject": "rapid"
@@ -475,12 +481,13 @@
               }
             ]
           },
-          "default": true
+          "default": true,
+          "coverage_name": "Rapid login attempts"
         },
         {
           "id": "linked-device",
-          "name": "Linked device",
-          "name_en": "Linked device",
+          "name": "Device linked to a restricted account",
+          "name_en": "Device linked to a restricted account",
           "request": {
             "operation": "login.check",
             "subject": "linked"
@@ -492,12 +499,13 @@
                 "action": "REQUIRE_MFA"
               }
             ]
-          }
+          },
+          "coverage_name": "Linked device"
         },
         {
           "id": "list-match",
-          "name": "List match",
-          "name_en": "List match",
+          "name": "Sign-in by a blocked account",
+          "name_en": "Sign-in by a blocked account",
           "request": {
             "operation": "login.check",
             "subject": "blocked"
@@ -515,42 +523,51 @@
                 "visibility": "PUBLIC"
               }
             ]
-          }
+          },
+          "coverage_name": "List match"
         }
       ]
     },
     {
       "category": "Fraud Prevention",
-      "title": "Card testing detection on PostgreSQL",
-      "title_en": "Card testing detection on PostgreSQL",
+      "legacy_title": "Card testing detection on PostgreSQL",
+      "title": "Card authorization after declines",
+      "title_en": "Card authorization after declines",
       "pipeline": "card_velocity",
-      "hint_en": "Count declined attempts on the same card over the last ten minutes.",
+      "hint_en": "Before authorizing a new purchase, count declines on this card in the last 10 minutes. Three trigger verification. Successful and older attempts do not count.",
       "requires_env": "CORINT_SCENARIO_POSTGRES_URL",
-      "hint": "Count declined attempts on the same card in ten minutes. PostgreSQL filters out successful and older attempts.",
+      "hint": "Before authorizing a new purchase, count declines on this card in the last 10 minutes. Three trigger verification. Successful and older attempts do not count.",
       "examples": [
         {
           "id": "occasional-failure",
-          "name": "Occasional failure",
-          "name_en": "Occasional failure",
+          "name": "Two declines in 10 minutes",
+          "name_en": "Two declines in 10 minutes",
           "request": {
             "operation": "card.velocity",
-            "subject": "card-regular"
+            "request_id": "AUTH-40971",
+            "card_token": "CARD-6F412A",
+            "amount_cents": 9900,
+            "currency": "CNY"
           },
           "expected": {
             "outcome": "PASS",
             "set": {
-              "declines_10m": 1
+              "declines_10m": 2
             },
             "actions": []
-          }
+          },
+          "coverage_name": "Occasional failure"
         },
         {
           "id": "repeated-card-testing",
-          "name": "Repeated card testing",
-          "name_en": "Repeated card testing",
+          "name": "Three declines in 10 minutes",
+          "name_en": "Three declines in 10 minutes",
           "request": {
             "operation": "card.velocity",
-            "subject": "card-burst"
+            "request_id": "AUTH-41203",
+            "card_token": "CARD-9B507D",
+            "amount_cents": 9900,
+            "currency": "CNY"
           },
           "expected": {
             "outcome": "REVIEW",
@@ -559,29 +576,38 @@
             },
             "actions": [
               {
-                "action": "VERIFY_CARD"
+                "action": "VERIFY_CARD",
+                "params": {
+                  "request_id": "AUTH-41203",
+                  "card_token": "CARD-9B507D",
+                  "amount_cents": 9900,
+                  "currency": "CNY"
+                }
               }
             ]
-          }
+          },
+          "coverage_name": "Repeated card testing"
         }
       ]
     },
     {
       "category": "Fraud Prevention",
-      "title": "Payment location on RisingWave",
-      "title_en": "Payment location on RisingWave",
+      "legacy_title": "Payment location on RisingWave",
+      "title": "Payment in an unfamiliar city",
+      "title_en": "Payment in an unfamiliar city",
       "pipeline": "city_payment",
-      "hint_en": "Look up successful payments in the same city over the past seven days.",
+      "hint_en": "Compare a payment with four successful payments in the same city over seven days, one with none, and one whose history is unavailable.",
       "requires_env": "CORINT_SCENARIO_RISINGWAVE_URL",
-      "hint": "Use the payment ID to look up successful payments in the same city over seven days. Compare a zero count with a missing row in the materialized view.",
+      "hint": "Compare a payment with four successful payments in the same city over seven days, one with none, and one whose history is unavailable.",
       "examples": [
         {
           "id": "usual-city",
-          "name": "Usual city",
-          "name_en": "Usual city",
+          "name": "Four payments in this city",
+          "name_en": "Four payments in this city",
           "request": {
             "operation": "payment.city",
-            "subject": "sim_pay_000001"
+            "payment_id": "PAY-392810",
+            "city_code": "CN-SHA"
           },
           "expected": {
             "outcome": "PASS",
@@ -589,15 +615,17 @@
             "set": {
               "city_payments_7d": 4
             }
-          }
+          },
+          "coverage_name": "Usual city"
         },
         {
           "id": "unfamiliar-city",
-          "name": "Unfamiliar city",
-          "name_en": "Unfamiliar city",
+          "name": "No payments here in 7 days",
+          "name_en": "No payments here in 7 days",
           "request": {
             "operation": "payment.city",
-            "subject": "sim_pay_000067"
+            "payment_id": "PAY-394125",
+            "city_code": "CN-HGH"
           },
           "expected": {
             "outcome": "REVIEW",
@@ -606,27 +634,38 @@
             },
             "actions": [
               {
-                "action": "VERIFY_LOCATION"
+                "action": "VERIFY_LOCATION",
+                "params": {
+                  "payment_id": "PAY-394125",
+                  "city_code": "CN-HGH"
+                }
               }
             ]
-          }
+          },
+          "coverage_name": "Unfamiliar city"
         },
         {
           "id": "payment-not-yet-recorded",
-          "name": "Payment not yet recorded",
-          "name_en": "Payment not yet recorded",
+          "name": "City history unavailable",
+          "name_en": "City history unavailable",
           "request": {
             "operation": "payment.city",
-            "subject": "sim_pay_missing"
+            "payment_id": "PAY-394670",
+            "city_code": "CN-SZX"
           },
           "expected": {
             "outcome": "HOLD",
             "actions": [
               {
-                "action": "REQUEST_DATA"
+                "action": "REQUEST_DATA",
+                "params": {
+                  "payment_id": "PAY-394670",
+                  "city_code": "CN-SZX"
+                }
               }
             ]
-          }
+          },
+          "coverage_name": "Payment not yet recorded"
         }
       ]
     },
@@ -640,8 +679,8 @@
       "examples": [
         {
           "id": "review-potential-account-takeover",
-          "name": "Review potential account takeover",
-          "name_en": "Review potential account takeover",
+          "name": "Rapid sign-ins on a new device",
+          "name_en": "Rapid sign-ins on a new device",
           "request": {
             "operation": "login",
             "user_id": "u7",
@@ -664,7 +703,8 @@
             "set": {
               "failures": 5
             }
-          }
+          },
+          "coverage_name": "Review potential account takeover"
         },
         {
           "id": "blocked-emulator-family",
@@ -694,21 +734,22 @@
       ]
     },
     {
-      "title": "Fraud ring detection",
-      "title_en": "Fraud ring detection",
+      "legacy_title": "Fraud ring detection",
+      "title": "Payout fraud screening",
+      "title_en": "Payout fraud screening",
       "pipeline": "fraud_ring",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
       "fixtures": {
         "neo4j": "fraud_account_links"
       },
-      "hint_en": "Inspect the signals linking this request to a fraud ring.",
+      "hint_en": "Trace the payout account through shared devices and see how the linked accounts affect the payout decision.",
       "category": "Fraud Prevention",
-      "hint": "Trace links between recipient accounts and payment instruments to identify possible fraud rings.",
+      "hint": "Trace the payout account through shared devices and see how the linked accounts affect the payout decision.",
       "examples": [
         {
           "id": "decline-fraud-ring-activity",
-          "name": "Decline fraud ring activity",
-          "name_en": "Decline fraud ring activity",
+          "name": "Payout linked by shared devices",
+          "name_en": "Payout linked by shared devices",
           "request": {
             "operation": "payout.screen",
             "account_id": "a9",
@@ -727,7 +768,8 @@
                 "action": "BLOCK_PAYOUT"
               }
             ]
-          }
+          },
+          "coverage_name": "Decline fraud ring activity"
         }
       ],
       "comparison": {
@@ -736,17 +778,18 @@
       }
     },
     {
-      "title": "Identity fraud",
-      "title_en": "Identity fraud",
+      "legacy_title": "Identity fraud",
+      "title": "Applicant identity verification",
+      "title_en": "Applicant identity verification",
       "pipeline": "identity_fraud",
-      "hint_en": "Find the identity signals that trigger manual review.",
+      "hint_en": "The document matches but face verification is unavailable. Compare this with an explicit mismatch.",
       "category": "Fraud Prevention",
-      "hint": "Compare the document status, face verification and document revocation results.",
+      "hint": "The document matches but face verification is unavailable. Compare this with an explicit mismatch.",
       "examples": [
         {
           "id": "review-suspected-identity-fraud",
-          "name": "Review suspected identity fraud",
-          "name_en": "Review suspected identity fraud",
+          "name": "Face check unavailable",
+          "name_en": "Face check unavailable",
           "request": {
             "operation": "identity.verify",
             "document_status": "match",
@@ -766,7 +809,8 @@
                 "action": "REQUEST_IDENTITY_REVIEW"
               }
             ]
-          }
+          },
+          "coverage_name": "Review suspected identity fraud"
         }
       ],
       "comparison": {
@@ -775,17 +819,18 @@
       }
     },
     {
-      "title": "Payment evidence",
-      "title_en": "Payment evidence",
+      "legacy_title": "Payment evidence",
+      "title": "Payment risk data collection",
+      "title_en": "Payment risk data collection",
       "pipeline": "prepare_payment",
-      "hint_en": "Inspect the evidence collected before making a payment decision.",
+      "hint_en": "Compare two customers making the same purchase. Check the account history and provider evidence collected before payment review.",
       "category": "Fraud Prevention",
-      "hint": "Collect transaction history, list matches and an external assessment, then map the results to payment evidence.",
+      "hint": "Compare two customers making the same purchase. Check the account history and provider evidence collected before payment review.",
       "examples": [
         {
           "id": "collect-payment-evidence",
-          "name": "Collect payment evidence",
-          "name_en": "Collect payment evidence",
+          "name": "Standard checkout",
+          "name_en": "Standard checkout",
           "request": {
             "operation": "payment.prepare",
             "type": "payment",
@@ -825,7 +870,8 @@
               "payment_count_1h": 3,
               "average_amount_cents": 80000
             }
-          }
+          },
+          "coverage_name": "Collect payment evidence"
         },
         {
           "id": "returning-customer-evidence",
@@ -876,17 +922,18 @@
       ]
     },
     {
-      "title": "Payment decision",
-      "title_en": "Payment decision",
+      "legacy_title": "Payment decision",
+      "title": "Payment authorization",
+      "title_en": "Payment authorization",
       "pipeline": "payment",
-      "hint_en": "See which payment signals trigger review.",
+      "hint_en": "Follow a USD 1,500 purchase through the blocklist and provider checks. Compare it with the recent average of USD 800.",
       "category": "Fraud Prevention",
-      "hint": "Inspect which signals in the evidence supplied by the host trigger manual review.",
+      "hint": "Follow a USD 1,500 purchase through the blocklist and provider checks. Compare it with the recent average of USD 800.",
       "examples": [
         {
           "id": "review-payment",
-          "name": "Review payment",
-          "name_en": "Review payment",
+          "name": "USD 1,500 vs. USD 800 average",
+          "name_en": "USD 1,500 vs. USD 800 average",
           "request": {
             "operation": "payment.decide",
             "type": "payment",
@@ -922,7 +969,8 @@
                 "action": "OPEN_REVIEW"
               }
             ]
-          }
+          },
+          "coverage_name": "Review payment"
         }
       ],
       "comparison": {
@@ -931,17 +979,18 @@
       }
     },
     {
-      "title": "Promotion abuse",
-      "title_en": "Promotion abuse",
+      "legacy_title": "Promotion abuse",
+      "title": "Coupon claims on shared devices",
+      "title_en": "Coupon claims on shared devices",
       "pipeline": "promotion_abuse",
-      "hint_en": "Inspect the conditions that flag suspected promotion abuse.",
+      "hint_en": "Three accounts have used this device in 24 hours. Lower accounts_24h to 2 and compare the claim decision.",
       "category": "Fraud Prevention",
-      "hint": "Check for repeat claims, blocked devices and multiple accounts within 24 hours.",
+      "hint": "Three accounts have used this device in 24 hours. Lower accounts_24h to 2 and compare the claim decision.",
       "examples": [
         {
           "id": "review-promotion-abuse",
-          "name": "Review promotion abuse",
-          "name_en": "Review promotion abuse",
+          "name": "Three accounts on one device",
+          "name_en": "Three accounts on one device",
           "request": {
             "operation": "claim_coupon",
             "already_claimed": false,
@@ -961,7 +1010,8 @@
                 "action": "CHECK_DEVICE_SHARING"
               }
             ]
-          }
+          },
+          "coverage_name": "Review promotion abuse"
         }
       ],
       "comparison": {
@@ -980,8 +1030,8 @@
       "examples": [
         {
           "id": "approve-verified-transfer",
-          "name": "Approve verified transfer",
-          "name_en": "Approve verified transfer",
+          "name": "Verified transfer of 1,250 yuan",
+          "name_en": "Verified transfer of 1,250 yuan",
           "request": {
             "operation": "transfer.submit",
             "transfer_id": "tx/7",
@@ -1009,7 +1059,8 @@
                 "probability": 0.8
               }
             }
-          ]
+          ],
+          "coverage_name": "Approve verified transfer"
         }
       ],
       "comparison": {
@@ -1154,108 +1205,155 @@
     },
     {
       "category": "Fraud Prevention",
-      "title": "Device risk lookup on Redis",
-      "title_en": "Device risk lookup on Redis",
+      "legacy_title": "Device risk lookup on Redis",
+      "title": "Sign-in device screening",
+      "title_en": "Sign-in device screening",
       "pipeline": "device_score",
       "requires_env": "CORINT_SCENARIO_REDIS_URL",
-      "hint_en": "Review devices scoring 80 or higher. Hold the request if the device has no score.",
-      "hint": "Review devices scoring 80 or higher. Hold the request if the device has no score.",
+      "hint_en": "Compare sign-ins at the 80-point review threshold. Try removing the device score and check why sign-in is put on hold.",
+      "hint": "Compare sign-ins at the 80-point review threshold. Try removing the device score and check why sign-in is put on hold.",
       "examples": [
         {
           "id": "known-device-score",
-          "name": "Known device",
-          "name_en": "Known device",
+          "name": "Device score at 79",
+          "name_en": "Device score at 79",
           "request": {
             "operation": "device.score",
-            "device_id": "known"
+            "device_id": "DEV-92B7F1",
+            "user_id": "USR-82043"
           },
           "expected": {
             "outcome": "PASS",
             "actions": [],
             "set": {
-              "risk_score": 12
+              "risk_score": 79
             }
-          }
+          },
+          "coverage_name": "Known device"
         },
         {
           "id": "device-score-at-threshold",
-          "name": "Score at the review threshold",
-          "name_en": "Score at the review threshold",
+          "name": "Device score reaches 80",
+          "name_en": "Device score reaches 80",
           "request": {
             "operation": "device.score",
-            "device_id": "flagged"
+            "device_id": "DEV-3A65C8",
+            "user_id": "USR-82043"
           },
           "expected": {
             "outcome": "REVIEW",
-            "actions": [],
+            "actions": [
+              {
+                "action": "REVIEW_SIGN_IN",
+                "params": {
+                  "user_id": "USR-82043",
+                  "device_id": "DEV-3A65C8",
+                  "risk_score": 80
+                }
+              }
+            ],
             "set": {
               "risk_score": 80
             }
-          }
+          },
+          "coverage_name": "Score at the review threshold"
         },
         {
           "id": "missing-device-score",
-          "name": "Device not in Redis",
-          "name_en": "Device not in Redis",
+          "name": "Device not yet scored",
+          "name_en": "Device not yet scored",
           "request": {
             "operation": "device.score",
-            "device_id": "unknown"
+            "device_id": "DEV-06D9E2",
+            "user_id": "USR-82043"
           },
           "expected": {
             "outcome": "HOLD",
-            "actions": []
-          }
+            "actions": [
+              {
+                "action": "REQUEST_DEVICE_SCORE",
+                "params": {
+                  "user_id": "USR-82043",
+                  "device_id": "DEV-06D9E2"
+                }
+              }
+            ]
+          },
+          "coverage_name": "Device not in Redis"
         }
       ]
     },
     {
       "category": "Fraud Prevention",
-      "title": "Refund frequency on ClickHouse",
-      "title_en": "Refund frequency on ClickHouse",
+      "legacy_title": "Refund frequency on ClickHouse",
+      "title": "Repeated refund requests",
+      "title_en": "Repeated refund requests",
       "pipeline": "refund_velocity",
       "requires_env": "CORINT_SCENARIO_CLICKHOUSE_URL",
-      "hint_en": "Review accounts with at least three refund requests in the last hour. Older requests do not count.",
-      "hint": "Review accounts with at least three refund requests in the last hour. Older requests do not count.",
+      "hint_en": "Before processing a refund, count the customer's previous requests in the past hour. Three or more trigger review. The current request is excluded.",
+      "hint": "Before processing a refund, count the customer's previous requests in the past hour. Three or more trigger review. The current request is excluded.",
       "examples": [
         {
           "id": "occasional-refund",
-          "name": "One recent refund",
-          "name_en": "One recent refund",
+          "name": "Two prior refund requests",
+          "name_en": "Two prior refund requests",
           "request": {
             "operation": "refund.velocity",
-            "subject": "occasional"
+            "request_id": "RF-59371",
+            "customer_id": "CUST-70431",
+            "amount_cents": 16900,
+            "currency": "CNY"
           },
           "expected": {
             "outcome": "PASS",
             "actions": [],
             "set": {
-              "requests_1h": 1
+              "requests_1h": 2
             }
-          }
+          },
+          "coverage_name": "One recent refund"
         },
         {
           "id": "frequent-refunds",
-          "name": "Three recent refunds",
-          "name_en": "Three recent refunds",
+          "name": "Three prior refund requests",
+          "name_en": "Three prior refund requests",
           "request": {
             "operation": "refund.velocity",
-            "subject": "frequent"
+            "request_id": "RF-59463",
+            "customer_id": "CUST-92816",
+            "amount_cents": 16900,
+            "currency": "CNY"
           },
           "expected": {
             "outcome": "REVIEW",
-            "actions": [],
+            "actions": [
+              {
+                "action": "REVIEW_REFUND_REQUEST",
+                "params": {
+                  "request_id": "RF-59463",
+                  "customer_id": "CUST-92816",
+                  "amount_cents": 16900,
+                  "currency": "CNY",
+                  "prior_requests": 3
+                }
+              }
+            ],
             "set": {
               "requests_1h": 3
             }
-          }
+          },
+          "coverage_name": "Three recent refunds"
         },
         {
           "id": "old-refunds-only",
-          "name": "Only older refunds",
-          "name_en": "Only older refunds",
+          "name": "Last request two hours ago",
+          "name_en": "Last request two hours ago",
           "request": {
             "operation": "refund.velocity",
-            "subject": "inactive"
+            "request_id": "RF-59502",
+            "customer_id": "CUST-65297",
+            "amount_cents": 16900,
+            "currency": "CNY"
           },
           "expected": {
             "outcome": "PASS",
@@ -1263,7 +1361,8 @@
             "set": {
               "requests_1h": 0
             }
-          }
+          },
+          "coverage_name": "Only older refunds"
         }
       ]
     }

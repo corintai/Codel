@@ -1,3 +1,4 @@
+import { yaml } from "@codemirror/lang-yaml"
 import { DesignButton } from "./components/design"
 import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { EditorView, lineNumbers, keymap } from "@codemirror/view"
@@ -27,8 +28,8 @@ const jsonView = [
   json(), inlineFold, foldGutter(), lineNumbers(), syntaxHighlighting(jsonColors), bracketMatching(), keymap.of(foldKeymap),
 ]
 
-export default function Editor({ source, onChange, onRun, label, busy }: {
-  source: string; onChange: (source: string) => void; onRun?: () => void; label: string; busy: boolean
+export default function Editor({ source, onChange, onRun, label, busy, policy }: {
+  source: string; onChange: (source: string) => void; onRun?: () => void; policy?: boolean; label: string; busy: boolean
 }) {
   const host = useRef<HTMLDivElement>(null)
   const initial = useRef(source)
@@ -42,7 +43,7 @@ export default function Editor({ source, onChange, onRun, label, busy }: {
       parent: host.current!,
       doc: initial.current,
       extensions: [
-        config.of([]), jsonView, history(), EditorView.lineWrapping,
+        config.of([]), policy ? [yaml(), lineNumbers(), bracketMatching(), syntaxHighlighting(jsonColors)] : jsonView, history(), EditorView.lineWrapping,
         keymap.of([
           { key: "Mod-Enter", run: () => { runRef.current?.(); return true } },
           { key: "Escape", run: current => { current.contentDOM.blur(); return true } },
@@ -55,7 +56,7 @@ export default function Editor({ source, onChange, onRun, label, busy }: {
     })
     view.current = editor
     return () => editor.destroy()
-  }, [config, onChange])
+  }, [config, onChange, policy])
 
   useLayoutEffect(() => {
     const editor = view.current!

@@ -449,6 +449,11 @@ func (p *runner) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, er
 func (p *runner) Record(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "record", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
 }
+// ExecuteResponse returns the execution ID, public decision and optional trusted diagnostics.
+func (p *runner) ExecuteResponse(facts any, asOf int64, trace bool) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "execute_response", "handle": p.handle, "facts": facts, "as_of": asOf, "trace": trace}, p.provider)
+}
+
 func (p *runner) RecordDetailed(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "record_detailed", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
 }

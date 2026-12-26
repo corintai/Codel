@@ -313,6 +313,22 @@ algorithm offline, supply a snapshot such as
 Catalog mode when supplied and exact matching otherwise. A snapshot with
 a conflicting mode fails the test.
 
+### Moving saved Playground requests to the current examples
+
+Use the stable pipeline and case IDs to load the updated sample before
+reapplying local edits. The CLI also recognizes the previous English labels.
+Older request bodies may fail to match a route. Previous recordings need
+their original policy and catalog to replay.
+
+| Pipeline | Request fields and source of evidence |
+|---|---|
+| `bureau_check` | Use the application ID **and** applicant ID from the same application, plus `channel`, `requested_cents` and `term_months`. MySQL supplies the three-month count. Four inquiries clear this check, five trigger review, and an unmatched pair requests a report from the originating channel. |
+| `card_velocity` | Use `card_token` instead of `subject`. Send the authorization request ID, amount in cents and currency. PostgreSQL counts declines in ten minutes, excluding approved and older attempts. |
+| `city_payment` | Send `payment_id` and `city_code`. A missing pair in RisingWave puts payment on hold. A known pair with zero prior successes requests location verification. |
+| `device_score` | Send `user_id` and `device_id`. Only Redis supplies the score. |
+| `refund_velocity` | Use `customer_id` instead of `subject` and include the pending refund request ID, amount in cents and currency. ClickHouse counts prior requests only. |
+| `export_data` | Send the employee ID in `subject` and the endpoint ID in `device_id`. The two HTTP checks are independent. |
+
 ## Find a language example
 
 Choose a domain and follow its links below. Each [Registry](../spec/0.1/registry.md)
@@ -418,7 +434,10 @@ In Decision, choose `corint / agent-governance` and **Model alert**. The
 [agent pipeline](../examples/policies/agent-governance/pipelines/agent.yaml) returns `REVIEW`
 at a risk score of 0.91. Open [the review decision](../examples/policies/agent-governance/pipelines/agent.yaml)
 to see the two intents and [the delivery configuration](../examples/config/agent-governance/bindings.yaml)
-to see their three destinations. Local mode in Codel Playground only returns the intents. Docker mode can deliver to a temporary Kafka broker.
+to see their three destinations. In Codel Playground, **Actions** shows the projected payload for each
+destination. Local mode previews only. Docker mode sends a committed
+decision to temporary Kafka and loopback HTTP receivers. Check receipt
+IDs, timings and broker read-back separately from the policy outcome.
 In `bindings.yaml`, look for `request_human_confirmation` in `destinations` on
 `agent_review_kafka` and `agent_review_http`. The notification route selects
 `reviewer_sms_http`. The `agent_state_sqlite` provider stores `agent_counters` in SQLite.

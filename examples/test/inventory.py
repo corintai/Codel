@@ -32,10 +32,15 @@ def groups(domain):
             ids.add(key)
         # An ID must never redirect a script that selects another case by name.
         for case in group["examples"]:
-            for name in (case["name"], case["name_en"]):
+            for name in (case["name"], case["name_en"], case.get("coverage_name")):
                 if name in ids and name != case["id"]:
                     raise ValueError(f"{path}: {group['pipeline']}: {case['id']} uses another case ID as a name: {name!r}")
     return rows
+
+
+def titles(group):
+    """Keep old command-line selectors when display labels change."""
+    return {group[k] for k in ("title", "title_en", "legacy_title") if k in group}
 
 
 def dependencies(group):

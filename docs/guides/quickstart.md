@@ -50,7 +50,7 @@ Inspect the last run or try a different input.
 - **Trace** shows each row the engine tried, in evaluation order. Only
   **Registry** starts collapsed. Select a row number to open the policy.
   The selected row shows the decision, output fields and actions.
-  For **Above 40%**, the first three rows miss. The first condition in
+  For **One yuan above 40%**, the first three rows miss. The first condition in
   row 4 is true, so `any` skips the credit score check. The trace marks
   that check as skipped within its group. **Filter** narrows the tree by
   expression, scope and result.
@@ -128,8 +128,8 @@ The **Resources** tab in a decision shows the features evaluated and calls recor
 actual execution. Select a binding or provider to inspect its declaration.
 
 Open **Resources** in the top navigation to browse providers across all
-four domains. Search for Redis, change the known device score to 90,
-choose **Save test data**, then open **Known device** and run it. Review
+four domains. Search for Redis, change the score for `DEV-92B7F1` to 90,
+choose **Save test data**, then open **Device score at 79** and run it. Review
 replaces the usual pass. **Reset defaults** restores this provider's
 values. These controls modify named synthetic inputs for SQLite, Redis,
 ClickHouse, Neo4j, MySQL, PostgreSQL and RisingWave. Changing a database
@@ -148,11 +148,12 @@ Stateful scenarios replay preceding cases in order. Only the edited step
 skips the example checks. Edits leave the repository untouched.
 
 Under **Fraud Prevention**, search for **Redis** to look up a device
-risk score. Set `device_id` to `known`, `flagged` or `unknown` to get
-a score of 12, a score of 80 or a missing value. Search for **ClickHouse**
-to count refund requests in the last hour. The accounts `occasional`,
-`frequent` and `inactive` have one, three and zero qualifying requests.
-A score of 80 or three recent refunds triggers review.
+risk score. Keep the user fixed and compare `DEV-92B7F1` (79 points),
+`DEV-3A65C8` (80 points) and `DEV-06D9E2` (no score). Review starts
+at 80. A missing score puts the sign-in on hold. Search for **ClickHouse**
+and compare customers `CUST-70431`, `CUST-92816` and `CUST-65297`.
+They have two, three and zero prior refund requests in the last hour.
+The third prior request triggers review of the pending refund.
 
 For Docker mode, install the Docker CLI and add `psql` to your PATH for
 PostgreSQL and RisingWave. On macOS install Colima. The first request
@@ -163,11 +164,10 @@ starts only the required services on loopback ports and loads synthetic
 data. Open the service name under **Containers** to see startup and
 cleanup times. Runs with no external dependencies need no containers.
 
-Search for **Model alert**, select it and run the simulation. After
-the explanation, the CLI runs the selected request with
-`execute --action-mode DISPATCH` against an isolated copy of the State
-from before that step. Earlier steps only prepare State. Playground
-checks that the decisions agree, consumes the message from the temporary
+Search for **Update for an external recipient**, select it and run the simulation. The CLI
+evaluates the selected request once. Playground passes the completed
+decision to `deliver-record`. Earlier steps only prepare State.
+Playground consumes the message from the temporary
 Kafka broker and compares the key, request ID, action and parameters
 with the receipt and expected payload. Expand **Consumed message** to
 inspect the event on `agent.disclosure.review`. Companion HTTP deliveries
@@ -207,7 +207,7 @@ including integration tests against the CLI.
 ## Steps
 
 1. From the repository root, run `./quickstart.sh`. Press Enter twice for
-   **Credit Risk → Loan underwriting**. The CLI builds on first use.
+   **Credit Risk → Loan affordability check**. The CLI builds on first use.
 2. Compare the cases. At 40% debt to income, the application gets
    `APPROVE`. At 40.01% it gets `REVIEW`.
 3. Press Enter for **Low debt burden**. Press `e`, select `installment`
@@ -256,7 +256,7 @@ bindings and evaluates requests. It does not install test data.
 
 Enter JSON values, including double quotes for strings. Edits stay in
 memory. Each rerun restores the preceding requests in a fresh State store.
-Try **Agent Governance → Invocation quota** and change the third request's
+Try **Agent Governance → Tool calls per task** and change the third request's
 `subject` to `"other"` to try a new task.
 
 Each case shows the actual outcome alongside the expected outcome.
@@ -294,9 +294,9 @@ them, use Docker instead. Keep production credentials out of the tour.
 
 | Scenario | Binding | Client | URL format |
 |---|---|---|---|
-| Credit bureau lookup | `CORINT_SCENARIO_MYSQL_URL` | `mysql` | `mysql://user:password@host:3306/database` |
-| Card testing detection | `CORINT_SCENARIO_POSTGRES_URL` | `psql` | `postgres://user:password@host:5432/database` |
-| Payment location | `CORINT_SCENARIO_RISINGWAVE_URL` | `psql` | `postgres://user:password@host:4566/database` |
+| Credit inquiry screening | `CORINT_SCENARIO_MYSQL_URL` | `mysql` | `mysql://user:password@host:3306/database` |
+| Card authorization after declines | `CORINT_SCENARIO_POSTGRES_URL` | `psql` | `postgres://user:password@host:5432/database` |
+| Payment in an unfamiliar city | `CORINT_SCENARIO_RISINGWAVE_URL` | `psql` | `postgres://user:password@host:4566/database` |
 
 The runner connects to the supplied database to create a separate
 `codel_test_…` database. It seeds only that new database and removes it

@@ -257,8 +257,35 @@ because operands and feature values can expose inputs.
 Use `--response --profile` for local debugging. It also includes a private
 `record` containing the full result, inputs, observations, events and
 profile. Keep this field out of client responses. With either output
-format, `--record FILE` saves the replay data separately. For fixture
-replay use ordinary `explain --fixture` without these diagnostic flags.
+format, `--record FILE` saves the replay data separately. Add
+`--failure-profile FILE` to save a private partial trace on runtime failure.
+The command still exits with an error. An input rejected before evaluation
+may have no trace.
+
+For an observation array, use `explain --offline --profile --fixture FILE`
+with the original Catalog and `--as-of` time. A missing call makes the
+comparison inconclusive. This mode never fetches data or commits State.
+
+To inspect outbound payloads, add `--plan-actions` to a live
+`explain --response --profile --bindings FILE` invocation. The private
+envelope contains the request ID, execution ID and projected parameters.
+Check for `plan_error` before delivery. A decision can already have committed
+State even if projection failed.
+
+`codel deliver-record --policy POLICY --bindings FILE --record PRIVATE_JSON --journal JOURNAL`
+**sends real actions**. Supply only a trusted, committed envelope generated
+by your host. A revision check cannot authenticate a record. Keep the
+same envelope and journal for retries to preserve the original delivery
+IDs. Never supply a downloaded project or client-submitted record.
+
+For strict offline regression checks, use `exact_decision` in a verify
+assertion to compare the full internal result, including ordered actions,
+parameters, reasons and output fields. Optional `rule_events` checks the
+ordered rule, score and veto events. The optional `resource_calls` array checks
+each recorded call in order, including the binding and full argument values.
+Changing a lookup key now fails a strict Playground assertion even if the
+fixture would return the same reply. An empty array asserts no events or
+calls of the corresponding type.
 
 ### Model verification and candidate checks
 

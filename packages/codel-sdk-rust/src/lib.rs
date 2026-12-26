@@ -174,6 +174,18 @@ impl Policy {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
+    /// Deliver a trusted host decision once per journal and request ID.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch_committed(
+        &self,
+        runtime: &Runtime,
+        decision: &Value,
+        request_id: &str,
+        execution_id: &str,
+        journal: &Path,
+    ) -> Result<Value> {
+        runtime.dispatch_committed(self.original(), decision, request_id, execution_id, journal)
+    }
     /// Allocate delivery IDs once. Keep the plan and call `send` again on retry.
     #[cfg(feature = "runtime")]
     pub fn plan_committed_actions<'a>(
@@ -545,6 +557,29 @@ impl Policy {
         observations: &[Observation],
         trace: bool,
     ) -> Result<Record> {
+        self.with_observations(observations, |provider| {
+            self.record_with(facts, as_of, provider, limits, trace)
+        })
+    }
+
+    /// Collect condition operands without touching live resources or writing State.
+    pub fn profile_observations(
+        &self,
+        facts: Value,
+        as_of: i64,
+        observations: &[Observation],
+        metrics: &Metrics,
+    ) -> Result<(Record, Vec<Value>, ExecutionDetails)> {
+        self.with_observations(observations, |provider| {
+            self.profile_detailed(facts, as_of, provider, metrics)
+        })
+    }
+
+    fn with_observations<T>(
+        &self,
+        observations: &[Observation],
+        evaluate: impl FnOnce(&dyn Provider) -> T,
+    ) -> Result<T> {
         let cursor = std::sync::Mutex::new(observations.iter());
         let missing = std::sync::OnceLock::new();
         let provider = |call: &Call| {
@@ -562,8 +597,8 @@ impl Policy {
                     .clone()),
             }
         };
-        let record = self.record_with(facts, as_of, &OrderedProvider(provider), limits, trace);
-        missing.into_inner().map_or(Ok(record), Err)
+        let result = evaluate(&OrderedProvider(provider));
+        missing.into_inner().map_or(Ok(result), Err)
     }
     /// Verify the baseline before evaluating a different revision without live I/O.
     pub fn compare_record(&self, candidate: &Policy, record: &Record) -> Result<Record> {
@@ -733,6 +768,18 @@ impl Policy {
 fn same_value(a: &Value, b: &Value) -> bool {
     if a == b {
         return true;
+    }
+    match (a, b) {
+        (Value::Array(xs), Value::Array(ys)) => {
+            return xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same_value(x, y));
+        }
+        (Value::Object(xs), Value::Object(ys)) => {
+            return xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .all(|(key, x)| ys.get(key).is_some_and(|y| same_value(x, y)));
+        }
+        _ => {}
     }
     let (number, integer) = if a.is_f64() { (a, b) } else { (b, a) };
     number.is_f64()

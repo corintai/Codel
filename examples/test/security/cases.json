@@ -3,19 +3,21 @@
   "groups": [
     {
       "category": "Data Security",
-      "title": "Data export",
-      "title_en": "Data export",
+      "legacy_title": "Data export",
+      "title": "Employee data export access",
+      "title_en": "Employee data export access",
       "pipeline": "export_data",
-      "hint_en": "The directory checks permission and the device service checks trust. Approved exports require masking and audit.",
-      "hint": "Check permission and device trust in parallel. A fallback response puts the export on hold during a service outage.",
+      "hint_en": "Compare the same export across employees. Check permission and device trust separately, then inspect the masking and audit actions.",
+      "hint": "Compare the same export across employees. Check permission and device trust separately, then inspect the masking and audit actions.",
       "examples": [
         {
           "id": "authorized-export",
-          "name": "Authorized export",
-          "name_en": "Authorized export",
+          "name": "Authorized employee on a trusted device",
+          "name_en": "Authorized employee on a trusted device",
           "request": {
             "operation": "data.export",
-            "subject": "staff"
+            "subject": "EMP-2086",
+            "device_id": "LAP-2057"
           },
           "expected": {
             "outcome": "APPROVE",
@@ -27,15 +29,17 @@
                 "action": "AUDIT_EXPORT"
               }
             ]
-          }
+          },
+          "coverage_name": "Authorized export"
         },
         {
           "id": "unrecognized-device",
-          "name": "Unrecognized device",
-          "name_en": "Unrecognized device",
+          "name": "Authorized employee on an untrusted device",
+          "name_en": "Authorized employee on an untrusted device",
           "request": {
             "operation": "data.export",
-            "subject": "untrusted"
+            "subject": "EMP-2086",
+            "device_id": "LAP-7803"
           },
           "expected": {
             "outcome": "REVIEW",
@@ -44,15 +48,17 @@
                 "action": "VERIFY_DEVICE"
               }
             ]
-          }
+          },
+          "coverage_name": "Unrecognized device"
         },
         {
           "id": "missing-permission",
-          "name": "Missing permission",
-          "name_en": "Missing permission",
+          "name": "Employee lacks export permission",
+          "name_en": "Employee lacks export permission",
           "request": {
             "operation": "data.export",
-            "subject": "outsider"
+            "subject": "EMP-5103",
+            "device_id": "LAP-2057"
           },
           "expected": {
             "outcome": "DECLINE",
@@ -61,15 +67,17 @@
                 "action": "DENY_EXPORT"
               }
             ]
-          }
+          },
+          "coverage_name": "Missing permission"
         },
         {
           "id": "service-unavailable",
-          "name": "Service unavailable",
-          "name_en": "Service unavailable",
+          "name": "Permission check unavailable",
+          "name_en": "Permission check unavailable",
           "request": {
             "operation": "data.export",
-            "subject": "offline"
+            "subject": "EMP-7291",
+            "device_id": "LAP-2057"
           },
           "expected": {
             "outcome": "HOLD",
@@ -84,22 +92,24 @@
                 "visibility": "PUBLIC"
               }
             ]
-          }
+          },
+          "coverage_name": "Service unavailable"
         }
       ]
     },
     {
-      "title": "Export approval",
-      "title_en": "Export approval",
+      "legacy_title": "Export approval",
+      "title": "Customer report release",
+      "title_en": "Customer report release",
       "pipeline": "data_export",
-      "hint_en": "Sensitive content needs DATA_SECURITY_OFFICER approval within 30 minutes. Large batches also need manager approval.",
-      "hint": "Check the destination and scan results. Sensitive exports need DATA_SECURITY_OFFICER approval within 30 minutes. Large exports also need manager approval.",
+      "hint_en": "Compare a large report with a confidential report. See when manager approval or a separate security sign-off is required.",
+      "hint": "Compare a large report with a confidential report. See when manager approval or a separate security sign-off is required.",
       "category": "Data Security",
       "examples": [
         {
           "id": "export-requires-review",
-          "name": "Export requires review",
-          "name_en": "Export requires review",
+          "name": "5,000 rows without manager approval",
+          "name_en": "5,000 rows without manager approval",
           "request": {
             "operation": "customer.export",
             "export_permitted": true,
@@ -123,12 +133,13 @@
                 "action": "REQUEST_MANAGER_APPROVAL"
               }
             ]
-          }
+          },
+          "coverage_name": "Export requires review"
         },
         {
           "id": "missing-security-approval",
-          "name": "Sensitive export still needs security approval after manager approval",
-          "name_en": "Sensitive export still needs security approval after manager approval",
+          "name": "Confidential report lacks security approval",
+          "name_en": "Confidential report lacks security approval",
           "request": {
             "operation": "customer.export",
             "export_permitted": true,
@@ -156,22 +167,24 @@
                 }
               }
             ]
-          }
+          },
+          "coverage_name": "Sensitive export still needs security approval after manager approval"
         }
       ]
     },
     {
-      "title": "Data protection",
-      "title_en": "Data protection",
+      "legacy_title": "Data protection",
+      "title": "Support reply redaction",
+      "title_en": "Support reply redaction",
       "pipeline": "data_protection",
-      "hint_en": "See when protected data must be held.",
+      "hint_en": "A support agent has case access. Toggle unmasked_personal_data to see when the reply must be masked and scanned again.",
       "category": "Data Security",
-      "hint": "Check ticket permissions and scan completeness, then decide whether to redact the data and scan it again.",
+      "hint": "A support agent has case access. Toggle unmasked_personal_data to see when the reply must be masked and scanned again.",
       "examples": [
         {
           "id": "hold-protected-data",
-          "name": "Hold protected data",
-          "name_en": "Hold protected data",
+          "name": "Reply contains unmasked data",
+          "name_en": "Reply contains unmasked data",
           "request": {
             "operation": "support.respond",
             "case_access": true,
@@ -192,7 +205,8 @@
                 "action": "MASK_AND_RESCAN"
               }
             ]
-          }
+          },
+          "coverage_name": "Hold protected data"
         }
       ],
       "comparison": {
@@ -201,17 +215,18 @@
       }
     },
     {
-      "title": "Privileged operations",
-      "title_en": "Privileged operations",
+      "legacy_title": "Privileged operations",
+      "title": "Admin role change approval",
+      "title_en": "Admin role change approval",
       "pipeline": "privileged_operation",
-      "hint_en": "Check the approvals required for a privileged operation.",
+      "hint_en": "An approved role change needs fresh authentication. Change mfa_age_seconds from 300 to 299 and compare the result.",
       "category": "Data Security",
-      "hint": "Check change authorization, two-person approval and whether 300 seconds have passed since the last MFA check.",
+      "hint": "An approved role change needs fresh authentication. Change mfa_age_seconds from 300 to 299 and compare the result.",
       "examples": [
         {
           "id": "hold-privileged-operation",
-          "name": "Hold privileged operation",
-          "name_en": "Hold privileged operation",
+          "name": "Authentication is 5 minutes old",
+          "name_en": "Authentication is 5 minutes old",
           "request": {
             "operation": "admin.role_change",
             "grant_current": true,
@@ -234,7 +249,8 @@
                 "action": "REQUIRE_MFA"
               }
             ]
-          }
+          },
+          "coverage_name": "Hold privileged operation"
         }
       ],
       "comparison": {
@@ -243,17 +259,18 @@
       }
     },
     {
-      "title": "Document access",
-      "title_en": "Document access",
+      "legacy_title": "Document access",
+      "title": "Project document access",
+      "title_en": "Project document access",
       "pipeline": "resource_access",
-      "hint_en": "Inspect how a document access request is authorized.",
+      "hint_en": "Start with a confidential report in the user's project. Change resource_project to test a cross-project request.",
       "category": "Data Security",
-      "hint": "Check the project boundary before looking up document permissions. Confidential documents also require administrator privileges.",
+      "hint": "Start with a confidential report in the user's project. Change resource_project to test a cross-project request.",
       "examples": [
         {
           "id": "approve-document-access",
-          "name": "Approve document access",
-          "name_en": "Approve document access",
+          "name": "Confidential report in same project",
+          "name_en": "Confidential report in same project",
           "request": {
             "operation": "document.read",
             "subject_project": "t1",
@@ -275,7 +292,8 @@
                 "action": "READ_DOCUMENT"
               }
             ]
-          }
+          },
+          "coverage_name": "Approve document access"
         }
       ],
       "comparison": {
@@ -327,6 +345,7 @@
               "spike": true,
               "min_mb": 100,
               "median_mb": 200,
+              "spread_mb": 82,
               "max_mb": 300,
               "average_mb": 200,
               "new_account_limit_hit": false

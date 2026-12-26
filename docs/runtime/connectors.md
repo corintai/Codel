@@ -283,7 +283,7 @@ Redis reads current data only. A lookup resolves its URL variable on
 first use, so a policy that skips the lookup can run without Redis.
 Activation still validates literal URLs and the key prefix. For example,
 the [device score binding](../../examples/config/fraud/bindings.yaml)
-uses `device_risk:` to read the key `device_risk:flagged` for a flagged device.
+uses `device_risk:` to read the key `device_risk:DEV-3A65C8` for a flagged device.
 
 | Feature source declaration | Command | Result |
 |---|---|---|

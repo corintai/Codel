@@ -2,7 +2,7 @@ import { createContext, useContext } from "react"
 import type { Catalog, Run, Selection } from "./model"
 import type { Place } from "./policyIndex"
 
-export const tabOrder = ["overview", "request", "raw", "trace", "resources", "compare"] as const
+export const tabOrder = ["overview", "trace", "resources", "actions", "compare", "raw", "request"] as const
 export type ResultTab = typeof tabOrder[number]
 const guides = ["guide", "code", "reference"]
 const runtimes = ["cli", "python", "typescript"]

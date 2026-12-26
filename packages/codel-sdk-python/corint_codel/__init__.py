@@ -101,6 +101,10 @@ class Policy:
     def revision(self):
         return self._revision
 
+    def execute_response(self, facts, as_of, *, trace=False):
+        """Return execution_id and public decision. Trace operands are for trusted diagnostics only."""
+        return _invoke("execute_response", self.provider, handle=self._handle, facts=facts, as_of=as_of, trace=trace)
+
     def execute(self, facts, as_of):
         return _invoke("execute", self.provider, handle=self._handle, facts=facts, as_of=as_of)
 

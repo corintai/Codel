@@ -1,16 +1,14 @@
 """One isolated simulator session. Stdin is a server-selected case, stdout is an NDJSON stream."""
-from contextlib import closing, ExitStack
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 from examples.test import scenario_databases as db, scenario_graph
 from examples.test.contracts import equal
@@ -24,7 +22,23 @@ from web.sessions import live_containers, local_socket
 
 
 class Receiver(Mock):
+    def reply(self, status, data):
+        key = self.headers.get("Idempotency-Key")
+        if key and hasattr(self, "received"):
+            self.received[key] = {"path": self.path, "method": self.command, "status": status,
+                                  "request": self.request_body, "response": data}
+        super().reply(status, data)
+
     def do_POST(self):
+        if self.headers.get("Idempotency-Key"):
+            from io import BytesIO
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            self.request_body = json.loads(body)
+            self.rfile = BytesIO(body)
+        self.receive()
+
+
+    def receive(self):
         if self.path not in ("/review", "/webhooks/review", "/v1/sms"):
             return super().do_POST()
         message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -71,6 +85,7 @@ class Runtime:
         self.offsets = {}
         self.graph_seed = None
         self.started = False
+        self.handler = type("SessionReceiver", (Receiver,), {"received": {}})
         self.routing = {}
         self.stage = "prepare"
 
@@ -173,26 +188,17 @@ class Runtime:
                     url = urlsplit(setting)
                     return f"{url.hostname}:{url.port}", setting
                 env[key] = self.provision(driver, start, changes)
+        self.handler.received.clear()
         self.routing = routes(domain)
         self.stage = "evaluating"
         emit(phase="evaluating")
 
-    def snapshot(self, env):
-        # Explain commits State. Dispatch starts at the same point as the
-        # selected step, including any earlier replayed quota reservations.
-        self.state = Path(env["CODEL_HOME"]) / "dispatch.sqlite"
-        quota = Path(env["CORINT_SCENARIO_QUOTA"])
-        if self.routing and quota.exists():
-            with closing(sqlite3.connect(quota)) as src, closing(sqlite3.connect(self.state)) as dest:
-                src.backup(dest)
-
-    def dispatch(self, cli, domain, env, request, record):
-        decision = record["result"]["Ok"]
-        pipelines = {e["path"][0] for e in record["trace"] if e["event"] == "row" and e["path"]}
-        targets = {action: route for p in pipelines for action, route in self.routing.get(p, {}).items()}
-        messages = [(a, targets[a["action"]]) for a in decision.get("actions", []) if a["action"] in targets]
-        if not messages:
+    def dispatch(self, cli, domain, env, output, result):
+        plan = output["dispatch_plan"]
+        if not plan:
             return []
+        routes_by_provider = {r["provider"]: r for actions in self.routing.values() for r in actions.values()}
+        messages = [(a, routes_by_provider[a["provider"]]) for a in plan if a["provider"] in routes_by_provider]
         topics = list(dict.fromkeys(r["topic"] for _, r in messages))
 
         def start(resources):
@@ -200,7 +206,9 @@ class Runtime:
             self.offsets = {topics[0]: 0}
             return broker, (broker, kafka)
 
-        broker, kafka = self.provision("kafka", start)
+        broker = ""
+        if topics:
+            broker, kafka = self.provision("kafka", start)
         for topic in topics:
             if topic not in self.offsets:
                 kafka("topics", "--create", "--topic", topic, "--partitions", "1", "--replication-factor", "1")
@@ -208,18 +216,31 @@ class Runtime:
         self.stage = "dispatching"
         emit(phase="dispatching")
         url = env["CORINT_SCENARIO_CHECKS"]
-        settings = dict(env, CORINT_SCENARIO_QUOTA=str(self.state), CODEL_AGENT_KAFKA=broker,
+        settings = dict(env, CODEL_AGENT_KAFKA=broker,
                         CODEL_TRANSFER_KAFKA=broker, CODEL_AGENT_WEBHOOK=url,
                         CODEL_AGENT_SMS=url, CODEL_TRANSFER_AUDIT=url)
-        request_id = "web-" + uuid4().hex
-        command = policy_command(cli, "execute", domain) + [
-            "--no-daemon", "--facts", "/dev/stdin", "--as-of", str(record["as_of"]),
-            "--action-mode", "DISPATCH", "--request-id", request_id,
-            "--journal", str(self.state.parent / "outbox.sqlite")]
-        report = json.loads(subprocess.check_output(command, env=settings, input=request.encode(),
+        request_id = output["request_id"]
+        command = policy_command(cli, "deliver-record", domain) + [
+            "--no-daemon", "--record", "/dev/stdin", "--journal", str(Path(env["CODEL_HOME"]) / "outbox.sqlite")]
+        overlay = Path(env["CODEL_HOME"]) / "policy"
+        if overlay.is_dir():
+            command[command.index("--policy") + 1] = overlay
+        report = json.loads(subprocess.check_output(command, env=settings, input=json.dumps(output).encode(),
                                                     stderr=subprocess.PIPE, timeout=60))
-        if report["complete"] is not True or not equal(report["decision"], decision):
-            raise RuntimeError("Dispatch did not complete with the expected decision.")
+        if report["execution_id"] != output["execution_id"] or report["request_id"] != request_id:
+            raise RuntimeError("Dispatch identity mismatch.")
+        result["receipts"] = report["dispatch_receipts"]
+        result["http"] = dict(self.handler.received)
+        for receipt in result["receipts"]:
+            if receipt["provider"] in routes_by_provider or receipt["status"] != "SUCCEEDED":
+                continue
+            received = result["http"].get(receipt["delivery_id"])
+            if not received or received["request"].get("request_id") != request_id:
+                raise RuntimeError("HTTP acknowledgement missing.")
+        if report["complete"] is not True:
+            raise RuntimeError("Delivery incomplete.")
+        if not topics:
+            return []
         self.stage = "verifying"
         emit(phase="verifying")
         receipts = {(r["action"], r["provider"]): r for r in report["dispatch_receipts"]}
@@ -257,12 +278,12 @@ def main():
     runtime = Runtime()
     try:
         for line in sys.stdin:
-            domain, group, steps, request, values, preview, keep = json.loads(line)
+            domain, group, steps, request, values, preview, keep, *options = json.loads(line)
             runtime.values = values
             runtime.stage = "prepare"
             try:
                 result = evaluate(Path(sys.argv[1]), domain, group, steps, request,
-                                  runtime, values, preview)
+                                  runtime, values, preview, *options)
             except (TimeoutError, subprocess.TimeoutExpired):
                 result = {"problem": runtime.stage, "status": 504}
             except RuntimeError as exc:
@@ -278,7 +299,7 @@ def main():
                     message = f"Cleanup failed ({type(exc).__name__})."
                     if stage:
                         message = f"{stage}: {result.get('error', 'failed')}. " + message
-                    result = {"problem": "cleanup", "error": message}
+                    result.update(problem="cleanup", error=message)
             emit(result=result)
             if not keep:
                 return

@@ -181,6 +181,7 @@ impl Cache {
                 .chain(catalog)
                 .for_each(resolve),
             Command::Explain {
+                failure_profile,
                 fixture,
                 bindings,
                 record,
@@ -189,6 +190,7 @@ impl Cache {
             } => fixture
                 .iter_mut()
                 .chain(bindings)
+                .chain(failure_profile)
                 .chain(record)
                 .chain(catalog)
                 .for_each(resolve),

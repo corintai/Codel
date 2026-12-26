@@ -23,7 +23,10 @@ so they need no Docker, server, credentials or network during replay.
 ## CLI
 
 On macOS or Linux (glibc), run these commands in Bash from the extracted
-folder to install the CLI release recorded in `version.txt`.
+folder to install the published CLI release recorded in `version.txt`.
+For an unpublished development build, use the executable that started
+Playground instead. The ZIP contains inputs, internal reasons and recorded
+resource responses. Treat it as private data.
 
 ```sh
 curl -fsSL https://corint.ai/codel/install | bash -s -- --version "$(cut -d ' ' -f 2 version.txt)"
@@ -63,6 +66,19 @@ Playground and export a new example to capture those responses.
 `codel explain` 命令重新计算。若新请求需要其他资源响应，请在 Playground
 中运行该请求后重新导出。
 
+
+## Decision Studio
+
+In the Codel workspace, choose **Import** and select the original ZIP.
+Studio replays the recorded case offline and asks before replacing your
+draft. Run the imported case again after editing the draft. A changed
+provider call may require a new recording. Studio keeps its own runtime
+bindings and ignores the bundled scripts.
+
+在 Decision Studio 的 Codel 工作区选择“导入”，直接选择 ZIP。离线回放
+通过并确认后，原草稿会备份。编辑策略后，可点击“离线验证当前草稿”。
+如果新策略需要未记录的资源调用，请重新导出。导入不会替换运行时绑定，
+也不会执行压缩包里的脚本。
 
 ## Revision History
 

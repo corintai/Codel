@@ -7,11 +7,13 @@ import * as zh from "./zh"
 export type Example = {
   id: string
   name_en: string
+  coverage_name?: string
   request: object
   expected: Decision
 }
 export type Scenario = {
   title_en: string
+  legacy_title?: string
   hint_en: string
   pipeline: string
   source: string
@@ -133,7 +135,12 @@ export type Progress = {
   phase?: "evaluating" | "dispatching" | "verifying"
 }
 export type ResponseData = {
-  problem?: "prepare" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
+  partial?: Omit<Execution,"result"> & {result: {Err: unknown; Ok?: never}}
+  http?: Record<string, object>
+  requestId?: string
+  plan?: {action: string; provider: string; params: object}[]
+  receipts?: {action: string; provider: string; delivery_id: string; status: string; error?: string; elapsed_us?: number; timestamp_ms?: number; attempts: number}[]
+  problem?: "prepare" | "planning" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
   deliveries?: { topic: string; provider: string; message: { delivery_id: string } }[]
   checks: { id: string; passed: boolean | null; outcome: string }[]
   usedFixtures?: string[]
@@ -143,7 +150,7 @@ export type ResponseData = {
   error?: string
   failed?: string
 }
-export type Run = Selection & ResponseData & { fixtures?: Overrides; mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
+export type Run = Selection & ResponseData & { draft?: Record<string, string>; fixtures?: Overrides; mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 export const Language = createContext("en-US")
@@ -206,8 +213,8 @@ export function searchHaystack(d: Domain, s: Scenario, c: Example) {
   const zhScenario = zh.scenarios[s.pipeline]
   return [
     d.id, d.title, zh.domains[d.id],
-    s.pipeline, s.title_en, s.hint_en, zhScenario?.[0], zhScenario?.[1],
-    c.id, c.name_en, zh.cases[c.id], c.expected.outcome, term(c.expected.outcome, "zh-CN"), term(c.expected.outcome, "en-US"),
+    s.pipeline, s.title_en, s.legacy_title, s.hint_en, zhScenario?.[0], zhScenario?.[1],
+    c.id, c.name_en, c.coverage_name, zh.cases[c.id], c.expected.outcome, term(c.expected.outcome, "zh-CN"), term(c.expected.outcome, "en-US"),
   ].filter(Boolean).join("\n").toLowerCase()
 }
 

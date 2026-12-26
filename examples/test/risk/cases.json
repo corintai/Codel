@@ -3,11 +3,12 @@
   "groups": [
     {
       "category": "Credit Risk",
-      "title": "Loan underwriting",
-      "title_en": "Loan underwriting",
+      "legacy_title": "Loan underwriting",
+      "title": "Loan affordability check",
+      "title_en": "Loan affordability check",
       "pipeline": "underwrite",
-      "hint_en": "CNY per month. (Existing debt + installment) / income gives the debt ratio. Compare 40% and 60%.",
-      "hint": "Add existing monthly payments to the new installment, then divide by monthly income. Compare debt ratios of exactly 40%, just over 40% and 60%.",
+      "hint_en": "Add existing repayments to the proposed installment. Compare monthly payments at 40% of income, one yuan above it and at 60%.",
+      "hint": "Add existing repayments to the proposed installment. Compare monthly payments at 40% of income, one yuan above it and at 60%.",
       "examples": [
         {
           "id": "low-debt-burden",
@@ -59,8 +60,8 @@
         },
         {
           "id": "above-40-percent",
-          "name": "Above 40%",
-          "name_en": "Above 40%",
+          "name": "One yuan above 40%",
+          "name_en": "One yuan above 40%",
           "request": {
             "operation": "credit.apply",
             "subject": "gold",
@@ -78,7 +79,8 @@
                 "action": "VERIFY_INCOME"
               }
             ]
-          }
+          },
+          "coverage_name": "Above 40%"
         },
         {
           "id": "at-60-percent",
@@ -179,11 +181,12 @@
     },
     {
       "category": "Credit Risk",
-      "title": "Credit estimate",
-      "title_en": "Credit estimate",
+      "legacy_title": "Credit estimate",
+      "title": "Preliminary credit estimate",
+      "title_en": "Preliminary credit estimate",
       "pipeline": "credit",
-      "hint_en": "See how income and a missing credit profile affect the credit estimate.",
-      "hint": "Look up the account's credit score and combine it with monthly income to find the limit. A missing credit profile skips the decision table.",
+      "hint_en": "Compare applicants with the same monthly income but different credit scores. Then try an applicant with no profile.",
+      "hint": "Compare applicants with the same monthly income but different credit scores. Then try an applicant with no profile.",
       "examples": [
         {
           "id": "high-limit",
@@ -275,11 +278,12 @@
     },
     {
       "category": "Credit Risk",
-      "title": "Risk-based pricing",
-      "title_en": "Risk-based pricing",
+      "legacy_title": "Risk-based pricing",
+      "title": "Loan term and autopay pricing",
+      "title_en": "Loan term and autopay pricing",
       "pipeline": "pricing",
-      "hint_en": "Compare the base rate, the term surcharge and the autopay discount in basis points.",
-      "hint": "Apply the term surcharge and then the autopay discount to the base annual rate. Each 100 basis points equals one percentage point.",
+      "hint_en": "Compare the same 24-month loan with and without automatic payments. Rates and discounts are in basis points.",
+      "hint": "Compare the same 24-month loan with and without automatic payments. Rates and discounts are in basis points.",
       "examples": [
         {
           "id": "preferred-short-term-rate",
@@ -306,8 +310,8 @@
         },
         {
           "id": "term-premium",
-          "name": "Term premium",
-          "name_en": "Term premium",
+          "name": "24 months without autopay",
+          "name_en": "24 months without autopay",
           "request": {
             "operation": "credit.price",
             "subject": "silver",
@@ -325,12 +329,13 @@
                 "action": "PRESENT_QUOTE"
               }
             ]
-          }
+          },
+          "coverage_name": "Term premium"
         },
         {
           "id": "combined-discounts",
-          "name": "Combined discounts",
-          "name_en": "Combined discounts",
+          "name": "24 months with autopay",
+          "name_en": "24 months with autopay",
           "request": {
             "operation": "credit.price",
             "subject": "silver",
@@ -348,7 +353,8 @@
                 "action": "PRESENT_QUOTE"
               }
             ]
-          }
+          },
+          "coverage_name": "Combined discounts"
         },
         {
           "id": "manual-pricing",
@@ -392,11 +398,12 @@
     },
     {
       "category": "Credit Risk",
-      "title": "Loan monitoring",
-      "title_en": "Loan monitoring",
+      "legacy_title": "Loan monitoring",
+      "title": "Late repayment follow-up",
+      "title_en": "Late repayment follow-up",
       "pipeline": "monitor",
-      "hint_en": "Look for repeated late payments in the past 90 days.",
-      "hint": "Compare the count and duration of late payments over 90 days. The minimum and median distinguish persistent delays from occasional ones. The on-time case excludes a late payment from 97 days ago.",
+      "hint_en": "Compare a single late payment with repeated delays and a payment 30 days overdue. Check the separate outcome for missing repayment history.",
+      "hint": "Compare a single late payment with repeated delays and a payment 30 days overdue. Check the separate outcome for missing repayment history.",
       "examples": [
         {
           "id": "on-time-payments",
@@ -506,83 +513,109 @@
     },
     {
       "category": "Credit Risk",
-      "title": "Credit bureau lookup on MySQL",
-      "title_en": "Credit bureau lookup on MySQL",
+      "legacy_title": "Credit bureau lookup on MySQL",
+      "title": "Credit inquiry screening",
+      "title_en": "Credit inquiry screening",
       "pipeline": "bureau_check",
-      "hint_en": "Compare a missing report with five or more recent credit inquiries.",
+      "hint_en": "Compare two applications for the same amount and term. The credit bureau reports show four and five inquiries in the past three months. Then try the branch application with no matching report.",
       "requires_env": "CORINT_SCENARIO_MYSQL_URL",
-      "hint": "Look up three months of inquiries by application ID. Five or more trigger manual review. A missing report puts the application on hold.",
+      "hint": "Compare two applications for the same amount and term. The credit bureau reports show four and five inquiries in the past three months. Then try the branch application with no matching report.",
       "examples": [
         {
           "id": "routine-inquiry",
-          "name": "Routine inquiry",
-          "name_en": "Routine inquiry",
+          "name": "4 inquiries in 3 months",
+          "name_en": "4 inquiries in 3 months",
           "request": {
             "operation": "bureau.check",
-            "subject": "demo-applicant",
-            "application_id": 1
+            "application_id": 2603180427,
+            "applicant_id": "CUST-814206",
+            "channel": "mobile_app",
+            "requested_cents": 3000000,
+            "term_months": 12
           },
           "expected": {
             "outcome": "PASS",
             "actions": [],
             "set": {
-              "inquiries_3m": 2
+              "inquiries_3m": 4
             }
-          }
+          },
+          "coverage_name": "Routine inquiry"
         },
         {
           "id": "frequent-inquiries",
-          "name": "Frequent inquiries",
-          "name_en": "Frequent inquiries",
+          "name": "5 inquiries in 3 months",
+          "name_en": "5 inquiries in 3 months",
           "request": {
             "operation": "bureau.check",
-            "subject": "demo-applicant",
-            "application_id": 6
+            "application_id": 2603180513,
+            "applicant_id": "CUST-327519",
+            "channel": "mobile_app",
+            "requested_cents": 3000000,
+            "term_months": 12
           },
           "expected": {
             "outcome": "REVIEW",
             "actions": [
               {
-                "action": "REVIEW_APPLICATION"
+                "action": "REVIEW_APPLICATION",
+                "params": {
+                  "application_id": 2603180513,
+                  "requested_cents": 3000000,
+                  "term_months": 12,
+                  "inquiries_3m": 5
+                }
               }
             ],
             "set": {
               "inquiries_3m": 5
             }
-          }
+          },
+          "coverage_name": "Frequent inquiries"
         },
         {
           "id": "no-report-found",
-          "name": "No report found",
-          "name_en": "No report found",
+          "name": "No matching report",
+          "name_en": "No matching report",
           "request": {
             "operation": "bureau.check",
-            "subject": "demo-applicant",
-            "application_id": 99999999
+            "application_id": 2603180638,
+            "applicant_id": "CUST-905173",
+            "channel": "branch",
+            "requested_cents": 8000000,
+            "term_months": 24
           },
           "expected": {
             "outcome": "HOLD",
             "actions": [
               {
-                "action": "REQUEST_DATA"
+                "action": "REQUEST_DATA",
+                "params": {
+                  "application_id": 2603180638,
+                  "applicant_id": "CUST-905173",
+                  "channel": "branch",
+                  "document": "CREDIT_BUREAU_REPORT"
+                }
               }
             ]
-          }
+          },
+          "coverage_name": "No report found"
         }
       ]
     },
     {
-      "title": "Credit eligibility",
-      "title_en": "Credit eligibility",
+      "legacy_title": "Credit eligibility",
+      "title": "Loan eligibility and model review",
+      "title_en": "Loan eligibility and model review",
       "pipeline": "credit_admission",
-      "hint_en": "Loan screening in cents. Above 40% debt skips inference. Above 50% declines.",
-      "hint": "Compare model calls and review parameters. A 40% debt ratio allows prediction, while 45% goes directly to review.",
+      "hint_en": "Compare 40% and 45% debt ratios. Check which request calls the model, then raise debt above 50% of income. Amounts are in cents.",
+      "hint": "Compare 40% and 45% debt ratios. Check which request calls the model, then raise debt above 50% of income. Amounts are in cents.",
       "category": "Credit Risk",
       "examples": [
         {
           "id": "approve-credit-application",
-          "name": "Approve credit application",
-          "name_en": "Approve credit application",
+          "name": "Debt payments at 40% of income",
+          "name_en": "Debt payments at 40% of income",
           "request": {
             "operation": "loan.apply",
             "applicant_id": "borrower_7",
@@ -610,7 +643,8 @@
                 "probability": 0.12
               }
             }
-          ]
+          ],
+          "coverage_name": "Approve credit application"
         },
         {
           "id": "review-at-45-percent",
@@ -644,17 +678,18 @@
       ]
     },
     {
-      "title": "Credit limit",
-      "title_en": "Credit limit",
+      "legacy_title": "Credit limit",
+      "title": "Verified credit line approval",
+      "title_en": "Verified credit line approval",
       "pipeline": "credit_limit",
-      "hint_en": "Check the amount the applicant can borrow.",
+      "hint_en": "Compare the requested credit line with the cap returned after income verification. Amounts are in cents.",
       "category": "Credit Risk",
-      "hint": "Fetch credit and payroll reports in parallel. Amounts are in cents. Request missing documents before proceeding.",
+      "hint": "Compare the requested credit line with the cap returned after income verification. Amounts are in cents.",
       "examples": [
         {
           "id": "approve-credit-limit",
-          "name": "Approve credit limit",
-          "name_en": "Approve credit limit",
+          "name": "Request an 8,000 yuan limit",
+          "name_en": "Request an 8,000 yuan limit",
           "request": {
             "operation": "credit_limit_request",
             "customer_id": "app/42",
@@ -676,7 +711,8 @@
             "set": {
               "limit_cents": 800000
             }
-          }
+          },
+          "coverage_name": "Approve credit limit"
         }
       ],
       "comparison": {
@@ -685,17 +721,18 @@
       }
     },
     {
-      "title": "Credit scoring",
-      "title_en": "Credit scoring",
+      "legacy_title": "Credit scoring",
+      "title": "Borrower repayment risk",
+      "title_en": "Borrower repayment risk",
       "pipeline": "credit_scoring",
-      "hint_en": "See how late payments and high utilization affect the score.",
+      "hint_en": "Check how two late payments and 80% credit utilization contribute to the score. Lower utilization_bps to 7000 and compare.",
       "category": "Credit Risk",
-      "hint": "Compare late payments, credit utilization in basis points and credit history in months.",
+      "hint": "Check how two late payments and 80% credit utilization contribute to the score. Lower utilization_bps to 7000 and compare.",
       "examples": [
         {
           "id": "decline-based-on-credit-score",
-          "name": "Decline based on credit score",
-          "name_en": "Decline based on credit score",
+          "name": "Two late payments and 80% utilization",
+          "name_en": "Two late payments and 80% utilization",
           "request": {
             "operation": "credit.score",
             "late_payments_12m": 2,
@@ -711,7 +748,8 @@
               }
             ],
             "actions": []
-          }
+          },
+          "coverage_name": "Decline based on credit score"
         }
       ],
       "comparison": {
@@ -720,17 +758,18 @@
       }
     },
     {
-      "title": "Exposure limits",
-      "title_en": "Exposure limits",
+      "legacy_title": "Exposure limits",
+      "title": "Credit line reservation",
+      "title_en": "Credit line reservation",
       "pipeline": "exposure_control",
-      "hint_en": "Check the proposed loan against existing exposure.",
+      "hint_en": "Add the pending reservation to the outstanding balance and the new request. Try one cent above the credit limit.",
       "category": "Credit Risk",
-      "hint": "Add existing exposure, pending amounts and the requested amount, all in cents.",
+      "hint": "Add the pending reservation to the outstanding balance and the new request. Try one cent above the credit limit.",
       "examples": [
         {
           "id": "review-exposure",
-          "name": "Review exposure",
-          "name_en": "Review exposure",
+          "name": "Pending holds push the total to the limit",
+          "name_en": "Pending holds push the total to the limit",
           "request": {
             "operation": "exposure.reserve",
             "account_id": "acct_4",
@@ -750,7 +789,8 @@
                 "action": "REVIEW_CONCENTRATION"
               }
             ]
-          }
+          },
+          "coverage_name": "Review exposure"
         }
       ],
       "comparison": {
@@ -759,17 +799,18 @@
       }
     },
     {
-      "title": "Delinquency management",
-      "title_en": "Delinquency management",
+      "legacy_title": "Delinquency management",
+      "title": "Routing overdue loans",
+      "title_en": "Routing overdue loans",
       "pipeline": "overdue_management",
-      "hint_en": "See when an overdue account needs review.",
+      "hint_en": "Try a loan 30 days past due. Mark the balance as disputed or contact as restricted and compare follow-up actions.",
       "category": "Credit Risk",
-      "hint": "Choose a response based on days past due, disputes and contact restrictions.",
+      "hint": "Try a loan 30 days past due. Mark the balance as disputed or contact as restricted and compare follow-up actions.",
       "examples": [
         {
           "id": "review-overdue-account",
-          "name": "Review overdue account",
-          "name_en": "Review overdue account",
+          "name": "30 days past due, no dispute",
+          "name_en": "30 days past due, no dispute",
           "request": {
             "operation": "arrears.route",
             "days_past_due": 30,
@@ -789,7 +830,8 @@
                 "action": "OPEN_SERVICING_REVIEW"
               }
             ]
-          }
+          },
+          "coverage_name": "Review overdue account"
         }
       ],
       "comparison": {
@@ -798,17 +840,18 @@
       }
     },
     {
-      "title": "Rating-based quotes",
-      "title_en": "Rating-based quotes",
+      "legacy_title": "Rating-based quotes",
+      "title": "Loan quote by credit grade",
+      "title_en": "Loan quote by credit grade",
       "pipeline": "risk_pricing",
-      "hint_en": "Change the credit grade or loan term and compare annual rates.",
+      "hint_en": "Start with grade B and a 24-month term. Change the term to 12 months to isolate the term premium.",
       "category": "Credit Risk",
-      "hint": "Change the credit grade or loan term in months and compare annual rates in basis points.",
+      "hint": "Start with grade B and a 24-month term. Change the term to 12 months to isolate the term premium.",
       "examples": [
         {
           "id": "approve-quote-based-on-rating",
-          "name": "Approve quote based on rating",
-          "name_en": "Approve quote based on rating",
+          "name": "Grade B, 24-month term",
+          "name_en": "Grade B, 24-month term",
           "request": {
             "operation": "credit.rate",
             "grade": "B",
@@ -830,7 +873,8 @@
             "set": {
               "rate_bps": 650
             }
-          }
+          },
+          "coverage_name": "Approve quote based on rating"
         }
       ],
       "comparison": {
@@ -840,15 +884,16 @@
     },
     {
       "category": "Credit Risk",
-      "title": "Loan renewal",
-      "title_en": "Loan renewal",
+      "legacy_title": "Loan renewal",
+      "title": "Loan renewal eligibility",
+      "title_en": "Loan renewal eligibility",
       "pipeline": "renewal",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
       "fixtures": {
         "neo4j": "guarantor_links"
       },
-      "hint_en": "Follow the eligibility checks before renewing a loan.",
-      "hint": "Review payments above the verified limit or risky guarantor links. Escalate after two consecutive referrals for the borrower. Approval resets the count and incomplete checks leave it unchanged.",
+      "hint_en": "Start with a monthly payment at 40% of income. Compare a one-yuan increase, a guarantor in default and missing consent.",
+      "hint": "Start with a monthly payment at 40% of income. Compare a one-yuan increase, a guarantor in default and missing consent.",
       "examples": [
         {
           "id": "monthly-payment-at-exactly-40-percent",

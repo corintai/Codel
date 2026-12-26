@@ -90,6 +90,20 @@ fn batch_requires_an_array_and_preserves_request_order() {
 }
 
 #[test]
+fn public_response_is_opt_in_and_does_not_include_the_private_record() {
+    with_policy(|id| {
+        for trace in [false, true] {
+            let req = json!({"op":"execute_response","trace":trace,"handle":id,"as_of":42,"facts":{"amount":1}});
+            let body = invoke(&req.to_string(), Some(reply))["ok"].take();
+            assert!(body["execution_id"].as_str().unwrap().starts_with("ex_"));
+            assert_eq!(body["decision"]["outcome"], "APPROVE");
+            assert_eq!(body.get("trace").is_some(), trace);
+            assert!(body.get("record").is_none());
+        }
+    });
+}
+
+#[test]
 fn record_replays_from_object_or_string_without_live_callbacks() {
     with_policy(|id| {
         for op in ["record", "record_json"] {

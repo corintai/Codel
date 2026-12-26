@@ -240,6 +240,8 @@ impl RuntimeConfig {
                     // Allocate once per provider, before the first attempt. The
                     // journal keeps this exact key through retries and upgrades.
                     delivery_id: codel_engine::generate_id(codel_engine::IdKind::Delivery)?,
+                    elapsed_us: None,
+                    timestamp_ms: None,
                     attempts: 0,
                     status: Status::Pending,
                     error: None,
@@ -278,6 +280,10 @@ struct Receipt {
     provider: String,
     destination: String,
     delivery_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elapsed_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timestamp_ms: Option<u64>,
     attempts: u32,
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -584,6 +590,58 @@ impl Runtime {
         self.resume(&journal, &mut entry)
     }
 
+    /// Journal an already committed host decision. Only use trusted records.
+    /// A retry must reuse both IDs and cannot replace the original decision.
+    pub fn dispatch_committed(
+        &self,
+        p: &Program,
+        decision: &V,
+        request_id: &str,
+        execution_id: &str,
+        path: &Path,
+    ) -> Result<V> {
+        if !valid(request_id)
+            || !valid(execution_id)
+            || request_id.len() > 256
+            || execution_id.len() > 256
+        {
+            return Err(binding("invalid delivery identity"));
+        }
+        let mut request = json!([
+            "committed",
+            self.config.state_namespace,
+            p.revision,
+            execution_id,
+            decision
+        ]);
+        request.sort_all_objects();
+        let request_hash = format!("committed:{}", digest(&request));
+        let journal = Journal::open(path, true)?;
+        if let Some(mut entry) = journal.get(request_id)? {
+            if entry.request_hash != request_hash {
+                return Err(err(
+                    "E_REQUEST_ID",
+                    "request ID already used for different input",
+                ));
+            }
+            return self.resume(&journal, &mut entry);
+        }
+        let mut entry = Entry {
+            execution_id: Some(execution_id.into()),
+            request_id: request_id.into(),
+            request_hash,
+            namespace: self.config.state_namespace.clone(),
+            phase: Phase::Committed,
+            decision: decision.clone(),
+            commit: None,
+            state_destination: None,
+            receipts: self.config.plan(p, decision)?,
+            failure: None,
+        };
+        journal.save(&entry)?;
+        self.resume(&journal, &mut entry)
+    }
+
     /// Resume one request ID without reloading a policy or repeating Service calls.
     pub fn recover_actions(&self, path: &Path, request_id: &str) -> Result<V> {
         let journal = Journal::open(path, true)?;
@@ -719,6 +777,7 @@ impl Runtime {
                 let r = &mut entry.receipts[i];
                 let until =
                     Instant::now() + Duration::from_millis(provider.timeout_ms.unwrap_or(10000));
+                let started = Instant::now();
                 match wait(until, target.send(&r.delivery_id, &body)) {
                     Ok(()) => r.status = Status::Succeeded,
                     Err(e) => {
@@ -730,6 +789,11 @@ impl Runtime {
                         r.error = Some(e.code);
                     }
                 }
+                r.elapsed_us = Some(started.elapsed().as_micros() as u64);
+                r.timestamp_ms = SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_millis() as u64);
                 journal.save(entry)?;
                 if entry.receipts[i].status != Status::Unknown {
                     break;

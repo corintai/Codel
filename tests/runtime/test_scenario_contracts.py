@@ -28,6 +28,14 @@ class ScenarioContracts(unittest.TestCase):
                     self.assertEqual(bool(comparison_text(domain, g)), len(g["examples"]) == 1)
                     self.assertEqual(bool(g.get("fixtures", {}).get("neo4j")), db.NEO4J in db.required([g]))
 
+    def test_renamed_scenarios_keep_cli_selectors(self):
+        for suite in self.suites.values():
+            for group in suite:
+                for title in (group["title"], group["title_en"], group.get("legacy_title", group["title"])):
+                    self.assertEqual(select_groups(suite, [title]), [group])
+        group, = select_groups(self.suites["risk"], ["Credit bureau lookup on MySQL"], "Frequent inquiries")
+        self.assertEqual(group["examples"][-1]["id"], "frequent-inquiries")
+
     def test_actions_and_reasons_are_exact(self):
         actions = reasons = 0
         for rows in self.suites.values():
@@ -45,11 +53,14 @@ class ScenarioContracts(unittest.TestCase):
                         reasons += 1
                         self.assertFalse(matches(dict(expected, reasons=[]), expected))
                         self.assertFalse(matches(dict(expected, reasons=[{"code": expected["reasons"][0]["code"]}]), expected))
+                    extra = deepcopy(expected)
+                    extra.setdefault("set", {})["unexpected"] = 1
+                    self.assertFalse(matches(extra, expected))
                     for key in expected.get("set", {}):
                         result = deepcopy(expected)
                         del result["set"][key]
                         self.assertFalse(matches(result, expected))
-        self.assertEqual((actions, reasons), (90, 43))
+        self.assertEqual((actions, reasons), (93, 43))
         self.assertFalse(matches({"outcome": "PASS", "actions": [{"action": "EXTRA"}]}, {"outcome": "PASS"}))
 
     def test_action_order_parameters_and_model_inputs(self):

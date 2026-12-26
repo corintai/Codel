@@ -10,9 +10,13 @@ export function downloadRun(item: Run) {
   return `{${response}"record": ${raw}${metadata === "{}" ? "}" : "," + metadata.slice(1)}`
 }
 
-export function suite(record: Execution, source: string) {
+export function suite(record: Execution, source: string, strict = false) {
   const { outcome, set, actions } = record.result.Ok
-  const assertion = {
+  const assertion = strict ? {
+    id: "playground_regression", exact_decision: record.result.Ok,
+    resource_calls: record.observations.map(({ call: { kind, id, binding, args } }) => ({ kind, id, binding, args })),
+    rule_events: record.trace.filter(e => ["rule", "score", "veto"].includes(e.event)),
+  } : {
     id: "playground_regression", outcome, set,
     required_actions: actions?.length ? [...new Set(actions.map(a => a.action))] : undefined,
   }

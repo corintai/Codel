@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 
-from web import fixtures, project
+from web import fixtures, project, sandbox
 from web.sessions import Sessions, session_id
 from examples.quickstart.engine import build
 from examples.test.contracts import equal, verify
@@ -33,6 +33,9 @@ def routes(domain):
 
 
 def catalog(cli):
+    help_text = subprocess.check_output([cli, "explain", "--help"], text=True)
+    if not all(flag in help_text for flag in ("--plan-actions", "--failure-profile")):
+        raise RuntimeError("Playground requires Codel 0.1.4 or newer. Rebuild with cargo build -p codel-cli.")
     domains = []
     for domain, title in DOMAINS.items():
         check_bindings(cli, domain)
@@ -106,21 +109,56 @@ def select(data, payload):
     raise ValueError("Unknown example")
 
 
+def frozen_preview(cli, data, payload):
+    domain, _, _ = select(data, payload)
+    if not isinstance(payload.get("baseline"), str):
+        raise ValueError("Expected a baseline record")
+    baseline = json.loads(payload["baseline"], object_pairs_hook=project.unique_object)
+    if (not isinstance(baseline, dict) or type(baseline.get("as_of")) is not int or
+            not isinstance(baseline.get("observations"), list)):
+        raise ValueError("Missing baseline time or observations")
+    with TemporaryDirectory(prefix="codel-preview-") as tmp:
+        root = Path(tmp)
+        draft = sandbox.overlay(domain, payload)
+        policy = sandbox.write_policy(tmp, sources(domain), draft) if draft else ROOT / "policies" / domain
+        tape = root / "observations.json"
+        tape.write_text(json.dumps(baseline["observations"]), encoding="utf-8")
+        config = ROOT / "config" / domain / "bindings.yaml"
+        catalog = root / "catalog.json"
+        catalog.write_bytes(subprocess.check_output([cli, "catalog", "project", "--offline"],
+                                                   input=config.read_bytes(), timeout=10))
+        command = [cli, "explain", "--profile", "--offline", "--no-daemon", "--policy", policy,
+                   "--catalog", catalog, "--fixture", tape, "--facts", "/dev/stdin",
+                   "--as-of", str(baseline["as_of"])]
+        proc = subprocess.run(command, input=payload["source"].encode(), capture_output=True,
+                              timeout=35, env={"CODEL_HOME": tmp})
+        if proc.returncode:
+            return {"error": proc.stderr.decode(errors="replace")}
+        record = json.loads(proc.stdout)
+        if record["revision"] != baseline.get("revision"):
+            return {"error": '{"code":"E_INCOMPARABLE"}'}
+        return {"record": record}
+
+
 def simulate(cli, data, payload):
     domain, group, steps = select(data, payload)
     if payload.get("mode") == "docker":
         raise ValueError("Docker jobs require a worker")
     return evaluate(cli, domain, group, steps, payload["source"], values=fixtures.validated(payload),
-                    preview=payload.get("preview") is True)
+                    preview=payload.get("preview") is True, verify_all=payload.get("verify") is True,
+                    draft=sandbox.overlay(domain, payload))
 
 
-def evaluate(cli, domain, group, steps, request, runtime=None, values=None, preview=False):
+def evaluate(cli, domain, group, steps, request, runtime=None, values=None, preview=False, verify_all=False, draft=None):
     # Send the editor's exact bytes so duplicate keys and numeric literals reach Codel.
     cmd = policy_command(cli, "explain", domain) + ["--no-daemon", "--profile", "--facts", "/dev/stdin"]
     checks = []
     used = set()
     with TemporaryDirectory(prefix="codel-web-") as tmp, ExitStack() as stack:
-        local = stack.enter_context(providers(Path(tmp), runtime.handler if runtime else Mock))
+        if draft:
+            cmd[cmd.index("--policy") + 1] = sandbox.write_policy(tmp, sources(domain), draft)
+        handler = sandbox.handler(runtime.handler if runtime else Mock, values or {})
+        local = stack.enter_context(providers(Path(tmp), handler))
         env = {k: local[k] for k in ("CORINT_SCENARIO_DB", "CORINT_SCENARIO_QUOTA",
                                      "CORINT_SCENARIO_CHECKS", "NO_PROXY", "no_proxy")}
         env["CODEL_HOME"] = tmp
@@ -130,21 +168,22 @@ def evaluate(cli, domain, group, steps, request, runtime=None, values=None, prev
             runtime.prepare(domain, group, env)
         for case in steps:
             source = request if case is steps[-1] else json.dumps(case["request"])
-            if runtime and not preview and case is steps[-1]:
-                runtime.snapshot(env)
+            failure = Path(tmp) / "failure.json"
             include_response = case is steps[-1] and not preview
-            proc = subprocess.run(cmd + (["--response"] if include_response else []),
+            proc = subprocess.run(cmd + ["--failure-profile", failure] + (["--response", "--plan-actions"] if include_response else []),
                                   input=source.encode(), capture_output=True, env=env, timeout=35)
             if proc.returncode:
-                return {"error": proc.stderr.decode(errors="replace").strip() or "CLI error",
+                return {"partial": json.loads(failure.read_bytes()) if failure.exists() else None,
+                        "error": proc.stderr.decode(errors="replace").strip() or "CLI error",
                         "failed": case["id"], "checks": checks}
             output = json.loads(proc.stdout)
-            record = output.pop("record") if include_response else output
+            record = output["record"] if include_response else output
             passed = None
             # Earlier steps can affect the current decision through State.
             if values:
                 used.update(fixtures.consumed(record, values, group))
-            if not used and equal(json.loads(source), case["request"]):
+                used.update(handler.used.intersection(values))
+            if (not used or verify_all) and equal(json.loads(source), case["request"]):
                 try:
                     verify(record, case)
                     passed = True
@@ -155,9 +194,18 @@ def evaluate(cli, domain, group, steps, request, runtime=None, values=None, prev
         if not preview:
             # Keep both payloads out of JavaScript's lossy integer conversion.
             result["recordJson"] = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-            result["responseJson"] = json.dumps(output, ensure_ascii=False, separators=(",", ":"))
-        if runtime and not preview:
-            result["deliveries"] = runtime.dispatch(cli, domain, env, request, record)
+            public = {k: output[k] for k in ("execution_id", "decision", "trace")}
+            result["responseJson"] = json.dumps(public, ensure_ascii=False, separators=(",", ":"))
+            result["requestId"] = output["request_id"]
+            result["plan"] = output.get("dispatch_plan", [])
+            if "plan_error" in output:
+                result.update(problem="planning", error=json.dumps(output["plan_error"]))
+            elif runtime:
+                try:
+                    result["deliveries"] = runtime.dispatch(cli, domain, env, output, result)
+                except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
+                    result["problem"] = runtime.stage
+                    result["error"] = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
     return result
 
 
@@ -185,7 +233,8 @@ class Handler(BaseHTTPRequestHandler):
         domain, group, steps = select(self.server.data, payload)
         key = session_id(payload)
         arguments = [domain, group, steps, payload["source"], fixtures.validated(payload),
-                     payload.get("preview") is True, bool(key)]
+                     payload.get("preview") is True, bool(key), payload.get("verify") is True,
+                     sandbox.overlay(domain, payload)]
         if not self.server.docker_slot.acquire(blocking=False):
             return self.send({}, 429)
         try:
@@ -247,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send({}, 403)
-        if self.path not in ("/api/run", "/api/session", "/api/project"):
+        if self.path not in ("/api/run", "/api/session", "/api/project", "/api/preview"):
             return self.send({}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({}, 415)
@@ -256,17 +305,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(10)
             length = int(self.headers.get("Content-Length", 0))
-            limit = 8 * 1024 * 1024 if self.path == "/api/project" else MAX_BODY
+            limit = 8 * 1024 * 1024 if self.path in ("/api/project", "/api/preview") else MAX_BODY
             if not 0 < length <= limit:
                 return self.send({}, 413)
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 return self.send({}, 400)
+            if self.path == "/api/preview":
+                return self.send(frozen_preview(self.server.cli, self.server.data, payload))
             if self.path == "/api/project":
                 domain, group, steps = select(self.server.data, payload)
                 try:
                     blob = project.archive(self.server.cli, self.server.data, domain, group, steps[-1],
-                                           payload["source"], payload.get("record"), sources(domain))
+                                           payload["source"], payload.get("record"),
+                                           {**sources(domain), **sandbox.overlay(domain, payload)})
                 except project.CatalogError:
                     return self.send({"error": "catalog"}, 500)
                 except subprocess.CalledProcessError:
@@ -286,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({}, 400)
         except (subprocess.TimeoutExpired, TimeoutError):
             return self.send({}, 504)
-        except OSError:
+        except (OSError, subprocess.CalledProcessError):
             return self.send({}, 500)
         finally:
             self.server.slots.release()

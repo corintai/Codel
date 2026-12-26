@@ -13,8 +13,8 @@ export const scenarioNotes: Record<string, [string, string]> = {
     "Check which repayments fall inside the observation window. Compare the rows for missing history, isolated delays and repeated delays.",
     "先确认哪些还款记录在观察窗口内，再比较缺失历史、偶发逾期和重复逾期的处理。"],
   bureau_check: [
-    "The application ID selects a single report. Compare a high inquiry count with a missing report to see why they need different outcomes.",
-    "申请编号用于查询单份征信报告。比较查询次数过多和查无报告的情况，观察为何两者需要不同处理。"],
+    "MySQL matches both application_id and applicant_id. Fewer than five inquiries clear this check only. At five or more, the review action includes the amount in cents and the loan term. A missing report puts the application on hold and prompts a request to the originating channel.",
+    "用申请编号和申请人编号在 MySQL 中匹配报告。查询少于 5 次仅代表通过这项初筛。达到 5 次时，人工复核任务会带上申请金额（分）和期限（月）。查不到匹配报告时，暂缓处理，并生成补件请求，要求原申请渠道提供征信报告。"],
   credit_admission: [
     "Check the screening step before opening the model call. The guard can skip inference when existing defaults or debt already determine the next step.",
     "先看准入筛查，再看模型调用。违约记录或负债已足以决定下一步时，前置条件可以跳过推理。"],
@@ -31,11 +31,11 @@ export const scenarioNotes: Record<string, [string, string]> = {
     "Trace the servicing rules before reading the final row. Compare the evidence needed to continue processing with the evidence that triggers review.",
     "先追踪贷后处置规则，再查看最终决策行。比较继续处理所需的信息与触发复核的证据。"],
   risk_pricing: [
-    "Change one dimension at a time. Follow the selected rate back to its decision table to see which grade and term combination matched.",
-    "每次只改变一个维度。从选中的利率回到决策表，查看命中的等级和期限组合。"],
+    "Change one dimension at a time. Follow the grade rules to the base rate, then check whether the term adds a premium.",
+    "每次只改变一个维度。查看信用等级规则如何确定基础利率，再看期限是否触发加价。"],
   renewal: [
-    "Follow the screening pipeline before income verification. Check when referral state is set or cleared and how a repeated referral changes the action.",
-    "先看筛查子流程，再看收入核验。检查何时记录或清除复核状态，以及连续转交复核如何改变后续动作。"],
+    "Follow the screening pipeline before income verification. Check when referral state is set or cleared and when a repeated referral sets escalate_review.",
+    "先看筛查子流程，再看收入核验。检查何时记录或清除复核状态，以及连续复核何时将 escalate_review 设为 true。"],
   transfer: [
     "Compare the event time with the time a transfer became visible. Follow the resulting aggregates and recipient evidence into the risk rules.",
     "区分交易发生时间与数据可见时间，查看由此得到的聚合值和收款人信息如何进入风险规则。"],
@@ -49,11 +49,11 @@ export const scenarioNotes: Record<string, [string, string]> = {
     "Use the graph result alongside the login history. Inspect which decision row takes priority when several risk indicators occur together.",
     "结合设备关系和登录历史，查看多个风险信号同时出现时哪一行决策优先。"],
   card_velocity: [
-    "The count uses both a time window and a status filter. Check why an approved transaction or an older decline does not increase the count.",
-    "计数同时受时间窗口和状态过滤约束。观察已通过交易或较早的拒绝记录为何不会增加计数。"],
+    "PostgreSQL counts declines by card token, excluding successful attempts and those older than ten minutes. The verification action identifies the pending authorization and its amount in cents.",
+    "PostgreSQL 按卡令牌统计近 10 分钟的拒绝记录，排除成功交易和更早的记录。验卡动作会带上本次授权编号和交易金额（分）。"],
   city_payment: [
-    "Compare a returned count of zero with a missing lookup. The first is evidence about recent activity, while the second leaves it unknown.",
-    "比较计数为零和查不到记录。前者说明近期没有同城成功支付，后者表示情况未知。"],
+    "RisingWave returns a seven-day count for the payment ID and city together. Change just the city code. A missing row requests data, while zero recorded payments trigger location verification.",
+    "RisingWave 按支付编号和城市代码联合查询近 7 天的同城成功支付笔数。只改城市代码试试。无匹配数据时请求补充记录，明确为 0 笔时才要求核验地点。"],
   account_takeover: [
     "Look for the first conclusive device check. Its position can save a login history read. Inspect skipped expressions to confirm the short circuit.",
     "找到最早可以直接判断的设备检查。它可以省去登录历史查询，在跳过的表达式中检查短路情况。"],
@@ -79,23 +79,23 @@ export const scenarioNotes: Record<string, [string, string]> = {
     "The same service checks each party separately. Compare the two responses, then follow the payer's previous anomaly into the escalation decision.",
     "同一服务分别核验双方。对比两次响应，查看付款人的上次异常如何影响本次升级处理。"],
   device_score: [
-    "Redis supplies a score by device ID. Compare a device at the threshold with an unknown device. A missing score cannot establish low risk.",
-    "Redis 按设备编号提供评分。比较恰好达到阈值的设备与未知设备。缺失评分无法证明风险较低。"],
+    "The sign-in supplies a user and device ID. Redis supplies the score. Set the same device to 79 and then 80 in Resources and compare the review action. An unscored device needs a fresh lookup.",
+    "登录请求提供用户和设备编号，评分来自 Redis。在资源页把同一设备的评分从 79 调到 80，比较复核动作。没有评分时先请求补充评分。"],
   refund_velocity: [
-    "Compare two accounts with different refund histories. Only requests in the one-hour window count toward review, even when older requests exist.",
-    "比较两个账户的退款记录。即使存在更早的退款，也只有一小时内的申请计入复核判断。"],
+    "ClickHouse counts earlier requests by customer. The pending refund is identified by request ID and amount in cents. Change the count from two to three in Resources and inspect the review action.",
+    "ClickHouse 按客户统计此前的退款申请。本次退款以申请编号和金额（分）标识。在资源页把同一客户的申请数从 2 调到 3，查看生成的复核动作。"],
   export_data: [
-    "Check the permission and device results separately. On approval, read the requested actions to see which protections still apply.",
-    "分别查看权限和设备检查结果。通过后继续查看动作，确认仍需执行的保护措施。"],
+    "Two HTTP checks run in parallel. The employee ID selects the permission record and the laptop ID selects the device record. Switch laptops without changing the employee.",
+    "两个 HTTP 查询并行执行。员工编号用于查询导出权限，电脑编号用于查询设备可信状态。保持员工不变，只切换电脑，比较审核结果。"],
   data_export: [
-    "The scan covers the whole payload. Compare the approval roles and their timestamps with the requirements of the selected row.",
-    "扫描覆盖完整导出内容。将审批角色和时间戳与命中决策行的要求逐项对照。"],
+    "The scan checks the report text. Confidential content requires security approval. More than 1,000 rows also require manager approval.",
+    "扫描服务检查报表文本。机密内容需要安全审批，超过 1000 条记录还需要主管批准。"],
   data_protection: [
     "Inspect the fields in the support response. Follow the rule that determines whether the response can be released or needs to wait.",
     "检查客服回复中的字段，跟踪判断可以发送还是需要暂缓的规则。"],
   privileged_operation: [
-    "Check the scope and lifetime of the requested change together with approval evidence. Inspect why a temporary grant may still be denied.",
-    "将临时变更的权限范围和有效期与审批证据对照，查看临时授权仍可能被拒绝的原因。"],
+    "Check the requester and approver IDs. They must differ. Even with approval, authentication at least five minutes old requires another MFA check.",
+    "对比申请人与审批人编号。两者必须不同。即使审批通过，距离上次认证达到 5 分钟仍需重新验证身份。"],
   resource_access: [
     "Project isolation is checked before querying the document grant. Compare the calls made for an in-project and an out-of-project request.",
     "查询文档授权前先检查项目隔离。对比项目内和跨项目请求分别触发了哪些调用。"],
@@ -103,8 +103,8 @@ export const scenarioNotes: Record<string, [string, string]> = {
     "Trace the network and session checks into the quota calculation. Inspect which evidence triggers review and when the flag is cleared.",
     "沿网络和会话检查进入配额计算，查看哪些证据触发复核，以及何时清除标记。"],
   agent_tool: [
-    "Permission to use the tool is only the first check. Inspect the content scan and disclosure score before examining the requested action.",
-    "工具使用权限是第一道检查。先看内容扫描和泄露风险评分，再查看请求的动作。"],
+    "A simulated HTTP service checks the tool grant and scans the draft. The demo model flags the phrase “external recipient”. The CONFIDENTIAL marker stops the request before model scoring.",
+    "模拟 HTTP 服务先核验工具权限，再扫描草稿。示例模型识别短语“external recipient”。带 CONFIDENTIAL 标记的草稿在模型评分前就会被拦截。"],
   quota: [
     "Quota is consumed when a call is authorized. Inspect the replayed steps to see why the third request cannot reserve another slot.",
     "授权时即消耗配额。查看回放的前序步骤，理解第三次请求为何无法再预留名额。"],

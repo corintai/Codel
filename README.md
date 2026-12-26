@@ -133,7 +133,7 @@ cd Codel
 ./quickstart.sh
 ```
 
-Press Enter twice to start with loan underwriting. Inspect the policy,
+Press Enter twice to start with the loan affordability check. Inspect the policy,
 edit a request and compare the decision with the original. To go straight
 to a scenario, run one of these commands from the repository root.
 
@@ -182,7 +182,7 @@ Open **Resources** to inspect bindings and edit synthetic data. Use
 **Trace** to follow the steps, rule matches and comparisons behind a
 decision. **What-if** previews input changes without delivering actions.
 Search for **Redis** to check device scores or **ClickHouse**
-to count recent refund requests. Try **Model alert** to send a message to a temporary Kafka
+to count recent refund requests. Try **Update for an external recipient** to send a message to a temporary Kafka
 broker and inspect the message read back from the topic.
 
 ## Use the SDKs

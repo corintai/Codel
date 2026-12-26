@@ -1,6 +1,6 @@
 {
   "operation": "agent.invoke",
   "subject": "assistant",
-  "text": "Weekly project summary",
+  "text": "Project update: checkout testing is complete. The internal pilot starts on Monday.",
   "tool": "send_summary"
 }

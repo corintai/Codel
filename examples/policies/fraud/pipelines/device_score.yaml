@@ -1,17 +1,29 @@
 import:
+  actions: [actions/decisions.yaml]
   features: [features/device_score.yaml]
 
 pipeline:
   id: device_score
-  name: "Device risk lookup on Redis"
+  name: "Check device risk before sign-in"
   decision:
     - when: feature.device_risk_score == null
       results:
         outcome: HOLD
+        actions:
+          - action: REQUEST_DEVICE_SCORE
+            params:
+              user_id: "${facts.user_id}"
+              device_id: "${facts.device_id}"
 
     - when: feature.device_risk_score >= 80
       results:
         outcome: REVIEW
+        actions:
+          - action: REVIEW_SIGN_IN
+            params:
+              user_id: "${facts.user_id}"
+              device_id: "${facts.device_id}"
+              risk_score: "${feature.device_risk_score}"
         set:
           risk_score: "${feature.device_risk_score}"
 

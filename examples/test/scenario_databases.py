@@ -20,6 +20,16 @@ else:
     from resources import container, defer_interrupts, handle_termination, wait_for_service
 
 MYSQL = "CORINT_SCENARIO_MYSQL_URL"
+# Synthetic application ID -> (applicant ID, inquiries in the last three months).
+# The third application has no matching report.
+BUREAU_REPORTS = {
+    2603180427: ("CUST-814206", 4),
+    2603180513: ("CUST-327519", 5),
+}
+CITY_HISTORY = {
+    "PAY-392810": ("CN-SHA", 4),
+    "PAY-394125": ("CN-HGH", 0),
+}
 POSTGRES = "CORINT_SCENARIO_POSTGRES_URL"
 RISINGWAVE = "CORINT_SCENARIO_RISINGWAVE_URL"
 REDIS = "CORINT_SCENARIO_REDIS_URL"
@@ -122,18 +132,26 @@ def fixture(key):
     if key == CLICKHOUSE:
         return (Path(__file__).parent / "fraud/clickhouse.sql").read_text()
     if key == MYSQL:
-        return """
-            CREATE TABLE credit_bureau_reports(application_id BIGINT PRIMARY KEY, inquiries_3m BIGINT);
-            INSERT INTO credit_bureau_reports VALUES (1, 2), (6, 5);
+        rows = ", ".join(f"({application}, '{applicant}', {count})"
+                         for application, (applicant, count) in BUREAU_REPORTS.items())
+        return f"""
+            CREATE TABLE credit_bureau_reports(
+                application_id BIGINT PRIMARY KEY,
+                applicant_id VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs NOT NULL,
+                inquiries_3m BIGINT NOT NULL
+            );
+            INSERT INTO credit_bureau_reports VALUES {rows};
         """
     if key == POSTGRES:
         return (Path(__file__).parent / "fraud/postgres.sql").read_text()
-    return """
+    rows = ", ".join(f"('{payment}', '{city}', {count})"
+                     for payment, (city, count) in CITY_HISTORY.items())
+    return f"""
         CREATE SCHEMA corint_features;
-        CREATE TABLE payments(payment_id VARCHAR PRIMARY KEY, n BIGINT);
+        CREATE TABLE payments(payment_id VARCHAR PRIMARY KEY, city_code VARCHAR, n BIGINT);
         CREATE MATERIALIZED VIEW corint_features."feature_fc_0RkMgAJ0yEy" AS
-          SELECT payment_id, n AS user_city_successful_payment_count_7d FROM payments;
-        INSERT INTO payments VALUES ('sim_pay_000001', 4), ('sim_pay_000067', 0);
+          SELECT payment_id, city_code, n AS user_city_successful_payment_count_7d FROM payments;
+        INSERT INTO payments VALUES {rows};
         FLUSH;
     """
 
@@ -254,11 +272,11 @@ def fixture_stack():
             raise RuntimeError("\n".join(failures)) from None
 
 
-def redis_fixture(stack, *, known=12, flagged=80, host_port=""):
+def redis_fixture(stack, *, known=79, flagged=80, host_port=""):
     cid, host = container(stack, "redis:7-alpine", 6379, {}, host_port)
     command = ["docker", "exec", cid, "redis-cli", "-e"]
     wait_for_service("Redis startup timed out", [*command, "PING"], 60)
-    subprocess.run([*command, "MSET", "device_risk:known", str(known), "device_risk:flagged", str(flagged)],
+    subprocess.run([*command, "MSET", "device_risk:DEV-92B7F1", str(known), "device_risk:DEV-3A65C8", str(flagged)],
                    capture_output=True, check=True, timeout=10)
     return "redis://" + host
 

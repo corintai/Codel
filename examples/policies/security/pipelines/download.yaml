@@ -132,7 +132,7 @@ pipeline:
           median_mb: "${feature.median_mb}"
           max_mb: "${feature.max_mb}"
           average_mb: "${feature.average_mb}"
-          spread_mb: "${feature.spread_mb}"
+          spread_mb: "${round(feature.spread_mb)}"
 
     - default: true
       results:

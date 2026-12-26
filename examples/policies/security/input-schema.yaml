@@ -8,6 +8,10 @@ fields:
   subject:
     type: STRING
     required: false
+  device_id:
+    type: STRING
+    required: false
+    description: Managed endpoint identifier supplied by the export session
   export_permitted:
     type: BOOLEAN
     required: false

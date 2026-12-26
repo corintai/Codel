@@ -77,12 +77,13 @@ provider:
     url: '${CORINT_SCENARIO_MYSQL_URL}'
     feature_sources:
       credit_bureau_reports:
-        description: "Credit bureau report summary for each application."
+        description: "Credit bureau report for the applicant on a loan application."
         fields:
           application_id: {type: INTEGER, description: "Application ID"}
+          applicant_id: {type: STRING, description: "Applicant ID on the bureau report"}
           inquiries_3m: {type: INTEGER, description: "Credit inquiries in the past three months"}
         lookup:
-          keys: [application_id]
+          keys: [application_id, applicant_id]
 
   - id: borrower_defaults_memory
     type: memory

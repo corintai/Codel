@@ -5,21 +5,19 @@ import { DesignInput } from "./components/DesignInput"
 import { DesignAlert, DesignBadge, DesignButton, DesignSelect } from "./components/design"
 import { JsonValue } from "./components/JsonView"
 import { JsonTokens } from "./components/Json"
-import { Expression, Scope } from "./links"
+import { boundaries } from "./boundaries"
+import { ConditionChanges } from "./ConditionChanges"
 import { useLabels, type Execution, type Run } from "./model"
 import { parameters, variant } from "./parameters"
-import { conditionDiff, useStatus } from "./analysis"
 import { readJob } from "./DockerStatus"
-import { objectDiff } from "./Result"
+import { Regression, objectDiff } from "./Result"
 import type { Session } from "./session"
 
 export function Changes({ before, after }: { before: Execution; after: Execution }) {
   const { t } = useLabels()
-  const status = useStatus()
   const names: Record<string, string> = {
     set: t("Output fields", "输出字段"), actions: t("Actions", "动作"), reasons: t("Reasons", "决策原因"),
   }
-  const changes = conditionDiff(before, after)
   const decision = objectDiff(JSON.stringify(before.result.Ok), JSON.stringify(after.result.Ok))
   return <>
     <div className="preview-outcome" role="status">
@@ -31,12 +29,7 @@ export function Changes({ before, after }: { before: Execution; after: Execution
       <h3>{names[d.key] ?? d.key}</h3>
       <code><JsonValue value={d.before}/> → <JsonValue value={d.after}/></code>
     </div>)}
-    <h3>{t("Changed conditions", "发生变化的条件")} <small>{changes.length}</small></h3>
-    {changes.map(({ condition, from, to }) => <div className="check-row" key={condition.key}>
-      <div className="check-header"><small><Scope path={condition.path}/></small>
-        <span>{status(from)} → <b data-state={to}>{status(to)}</b></span></div>
-      <Expression text={condition.source ?? ""} pipeline={condition.path[0] ?? ""}/>
-    </div>)}
+    <ConditionChanges before={before} after={after}/>
   </>
 }
 
@@ -48,18 +41,21 @@ export default function WhatIf({ run, apply, session }: {
   const { t, label } = useLabels()
   const fields = useMemo(() => parameters(run.source), [run.source])
   const [fieldId, select] = useMenu("field")
-  const field = fields.find(f => String(f.from) === fieldId) ?? fields.find(f => f.type === "number") ?? fields[0]
+  const field = fields.find(f => String(f.from) === fieldId) ?? fields.find(f => f.type === "number" && !/(?:^|[._])id$/i.test(f.path)) ?? fields[0]
   const key = field?.from
   const [edits, edit] = useState<Record<number, string>>({})
   const [sample, setSample] = useState<{ source: string; record?: Execution; error?: string }>()
   const [running, setRunning] = useState(false)
   const [manual, setManual] = useState<string>()
-  const [points, plot] = useState<{ value: string; outcome: string }[]>([])
+  const [points, plot] = useState<{ value: string; outcome: string; diagnostic?: string }[]>([])
+  const [count, progress] = useState(0)
+  const [ranges, range] = useState<Record<number, [string, string]>>({})
   const [scanning, scan] = useState(false)
   const mounted = useRef(true)
   const request = useRef<AbortController | null>(null)
   const source = variant(run.source, fields, edits)
-  const docker = run.mode === "docker"
+  const [frozen, freeze] = useState(true)
+  const docker = !frozen && run.mode === "docker"
   const automatic = !docker || session.reuse
   const current = source === run.source ? { record: run.record, error: undefined } : sample?.source === source ? sample : undefined
   const pending = useRef(false)
@@ -70,11 +66,11 @@ export default function WhatIf({ run, apply, session }: {
   async function evaluate(text: string): Promise<Execution> {
     const controller = new AbortController()
     request.current = controller
-    const response = await fetch("/api/run", {
+    const response = await fetch(frozen ? "/api/preview" : "/api/run", {
       signal: controller.signal,
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ domain: run.domain.id, pipeline: run.scenario.pipeline, case: run.example.id,
-        mode: run.mode, session: docker ? session.start() : undefined, fixtures: run.fixtures, source: text, preview: true }),
+        mode: run.mode, draft: run.draft, baseline: frozen ? run.recordJson ?? JSON.stringify(run.record) : undefined, session: docker ? session.start() : undefined, fixtures: run.fixtures, source: text, preview: true }),
     })
     if (!response.ok) throw new PreviewError(response.status === 429
       ? t("Playground is busy. Try again.", "Playground 忙，请重试。")
@@ -84,6 +80,8 @@ export default function WhatIf({ run, apply, session }: {
     if (!data.record) {
       let diagnostic
       try { diagnostic = JSON.parse(data.error) } catch { /* Plain stderr or a Docker failure. */ }
+      if (diagnostic?.code === "E_INCOMPARABLE")
+        throw new PreviewError(t("The recording cannot answer this request. Switch to fresh test data.", "原执行记录无法覆盖此次请求，请切换到重新读取测试数据。"))
       if (diagnostic?.code === "E_INPUT_SCHEMA") {
         const field = typeof diagnostic.field === "string" ? " · " + diagnostic.field : ""
         throw new PreviewError(t("Check the value against the input schema.", "请根据输入结构检查字段值。") + field)
@@ -119,39 +117,47 @@ export default function WhatIf({ run, apply, session }: {
   const number = Number(field.raw)
   const numeric = field.type === "number"
   const useSlider = numeric && Math.abs(number) < Number.MAX_SAFE_INTEGER / 2
-  const radius = Math.abs(number) || 10
-  const min = number - radius, max = number + radius
-  const integer = Number.isInteger(number)
-  const step = integer ? 1 : radius / 100
+  const date = field.type === "string" && /^\d{4}-\d{2}-\d{2}$/.test(original) && Number.isFinite(Date.parse(original))
+  const unit = date ? 86400000 : 1
+  const scale = date || Number.isInteger(number) ? 1 : 10 ** Math.min(6, Math.max(2, field.raw.split(".")[1]?.length ?? 2))
+  const center = date ? Date.parse(original) / unit : Math.round(number * scale)
+  const radius = date ? 365 : Math.abs(center) || 10 * scale
+  const display = (tick: number) => date ? new Date(tick * unit).toISOString().slice(0, 10) : String(tick / scale)
+  const upper = !date && center > 0 && Number.isSafeInteger(center * 6) ? center * 6 : center + radius
+  const [low, high] = ranges[key] ?? (date || useSlider ? [display(center - radius), display(upper)] : ["", ""])
+  const parse = (v: string) => date ? Date.parse(v) / unit : v ? Math.round(Number(v) * scale) : NaN
+  const min = parse(low), max = parse(high)
+  const valid = Number.isSafeInteger(min) && Number.isSafeInteger(max) && min < max && Number.isSafeInteger(max-min)
   function setValue(text: string) { edit({ ...edits, [key]: text }) }
   async function sweep() {
-    if (pending.current) return
+    if (pending.current || !valid) return
     pending.current = true
     plot([])
+    progress(0)
     scan(true)
-    const values = new Set(Array.from({ length: 7 }, (_, i) => {
-      const n = min + (max - min) * i / 6
-      return String(integer ? Math.round(n) : Number(n.toPrecision(6)))
-    }))
     try {
-      for (const point of values) {
-        if (!mounted.current) break
-        const text = variant(run.source, fields, { ...edits, [key]: point })!
-        let outcome = ""
+      const errors = new Map<number, string>()
+      const found = await boundaries(min, max, async tick => {
+        const text = variant(run.source, fields, { ...edits, [key]: display(tick) })!
         try {
           const record = text === run.source ? run.record! : await evaluate(text)
-          outcome = record.result.Ok.outcome
-        } catch { /* A sampled input can be outside the policy's accepted range. */ }
-        if (mounted.current) plot(prev => [...prev, { value: point, outcome }])
-      }
+          return record.result.Ok.outcome
+        } catch (e) {
+          errors.set(tick, e instanceof PreviewError ? e.message : t("Preview failed", "预览失败"))
+          return ""
+        }
+      }, n => { if (mounted.current) progress(n) }, () => !mounted.current)
+      if (mounted.current) plot(found.map(p => ({ value: display(p.n), outcome: p.outcome, diagnostic: errors.get(p.n) })))
     } finally {
       pending.current = false
       if (mounted.current) scan(false)
     }
   }
   return <div className="what-if">
-    <p>{t("Based on the last run. Previews use fresh state and never deliver actions or enter history.",
-      "以上次运行为基准。预览使用独立状态，不投递动作，不写入历史。")}</p>
+    <DesignSelect value={frozen ? "frozen" : "fresh"} disabled={running || scanning}
+      label={t("Preview data", "预览数据")} onChange={v => { freeze(v === "frozen"); setSample(undefined); plot([]) }}
+      options={[["frozen", t("Recorded time and responses", "原执行时间与资源响应")], ["fresh", t("Fresh test data", "重新读取测试数据")]]}/>
+    <small>{t("Previews never deliver actions.", "预览不会投递动作。")}</small>
     <div className="analysis-filter">
       <DesignSelect label={t("Input field", "输入字段")} value={String(key)} disabled={scanning}
         options={fields.map(f => [String(f.from), f.path])} onChange={v => { select(v); plot([]) }}/>
@@ -160,9 +166,15 @@ export default function WhatIf({ run, apply, session }: {
         <DesignInput aria-label={field.path} disabled={scanning} type={numeric ? "number" : "text"} value={value} step="any"
           onChange={e => setValue(e.target.value)}/>}
     </div>
-    {useSlider && <div className="slider-row">
-      <code>{min}</code><DesignInput type="range" disabled={scanning} min={min} max={max} step={step} aria-label={t("Adjust value", "调整数值")}
-        value={value || 0} onChange={e => setValue(e.target.value)}/><code>{max}</code>
+    {(useSlider || date) && <div className="analysis-filter">
+      {[low, high].map((v, i) => <label key={i}>{i ? t("Upper bound", "上限") : t("Lower bound", "下限")}
+        <DesignInput type={date ? "date" : "number"} step="any" disabled={scanning} value={v}
+          onChange={e => { range({ ...ranges, [key]: i ? [low,e.target.value] : [e.target.value,high] }); plot([]) }}/>
+      </label>)}
+    </div>}
+    {useSlider && valid && <div className="slider-row">
+      <code>{low}</code><DesignInput type="range" disabled={scanning} min={low} max={high} step={1/scale} aria-label={t("Adjust value", "调整数值")}
+        value={value || 0} onChange={e => setValue(e.target.value)}/><code>{high}</code>
     </div>}
     <small>{t("Original", "原值")} · <code><JsonTokens source={field.raw}/></code></small>
     {fields.filter(f => Object.hasOwn(edits, f.from) && f.from !== key).map(f =>
@@ -170,20 +182,23 @@ export default function WhatIf({ run, apply, session }: {
     <div className="tools">
       {(!automatic || current?.error) && <DesignButton disabled={running || !source || !!current?.record}
         onClick={() => { setSample(undefined); setManual(source) }}>{t("Preview", "运行预览")}</DesignButton>}
-      {useSlider && automatic && <DesignButton disabled={running || scanning || !source} onClick={() => void sweep()}>
-        {t("Sample range", "区间采样")}
+      {(useSlider || date) && automatic && <DesignButton disabled={!valid || running || scanning || !source} onClick={() => void sweep()}>
+        {t("Find boundaries", "探测临界值")}
       </DesignButton>}
       <DesignButton variant="ghost" disabled={scanning} onClick={() => { edit({}); plot([]) }}>{t("Reset all", "全部重置")}</DesignButton>
       <DesignButton variant="primary" disabled={running || scanning || !current?.record || source === run.source}
         onClick={() => apply(source!)}>{t("Apply to editor", "应用到编辑器")}</DesignButton>
     </div>
-    {(running || scanning) && <p role="status"><LoaderCircle size={14} className="spin"/> {t("Evaluating…", "正在计算…")}</p>}
+    {(running || scanning) && <p role="status"><LoaderCircle size={14} className="spin"/> {t("Evaluating…", "正在计算…")} {scanning && count}</p>}
+    {!!points.length && <small>{t("Observed samples only. Narrow changes between samples may be missed.", "仅展示实际采样结果，采样点之间的短区间可能遗漏。")}</small>}
     {!!points.length && <div className="samples">{points.map(p =>
-      <button key={p.value} disabled={scanning} aria-pressed={value === p.value} onClick={() => setValue(p.value)}>
+      <button key={p.value} title={p.diagnostic} disabled={scanning} aria-pressed={value === p.value} onClick={() => setValue(p.value)}>
         <code>{p.value}</code>{p.outcome ? <DesignBadge value={p.outcome}/> : t("Error", "错误")}
       </button>)}</div>}
+    {!!points.length && points.every(p => p.diagnostic) && <DesignAlert danger>{points[0].diagnostic}</DesignAlert>}
     {!source && <DesignAlert danger>{t("Enter a valid JSON number.", "请输入有效的 JSON 数字。")}</DesignAlert>}
     {current?.error && <DesignAlert danger>{current.error}</DesignAlert>}
+    {current?.record && source && source !== run.source && <Regression run={{ ...run, source, record: current.record, recordJson: undefined }}/> }
     {current?.record && <Changes before={run.record!} after={current.record}/>}
   </div>
 }

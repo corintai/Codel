@@ -96,6 +96,15 @@ test("Local mode can discover all providers, including nested Docker dependencie
   assert.deepEqual(filter({}).drivers, ["clickhouse", "http", "kafka", "memory", "mysql", "neo4j", "postgres", "redis", "risingwave", "sqlite"])
   assert.deepEqual(filter({ resource: "graph" }).drivers, ["neo4j"])
   assert.equal(filter({ query: "PostgreSQL" }).count, 2)
+  assert.equal(filter({ query: "Credit bureau lookup on MySQL" }).count, 3)
+  assert.equal(filter({ query: "贷前征信初筛" }).count, 3)
+  assert.equal(filter({ query: "Model alert" }).count, 1)
+  const zh = await vite.ssrLoadModule("/src/zh.ts")
+  for (const { groups } of domains) for (const g of groups) {
+    assert.ok(zh.scenarios[g.pipeline]?.every(Boolean), g.pipeline)
+    assert.doesNotMatch(g.title_en, /Redis|MySQL|ClickHouse|PostgreSQL|RisingWave/)
+    for (const c of g.examples) assert.ok(zh.cases[c.id], c.id)
+  }
   for (const [driver, count] of Object.entries({ redis: 3, clickhouse: 3, neo4j: 24, mysql: 3, postgres: 2, risingwave: 3 })) {
     assert.equal(filter({ driver }, {}).count, count)
     for (const docker of [false, true]) {
@@ -173,4 +182,29 @@ test("run exports keep exact numeric tokens from the CLI", () => {
   assert.deepEqual(JSON.parse(withResponse).response, JSON.parse(responseJson))
   assert.deepEqual(JSON.parse(downloadRun(run)).record, run.record)
   assert.equal(JSON.parse(downloadRun({ ...run, record: undefined })).record, undefined)
+})
+
+test("boundary search isolates both loan transitions without crossing failed probes", async () => {
+  const { boundaries } = await import("./src/boundaries.ts")
+  const seen = new Set()
+  const sampled = await boundaries(0, 6000, async n => {
+    assert.ok(!seen.has(n))
+    seen.add(n)
+    return !n ? "" : n <= 2000 ? "APPROVE" : n < 4000 ? "REVIEW" : "DECLINE"
+  }, () => {}, () => false)
+  assert.ok(seen.size <= 72)
+  assert.deepEqual(sampled.map(p => p.n), [0, 1999, 2000, 2001, 2002, 3998, 3999, 4000, 4001])
+  assert.equal(sampled[0].boundary, false)
+  assert.deepEqual(await boundaries(0, 10, async () => "FAIL", () => {}, () => true), [])
+})
+
+test("strict suite preserves actions, reasons and rule scoring, excluding cache events", () => {
+  const decision = { outcome: "REVIEW", actions: [{ action: "SHOW", params: { name: "offer" } }],
+    reasons: [{ code: "HIGH", visibility: "INTERNAL" }], set: { score: 42 } }
+  const trace = [{ event: "reuse" }, { event: "rule", data: { matched: true } }, { event: "score", data: { total: 42 } }]
+  const call = { kind: "lookup", id: "inquiries_3m", binding: "credit_bureau_reports", args: { key: { applicant_id: "CUST-123", application_id: 42 } } }
+  const assertion = JSON.parse(suite({ result: { Ok: decision }, trace, observations: [{ call }], as_of: 1 }, "{}", true)).assertions[0]
+  assert.deepEqual(assertion.exact_decision, decision)
+  assert.deepEqual(assertion.rule_events, trace.slice(1))
+  assert.deepEqual(assertion.resource_calls, [call])
 })

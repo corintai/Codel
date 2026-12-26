@@ -31,6 +31,10 @@ def archive(cli, data, domain, group, case, source, raw, files):
         raise ValueError("Invalid execution")
     if not equal(json.loads(source, object_pairs_hook=unique_object), record["facts"]):
         raise ValueError("Request does not match the record")
+    # The profile is an optional local diagnostic, not replay evidence.
+    if "profile" in record:
+        record.pop("profile")
+        raw = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
     config = ROOT / "config" / domain / "bindings.yaml"
     if config.is_symlink() or not config.resolve().is_relative_to((ROOT / "config").resolve()):
         raise ValueError("Expected local example bindings")
@@ -51,6 +55,15 @@ def archive(cli, data, domain, group, case, source, raw, files):
         result = subprocess.run([cli, "replay", "--offline", "--no-daemon", "--policy", "policy",
                                  "--catalog", "catalog.json", "--record", "record.json"],
                                 cwd=root, capture_output=True, check=True, timeout=35)
+        # An edited event may select another route in the same Registry.
+        pipeline = next((event["path"][0] for event in record.get("trace", []) if event.get("path")), group["pipeline"])
+        entry = group["source"]
+        if pipeline != group["pipeline"]:
+            info = subprocess.check_output([cli, "inspect", "--offline", "--no-daemon", "--policy", "policy",
+                                            "pipeline." + pipeline], cwd=root, timeout=35)
+            entry = json.loads(info)["node"]["source"]
+            if entry not in files:
+                raise ValueError("Unknown execution entry")
     buf = BytesIO()
     with ZipFile(buf, "w", compression=ZIP_DEFLATED) as bundle:
         bundle.writestr("README.md", (ROOT.parent / "docs/guides/playground-export.md").read_bytes())
@@ -65,6 +78,6 @@ def archive(cli, data, domain, group, case, source, raw, files):
         bundle.writestr("observations.json", json.dumps(record["observations"], ensure_ascii=False, indent=2))
         bundle.writestr("as-of.txt", str(record["as_of"]))
         bundle.writestr("version.txt", data["version"])
-        bundle.writestr("scenario.json", json.dumps(dict(domain=domain, pipeline=group["pipeline"],
-                                                       file="policy/" + group["source"], case=case["id"]), indent=2))
+        bundle.writestr("scenario.json", json.dumps(dict(domain=domain, pipeline=pipeline,
+                                                       source_pipeline=group["pipeline"], file="policy/" + entry, case=case["id"]), indent=2))
     return buf.getvalue()

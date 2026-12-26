@@ -164,6 +164,17 @@ enum Command {
         #[arg(long)]
         journal: Option<PathBuf>,
     },
+    /// Send real Actions from a trusted, already committed --plan-actions response. Never accept untrusted input.
+    DeliverRecord {
+        #[command(flatten)]
+        policy: PolicyArgs,
+        #[arg(long)]
+        bindings: PathBuf,
+        #[arg(long)]
+        record: PathBuf,
+        #[arg(long)]
+        journal: PathBuf,
+    },
     /// Inspect a request or list pending request IDs. No network calls.
     ActionStatus {
         #[arg(long)]
@@ -214,11 +225,17 @@ enum Command {
         #[command(flatten)]
         evaluation: Evaluation,
         /// Include the execution tree, condition operands, timings and cache metrics in stdout.
-        #[arg(long, conflicts_with = "fixture")]
+        #[arg(long, conflicts_with_all = ["fixture_case","strict_evidence"])]
         profile: bool,
         /// Return execution ID, public decision and trace. With --profile, also include the private profiled record.
         #[arg(long, conflicts_with = "fixture")]
         response: bool,
+        /// Include projected provider payloads for optional delivery. Does not send.
+        #[arg(long, requires_all=["profile","response","bindings"])]
+        plan_actions: bool,
+        /// Save private diagnostics on evaluation failure. Exit status remains nonzero.
+        #[arg(long, requires = "profile")]
+        failure_profile: Option<PathBuf>,
         /// Write the record to this path, relative to the working directory.
         #[arg(long)]
         record: Option<PathBuf>,
@@ -861,6 +878,38 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             }
             Ok(result)
         }
+        Command::DeliverRecord {
+            policy,
+            bindings,
+            record,
+            journal,
+        } => {
+            let policy = policy.load()?;
+            let body: Value = serde_json::from_slice(&fs::read(record)?)?;
+            if body["trace"]["revision"] != policy.revision()
+                || body["record"]["revision"] != policy.revision()
+            {
+                return Err("record revision mismatch".into());
+            }
+            let decision = &body["record"]["result"]["Ok"];
+            if codel::Execution::public_decision(decision)? != body["decision"]
+                || policy.simulate_actions(&bindings, decision)?["dispatch_plan"]
+                    != body["dispatch_plan"]
+            {
+                return Err("record or action plan mismatch".into());
+            }
+            let mut report = policy.dispatch_committed(
+                &codel::Runtime::load(&bindings)?,
+                decision,
+                body["request_id"].as_str().ok_or("missing request ID")?,
+                body["execution_id"]
+                    .as_str()
+                    .ok_or("missing execution ID")?,
+                &journal,
+            )?;
+            report["decision"] = body["decision"].clone();
+            Ok(report)
+        }
         Command::ActionStatus {
             journal,
             request_id,
@@ -1018,6 +1067,8 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             bindings,
             profile,
             response,
+            plan_actions,
+            failure_profile,
         } => {
             let (policy, input, time) = evaluation.load_raw(identity)?;
             let policy = if let Some(path) = catalog {
@@ -1045,21 +1096,37 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     .into());
             }
             let rec: codel::RuntimeRecord = if let Some(path) = fixture {
-                history::simulate(
-                    &policy,
-                    input,
-                    &time,
-                    &path,
-                    fixture_case.as_deref(),
-                    strict_evidence,
-                    identity,
-                )?
-                .into()
+                if profile {
+                    let bytes = input_bytes(&path, identity, "fixture_sha256")?;
+                    let observations: Vec<codel::Observation> = codel::strict_json(&bytes)?;
+                    let metrics = codel::Metrics::default();
+                    let (mut record, events, details) = policy.profile_observations(
+                        policy.parse_facts(&input)?,
+                        time.as_of,
+                        &observations,
+                        &metrics,
+                    )?;
+                    policy.retain_record_numbers(&mut record, &input)?;
+                    diagnostics = Some(json!({"events":events,"metrics":metrics.snapshot(),
+                        "registry":details.registry,"pipeline":details.pipeline,"truncated":details.truncated}));
+                    record.into()
+                } else {
+                    history::simulate(
+                        &policy,
+                        input,
+                        &time,
+                        &path,
+                        fixture_case.as_deref(),
+                        strict_evidence,
+                        identity,
+                    )?
+                    .into()
+                }
             } else if let Ok(facts) = policy.parse_facts(&input) {
                 let runtime = if offline {
                     None
                 } else {
-                    evaluation.runtime(&policy, bindings, home)?
+                    evaluation.runtime(&policy, bindings.clone(), home)?
                 };
                 let mut tape: codel::RuntimeRecord = if response || profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
@@ -1102,7 +1169,14 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             if let Some(path) = record {
                 fs::write(path, serde_json::to_vec(&rec)?)?;
             }
-            rec.record.result.as_ref().map_err(Clone::clone)?;
+            if let Err(error) = &rec.record.result {
+                if let (Some(path), Some(profile)) = (failure_profile, diagnostics.as_ref()) {
+                    let mut tape = json!(rec);
+                    tape["profile"] = profile.clone();
+                    fs::write(path, serde_json::to_vec(&tape)?)?;
+                }
+                return Err(error.clone().into());
+            }
             let recording = || {
                 let mut tape = json!(rec);
                 if let Some(diagnostics) = diagnostics {
@@ -1114,6 +1188,16 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let mut body = policy.decision_response(execution, &rec.record, details)?;
                 if profile {
                     body["record"] = recording();
+                    if plan_actions {
+                        let path = bindings.as_deref().ok_or("missing bindings")?;
+                        body["request_id"] = json!(codel::generate_id(codel::IdKind::Request)?);
+                        // Evaluation and State commit already succeeded. Surface a
+                        // projection error without discarding their evidence.
+                        match policy.simulate_actions(path, &body["record"]["result"]["Ok"]) {
+                            Ok(mut plan) => body["dispatch_plan"] = plan["dispatch_plan"].take(),
+                            Err(error) => body["plan_error"] = json!(error),
+                        }
+                    }
                 }
                 Ok(body)
             } else {

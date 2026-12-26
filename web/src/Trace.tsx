@@ -7,7 +7,7 @@ import { DesignSearchInput } from "./components/DesignInput"
 import { Expression, PolicyContext, Scope, Source, traceTarget } from "./links"
 import { outcomeTone, skippedEvent } from "./labels"
 import { conditions, operators, useStatus } from "./analysis"
-import { useLabels, type Decision, type Execution, type TraceCondition, type TraceEvent, type TraceNode, type Run } from "./model"
+import { useLabels, type Decision, type ResponseData, type Execution, type TraceCondition, type TraceEvent, type TraceNode, type Run } from "./model"
 
 function traceSummary(event: TraceEvent, t: (en: string, cn: string) => string) {
   const { event: kind, data } = event
@@ -125,7 +125,7 @@ export function isDecisionEvent(event: TraceEvent) {
   return decisionEvents.has(event.event) || event.event.endsWith("_failed")
 }
 
-export function Trace({ record }: { record: Execution }) {
+export function Trace({ record }: { record: Execution | NonNullable<ResponseData["partial"]> }) {
   const { t, label } = useLabels()
   const status = useStatus()
   const { index } = useContext(PolicyContext)
@@ -137,7 +137,7 @@ export function Trace({ record }: { record: Execution }) {
   const [state, setState] = useMenu("condition")
   const { profile, trace } = record
   const tree = !profile.truncated && profile.pipeline
-  const registry = tree && profile.registry
+  const registry = !profile.truncated && profile.registry
   const checks = conditions(record)
   const scopes = [...new Set(checks.map(c => c.path.join("/") || "@"))]
   const search = filters ? query.trim().toLowerCase() : ""
@@ -245,7 +245,7 @@ export function Trace({ record }: { record: Execution }) {
       {call && <small><Source to={[call, call.split(".").slice(0, 2).join(".")]}>{call.replace(".", " · ")}</Source></small>}
       {item.vetoed_by && <small>{label("veto")} <Source to={"rule." + item.vetoed_by}>{item.vetoed_by}</Source></small>}
     </>
-    return <Branch key={key} title={title} open={filtering || kind !== "registry"}
+    return <Branch key={key} title={title} open={filtering || kind !== "registry" || runStatus === "FAILED"}
       result={result && <code className="trace-result" data-tone={tone}>{result}</code>}>
       {(checkRows || branches.length > 0 || assignments.length > 0) ? <>
         {checkRows}
@@ -258,7 +258,7 @@ export function Trace({ record }: { record: Execution }) {
   // Registry checks precede the selected pipeline. Older CLI runs have only
   // scoped profile events, so keep those checks without guessing a parent rule.
   const outside = scopes.map(s => {
-    if (tree && (s !== "@" || registry)) return null
+    if (s === "@" ? registry : tree) return null
     const scoped = checks.filter(c => (c.path.join("/") || "@") === s)
     const path = scoped[0].path
     const rows = evidence(scoped.map(c => ({

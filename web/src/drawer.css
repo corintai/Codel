@@ -75,3 +75,7 @@ body:has(.source-drawer[open]) { overflow: hidden }
 .sample :is(td,th) { padding: 4px 9px; border: 1px solid var(--cc-border) }
 .sample th { background: var(--cc-soft) }
 .sample td small { margin-left: 10px; color: var(--cc-muted) }
+.source-body-main > .editor, .policy-diff { flex: 1; min-height: 0; overflow: auto; margin: 0; border: 0 }
+.policy-diff { padding: 12px; font: 13px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.policy-diff .added { background: var(--cc-success-bg); color: var(--cc-success) }
+.policy-diff .removed { background: var(--cc-danger-bg); color: var(--cc-danger); text-decoration: line-through }

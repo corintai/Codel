@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from examples.test.inventory import inventory
-from web import docker_run, fixtures
+from web import docker_run, fixtures, server as playground
 from web.docker_run import Runtime, engine
 from web.sessions import Sessions, Worker, local_socket
 from web.server import Server, build, catalog, policy_files, sample_tables, select, simulate, sources
@@ -50,7 +50,7 @@ class SimulatorTests(unittest.TestCase):
         self.assertIsNone(result["checks"][-1]["passed"])
         self.assertEqual(result["checks"][-1]["outcome"], "REVIEW")
         self.assertEqual(result["usedFixtures"], [field])
-        for other in ({}, {"redis.device_risk.known": 90}, {"sqlite.profiles.credit_points.silver": 550}):
+        for other in ({}, {"redis.device_risk.DEV-92B7F1": 90}, {"sqlite.profiles.credit_points.silver": 550}):
             untouched = simulate(self.cli, self.data, dict(payload, fixtures=other))
             self.assertTrue(untouched["checks"][-1]["passed"])
             self.assertEqual(untouched["usedFixtures"], [])
@@ -77,10 +77,10 @@ class SimulatorTests(unittest.TestCase):
                 group = next(g for d in self.data["domains"] for g in d["groups"] if g["pipeline"] == "device_score")
                 example = group["examples"][0]
                 args = dict(mode="docker", domain="fraud", pipeline="device_score", case=example["id"],
-                            source=json.dumps(example["request"]), fixtures={"redis.device_risk.known": 89})
+                            source=json.dumps(example["request"]), fixtures={"redis.device_risk.DEV-92B7F1": 89})
                 first = post(**args)
                 self.assertEqual(first[-1]["result"]["record"]["result"]["Ok"]["set"]["risk_score"], 89)
-                self.assertEqual(first[-1]["result"]["usedFixtures"], ["redis.device_risk.known"])
+                self.assertEqual(first[-1]["result"]["usedFixtures"], ["redis.device_risk.DEV-92B7F1"])
                 other = post("session", session=str(uuid4()), action="status")
                 self.assertEqual(other[0]["services"], [])
                 again = post(**args, preview=True)
@@ -122,6 +122,27 @@ class SimulatorTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_export_identifies_the_executed_pipeline_after_an_edit(self):
+        key = ("fraud", "payment", "review-payment")
+        result = self.evaluate(*key, type="refund")
+        group = next(g for d in self.data["domains"] for g in d["groups"] if g["pipeline"] == key[1])
+        source = json.dumps(result["record"]["facts"])
+        blob = playground.project.archive(self.cli, self.data, key[0], group, self.cases[key], source,
+                                          result["recordJson"], sources(key[0]))
+        with ZipFile(BytesIO(blob)) as zipfile:
+            meta = json.loads(zipfile.read("scenario.json"))
+            self.assertEqual(meta["case"], key[2])
+            self.assertEqual(meta["pipeline"], "unhandled_event")
+            self.assertEqual(meta["file"], "policy/pipelines/unhandled.yaml")
+
+    def test_document_grant_matches_the_project_and_document(self):
+        key = ("security", "resource_access", "approve-document-access")
+        for change in (dict(document="report_3"), dict(subject_project="t2", resource_project="t2")):
+            with self.subTest(change=change):
+                result = self.evaluate(*key, **change)["record"]["result"]["Ok"]
+                self.assertEqual(result["outcome"], "DECLINE")
+                self.assertEqual(result["actions"], [{"action": "BLOCK_READ"}])
 
     def test_local_inventory(self):
         self.assertEqual(len(self.cases), inventory()[1])
@@ -193,6 +214,67 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual(profile["events"][skip]["reason"], "short_circuit")
         self.assertEqual(record["result"]["Ok"]["set"]["debt_pct"], 40.01)
         self.assertEqual(record["result"]["Ok"]["actions"][0]["action"], "VERIFY_INCOME")
+
+    def test_frozen_loan_and_isolated_draft(self):
+        key = ("risk", "underwrite", "above-40-percent")
+        sample = self.cases[key]
+        payload = dict(domain=key[0], pipeline=key[1], case=key[2], source=json.dumps(sample["request"]))
+        base = simulate(self.cli, self.data, payload)
+        for installment, outcome in [(2000, "APPROVE"), (2001, "REVIEW"), (4000, "DECLINE")]:
+            req = dict(payload, baseline=base["recordJson"], source=json.dumps(dict(sample["request"], installment=installment)))
+            item = playground.frozen_preview(self.cli, self.data, req)["record"]
+            self.assertEqual(item["as_of"], base["record"]["as_of"])
+            self.assertEqual(item["profile"]["pipeline"]["decision"]["outcome"], outcome)
+        file = "pipelines/underwrite.yaml"
+        original = sources("risk")[file]
+        draft = {file: original.replace("facts.income * 40", "facts.income * 45")}
+        changed = simulate(self.cli, self.data, dict(payload, draft=draft, preview=True, verify=True))
+        self.assertEqual(changed["checks"][-1], {"id": key[2], "passed": False, "outcome": "APPROVE"})
+        self.assertEqual(sources("risk")[file], original)
+        for invalid in ("../registry.yaml", "bindings.yaml", "catalog.yaml", "pipelines/missing.yaml"):
+            with self.assertRaises(ValueError):
+                simulate(self.cli, self.data, dict(payload, draft={invalid: original}))
+
+    def test_provider_failure_has_trace_without_a_successful_decision(self):
+        key = ("fraud", "transfer_verification", "approve-verified-transfer")
+        payload = dict(domain=key[0], pipeline=key[1], case=key[2], source=json.dumps(self.cases[key]["request"]),
+                       fixtures={"http.fault.mode": 3})
+        result = simulate(self.cli, self.data, payload)
+        self.assertNotIn("record", result)
+        self.assertIn("E_PROVIDER", result["error"])
+        self.assertTrue(result["partial"]["observations"])
+        self.assertEqual(result["partial"]["profile"]["pipeline"]["status"], "FAILED")
+
+    def test_outbound_classifier_fault_exercises_the_actual_model(self):
+        key = ("agent-governance", "agent_tool", "routine-summary")
+        payload = dict(domain=key[0], pipeline=key[1], case=key[2], source=json.dumps(self.cases[key]["request"]),
+                       fixtures={"http.fault.mode": 3})
+        result = simulate(self.cli, self.data, payload)
+        self.assertIn("E_PROVIDER", result["error"])
+        self.assertEqual(result["partial"]["observations"][-1]["call"]["id"], "disclosure_risk")
+
+    def test_http_delivery_preserves_one_decision_even_on_failure(self):
+        key = ("fraud", "beneficiary_transfer", "beneficiary-verification-offline")
+        payload = dict(domain=key[0], pipeline=key[1], case=key[2], source=json.dumps(self.cases[key]["request"]))
+        domain, group, steps = select(self.data, payload)
+        local = simulate(self.cli, self.data, payload)
+        self.assertTrue(local["plan"])
+        self.assertNotIn("receipts", local)
+        for values in ({}, {"http.fault.mode": 4}):
+            runtime = Runtime()
+            runtime.values = values
+            with patch("web.docker_run.emit"):
+                result = playground.evaluate(self.cli, domain, group, steps, payload["source"], runtime, values)
+            runtime.close()
+            self.assertEqual(result["record"]["result"]["Ok"]["outcome"], "HOLD")
+            self.assertTrue(result["record"]["trace"])
+            receipt, = result["receipts"]
+            http = result["http"][receipt["delivery_id"]]
+            self.assertEqual(http["request"]["request_id"], result["requestId"])
+            self.assertEqual(http["status"], 503 if values else 202)
+            self.assertEqual(result.get("problem"), "dispatching" if values else None)
+            self.assertRegex(result["requestId"], r"^rq_")
+            self.assertRegex(receipt["delivery_id"], r"^dl_")
 
     def test_edited_input(self):
         run = self.evaluate("risk", "underwrite", "low-debt-burden", installment=4000)
@@ -289,33 +371,30 @@ class SimulatorTests(unittest.TestCase):
 
     def test_unverified_kafka_messages_never_advance_offsets(self):
         runtime = Runtime()
-        runtime.state = Path("dispatch.sqlite")
         runtime.offsets = {"topic": 7}
         runtime.routing = {"p": {"A": {"topic": "topic", "provider": "broker"}}}
-        decision = {"actions": [{"action": "A", "params": {"n": 1}}]}
-        record = {"trace": [{"event": "row", "path": ["p"]}], "result": {"Ok": decision}, "as_of": 1}
-        report = {"complete": True, "decision": decision, "dispatch_receipts": [
+        record = {"dispatch_plan": [{"action": "A", "provider": "broker", "params": {"n": 1}}],
+                  "request_id": "web-example", "execution_id": "ex_1"}
+        report = {**record, "complete": True, "dispatch_receipts": [
             {"action": "A", "provider": "broker", "delivery_id": "d", "status": "SUCCEEDED"}]}
         message = {"action": "A", "params": {"n": True}, "delivery_id": "d", "request_id": "web-example"}
         for lines in ("", "unkeyed", "d\tinvalid", "d\t" + json.dumps(message)):
             with self.subTest(lines=lines), patch.object(runtime, "provision", return_value=("host", lambda *a: lines)), \
-                    patch("web.docker_run.uuid4") as uid, \
                     patch("web.docker_run.subprocess.check_output", return_value=json.dumps(report)), \
                     patch("web.docker_run.emit"):
-                uid.return_value.hex = "example"
                 with self.assertRaisesRegex(RuntimeError, "Kafka"):
-                    runtime.dispatch(self.cli, "fraud", {"CORINT_SCENARIO_CHECKS": "local"}, "{}", record)
+                    runtime.dispatch(self.cli, "fraud", {"CORINT_SCENARIO_CHECKS": "local", "CODEL_HOME": "."}, record, {})
                 self.assertEqual(runtime.offsets["topic"], 7)
 
     def test_fixture_consumption_distinguishes_rows_and_graphs(self):
-        values = {"clickhouse.refunds_1h.frequent": 3, "neo4j.links_enabled.author_network": 0}
+        values = {"clickhouse.refunds_1h.CUST-92816": 3, "neo4j.links_enabled.author_network": 0}
         group = {"fixtures": {"neo4j": "author_network"}}
         def used(call):
             return fixtures.consumed({"observations": [{"call": call}]}, values, group)
         self.assertEqual(used({"kind": "graph"}), {"neo4j.links_enabled.author_network"})
-        for row in ("frequent", "inactive"):
+        for row in ("CUST-92816", "CUST-65297"):
             actual = used({"kind": "feature", "binding": "refund_requests", "args": {"dimension": row}})
-            self.assertEqual(actual, {"clickhouse.refunds_1h.frequent"} if row == "frequent" else set())
+            self.assertEqual(actual, {"clickhouse.refunds_1h.CUST-92816"} if row == "CUST-92816" else set())
 
     def test_colima_autostart(self):
         with patch("web.docker_run.sys.platform", "darwin"), patch("web.docker_run.shutil.which"), \
@@ -333,13 +412,13 @@ class SimulatorTests(unittest.TestCase):
             self.assertEqual([entry.args[0] for entry in run.call_args_list],
                              [["colima", "status"], ["docker", "info"]])
 
-    def docker_job(self, domain, pipeline, case, source):
+    def docker_job(self, domain, pipeline, case, source, **options):
         with Server(0, self.cli, self.data) as server:
             worker = Thread(target=server.handle_request)
             worker.start()
             conn = HTTPConnection(*server.server_address, timeout=600)
             try:
-                payload = dict(mode="docker", domain=domain, pipeline=pipeline, case=case, source=source)
+                payload = dict(mode="docker", domain=domain, pipeline=pipeline, case=case, source=source, **options)
                 conn.request("POST", "/api/run", json.dumps(payload), {"Content-Type": "application/json"})
                 response = conn.getresponse()
                 self.assertEqual(response.status, 200)
@@ -349,6 +428,38 @@ class SimulatorTests(unittest.TestCase):
             finally:
                 conn.close()
                 worker.join()
+
+    @unittest.skipUnless(os.getenv("CODEL_WEB_DOCKER_TEST") == "1", "Requires local Docker")
+    def test_docker_business_boundaries(self):
+        for domain, pipeline, field, value, expected in [
+            ("risk", "bureau_check", "mysql.inquiries_3m.2603180427", 5, "REVIEW"),
+            ("fraud", "device_score", "redis.device_risk.DEV-92B7F1", 0, "PASS"),
+            ("fraud", "device_score", "redis.device_risk.DEV-92B7F1", 80, "REVIEW"),
+            ("fraud", "refund_velocity", "clickhouse.refunds_1h.CUST-70431", 3, "REVIEW"),
+            ("fraud", "card_velocity", "postgres.declines_10m.CARD-6F412A", 3, "REVIEW"),
+            ("fraud", "city_payment", "risingwave.successful_payments_7d.PAY-392810", 0, "REVIEW"),
+        ]:
+            with self.subTest(pipeline=pipeline, value=value):
+                group = next(g for d in self.data["domains"] for g in d["groups"] if g["pipeline"] == pipeline)
+                case = group["examples"][0]
+                args = (domain, pipeline, case["id"])
+                facts = case["request"]
+                _, result = self.docker_job(*args, json.dumps(facts), fixtures={field: value})
+                self.assertEqual(result["usedFixtures"], [field])
+                decision = result["record"]["result"]["Ok"]
+                self.assertEqual(decision["outcome"], expected)
+                self.assertIsNone(result["checks"][-1]["passed"])
+                if pipeline == "bureau_check":
+                    self.assertEqual(decision["actions"][0]["params"]["application_id"], facts["application_id"])
+                if pipeline in {"bureau_check", "city_payment"}:
+                    column = "applicant_id" if pipeline == "bureau_check" else "city_code"
+                    mismatch = dict(facts, **{column: group["examples"][1]["request"][column]})
+                    _, other = self.docker_job(*args, json.dumps(mismatch), fixtures={field: value})
+                    self.assertFalse(other.get("usedFixtures"))
+                    held = other["record"]["result"]["Ok"]
+                    self.assertEqual(held["outcome"], "HOLD")
+                    self.assertEqual(held["actions"][0]["params"][column], mismatch[column])
+                    self.assertNotIn("set", held)
 
     def test_no_container_for_unmatched_route(self):
         key = ("fraud", "transfer_verification", "approve-verified-transfer")
@@ -469,7 +580,7 @@ class SimulatorTests(unittest.TestCase):
                 self.assertEqual(send(payload, Origin="https://example.org")[0], 403)
                 self.assertEqual(send(dict(payload, domain="../"))[0], 400)
                 self.assertEqual(send(dict(payload, mode="docker", session="../"))[0], 400)
-                self.assertEqual(send(dict(payload, mode="docker", fixtures={"redis.device_risk.known": -1}))[0], 400)
+                self.assertEqual(send(dict(payload, mode="docker", fixtures={"redis.device_risk.DEV-92B7F1": -1}))[0], 400)
                 self.assertEqual(send(dict(payload, case="missing"))[0], 400)
                 self.assertIn("E_INPUT_SCHEMA", send(payload)[1]["error"])
                 duplicate = '{"income":10000,"income":1}'
@@ -485,7 +596,8 @@ class SimulatorTests(unittest.TestCase):
                 self.assertEqual(status, 200)
                 with ZipFile(BytesIO(body)) as archive:
                     self.assertEqual(json.loads(archive.read("expected.json")), run["record"]["result"]["Ok"])
-                    self.assertEqual(archive.read("record.json").decode(), payload["record"])
+                    self.assertEqual(json.loads(archive.read("record.json")),
+                                     {k: v for k, v in run["record"].items() if k != "profile"})
                     self.assertTrue({"replay.py", "replay.ts", "replay.sh", "policy/registry.yaml", "catalog.json"}
                                     <= set(archive.namelist()))
                     self.assertFalse(any("bindings.yaml" in n for n in archive.namelist()))

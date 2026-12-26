@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: city_payment
-  name: "Unfamiliar payment locations on RisingWave"
+  name: "Verify the city of a payment"
 
   step:
     - id: evaluate
@@ -22,6 +22,9 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: VERIFY_LOCATION
+            params:
+              payment_id: "${facts.payment_id}"
+              city_code: "${facts.city_code}"
         set:
           city_payments_7d: "${feature.city_payments_7d}"
 
@@ -39,3 +42,6 @@ pipeline:
         outcome: HOLD
         actions:
           - action: REQUEST_DATA
+            params:
+              payment_id: "${facts.payment_id}"
+              city_code: "${facts.city_code}"

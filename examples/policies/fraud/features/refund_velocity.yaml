@@ -3,5 +3,5 @@ feature:
     from: refund_requests
     aggregate:
       method: COUNT
-      where: subject == facts.subject
+      where: subject == facts.customer_id
       window: 1h

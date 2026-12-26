@@ -470,7 +470,16 @@ fn dispatch(
         }
         "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
         "execute" => policy.execute(facts, as_of, provider),
-        "record_detailed" => {
+        "execute_response" if req["trace"] != true => {
+            if req.get("trace").is_some_and(|v| !v.is_boolean()) {
+                return Err(bad());
+            }
+            policy.execute_response(facts, as_of, provider)
+        }
+        "record_detailed" | "execute_response" => {
+            let execution = (op == "execute_response")
+                .then(codel::Execution::new)
+                .transpose()?;
             let (mut record, details) = match runtime.as_ref() {
                 Some(rt) => {
                     let proofs = codel::Proofs::default();
@@ -491,6 +500,9 @@ fn dispatch(
                 }
             };
             policy.retain_record_numbers(&mut record.record, input)?;
+            if let Some(execution) = execution {
+                return policy.decision_response(execution, &record.record, details);
+            }
             record_response(&op, &req, record, details)
         }
         "record" | "record_json" => {
@@ -545,6 +557,7 @@ fn decode_request(raw: &[u8]) -> Result<(Value, Option<Box<RawValue>>)> {
         op.as_str(),
         "execute_batch"
             | "execute"
+            | "execute_response"
             | "record"
             | "record_json"
             | "record_detailed"

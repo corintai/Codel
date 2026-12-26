@@ -4,6 +4,7 @@ import shlex
 
 from reporting import duration, estimate
 from suite import DOMAINS, MODES, groups
+from examples.test.inventory import titles
 from examples.test.scenario_databases import DOCKER_ONLY, fixture_label, prerequisites, required
 
 PRIMARY = {
@@ -83,7 +84,7 @@ def scenarios():
             fixture = fixture_label(row)
             choices[name] = f"{label} ({fixture})" if fixture else label
         selected = select(f"{DOMAINS[key]} - Choose scenario groups", choices, multiple=True,
-                          aliases={row["title"]: name for name, row in rows.items()})
+                          aliases={label: name for name, row in rows.items() for label in titles(row)})
         if selected is None:
             continue
         chosen = [rows[name] for name in selected] if selected else rows.values()

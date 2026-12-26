@@ -5,7 +5,7 @@ import { useDisplayPreference, usePreference, useTheme } from "./preferences"
 import { DesignSearchInput } from "./components/DesignInput"
 import { DesignAlert, DesignBadge, DesignButton, DesignDialog, DesignIconButton, DesignSelect, Loading, TooltipProvider } from "./components/design"
 import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider"
-import { lazy, Suspense, useEffect, useRef, useState, useLayoutEffect } from "react"
+import { lazy, Suspense, useEffect, useRef, useState, useMemo, useLayoutEffect } from "react"
 import { createRoot } from "react-dom/client"
 import {
   Bot, Box, Braces, Check, ChevronDown, ChevronRight, CodeXml, FileCode2, FolderCode, Globe, History,
@@ -18,11 +18,12 @@ import {
   filterLibrary, format, Language, pretty, useLabels,
   type Catalog, type Overrides, type Progress, type Run, type Selection,
 } from "./model"
+import CaseCheck from "./CaseCheck"
 import Result from "./Result"
 import { MenuContext, readRoute, routeHash, type Route, type ResultTab } from "./navigation"
 import { DockerStatus, readJob } from "./DockerStatus"
 import { PolicyContext, Source, usePolicies } from "./links"
-import type { PolicyIndex } from "./policyIndex"
+import { indexPolicy, type PolicyIndex } from "./policyIndex"
 import { SessionBar, useSession } from "./session"
 import "./style.css"
 import "./analysis.css"
@@ -207,6 +208,14 @@ function Playground({ catalog, renderHeader }: {
   const showSource = (symbol?: string, run?: Run) => setPreview(symbol ? { symbol, run } : undefined)
   const previewDomain = preview?.selection?.domain ?? domain
   const policies = usePolicies(catalog.domains, previewDomain.id)
+  const [copies, saveCopies] = useState<Record<string, Run["draft"]>>({})
+  const draft = run ? run.draft : copies[domain.id]
+  const viewedDraft = preview?.run ? preview.run.draft : preview?.selection ? undefined : draft
+  const displayed = useMemo(() => {
+    const index = policies.index
+    if (!index || !viewedDraft) return index
+    return indexPolicy({ ...Object.fromEntries([...index.files].map(([name, file]) => [name, file.source])), ...viewedDraft })
+  }, [policies.index, viewedDraft])
   function navigate(page?: string) {
     if (page === "") {
       const provider = policies.indexes[domain.id]?.dependencies(scenario.pipeline).find(d => d.provider)?.provider
@@ -297,19 +306,21 @@ function Playground({ catalog, renderHeader }: {
     revealResult.current = false
   }, [run])
 
-  async function submit(fromUser = false) {
+  async function submit(fromUser = false, overlay = draft) {
     if (inFlight.current || busy || inputError) return
+    if (overlay && !Object.keys(overlay).length) overlay = undefined
+    saveCopies(old => ({ ...old, [domain.id]: overlay }))
     inFlight.current = true
     setBusy(true)
     const next: Run = {
-      domain, scenario, example, source, mode, fixtures, checks: [],
+      domain, scenario, example, source, mode, fixtures, draft: overlay, checks: [],
       id: crypto.randomUUID(), time: formatDateTime(),
     }
     try {
       if (docker) setProgress({ services: [] })
       const response = await fetch("/api/run", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ domain: domain.id, pipeline: scenario.pipeline, case: example.id, source, mode, fixtures, session: docker ? session.start() : undefined }),
+        body: JSON.stringify({ domain: domain.id, pipeline: scenario.pipeline, case: example.id, source, mode, fixtures, draft: overlay, session: docker ? session.start() : undefined }),
       })
       if (response.ok) Object.assign(next, docker ? await readJob(response, setProgress) : await response.json())
       else next.status = response.status
@@ -352,7 +363,7 @@ function Playground({ catalog, renderHeader }: {
   const guideLabel = t("Scenario guide", "场景指南")
   const tipStep = source === original ? 1 : source === demo && !stale && run?.record ? 3 : 2
   return <MenuContext.Provider value={{ menus: route.menus, change: patch => update({ menus: { ...route.menus, ...patch } }) }}>
-  <PolicyContext.Provider value={{ index: policies.indexes[domain.id], open: showSource, manage: key => navigate(domain.id + "/" + key) }}>
+  <PolicyContext.Provider value={{ index: previewDomain === domain ? displayed : policies.indexes[domain.id], open: showSource, manage: key => navigate(domain.id + "/" + key) }}>
     {renderHeader({ page, navigate, runMode: page === undefined && (
       <div className="run-mode">
         <DesignSelect compact disabled={busy} label={t("Run mode", "运行模式")} value={mode}
@@ -425,6 +436,11 @@ function Playground({ catalog, renderHeader }: {
       {storageError && <DesignAlert danger>{t("Tab storage is unavailable or full. Changes will be lost on refresh.", "标签页存储不可用或已满，刷新后会丢失修改。")}</DesignAlert>}
       {!docker && session.active && <SessionBar session={session} busy={busy}/>}
       {docker && <DockerStatus scenario={scenario} progress={progress} run={run} session={session} busy={busy}/>}
+      {draft && <div className="custom-notice">
+        {t("Temporary policy", "临时策略")} · {Object.keys(draft).map(file =>
+          <Source key={file} to={"file." + file}>{file}</Source>)}
+        <DesignButton variant="ghost" disabled={busy} onClick={() => { saveCopies(old => ({ ...old, [domain.id]: undefined })); setRun(undefined) }}>{t("Restore original policy", "恢复原策略")}</DesignButton>
+      </div>}
       {customized > 0 && <div className="custom-notice">
         <DesignButton variant="ghost" onClick={() => navigate("")}><Database size={14}/>{t("Custom test data", "自定义测试数据")} ({customized})</DesignButton>
         {run?.record ? (run.usedFixtures?.length
@@ -439,7 +455,7 @@ function Playground({ catalog, renderHeader }: {
             <span className="expected">{t("Expected", "预期")} <DesignBadge value={example.expected.outcome}/></span>
           </div>
           <div className="presets">
-            <h3>{t("Test cases", "测试用例")} <small>{scenario.examples.length}</small></h3>
+            <h3>{t("Test cases", "测试用例")} <small>{scenario.examples.length}</small><CaseCheck key={scenario.pipeline} selected={selected} mode={mode} draft={draft} busy={busy} fixtures={fixtures} session={session}/></h3>
             <div className="chips">{scenario.examples.map(c => <button key={c.id} disabled={busy}
               aria-pressed={c === example} onClick={() => choose({ domain, scenario, example: c })}>
               {c === example && <Check size={14}/>}{name(c)}
@@ -560,9 +576,17 @@ function Playground({ catalog, renderHeader }: {
       </div>
     </DesignDialog>}
     {preview && <Suspense fallback={<span role="status">{t("Opening policy…", "正在打开策略…")}</span>}>
-      <PolicyContext.Provider value={{ index: policies.index, open: showSource }}>
+      <PolicyContext.Provider value={{ index: displayed, open: showSource }}>
       <PolicyDrawer preview={preview} change={patch => setPreview({ ...preview, ...patch })} domain={previewDomain} failed={policies.failed} refresh={policies.refresh}
-        busy={busy} run={preview.run ?? (stale || preview.selection ? undefined : run)}
+        original={policies.index}
+        tryDraft={preview.selection || page !== undefined || whatIf || guide !== undefined || (preview.run && preview.run !== run)
+          ? undefined : (file, value) => {
+            const changes = { ...draft, [file]: value }
+            if (value === policies.index?.files.get(file)?.source) delete changes[file]
+            showSource(undefined)
+            void submit(true, Object.keys(changes).length ? changes : {})
+          }}
+        busy={busy || !!inputError} run={preview.run ?? (stale || preview.selection ? undefined : run)}
         source={preview.selection ? pretty(preview.selection.example.request) : preview.run?.source ?? source}
         close={() => showSource(undefined)}
         choose={target => {

@@ -5,7 +5,7 @@ import:
 
 pipeline:
   id: card_velocity
-  name: "Card testing detection on PostgreSQL"
+  name: "Check recent card declines before authorization"
 
   step:
     - id: evaluate
@@ -25,5 +25,10 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: VERIFY_CARD
+            params:
+              request_id: "${facts.request_id}"
+              card_token: "${facts.card_token}"
+              amount_cents: "${facts.amount_cents}"
+              currency: "${facts.currency}"
         set:
           declines_10m: "${feature.declines_10m}"

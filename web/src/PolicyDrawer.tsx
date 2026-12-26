@@ -1,3 +1,4 @@
+import { PolicyEdit } from "./PolicyEdit"
 import type { Preview } from "./navigation"
 import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider"
 import { DesignButton, DesignDialog, DesignIconButton, Loading } from "./components/design"
@@ -178,7 +179,8 @@ function SourceView({ index, file, current, jump, references, preview, request }
   </div>
 }
 
-export default function PolicyDrawer({ preview, change, domain, failed, refresh, close, choose, run, source, busy }: {
+export default function PolicyDrawer({ preview, change, domain, failed, refresh, close, choose, run, source, busy, original, tryDraft }: {
+  original?: PolicyIndex; tryDraft?: (file: string, value: string) => void
   preview: Preview; change: (patch: Partial<Preview>) => void
   domain: Domain; failed: boolean; refresh: () => void; close: () => void
   choose: (s: Scenario) => void; run?: Run; source: string; busy: boolean
@@ -188,6 +190,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
   const dialog = useRef<HTMLDialogElement>(null)
   const [viewport, setViewport] = useState(window.innerWidth)
   const [layout, setLayout] = useState(initialSize)
+  const [editing, edit] = useState<string>()
   const [showTree, setShowTree] = useState(false)
   const [history, setHistory] = useState<Visit[]>([])
   const [position, setPosition] = useState(0)
@@ -293,6 +296,8 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           <DesignIconButton label={t("Back", "返回上一处")} disabled={position === 0} onClick={() => move(-1)}><ArrowLeft/></DesignIconButton>
           <DesignIconButton label={t("Forward", "前进")} disabled={position >= history.length - 1} onClick={() => move(1)}><ArrowRight/></DesignIconButton>
           <code title={current.file}>{current.file}</code>
+          {tryDraft && /^[^/]+\/[^/]+\.yaml$/.test(current.file) && <DesignButton disabled={busy}
+            onClick={() => edit(current.file)}>{t("Edit", "编辑")}</DesignButton>}
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
             onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>
           <DesignIconButton label={t("Refresh files", "刷新策略文件")} onClick={reload}><RefreshCw/></DesignIconButton>
@@ -327,9 +332,11 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           })}
         </div>}
         {sample && <Sample key={sample} table={sample} close={() => change({ sample: "" })}/>}
-        <SourceView index={index} current={current} file={file} jump={navigate} request={request}
+        {editing === current.file && tryDraft ? <PolicyEdit key={editing} file={editing} busy={busy}
+          cancel={() => edit(undefined)} original={original?.files.get(editing)?.source ?? file.source}
+          source={file.source} run={value => tryDraft(editing, value)}/> : <SourceView index={index} current={current} file={file} jump={navigate} request={request}
           preview={sample => change({ sample, references: "" })}
-          references={references => change({ references, sample: "" })}/>
+          references={references => change({ references, sample: "" })}/>}
       </section>
     </div>}
   </DesignDialog>

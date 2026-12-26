@@ -12,14 +12,14 @@ from threading import Thread
 if __package__:
     from . import scenario_report
     from .contracts import SEQUENCES, equal, matches, verify, verify_sequence
-    from .inventory import ROOT, DOMAINS, groups, plan
+    from .inventory import ROOT, DOMAINS, groups, plan, titles
     from .fixtures import fixture_directory, reset_tables
     from .mock import Mock, seed
     from . import scenario_databases as db, scenario_graph
 else:
     import scenario_report
     from contracts import SEQUENCES, equal, matches, verify, verify_sequence
-    from inventory import ROOT, DOMAINS, groups, plan
+    from inventory import ROOT, DOMAINS, groups, plan, titles
     from fixtures import fixture_directory, reset_tables
     from mock import Mock, seed
     import scenario_databases as db
@@ -49,11 +49,11 @@ def providers(directory, handler=Mock):
 
 def select_groups(suite, names, case=None):
     """Select scenarios before provisioning. Stateful cases need their preceding requests."""
-    available = {key for group in suite for key in (group["pipeline"], group["title"])}
+    available = {key for group in suite for key in titles(group) | {group["pipeline"]}}
     missing = set(names) - available
     if missing:
         raise ValueError(f"Unknown scenario groups: {sorted(missing)}")
-    selected = [g for g in suite if g["pipeline"] in names or g["title"] in names]
+    selected = [g for g in suite if g["pipeline"] in names or not titles(g).isdisjoint(names)]
     if case is None:
         return selected
     if len(selected) != 1:
@@ -61,7 +61,7 @@ def select_groups(suite, names, case=None):
     steps = selected[0]["examples"]
     positions = [i for i, item in enumerate(steps) if case == item["id"]]
     if not positions:
-        positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"])]
+        positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"], item.get("coverage_name"))]
     if len(positions) != 1:
         raise ValueError("Unknown or ambiguous case in this group")
     return [dict(selected[0], examples=steps[:positions[0] + 1])]
