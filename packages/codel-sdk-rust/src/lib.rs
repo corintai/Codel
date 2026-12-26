@@ -163,24 +163,24 @@ impl Policy {
     /// Evaluate once and deliver via a durable runtime journal. Inspect `complete`
     /// and the individual dispatch receipts even on a successful decision.
     #[cfg(feature = "runtime")]
-    pub fn dispatch(
+    pub fn dispatch<'a>(
         &self,
         facts: Value,
         as_of: i64,
         runtime: &Runtime,
-        request_id: &str,
+        request_id: impl Into<Option<&'a str>>,
         journal: &Path,
     ) -> Result<Value> {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
-    /// Deliver a trusted host decision once per journal and request ID.
+    /// Deliver once per journal, keyed by the host request ID or standalone execution ID.
     #[cfg(feature = "runtime")]
-    pub fn dispatch_committed(
+    pub fn dispatch_committed<'a>(
         &self,
         runtime: &Runtime,
         decision: &Value,
-        request_id: &str,
+        request_id: impl Into<Option<&'a str>>,
         execution_id: &str,
         journal: &Path,
     ) -> Result<Value> {
@@ -192,9 +192,10 @@ impl Policy {
         &self,
         runtime: &'a Runtime,
         decision: &'a Value,
-        request_id: &'a str,
+        execution_id: &'a str,
+        request_id: Option<&'a str>,
     ) -> Result<CommittedDeliveries<'a>> {
-        runtime.plan_committed_actions(self.original(), decision, request_id)
+        runtime.plan_committed_actions(self.original(), decision, execution_id, request_id)
     }
 
     /// Send a committed host result once with fresh delivery IDs.
@@ -204,10 +205,11 @@ impl Policy {
         &self,
         runtime: &Runtime,
         decision: &Value,
-        request_id: &str,
+        execution_id: &str,
+        request_id: Option<&str>,
     ) -> Result<()> {
         runtime
-            .deliver_committed_actions(self.original(), decision, request_id)
+            .deliver_committed_actions(self.original(), decision, execution_id, request_id)
             .await
     }
 

@@ -113,7 +113,7 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-打开 [Codel Playground](http://127.0.0.1:4173) 即可体验 80 个本地用例。界面默认为英文，可切换为简体中文。将首个请求的 `installment` 改为 `4000`，运行后与原始结果对比。[Playground 指南](quickstart.md#codel-playground)介绍了 CLI 执行方式、状态和运行历史。
+打开 [Codel Playground](http://127.0.0.1:3200) 即可体验 80 个本地用例。界面默认为英文，可切换为简体中文。将首个请求的 `installment` 改为 `4000`，运行后与原始结果对比。[Playground 指南](quickstart.md#codel-playground)介绍了 CLI 执行方式、状态和运行历史。
 
 跟随首次使用引导，或打开**场景指南**查看策略设计、预期结果与语法文档。运行后，选择**获取代码**即可复制 CLI、Python 或 TypeScript 调用示例，并下载可离线回放的项目。压缩包包含请求和记录的响应，请使用合成数据。在**运行历史**中可以选择刷新后在当前标签页保留最近的运行和测试数据。
 

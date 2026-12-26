@@ -72,7 +72,8 @@ header .page-nav { font-weight: 600; white-space: nowrap; height: 32px; overflow
 .resource-section .alert { margin: 0 }
 .resources-page .alert { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
 .visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap }
-.delivered { color: var(--cc-success) }
+.details > section.check-row:first-child { border-top: 0; padding-top: 0 }
+.details > section.check-row:first-child > h3 { margin-top: 0 }
 .check-row details { padding: 8px 0 }
 .check-row summary { overflow-wrap: anywhere }
 .debug-body pre { white-space: pre-wrap }

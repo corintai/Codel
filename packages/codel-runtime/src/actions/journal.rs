@@ -15,7 +15,11 @@ pub(super) enum Phase {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Entry {
-    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    // A retry of a pre-upgrade delivery must reproduce its original wire body.
+    #[serde(default)]
+    pub include_execution_id: bool,
     // Pre-ID journals replay unchanged. Recovery is not a new execution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_id: Option<String>,
@@ -30,13 +34,23 @@ pub(super) struct Entry {
 }
 
 impl Entry {
+    // Keep the historical SQLite column name for existing journals. Standalone
+    // executions use their execution ID directly as the private storage key.
+    pub fn key(&self) -> Result<&str> {
+        self.request_id
+            .as_deref()
+            .or(self.execution_id.as_deref())
+            .ok_or_else(invalid)
+    }
     pub fn done(&self) -> bool {
         self.phase == Phase::Committed
             && self.receipts.iter().all(|r| r.status == Status::Succeeded)
     }
     pub fn report(&self) -> V {
-        let mut report =
-            json!({"request_id":self.request_id,"phase":self.phase,"complete":self.done()});
+        let mut report = json!({"phase":self.phase,"complete":self.done()});
+        if let Some(id) = &self.request_id {
+            report["request_id"] = json!(id);
+        }
         if let Some(id) = &self.execution_id {
             report["execution_id"] = json!(id);
         }
@@ -129,6 +143,11 @@ impl Journal {
                 ).map_err(unavailable)?;
                 tx.commit().map_err(unavailable)?;
             }
+            db.execute_batch(
+                "CREATE INDEX IF NOT EXISTS codel_dispatch_execution
+                ON codel_dispatch(json_extract(data,'$.execution_id'))",
+            )
+            .map_err(unavailable)?;
             db
         } else {
             Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -143,7 +162,7 @@ impl Journal {
                 "INSERT INTO codel_dispatch VALUES (?1,?2,?3)
            ON CONFLICT(request_id) DO UPDATE SET pending=excluded.pending,data=excluded.data",
                 params![
-                    entry.request_id,
+                    entry.key()?,
                     !entry.done() && entry.phase != Phase::Rejected,
                     data
                 ],
@@ -151,19 +170,25 @@ impl Journal {
             .map_err(unavailable)?;
         Ok(())
     }
-    pub fn get(&self, request_id: &str) -> Result<Option<Entry>> {
+    pub fn contains_execution(&self, execution_id: &str) -> Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM codel_dispatch WHERE json_extract(data,'$.execution_id')=?)",
+            [execution_id], |row| row.get(0),
+        ).map_err(unavailable)
+    }
+    pub fn get(&self, key: &str) -> Result<Option<Entry>> {
         let raw: Option<String> = self
             .db
             .query_row(
                 "SELECT data FROM codel_dispatch WHERE request_id=?",
-                [request_id],
+                [key],
                 |r| r.get(0),
             )
             .optional()
             .map_err(unavailable)?;
         raw.map(|s| {
             let entry: Entry = serde_json::from_str(&s).map_err(unavailable)?;
-            if entry.request_id != request_id {
+            if entry.key()? != key {
                 return Err(unavailable("inconsistent journal identity"));
             }
             Ok(entry)

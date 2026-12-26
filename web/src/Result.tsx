@@ -1,46 +1,39 @@
-import { DesignBadge, DesignButton, DesignIconButton, DesignSelect, DesignTabs } from "./components/design"
+import { DesignBadge, DesignButton, DesignDialog, DesignIconButton, DesignSelect, DesignTabs } from "./components/design"
 import { outcomeTone } from "./labels"
-import { useContext, useMemo, useRef, useState } from "react"
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { tabOrder, useMenu, type ResultTab } from "./navigation"
 import {
   Activity, ArrowRight, CircleCheck, CirclePause, CircleX, Clock3,
-  Download, LoaderCircle, RotateCcw, SearchCheck, SlidersHorizontal, Zap,
+  Download, LoaderCircle, RotateCcw, SearchCheck, SlidersHorizontal,
 } from "lucide-react"
 import { isEdited, sameValue } from "./request"
 import { format, pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
-import Actions from "./Actions"
+import Actions, { ActionSummary } from "./Actions"
 import { ConditionChanges } from "./ConditionChanges"
 import { Trace } from "./Trace"
-import { downloadRun, fixture, suite } from "./regression"
-import { PolicyContext, Source } from "./links"
-import { CopyJson, JsonBlock, JsonValue } from "./components/JsonView"
+import { downloadRun, fixture, testCaseZip } from "./regression"
+import { Binding, PolicyContext, Source } from "./links"
+import { JsonBlock, JsonValue } from "./components/JsonView"
 
-function Binding({ id }: { id: string }) {
-  const { index, manage } = useContext(PolicyContext)
-  const { t } = useLabels()
-  return <div className="binding-path">
-    <Source to={["binding." + id, id]}><code>{id}</code></Source>
-    {index?.providers.get(id)?.map(provider =>
-      <Source key={provider} to={provider}><code>{provider}</code></Source>)}
-    {manage && index?.providers.get(id)?.map(key => <DesignButton key={key} variant="ghost"
-      onClick={() => manage(key)}>{t("Manage", "管理资源")}</DesignButton>)}
-    {index?.symbols.has(id) && <Source to={id}>{t("Catalog", "资源目录")}</Source>}
-  </div>
+function decisionView(run: Run) {
+  const record = run.record!
+  const response: DecisionResponse | undefined = run.responseJson ? JSON.parse(run.responseJson) : undefined
+  const tree = response?.trace.pipeline
+  // Previous sessions and truncated trees can still use the final top-level row event.
+  const lastRow = tree?.decision?.row ?? record.trace.filter(e => e.event === "row" && e.path.length === 1).at(-1)?.data
+  const row = typeof lastRow === "number" ? lastRow : undefined
+  const pipeline = tree?.id ?? run.scenario.pipeline
+  return { response, decision: response?.decision ?? record.result.Ok, pipeline, row }
 }
 
-function Overview({ run }: { run: Run }) {
+function Overview({ run, view, openAction }: {
+  run: Run; view: ReturnType<typeof decisionView>; openAction: (index: number) => void
+}) {
   const { t, name, label } = useLabels()
-  const { index } = useContext(PolicyContext)
   const record = run.record!
-  const response = useMemo<DecisionResponse | undefined>(
-    () => run.responseJson ? JSON.parse(run.responseJson) : undefined, [run.responseJson])
-  const decision = response?.decision ?? record.result.Ok
+  const { response, decision, pipeline, row } = view
   const internal = response ? record.result.Ok.reasons?.filter(r => r.visibility !== "PUBLIC") ?? [] : []
-  const tree = response?.trace.pipeline
   const summary = response?.trace.summary.rules
-  // Previous sessions and truncated trees can still use the final top-level row event.
-  const row = tree?.decision?.row ?? record.trace.filter(e => e.event === "row" && e.path.length === 1).at(-1)?.data
-  const pipeline = tree?.id ?? run.scenario.pipeline
   const rowKey = `row.pipeline.${pipeline}.${row}`
   const rules = summary ? [] : record.trace.filter(e => e.event === "rule")
   const evaluated = summary?.evaluated ?? rules.length
@@ -49,9 +42,17 @@ function Overview({ run }: { run: Run }) {
   const scores = record.trace.filter(e => e.event === "score" && typeof e.data === "object" && e.data && "total" in e.data)
   const finalScore = scores.at(-1)?.data as { total?: number } | undefined
   const vetoes = record.trace.filter(e => e.event === "veto").map(e => String(e.data))
-  const fields = Object.entries(decision.set ?? {})
   return <>
-    <dl>
+    <h3 className="decision-heading">{t("Decision result", "决策结果")}</h3>
+    <dl className="fields">
+      <div><dt>{t("Outcome", "决策结论")}</dt>
+        <dd><code data-tone={outcomeTone(decision.outcome)}>{decision.outcome}</code></dd></div>
+      {Object.entries(decision.set ?? {}).map(([key, value]) =>
+        <div key={key}><dt><code>{key}</code></dt><dd><code><JsonValue value={value}/></code></dd></div>)}
+    </dl>
+    <h3>{t("Actions", "动作")} <small>{decision.actions?.length ?? 0}</small></h3>
+    <ActionSummary run={run} actions={decision.actions} open={openAction}/>
+    <dl className="decision-meta">
       <div><dt>{t("Pipeline", "决策流程")}</dt><dd><Source to={"pipeline." + pipeline}><code>{pipeline}</code></Source></dd></div>
       <div><dt>{t("Decision row", "命中决策行")}</dt><dd><Source to={rowKey}>{typeof row === "number" ? row + 1 : "—"}</Source></dd></div>
       {!!evaluated && <div>
@@ -66,7 +67,6 @@ function Overview({ run }: { run: Run }) {
         <dt>{t("Veto", "否决规则")}</dt>
         <dd className="rule-tags">{vetoes.map((id, i) => <Source key={i} to={"rule." + id}><code>{id}</code></Source>)}</dd>
       </div>}
-      {run.requestId && <div><dt>{t("Request ID", "请求 ID")}</dt><dd><code>{run.requestId}</code></dd></div>}
       {response?.execution_id && <div><dt>{t("Execution ID", "执行 ID")}</dt><dd><code>{response.execution_id}</code></dd></div>}
       <div><dt>{t("Resource calls", "资源调用")}</dt><dd>{record.observations.length}</dd></div>
     </dl>
@@ -78,21 +78,6 @@ function Overview({ run }: { run: Run }) {
       <summary>{t("Internal reasons · local only", "内部原因 · 仅本地调试")} · {internal.length}</summary>
       {internal.map((reason, i) => <p key={i}><Source to={rowKey}><code>{reason.code}</code></Source></p>)}
     </details>}
-    {!!fields.length && <>
-      <h3>{t("Output fields", "输出字段")}</h3>
-      <dl className="fields">{fields.map(([key, value]) =>
-        <div key={key}><dt><code>{key}</code></dt><dd><code><JsonValue value={value}/></code></dd></div>)}</dl>
-    </>}
-    <h3>{t("Actions", "动作")} <small>{decision.actions?.length ?? 0}</small></h3>
-    {decision.actions?.length ? decision.actions.map((item, i) => {
-      const emit = `emit.${pipeline}.${row}.${item.action}`
-      const dest = index?.destinations.get(emit)
-      return <div key={i} className="action">
-        <span><Zap size={15} /><Source to={[emit, "action." + item.action, rowKey]}><code>{item.action}</code></Source></span>
-        {dest && <Binding id={"destination." + dest}/>}
-        {item.params && <JsonBlock compact source={pretty(item.params)} label={item.action}/>}
-      </div>
-    }) : <p>{t("No actions requested.", "本次未请求任何动作。")}</p>}
     {run.checks.length > 1 && <>
       <h3>{t("Sequence", "执行顺序")}</h3>
       <dl>{run.checks.map(check => <div key={check.id}>
@@ -209,48 +194,57 @@ export function objectDiff(leftSource: string, rightSource: string) {
   }
 }
 
-function downloadJson(name: string, json: string) {
+function saveFile(name: string, file: Blob) {
   const link = document.createElement("a")
   link.download = name
-  link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }))
+  link.href = URL.createObjectURL(file)
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
-export function Regression({ run }: { run: Run }) {
-  const { t } = useLabels()
-  const record = run.record!
-  const [strict, setStrict] = useState("basic")
-  const data = fixture(record)
-  const filename = run.example.id
-  const mode = data ? "verify" : "explain"
-  const args = data
-    ? `--suite ${filename}.suite.json --fixture ${filename}.fixture.json`
-    : `--as-of ${record.as_of} --facts "$PWD/${filename}.facts.json" --fixture "$PWD/${filename}.observations.json"`
-  return <div className="export">
-    {data && <DesignSelect label={t("Assertions", "断言")} value={strict || "basic"} onChange={setStrict}
-      options={[["basic",t("Basic checks", "基础校验")],["strict",t("Decision, rules and resource calls", "严格校验决策、规则与资源调用")]]}/>}
-    {data && <DesignButton className="outline" onClick={() => downloadJson(filename + ".suite.json", suite(record, run.source, strict === "strict"))}>
-      <Download size={14}/>{t("Export regression case", "导出回归用例")}
-    </DesignButton>}
-    {data ? <DesignButton className="outline" onClick={() => downloadJson(filename + ".fixture.json", pretty(data))}>
-      <Download size={14}/>{t("Export fixture", "导出响应样本")}
-    </DesignButton> : <>
-      <span>{t("These replies cannot share one fixture. Export the request and observations to replay them in order.", "响应无法合并成单个样本。请导出请求和调用记录，按原顺序回放。")}</span>
-      <DesignButton className="outline" onClick={() => downloadJson(filename + ".facts.json", run.source)}>
-        <Download size={14}/>{t("Export request", "导出请求")}
-      </DesignButton>
-      <DesignButton className="outline" onClick={() => downloadJson(filename + ".observations.json", pretty(record.observations))}>
-        <Download size={14}/>{t("Export observations", "导出调用记录")}
-      </DesignButton>
-    </>}
-    <details><summary>{data ? t("Verify offline", "离线验证") : t("Replay offline", "离线回放")}</summary>
-      <p>{t("Save these files in the project root before running the command.", "运行命令前，将以下文件保存到项目根目录。")}</p>
-      <code>{filename}.{data ? "suite" : "facts"}.json · {filename}.{data ? "fixture" : "observations"}.json</code>
-      <pre>{`target/debug/codel catalog project --offline < examples/config/${run.domain.id}/bindings.yaml > ${filename}.catalog.json
-target/debug/codel ${mode} --offline --policy examples/policies/${run.domain.id} --catalog ${filename}.catalog.json ${args}`}</pre>
-    </details>
-  </div>
+export function TestCaseExport({ run }: { run: Run }) {
+  const { t, name, language } = useLabels()
+  const [mode, setMode] = useState<"basic" | "strict" | null>(null)
+  const close = () => setMode(null)
+  const title = t("Export test case", "导出测试用例")
+  const data = useMemo(() => fixture(run.record!), [run.record])
+  return <>
+    <DesignButton className="export-case" aria-haspopup="dialog" onClick={() => setMode("basic")}>
+      <Download size={14}/>{title}
+    </DesignButton>
+    {mode && <DesignDialog className="case-dialog" title={title} close={close}>
+      <div className="case-options">
+        <strong>{name(run.example)}</strong>
+        {data ? <>
+          <fieldset>
+            <legend>{t("Verification", "校验方式")}</legend>
+            {(["basic", "strict"] as const).map(value =>
+              <label key={value}>
+                <input type="radio" name="verification" checked={mode === value} onChange={() => setMode(value)}/>
+                <span>{value === "basic" ? t("Basic checks", "基础校验") : t("Strict checks", "严格校验")}
+                  <small>{value === "basic"
+                    ? t("Check the outcome, output fields and required actions.", "检查决策结果、输出字段和必需的动作。")
+                    : t("Match the full decision, action parameters, rule events and resource calls.", "逐项核对完整决策、动作参数、规则事件和资源调用。")}</small>
+                </span>
+              </label>)}
+          </fieldset>
+          <p>{t("Includes the request, test assertions, recorded responses and offline instructions.",
+            "压缩包包含请求、测试断言、资源响应样本和离线校验说明。")}</p>
+        </> : <p>{t("These responses require ordered replay. The ZIP includes the request, call history and replay instructions. Verification is unavailable.",
+          "这些响应需要按顺序回放，无法自动校验。压缩包包含请求、调用记录和离线回放说明。")}</p>}
+        {run.draft && <p>{t("The temporary policy is not included. Use the same policy when testing offline.",
+          "压缩包不含临时策略。离线测试时请使用相同的策略。")}</p>}
+        <div className="tools">
+          <DesignButton variant="ghost" onClick={close}>{t("Cancel", "取消")}</DesignButton>
+          <DesignButton variant="primary" onClick={() => {
+            const zip = testCaseZip(run, data, mode === "strict", language)
+            saveFile("codel-test-" + run.example.id + ".zip", new Blob([zip], { type: "application/zip" }))
+            close()
+          }}><Download size={14}/>{t("Download ZIP", "下载 ZIP")}</DesignButton>
+        </div>
+      </div>
+    </DesignDialog>}
+  </>
 }
 
 function Comparison({ current, runs }: { current: Run; runs: Run[] }) {
@@ -383,6 +377,16 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
   const { t, label } = useLabels()
   const record = run.record!
   const response = useMemo(() => rawResponse(run), [run])
+  const view = useMemo(() => decisionView(run), [run])
+  const pendingAction = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (tab !== "actions" || pendingAction.current == null) return
+    const heading = document.getElementById("decision-action-" + pendingAction.current)
+    pendingAction.current = null
+    heading?.focus({ preventScroll: true })
+    // Reveal the action body as well as its heading, especially after a long first action.
+    heading?.closest("section")?.scrollIntoView({ block: "nearest" })
+  }, [tab])
   const outcome = record.result.Ok.outcome
   const Icon = outcome === "DECLINE" ? CircleX : outcome === "HOLD" ? CirclePause
     : outcome === "REVIEW" ? SearchCheck : CircleCheck
@@ -419,7 +423,10 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
     {run.problem && <Failure run={run}/>}
     <DesignTabs id="decision" tabs={tabOrder.map(id => tabs[id])} label={t("Decision details", "决策明细")}
       value={tabOrder.indexOf(tab)} change={index => setTab(tabOrder[index])}/>
-    {tab === "overview" && panel(tab, <Overview run={run}/>)}
+    {tab === "overview" && panel(tab, <Overview run={run} view={view} openAction={index => {
+      pendingAction.current = index
+      setTab("actions")
+    }}/>)}
     {panel("request", <>
       {stale && <DesignButton className="outline restore-inline" onClick={restore}>
         <RotateCcw size={13}/>{t("Restore to editor", "恢复到编辑区")}
@@ -438,8 +445,8 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
       copyLabel={t("Copy response", "复制响应")}/>)}
     {tab === "trace" && panel(tab, <Trace record={record}/>)}
     {tab === "resources" && panel(tab, <Resources record={record}/>)}
-    {tab === "actions" && panel(tab, <Actions run={run}/>)}
-    {tab === "compare" && panel(tab, <><Comparison current={run} runs={runs}/><Regression run={run}/></>)}
+    {tab === "actions" && panel(tab, <Actions run={run} pipeline={view.pipeline} row={view.row}/>)}
+    {tab === "compare" && panel(tab, <><Comparison current={run} runs={runs}/><TestCaseExport run={run}/></>)}
   </>
 }
 
@@ -450,9 +457,8 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
   const { t } = useLabels()
   const policies = useContext(PolicyContext)
   function download(item: Run) {
-    downloadJson("codel-" + item.id + ".json", downloadRun(item))
+    saveFile("codel-" + item.id + ".json", new Blob([downloadRun(item)], { type: "application/json" }))
   }
-  const viewingJson = (tab === "raw" || tab === "request") && run?.record && !busy
   return <section className="panel result" aria-busy={busy}>
     <div className="panel-title">
       <h2><Activity size={18}/>{t("Decision", "决策结果")}</h2>
@@ -461,8 +467,6 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
           className="what-if-trigger" aria-label={t("What-if", "假设分析")}>
           <SlidersHorizontal size={14}/><span>{t("What-if", "假设分析")}</span>
         </DesignButton>}
-        {!viewingJson && <CopyJson key={run?.id} iconOnly label={t("Copy response", "复制响应")}
-          read={() => run?.record ? rawResponse(run) : run?.error ?? ""} disabled={(!run?.record && !run?.error) || busy}/>}
         <DesignIconButton label={t("Download run", "下载记录")}
           onClick={() => download(run!)} disabled={!run || busy}><Download/></DesignIconButton>
       </div>

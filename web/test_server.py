@@ -259,6 +259,7 @@ class SimulatorTests(unittest.TestCase):
         domain, group, steps = select(self.data, payload)
         local = simulate(self.cli, self.data, payload)
         self.assertTrue(local["plan"])
+        self.assertNotIn("requestId", local)
         self.assertNotIn("receipts", local)
         for values in ({}, {"http.fault.mode": 4}):
             runtime = Runtime()
@@ -270,10 +271,13 @@ class SimulatorTests(unittest.TestCase):
             self.assertTrue(result["record"]["trace"])
             receipt, = result["receipts"]
             http = result["http"][receipt["delivery_id"]]
-            self.assertEqual(http["request"]["request_id"], result["requestId"])
+            execution_id = json.loads(result["responseJson"])["execution_id"]
+            self.assertRegex(execution_id, r"^ex_")
+            self.assertEqual(http["request"]["execution_id"], execution_id)
+            self.assertNotIn("request_id", http["request"])
             self.assertEqual(http["status"], 503 if values else 202)
             self.assertEqual(result.get("problem"), "dispatching" if values else None)
-            self.assertRegex(result["requestId"], r"^rq_")
+            self.assertNotIn("requestId", result)
             self.assertRegex(receipt["delivery_id"], r"^dl_")
 
     def test_edited_input(self):
@@ -374,11 +378,14 @@ class SimulatorTests(unittest.TestCase):
         runtime.offsets = {"topic": 7}
         runtime.routing = {"p": {"A": {"topic": "topic", "provider": "broker"}}}
         record = {"dispatch_plan": [{"action": "A", "provider": "broker", "params": {"n": 1}}],
-                  "request_id": "web-example", "execution_id": "ex_1"}
+                  "execution_id": "ex_1"}
         report = {**record, "complete": True, "dispatch_receipts": [
             {"action": "A", "provider": "broker", "delivery_id": "d", "status": "SUCCEEDED"}]}
-        message = {"action": "A", "params": {"n": True}, "delivery_id": "d", "request_id": "web-example"}
-        for lines in ("", "unkeyed", "d\tinvalid", "d\t" + json.dumps(message)):
+        message = {"action": "A", "params": {"n": True}, "delivery_id": "d", "execution_id": "ex_1"}
+        wrong_execution = dict(message, params={"n": 1}, execution_id="ex_2")
+        extra_request = dict(message, params={"n": 1}, request_id="rq_1")
+        for lines in ("", "unkeyed", "d\tinvalid", "d\t" + json.dumps(message),
+                      "d\t" + json.dumps(wrong_execution), "d\t" + json.dumps(extra_request)):
             with self.subTest(lines=lines), patch.object(runtime, "provision", return_value=("host", lambda *a: lines)), \
                     patch("web.docker_run.subprocess.check_output", return_value=json.dumps(report)), \
                     patch("web.docker_run.emit"):
@@ -514,7 +521,10 @@ class SimulatorTests(unittest.TestCase):
         facts = dict(self.cases[key]["request"], transfer_id="other")
         events, result = self.docker_job(*key, json.dumps(facts))
         self.assertEqual(result["deliveries"][0]["topic"], "risk.verify")
-        self.assertEqual(result["deliveries"][0]["message"]["params"]["transfer_id"], "other")
+        message = result["deliveries"][0]["message"]
+        self.assertEqual(message["params"]["transfer_id"], "other")
+        self.assertEqual(message["execution_id"], json.loads(result["responseJson"])["execution_id"])
+        self.assertNotIn("request_id", message)
         self.assertEqual((events[-1]["service"], events[-1]["state"]), ("kafka", "removed"))
 
     def test_policy_preview(self):

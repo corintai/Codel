@@ -259,7 +259,9 @@ fn host_retries_keep_the_original_provider_ids() {
     let p = program();
     let decision =
         json!({"actions":[{"action":"open_case","params":{"count":1,"internal":"private"}}]});
-    let mut plan = rt.plan_committed_actions(&p, &decision, "rq_test").unwrap();
+    let mut plan = rt
+        .plan_committed_actions(&p, &decision, "ex_test", Some("rq_test"))
+        .unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     assert!(wait(until, plan.send()).is_err());
     wait(until, plan.send()).unwrap();
@@ -268,7 +270,64 @@ fn host_retries_keep_the_original_provider_ids() {
     assert_ne!(calls[0].1["delivery_id"], calls[1].1["delivery_id"]);
     assert_eq!(calls[1], calls[2]);
     for (_, body) in calls {
+        assert_eq!(body["execution_id"], "ex_test");
+        assert_eq!(body["request_id"], "rq_test");
         assert!(body["delivery_id"].as_str().unwrap().starts_with("dl_"));
+    }
+}
+
+#[test]
+fn standalone_execution_recovers_without_a_host_request() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("standalone.db");
+    let (url, worker) = receiver(vec!["OK", "FAILED", "OK"]);
+    let rt = runtime(dir.path(), &config(&url));
+    let p = program();
+    let first = rt
+        .dispatch_actions(&p, json!({"id":"A"}), 7, None, &db)
+        .unwrap();
+    let id = first["execution_id"].as_str().unwrap();
+    assert!(id.starts_with("ex_"));
+    assert!(first.get("request_id").is_none());
+    assert_eq!(
+        Runtime::action_status(&db, None).unwrap()["pending"],
+        json!([id])
+    );
+    assert_eq!(Runtime::action_status(&db, Some(id)).unwrap(), first);
+    assert!(rt
+        .dispatch_actions(&p, json!({"id":"A"}), 7, id, &db)
+        .is_err());
+    let recovered = rt.recover_actions(&db, id).unwrap();
+    assert_eq!(recovered["complete"], true);
+    assert_eq!(recovered["execution_id"], id);
+    assert!(recovered.get("request_id").is_none());
+    assert_eq!(load_count(dir.path()), 1);
+    let calls = worker.join().unwrap();
+    assert_eq!(calls[1], calls[2]);
+    for (_, body) in calls {
+        assert_eq!(body["execution_id"], id);
+        assert!(body.get("request_id").is_none());
+    }
+}
+
+#[test]
+fn committed_execution_cannot_be_redispatched_by_changing_the_host_id() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("committed.db");
+    let (url, worker) = receiver(vec!["OK", "OK"]);
+    let rt = runtime(dir.path(), &config(&url));
+    let p = program();
+    let decision =
+        json!({"actions":[{"action":"open_case","params":{"count":1,"internal":"private"}}]});
+    let send =
+        |request: Option<&str>| rt.dispatch_committed(&p, &decision, request, "ex_saved", &db);
+    let first = send(None).unwrap();
+    assert_eq!(send(None).unwrap(), first);
+    assert!(first.get("request_id").is_none());
+    assert_eq!(send(Some("rq_other")).unwrap_err().code, "E_EXECUTION_ID");
+    for (_, body) in worker.join().unwrap() {
+        assert_eq!(body["execution_id"], "ex_saved");
+        assert!(body.get("request_id").is_none());
     }
 }
 
@@ -374,7 +433,8 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
         receipts[0].delivery_id = digest(&json!(["d1", "open_case", "web"]));
         let entry = Entry {
             execution_id: None,
-            request_id: "d1".into(),
+            request_id: Some("d1".into()),
+            include_execution_id: false,
             namespace: String::new(),
             request_hash: "frozen".into(),
             decision,
@@ -418,6 +478,8 @@ fn lost_state_ack_reconciles_original_batch_and_delivery_timeout_keeps_key() {
     assert_eq!(report["dispatch_receipts"][0]["attempts"], 2);
     assert_eq!(load_count(path), 1);
     let calls = worker.join().unwrap();
+    assert!(calls[0].1.get("execution_id").is_none());
+    assert_eq!(calls[0].1["request_id"], "d1");
     assert_eq!(
         calls[0].1["delivery_id"],
         digest(&json!(["d1", "open_case", "web"]))
@@ -442,7 +504,8 @@ fn confirmed_conflict_withholds_intents() {
     let receipts = rt.config.plan(&p, &decision).unwrap();
     let mut entry = Entry {
         execution_id: None,
-        request_id: "d2".into(),
+        request_id: Some("d2".into()),
+        include_execution_id: false,
         namespace: String::new(),
         request_hash: "hash".into(),
         decision,
@@ -521,7 +584,7 @@ fn only_bound_actions_create_receipts() {
     assert_eq!(
         worker.join().unwrap()[0].1,
         json!({
-            "request_id":"d1", "delivery_id":key, "action":"open_case",
+            "request_id":"d1", "execution_id":report["execution_id"], "delivery_id":key, "action":"open_case",
             "params":{"count":1,"internal":"private"}
         })
     );
@@ -606,7 +669,8 @@ fn interrupted_evaluation_never_reissues_calls_or_commits() {
         .unwrap()
         .save(&Entry {
             execution_id: None,
-            request_id: "lost".into(),
+            request_id: Some("lost".into()),
+            include_execution_id: false,
             namespace: String::new(),
             request_hash: "original".into(),
             phase: Phase::Evaluating,

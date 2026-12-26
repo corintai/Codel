@@ -497,8 +497,10 @@ the same [bindings](../examples/config/agent-governance/bindings.yaml).
 
 Create partition 0 for `agent.disclosure.review`, `agent.tool.events` and
 `agent.quota.events`. Set `CODEL_JOURNAL` to a persistent SQLite file in a
-private directory, separate from the State database. Choose a unique `request_id`
-for each logical execution. Retain the original value for recovery. For an
+private directory, separate from the State database. This example acts as
+a host and supplies a unique `request_id` for each logical request. Omit
+`--request-id` for standalone execution and use the returned `execution_id`
+with `--execution-id` for status and recovery. Retain the original value for recovery. For an
 HTTP retry, the host must recover the saved ID before dispatching again.
 
 ```sh

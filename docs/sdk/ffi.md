@@ -28,6 +28,14 @@ their previous result shape.
 Pass false to omit the trace. Use the SDK and native library from the
 same build. For Rust, see [Decision response](../cli/backtesting.md#decision-response).
 
+## Action delivery identity
+
+A managed C ABI `dispatch` without `request_id` starts a new execution.
+Use the returned `execution_id` with `action_status` and `recover_actions`
+on the same journal. For host-managed requests, supply the host's stable
+`request_id` instead. Each delivery carries its own `delivery_id`.
+See [Action delivery](../domains/actions/design.md#request-identity).
+
 ## Agent capabilities
 
 | Interface | Discover | Query compiled policy |

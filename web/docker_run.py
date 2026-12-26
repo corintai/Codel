@@ -219,7 +219,9 @@ class Runtime:
         settings = dict(env, CODEL_AGENT_KAFKA=broker,
                         CODEL_TRANSFER_KAFKA=broker, CODEL_AGENT_WEBHOOK=url,
                         CODEL_AGENT_SMS=url, CODEL_TRANSFER_AUDIT=url)
-        request_id = output["request_id"]
+        execution_id = output["execution_id"]
+        if "request_id" in output:
+            raise RuntimeError("Unexpected host request ID in standalone action plan.")
         command = policy_command(cli, "deliver-record", domain) + [
             "--no-daemon", "--record", "/dev/stdin", "--journal", str(Path(env["CODEL_HOME"]) / "outbox.sqlite")]
         overlay = Path(env["CODEL_HOME"]) / "policy"
@@ -227,7 +229,7 @@ class Runtime:
             command[command.index("--policy") + 1] = overlay
         report = json.loads(subprocess.check_output(command, env=settings, input=json.dumps(output).encode(),
                                                     stderr=subprocess.PIPE, timeout=60))
-        if report["execution_id"] != output["execution_id"] or report["request_id"] != request_id:
+        if report["execution_id"] != execution_id or "request_id" in report:
             raise RuntimeError("Dispatch identity mismatch.")
         result["receipts"] = report["dispatch_receipts"]
         result["http"] = dict(self.handler.received)
@@ -235,8 +237,11 @@ class Runtime:
             if receipt["provider"] in routes_by_provider or receipt["status"] != "SUCCEEDED":
                 continue
             received = result["http"].get(receipt["delivery_id"])
-            if not received or received["request"].get("request_id") != request_id:
-                raise RuntimeError("HTTP acknowledgement missing.")
+            message = received["request"] if received else {}
+            if (message.get("execution_id") != execution_id or "request_id" in message
+                    or message.get("delivery_id") != receipt["delivery_id"]
+                    or message.get("action") != receipt["action"]):
+                raise RuntimeError("HTTP acknowledgement missing or mismatched.")
         if report["complete"] is not True:
             raise RuntimeError("Delivery incomplete.")
         if not topics:
@@ -266,7 +271,7 @@ class Runtime:
                 except ValueError as exc:
                     raise RuntimeError("Kafka returned an invalid JSON message.") from exc
                 if receipt["status"] != "SUCCEEDED" or not equal(body, {
-                    "action": action["action"], "request_id": request_id, "delivery_id": key, "params": expected,
+                    "action": action["action"], "execution_id": execution_id, "delivery_id": key, "params": expected,
                 }):
                     raise RuntimeError("Kafka read-back did not match the dispatch receipt.")
                 deliveries.append({"provider": route["provider"], "topic": topic, "message": body})

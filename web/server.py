@@ -34,8 +34,9 @@ def routes(domain):
 
 def catalog(cli):
     help_text = subprocess.check_output([cli, "explain", "--help"], text=True)
-    if not all(flag in help_text for flag in ("--plan-actions", "--failure-profile")):
-        raise RuntimeError("Playground requires Codel 0.1.4 or newer. Rebuild with cargo build -p codel-cli.")
+    status_help = subprocess.check_output([cli, "action-status", "--help"], text=True)
+    if "--execution-id" not in status_help or not all(flag in help_text for flag in ("--plan-actions", "--failure-profile")):
+        raise RuntimeError("Playground requires a Codel CLI with execution-based delivery. Rebuild with cargo build -p codel-cli.")
     domains = []
     for domain, title in DOMAINS.items():
         check_bindings(cli, domain)
@@ -196,7 +197,6 @@ def evaluate(cli, domain, group, steps, request, runtime=None, values=None, prev
             result["recordJson"] = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
             public = {k: output[k] for k in ("execution_id", "decision", "trace")}
             result["responseJson"] = json.dumps(public, ensure_ascii=False, separators=(",", ":"))
-            result["requestId"] = output["request_id"]
             result["plan"] = output.get("dispatch_plan", [])
             if "plan_error" in output:
                 result.update(problem="planning", error=json.dumps(output["plan_error"]))
@@ -348,7 +348,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, help="Existing Codel executable (builds from source by default)")
-    parser.add_argument("--port", type=int, default=4173)
+    parser.add_argument("--port", type=int, default=3200)
     args = parser.parse_args()
     executable = args.cli.resolve() if args.cli else build()
     with handle_termination(), Server(args.port, executable, catalog(executable)) as server:

@@ -470,8 +470,10 @@ An execution without `--fixture` follows normal runtime binding rules.
 
 Use `execute --action-mode SIMULATE` with the trusted delivery bindings to
 inspect an offline plan. The default `RETURN_ONLY` can still commit State.
-Reuse the same `--request-id` for retries of one dispatch. Run `action-status`
-without a request ID to list pending requests. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
+Standalone `DISPATCH` creates a new execution on every invocation. Use
+`action-status` or `recover-actions` with the saved `--execution-id` and journal
+to inspect or resume it. A host can supply a stable `--request-id` for retries
+of one logical request. Omit both IDs from `action-status` to list pending keys. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
 for `DISPATCH`, `action-status` and `recover-actions`.
 
 ## Review policy changes

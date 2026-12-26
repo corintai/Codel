@@ -116,17 +116,18 @@ class Policy:
         """Return logical metadata for the active managed runtime."""
         return _invoke("catalog", handle=self._handle)
 
-    def dispatch(self, facts, as_of, request_id, journal):
+    def dispatch(self, facts, as_of, request_id=None, journal=None):
+        """Without a host request ID, each dispatch starts a new execution."""
         return _invoke("dispatch", self.provider, handle=self._handle, facts=facts, as_of=as_of,
                        request_id=request_id, journal=os.fspath(journal))
 
-    def recover_actions(self, request_id, journal):
+    def recover_actions(self, request_id=None, journal=None, *, execution_id=None):
         return _invoke("recover_actions", self.provider, handle=self._handle,
-                       request_id=request_id, journal=os.fspath(journal))
+                       request_id=request_id, execution_id=execution_id, journal=os.fspath(journal))
 
-    def action_status(self, journal, request_id=None):
+    def action_status(self, journal, request_id=None, *, execution_id=None):
         return _invoke("action_status", handle=self._handle, request_id=request_id,
-                       journal=os.fspath(journal))
+                       execution_id=execution_id, journal=os.fspath(journal))
 
     def execute_batch(self, requests, as_of):
         return _invoke("execute_batch", self.provider, handle=self._handle, facts=requests, as_of=as_of)

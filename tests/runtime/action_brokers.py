@@ -92,6 +92,7 @@ def test_delivery():
                      "--max-messages", "1", "--property", "print.key=true")
         key, body = line.split("\t", 1)
         assert report["request_id"] == json.loads(body)["request_id"] == "review-17"
+        assert report["execution_id"] == json.loads(body)["execution_id"]
         assert key == event["delivery_id"] == json.loads(body)["delivery_id"]
         message, = json.loads(queue("POST", "/get", {
             "count": 10, "ackmode": "ack_requeue_false", "encoding": "auto",

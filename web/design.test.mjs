@@ -203,6 +203,30 @@ test("shared controls expose local labels, status and keyboard semantics", async
   assert.match(tabs, /aria-selected="true"[^>]*>B/)
 })
 
+test("action summaries show delivery status without exposing parameters or providers", async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { ActionSummary } = await vite.ssrLoadModule("/src/Actions.tsx")
+  const { Language } = await vite.ssrLoadModule("/src/model.ts")
+  const action = "LOG_TOOL_CALL"
+  const actions = [{ action, params: { risk: 0.08 } }]
+  const plan = ["provider_one", "provider_two"].map(provider => ({ action, provider }))
+  const receipts = plan.map((target, i) => ({ ...target, delivery_id: String(i), status: "SUCCEEDED" }))
+  const render = (run, value = "en-US") =>
+    renderToStaticMarkup(h(Language.Provider, { value }, h(ActionSummary, { run, actions, open() {} })))
+  assert.match(render({}), /Intent only/)
+  const preview = render({ plan, mode: "local" })
+  assert.match(preview, /LOG_TOOL_CALL.*Preview/)
+  assert.doesNotMatch(preview, /provider_one|provider_two|risk|0\.08/)
+  assert.match(render({ plan, mode: "docker" }), /Unconfirmed/)
+  assert.match(render({ plan, receipts }), /Delivered/)
+  assert.match(render({ plan, receipts: receipts.slice(0, 1), mode: "docker" }, "zh-CN"), /部分投递/)
+  assert.match(render({ plan, receipts, deliveries: receipts.map(message => ({ message })) }), /Verified/)
+  assert.match(render({ plan, receipts: receipts.map(r => ({ ...r, status: "FAILED" })) }), /Failed/)
+})
+
 test("timestamps use the same local date and 24-hour clock in both languages", () => {
   assert.equal(formatDateTime(new Date(2026, 0, 2, 4, 5, 6)), "2026-01-02 04:05:06")
   assert.equal(formatDateTime(Number.NaN), "—")

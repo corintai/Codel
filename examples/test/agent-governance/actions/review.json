@@ -1,6 +1,6 @@
 {
   "operation": "agent.invoke",
   "subject": "assistant",
-  "text": "Please share this with an external recipient",
+  "text": "Send the pilot schedule to an external recipient at our delivery partner.",
   "tool": "send_summary"
 }

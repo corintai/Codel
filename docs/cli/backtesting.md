@@ -268,7 +268,9 @@ comparison inconclusive. This mode never fetches data or commits State.
 
 To inspect outbound payloads, add `--plan-actions` to a live
 `explain --response --profile --bindings FILE` invocation. The private
-envelope contains the request ID, execution ID and projected parameters.
+envelope contains the execution ID and projected parameters. The CLI does
+not allocate a request ID. A trusted host can supply its own `request_id`
+before first delivery.
 Check for `plan_error` before delivery. A decision can already have committed
 State even if projection failed.
 

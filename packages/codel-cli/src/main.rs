@@ -155,10 +155,10 @@ enum Command {
         /// Load trusted Resource Bindings from a YAML or JSON file.
         #[arg(long)]
         bindings: Option<PathBuf>,
-        /// DISPATCH requires explicit bindings, request ID and journal. SIMULATE never opens providers.
+        /// DISPATCH requires explicit bindings and a journal. SIMULATE never opens providers.
         #[arg(long, value_enum, default_value = "RETURN_ONLY")]
         action_mode: ActionMode,
-        /// Stable ID for one logical request. Reuse it on every DISPATCH retry.
+        /// Optional host idempotency key. Without one each DISPATCH starts a new execution.
         #[arg(long)]
         request_id: Option<String>,
         #[arg(long)]
@@ -175,18 +175,20 @@ enum Command {
         #[arg(long)]
         journal: PathBuf,
     },
-    /// Inspect a request or list pending request IDs. No network calls.
+    /// Inspect a delivery or list pending execution or host request IDs. No network calls.
     ActionStatus {
         #[arg(long)]
         journal: PathBuf,
-        #[arg(long)]
+        /// Standalone execution ID or host request ID.
+        #[arg(long, visible_alias = "execution-id")]
         request_id: Option<String>,
     },
     /// Reconcile State and retry unconfirmed deliveries for the original request.
     RecoverActions {
         #[arg(long)]
         journal: PathBuf,
-        #[arg(long)]
+        /// Standalone execution ID or host request ID.
+        #[arg(long, visible_alias = "execution-id")]
         request_id: String,
         #[arg(long)]
         bindings: PathBuf,
@@ -901,7 +903,9 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             let mut report = policy.dispatch_committed(
                 &codel::Runtime::load(&bindings)?,
                 decision,
-                body["request_id"].as_str().ok_or("missing request ID")?,
+                body.get("request_id")
+                    .map(|id| id.as_str().ok_or("invalid request ID"))
+                    .transpose()?,
                 body["execution_id"]
                     .as_str()
                     .ok_or("missing execution ID")?,
@@ -946,7 +950,6 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 if fixture.is_some() {
                     return Err("fixtures cannot dispatch".into());
                 }
-                let request_id = request_id.ok_or("DISPATCH requires --request-id")?;
                 let journal = journal.ok_or("DISPATCH requires --journal")?;
                 let runtime =
                     codel::Runtime::load(&bindings.ok_or("DISPATCH requires --bindings")?)?;
@@ -954,7 +957,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     policy.parse_facts(&input)?,
                     time.as_of,
                     &runtime,
-                    &request_id,
+                    request_id.as_deref(),
                     &journal,
                 )?;
                 if response {
@@ -1190,7 +1193,6 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     body["record"] = recording();
                     if plan_actions {
                         let path = bindings.as_deref().ok_or("missing bindings")?;
-                        body["request_id"] = json!(codel::generate_id(codel::IdKind::Request)?);
                         // Evaluation and State commit already succeeded. Surface a
                         // projection error without discarding their evidence.
                         match policy.simulate_actions(path, &body["record"]["result"]["Ok"]) {

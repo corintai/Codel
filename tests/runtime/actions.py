@@ -71,6 +71,7 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     assert all(re.fullmatch(r"dl_[A-Za-z0-9]{6}_[A-Za-z0-9]{11}", r["delivery_id"])
                for r in report["dispatch_receipts"])
     assert all(body["request_id"] == "request-1" for body in effects.values())
+    assert all(body["execution_id"] == report["execution_id"] for body in effects.values())
     # Recreate the previous on-disk key after a crash. Recovery must preserve
     # the transaction, saved request ID and both delivery keys.
     with sqlite3.connect(journal) as db:
@@ -98,5 +99,22 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     with sqlite3.connect(path / "state.db") as state:
         entry, = state.execute("select entry from codel_state where name='attempts'").fetchone()
         assert json.loads(entry)["value"] == 1
+    # A standalone invocation has no host key. Status and recovery use the
+    # original execution ID, even after the CLI exits.
+    standalone = json.loads(subprocess.check_output([*dispatch[:-len(common)], "--journal", journal]))
+    key = standalone["execution_id"]
+    assert "request_id" not in standalone and key != original["execution_id"]
+    assert standalone["complete"] and standalone["dispatch_receipts"]
+    for receipt in standalone["dispatch_receipts"]:
+        message = effects[receipt["delivery_id"]]
+        assert message["execution_id"] == key and "request_id" not in message
+    lookup = ["--execution-id", key, "--journal", journal]
+    assert json.loads(subprocess.check_output([cli, "action-status", *lookup])) == standalone
+    assert json.loads(subprocess.check_output([cli, "recover-actions", "--bindings", bindings, *lookup])) == standalone
+    with Policy(policy, bindings=bindings) as sdk:
+        assert sdk.action_status(journal, execution_id=key) == standalone
+        assert sdk.recover_actions(journal=journal, execution_id=key) == standalone
+        fresh = sdk.dispatch(facts, 7, journal=journal)
+        assert fresh["execution_id"] != key and "request_id" not in fresh
     server.shutdown()
 print("CLI crash recovery preserved State and redelivered only the unconfirmed target")

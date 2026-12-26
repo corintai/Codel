@@ -10,7 +10,7 @@ import { ConditionChanges } from "./ConditionChanges"
 import { useLabels, type Execution, type Run } from "./model"
 import { parameters, variant } from "./parameters"
 import { readJob } from "./DockerStatus"
-import { Regression, objectDiff } from "./Result"
+import { TestCaseExport, objectDiff } from "./Result"
 import type { Session } from "./session"
 
 export function Changes({ before, after }: { before: Execution; after: Execution }) {
@@ -186,6 +186,8 @@ export default function WhatIf({ run, apply, session }: {
         {t("Find boundaries", "探测临界值")}
       </DesignButton>}
       <DesignButton variant="ghost" disabled={scanning} onClick={() => { edit({}); plot([]) }}>{t("Reset all", "全部重置")}</DesignButton>
+      {current?.record && source && source !== run.source &&
+        <TestCaseExport run={{ ...run, source, record: current.record, recordJson: undefined }}/>}
       <DesignButton variant="primary" disabled={running || scanning || !current?.record || source === run.source}
         onClick={() => apply(source!)}>{t("Apply to editor", "应用到编辑器")}</DesignButton>
     </div>
@@ -198,7 +200,6 @@ export default function WhatIf({ run, apply, session }: {
     {!!points.length && points.every(p => p.diagnostic) && <DesignAlert danger>{points[0].diagnostic}</DesignAlert>}
     {!source && <DesignAlert danger>{t("Enter a valid JSON number.", "请输入有效的 JSON 数字。")}</DesignAlert>}
     {current?.error && <DesignAlert danger>{current.error}</DesignAlert>}
-    {current?.record && source && source !== run.source && <Regression run={{ ...run, source, record: current.record, recordJson: undefined }}/> }
     {current?.record && <Changes before={run.record!} after={current.record}/>}
   </div>
 }

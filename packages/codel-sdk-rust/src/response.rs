@@ -12,6 +12,11 @@ impl Execution {
         generate_id(IdKind::Execution).map(Self)
     }
 
+    /// Correlate host-side delivery with this evaluation before the response consumes it.
+    pub fn id(&self) -> &str {
+        &self.0
+    }
+
     /// Build a response without diagnostics. A private decision and replay
     /// record can be retained separately by a trusted host.
     pub fn response(self, decision: &Value) -> Result<Value> {

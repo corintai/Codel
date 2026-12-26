@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { ArrowUpRight } from "lucide-react"
+import { DesignButton } from "./components/design"
 import { useLabels, type Domain, type Run, type TraceEvent } from "./model"
 import type { PolicyIndex } from "./policyIndex"
 
@@ -54,6 +55,19 @@ export function Source({ to, children, run, className = "" }: {
     onClick={e => { e.preventDefault(); e.stopPropagation(); open(key, run) }}>
     {children}<ArrowUpRight size={12}/>
   </button>
+}
+
+export function Binding({ id }: { id: string }) {
+  const { index, manage } = useContext(PolicyContext)
+  const { t } = useLabels()
+  return <div className="binding-path">
+    <Source to={["binding." + id, id]}><code>{id}</code></Source>
+    {index?.providers.get(id)?.map(provider =>
+      <Source key={provider} to={provider}><code>{provider}</code></Source>)}
+    {manage && index?.providers.get(id)?.map(key => <DesignButton key={key} variant="ghost"
+      onClick={() => manage(key)}>{t("Manage", "管理资源")}</DesignButton>)}
+    {index?.symbols.has(id) && <Source to={id}>{t("Catalog", "资源目录")}</Source>}
+  </div>
 }
 
 export function traceTarget(trace: TraceEvent[], index: number) {

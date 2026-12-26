@@ -160,7 +160,7 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-Open [Codel Playground](http://127.0.0.1:4173) to try 80 local cases. The UI
+Open [Codel Playground](http://127.0.0.1:3200) to try 80 local cases. The UI
 defaults to English and also supports Simplified Chinese. Change `installment` to `4000` in the first request,
 run it and compare the result with the original. The [Playground guide](docs/guides/quickstart.md#codel-playground)
 covers CLI execution, state and history.

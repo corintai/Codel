@@ -11,7 +11,7 @@ button, select, input { font: inherit; color: inherit }
 button, input, select { background: transparent; border: 0; padding: 0; min-width: 0 }
 button, select { cursor: pointer }
 button, h2, h3, .tools, header, header code, .local, .search, .heading,
-.scenario-bar, .panel-title, .json-head, .verdict, .verdict span, footer, .action > span, .compare,
+.scenario-bar, .panel-title, .json-head, .verdict, .verdict span, footer, .compare,
 .failure-summary {
   display: flex; align-items: center; gap: 8px;
 }
@@ -144,8 +144,13 @@ dd { text-align: right; margin: 0; font-weight: 500 }
 .trace-diff > div { padding: 5px 0 }
 .trace-diff code { display: block; margin-top: 2px }
 .trace-diff b { color: var(--cc-link) }
-.action { padding: 10px 12px; margin-bottom: 4px }
-.action svg { color: var(--cc-link) }
+.details .decision-heading { margin-top: 0 }
+.decision-meta { border-top: 1px solid var(--cc-border); margin-top: 16px; padding-top: 8px }
+.action { width: 100%; padding: 10px 12px; margin-bottom: 4px; color: var(--cc-link); text-align: left }
+.action:is(:hover,:focus-visible) { background: var(--cc-primary-soft) }
+.action code { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.action b { max-width: 45%; text-align: right; font-weight: 550 }
+.check-row h3:focus { color: var(--cc-link); outline: none; background: var(--cc-primary-soft); border-radius: 4px }
 pre { background: var(--cc-code); white-space: pre-wrap; padding: 12px; line-height: 1.65; margin-top: 8px }
 details { margin-top: 14px }
 summary { cursor: pointer; font-weight: 550; padding-bottom: 5px }
@@ -219,7 +224,6 @@ dialog aside { position: static; height: auto; flex: 1; min-height: 0; padding-t
 .details .tools { justify-content: flex-end; gap: 12px }
 .json-inline > button { display: inline-flex; vertical-align: middle; color: var(--cc-link); padding: 2px }
 .json-inline > button:hover { background: var(--cc-primary-soft); border-radius: 4px }
-.action .raw-response { margin-top: 8px }
 .json-snippet {
   display: flex; overflow-x: auto; white-space: pre; padding-inline: 0; line-height: 1.8; border-radius: 8px;
 }
@@ -242,11 +246,21 @@ dialog aside { position: static; height: auto; flex: 1; min-height: 0; padding-t
 .response-view .cm-scroller { max-height: none }
 .response-view .cm-gutters { padding: 0 3px; background: var(--cc-code) }
 .editor .cm-foldGutter .cm-gutterElement { cursor: pointer; padding: 0 4px }
-.details .export { display: flex; gap: 8px; align-items: center; margin-top: 16px; flex-wrap: wrap; font-size: 12px; color: var(--cc-muted) }
-.details .export button { color: var(--cc-link) }
+.details .export-case { margin-top: 16px; color: var(--cc-link) }
+dialog.case-dialog { width: min(92vw, 460px) }
+.case-options { display: grid; gap: 16px; padding: 16px; overflow: auto; overflow-wrap: anywhere }
+.case-options fieldset { min-width: 0; border: 0; margin: 0; padding: 0 }
+.case-options legend { font-size: 13px; color: var(--cc-muted); padding: 0 }
+.case-options label {
+  display: flex; align-items: start; gap: 10px; padding: 10px 12px; margin-top: 8px; cursor: pointer;
+  border: 1px solid var(--cc-border); border-radius: 8px; font-weight: 550;
+}
+.case-options label:has(:checked) { border-color: var(--cc-primary-border); background: var(--cc-primary-soft) }
+.case-options input { margin: 4px 0 0; accent-color: var(--cc-primary-strong); flex: none }
+.case-options small { display: block; margin-top: 2px }
+.case-options .tools { justify-content: flex-end }
 .filtered-note { color: var(--cc-muted); font-size: 12px; padding-top: 10px }
 .record-meta { overflow-wrap: anywhere }
-.export details { width: 100%; min-width: 0; margin-top: 0 }
 .fields dt { min-width: 0; flex-shrink: 1 }
 .docker-required { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 12px; color: var(--cc-link) }
 .scenario-row { display: flex; align-items: center }

@@ -137,11 +137,10 @@ export type Progress = {
 export type ResponseData = {
   partial?: Omit<Execution,"result"> & {result: {Err: unknown; Ok?: never}}
   http?: Record<string, object>
-  requestId?: string
   plan?: {action: string; provider: string; params: object}[]
   receipts?: {action: string; provider: string; delivery_id: string; status: string; error?: string; elapsed_us?: number; timestamp_ms?: number; attempts: number}[]
   problem?: "prepare" | "planning" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
-  deliveries?: { topic: string; provider: string; message: { delivery_id: string } }[]
+  deliveries?: { topic: string; provider: string; message: { execution_id: string; delivery_id: string } }[]
   checks: { id: string; passed: boolean | null; outcome: string }[]
   usedFixtures?: string[]
   recordJson?: string

@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { createServer } from "vite"
 import { expressionLinks, indexPolicy } from "./src/policyIndex.ts"
-import { downloadRun, fixture, suite } from "./src/regression.ts"
+import { strFromU8, unzipSync } from "fflate"
+import { downloadRun, fixture, suite, testCaseZip } from "./src/regression.ts"
 
 const loaded = new Map()
 function domainIndex(domain) {
@@ -136,6 +137,36 @@ test("regression export preserves input digits, actions and provider operation k
   assert.deepEqual(fixture(record).responses, { "service.records.check": true })
   record.observations.push({ ...reply, response: { Ok: false } })
   assert.equal(fixture(record), undefined)
+})
+
+test("test case ZIP uses preview facts, the selected checks and ordered replay when needed", () => {
+  const call = { kind: "lookup", id: "score", binding: "scores", args: { key: { id: 1 } } }
+  const record = { as_of: 123, observations: [{ call, response: { Ok: 5 } }],
+    result: { Ok: { outcome: "REVIEW", actions: [{ action: "CHECK", params: { n: 5 } }] } },
+    trace: [{ event: "rule", path: [], data: { id: "risk", matched: true } }] }
+  const run = { record, source: '{"amount":9007199254740993}', domain: { id: "risk" }, example: { id: "sample" } }
+  const extract = strict => {
+    const files = unzipSync(testCaseZip(run, fixture(record), strict, strict ? "zh-CN" : "en-US"))
+    return Object.fromEntries(Object.entries(files).map(([key, bytes]) => [key, strFromU8(bytes)]))
+  }
+  const basic = extract(false)
+  assert.deepEqual(Object.keys(basic).sort(), ["README.md", "fixture.json", "request.json", "suite.json"])
+  assert.equal(basic["request.json"], run.source)
+  assert.ok(basic["suite.json"].includes(run.source))
+  assert.deepEqual(JSON.parse(basic["suite.json"]).assertions[0].required_actions, ["CHECK"])
+  assert.deepEqual(JSON.parse(basic["fixture.json"]), fixture(record))
+  assert.match(basic["README.md"], /codel verify/)
+  const strict = extract(true)
+  const assertion = JSON.parse(strict["suite.json"]).assertions[0]
+  assert.deepEqual(assertion.exact_decision, record.result.Ok)
+  assert.deepEqual(assertion.resource_calls, [call])
+  assert.deepEqual(assertion.rule_events, record.trace)
+  assert.match(strict["README.md"], /严格校验/)
+  record.observations.push({ call, response: { Ok: 6 } })
+  const replay = extract(false)
+  assert.deepEqual(Object.keys(replay).sort(), ["README.md", "observations.json", "request.json"])
+  assert.deepEqual(JSON.parse(replay["observations.json"]), record.observations)
+  assert.match(replay["README.md"], /codel explain --as-of 123/)
 })
 
 test("provider inventory resolves bindings, schema, tables and nested calls", () => {

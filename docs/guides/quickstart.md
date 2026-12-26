@@ -28,7 +28,7 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-Open [127.0.0.1:4173](http://127.0.0.1:4173). English is the default.
+Open [127.0.0.1:3200](http://127.0.0.1:3200). English is the default.
 The language menu remembers your choice of English or Simplified Chinese
 in this browser. Use the theme menu to switch between **Light**, **Dark**
 and **System**. The default follows the system appearance. Both settings
@@ -90,9 +90,11 @@ On smaller screens, **Scenarios** opens the directory on demand.
 Search by English or Chinese name in either language, or search for an
 outcome such as `REVIEW`. Select a matching case to load its request.
 In the JSON editor, press Command+Enter on macOS or Ctrl+Enter on Linux
-to run it. In **Overview** or **Trace**, select a decision row, rule, step
-or action to open its source. **Trace** groups events by scope, shows
-comparison operands and lists skipped conditions. **Raw** shows the
+to run it. **Overview** shows the outcome, output fields and action statuses.
+Select an action to jump to its parameters and delivery details in **Actions**.
+In **Trace**, select a decision row, rule, step or action to open its source.
+**Trace** groups events by scope, shows comparison operands and lists skipped
+conditions. **Response** shows the
 [Codel decision response](../cli/backtesting.md#decision-response).
 Copy it to inspect the execution ID, decision and trace. **Download run** also saves
 the private recording, including inputs and provider observations.
@@ -109,13 +111,17 @@ the export. A change to the policy on disk can also require a new run.
 
 **Compare** shows changed request and output fields alongside the first
 different trace event. You can export the current case even after one run.
-Choose **Export regression case** and **Export fixture**. Open **Verify
-offline** for the commands to run with [`codel verify`](../cli/agent-tools.md#bounded-verification).
-The fixture format accepts one response per call key. For example,
-`beneficiary-verification-offline` receives two different replies for the
-same operation. Choose **Export request** and **Export observations**,
-then open **Replay offline** for the `codel explain` command that
-replays those replies in order.
+In **Compare** or after a **What-if** preview, choose **Export test case**.
+**Basic checks** verify the outcome, output fields and required actions.
+**Strict checks** compare the full decision, rule events and resource calls.
+Choose **Download ZIP** to save the current request, assertions and recorded
+responses. Follow the archive's `README.md` to run [`codel verify`](../cli/agent-tools.md#bounded-verification)
+offline against your policy.
+
+The fixture format accepts one response per call key. When the same operation
+returns different replies, as in `beneficiary-verification-offline`, the
+dialog offers ordered replay. The ZIP contains the request, observations and
+instructions for running `codel explain` offline.
 
 The **Local** mode starts with 80 cases and returns actions without delivery.
 In the top bar, open **Local** to the left of the theme menu and select

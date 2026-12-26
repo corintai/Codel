@@ -337,19 +337,26 @@ fn dispatch(
             return Err(bad());
         }
         let journal = std::path::Path::new(req["journal"].as_str().ok_or_else(bad)?);
-        let request_id = match req.get("request_id") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(value.as_str().ok_or_else(bad)?),
+        let identity = |field: &str| {
+            req.get(field)
+                .filter(|v| !v.is_null())
+                .map(|v| v.as_str().ok_or_else(bad))
+                .transpose()
         };
-        if op == "action_status" {
-            return codel::Runtime::action_status(journal, request_id);
+        let request_id = identity("request_id")?;
+        let execution_id = identity("execution_id")?;
+        if execution_id.is_some() && (request_id.is_some() || op == "dispatch") {
+            return Err(bad());
         }
-        let request_id = request_id.ok_or_else(bad)?;
+        let key = request_id.or(execution_id);
+        if op == "action_status" {
+            return codel::Runtime::action_status(journal, key);
+        }
         let rt = runtime
             .as_ref()
             .ok_or_else(|| err("E_BINDING", "Action delivery requires managed bindings"))?;
         if op == "recover_actions" {
-            return rt.recover_actions(journal, request_id);
+            return rt.recover_actions(journal, key.ok_or_else(bad)?);
         }
         let as_of = req["as_of"].as_i64().ok_or_else(bad)?;
         return policy.dispatch(
