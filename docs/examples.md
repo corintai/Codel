@@ -202,7 +202,7 @@ using `where: account_id == facts.account_id`. The `pending` aggregate
 uses `where.all` to add the status filter. It sets `field: amount_cents`
 because its ID differs from the column name.
 
-In the simulator's read-only view, click the name directly. Click the highlighted
+In the read-only Playground view, click the name directly. Click the highlighted
 ID to find it under `feature_sources` in [the Risk bindings](../examples/config/risk/bindings.yaml).
 
 To inspect an Action with two subscribers, follow `to: open_manual_review` in
@@ -303,7 +303,8 @@ accessing a database. Choose the mode explicitly. Single `execute` and
 Offline fixtures can seed a different initial State. The ingestion fixture
 starts with two strikes. With an empty local store the first flagged
 submission goes to review. The purchase preset reads the same available
-balance as its offline fixture. Studio shows 113 presets and
+balance as its offline fixture. Codel Playground includes all 118 cases in Docker mode.
+Corint Decision Studio shows 113 presets and
 omits the five marked `testOnly`. Of the visible presets, 23 use Neo4j, three use Redis and 11 use external SQL.
 
 A fixture can return a Boolean membership result. To exercise the matching
@@ -417,7 +418,7 @@ In Decision, choose `corint / agent-governance` and **Model alert**. The
 [agent pipeline](../examples/policies/agent-governance/pipelines/agent.yaml) returns `REVIEW`
 at a risk score of 0.91. Open [the review decision](../examples/policies/agent-governance/pipelines/agent.yaml)
 to see the two intents and [the delivery configuration](../examples/config/agent-governance/bindings.yaml)
-to see their three destinations. The Web simulator only returns the intents.
+to see their three destinations. Local mode in Codel Playground only returns the intents. Docker mode can deliver to a temporary Kafka broker.
 In `bindings.yaml`, look for `request_human_confirmation` in `destinations` on
 `agent_review_kafka` and `agent_review_http`. The notification route selects
 `reviewer_sms_http`. The `agent_state_sqlite` provider stores `agent_counters` in SQLite.
@@ -743,6 +744,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-26 | Document Playground case coverage and how to verify Action deliveries. |
 | 2026-12-23 | Keep the four business domains in the examples and move Redis lookup coverage to the runtime tests. |
 | 2026-12-22 | Document case ID conflicts and validation of legacy coverage labels. |
 | 2026-12-22 | Describe stable case IDs for scenario scripts and coverage. |

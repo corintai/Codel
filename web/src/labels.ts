@@ -6,6 +6,7 @@ const terms: Record<string, [string, string]> = {
   feature: ["Feature", "特征"], lookup: ["Lookup", "查询"], action: ["Action", "动作"],
   model: ["Model", "模型"], list: ["List", "名单"], service: ["Service", "服务"],
   state: ["State", "状态"], commit: ["Commit", "提交"], pipeline: ["Pipeline", "决策流程"],
+  route: ["Route", "路由"], conclusion: ["Conclusion", "结论"], decision: ["Decision", "决策"],
   table: ["Table", "决策表"], rule: ["Rule", "规则"], ruleset: ["Ruleset", "规则集"],
   graph: ["Graph", "关系图"], registry: ["Registry", "入口"],
   observe: ["Read", "读取"], reuse: ["Reuse", "复用"], assigned: ["Assignment", "赋值"],
@@ -29,4 +30,18 @@ export function outcomeTone(value: string) {
     case "HOLD": return "info"
     default: return "neutral"
   }
+}
+
+
+export function skippedEvent(event: { condition?: unknown; step?: string; operator?: string; reason?: string },
+    t: (en: string, cn: string) => string) {
+  const operand = t("Right operand", "右侧操作数")
+  const condition = typeof event.condition === "string" ? event.condition :
+    event.condition == null ? undefined : JSON.stringify(event.condition)
+  const subject = condition ?? event.step ?? (event.operator ? event.operator + " · " + operand : operand)
+  const reason = event.reason === "short_circuit"
+    ? t("Short circuit · the result was already known.", "短路求值，结果已确定。")
+    : event.reason === "guard_false" ? t("Step guard was false.", "步骤前置条件不满足。")
+    : event.reason ?? t("Skipped", "已跳过")
+  return { subject, reason }
 }

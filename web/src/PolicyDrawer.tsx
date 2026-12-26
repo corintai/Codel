@@ -1,3 +1,4 @@
+import type { Preview } from "./navigation"
 import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider"
 import { DesignButton, DesignDialog, DesignIconButton, Loading } from "./components/design"
 import { DesignSearchInput } from "./components/DesignInput"
@@ -7,6 +8,7 @@ import {
   ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Database, FileCode2,
   Folder, FolderOpen, Link2, PanelLeft, Play, RefreshCw, X,
 } from "lucide-react"
+import { Reference, referenceTopic } from "./reference"
 import { PolicyContext } from "./links"
 import { useLabels, type Domain, type Run, type Scenario } from "./model"
 import type { FileInfo, Place, PolicyIndex, Token } from "./policyIndex"
@@ -89,7 +91,7 @@ function Sample({ table, close }: { table: string; close: () => void }) {
     const controller = new AbortController()
     setFailed(false)
     fetch("/api/samples", { signal: controller.signal }).then(r => { if (!r.ok) throw Error(); return r.json() })
-      .then(data => setRows(data[table] ?? [])).catch(() => { if (!controller.signal.aborted) { setRows([]); setFailed(true) } })
+      .then(data => setRows(Array.isArray(data[table]) ? data[table] : [])).catch(() => { if (!controller.signal.aborted) { setRows([]); setFailed(true) } })
     return () => controller.abort()
   }, [table, version])
   return <div className="sample">
@@ -141,7 +143,9 @@ function SourceView({ index, file, current, jump, references, preview, request }
     const link = target ?? (symbol && index.symbols.has("binding." + symbol) ? "binding." + symbol : undefined)
     const destination = link && index.symbols.get(link)
     const uses = symbol && index.refs.get(symbol)
-    const title = destination ? link + " · " + destination.file : symbol
+    const title = destination && link.startsWith("row.pipeline.")
+      ? t("Go to triggering decision row", "跳转到触发动作的决策行") + " · " + lineNumber(file, destination)
+      : destination ? link + " · " + destination.file : symbol
     const cls = token.style + (current.offset === offset && current.end > offset ? " focus" : "")
     const fact = (target || symbol)?.startsWith("facts.") ? (target || symbol)!.split(".").slice(1)
       .reduce<unknown>((obj, k) => obj && typeof obj === "object" && Object.hasOwn(obj, k) ? (obj as Record<string, unknown>)[k] : undefined, request) : undefined
@@ -174,8 +178,9 @@ function SourceView({ index, file, current, jump, references, preview, request }
   </div>
 }
 
-export default function PolicyDrawer({ symbol, domain, failed, refresh, close, choose, run, source, busy }: {
-  symbol: string; domain: Domain; failed: boolean; refresh: () => void; close: () => void
+export default function PolicyDrawer({ preview, change, domain, failed, refresh, close, choose, run, source, busy }: {
+  preview: Preview; change: (patch: Partial<Preview>) => void
+  domain: Domain; failed: boolean; refresh: () => void; close: () => void
   choose: (s: Scenario) => void; run?: Run; source: string; busy: boolean
 }) {
   const { index } = useContext(PolicyContext)
@@ -186,15 +191,24 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
   const [showTree, setShowTree] = useState(false)
   const [history, setHistory] = useState<Visit[]>([])
   const [position, setPosition] = useState(0)
-  const [backlinks, setBacklinks] = useState("")
-  const [sample, setSample] = useState("")
+  const { symbol, place, references: backlinks, sample } = preview
   const [copied, setCopied] = useState<boolean>()
   const small = viewport < 700
   const width = small ? viewport : limit(layout.width || Math.min(1140, viewport * .73), 660, viewport)
   const tree = small ? width : limit(layout.tree, 170, Math.min(445, width - 350))
   const visible = small ? showTree : !layout.hidden
   const initial = index?.symbols.get(symbol)
-  const current = history[position] ?? initial ?? index?.symbols.get("file.registry.yaml")
+  const target = place && place.end <= (index?.files.get(place.file)?.source.length ?? -1)
+    ? place : initial ?? index?.symbols.get("file.registry.yaml")
+  const visit = history[position]
+  const current = visit && visit.file === target?.file && visit.offset === target.offset ? visit : target
+  // A browser history jump can leave the drawer's own back/forward stack.
+  useLayoutEffect(() => {
+    if (visit && current !== visit) {
+      setHistory([])
+      setPosition(0)
+    }
+  }, [visit, current])
   const file = current && index?.files.get(current.file)
   const scenario = domain.groups.find(s => s.source === current?.file)
   const incoming = useMemo(() => {
@@ -219,9 +233,8 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
     const timer = setTimeout(() => setCopied(undefined), 1800)
     return () => clearTimeout(timer)
   }, [copied])
-  function clear() {
-    setBacklinks("")
-    setSample("")
+  function clear(place?: Place) {
+    change({ place, references: undefined, sample: undefined })
     setShowTree(false)
     setCopied(undefined)
   }
@@ -231,13 +244,13 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
     const stack = [...history.slice(0, position), before, where].slice(-60)
     setHistory(stack)
     setPosition(stack.length - 1)
-    clear()
+    clear(where)
   }
   function move(step: number) {
     const scroll = dialog.current?.querySelector(".source-scroll")?.scrollTop
     setHistory(history.map((item, i) => i === position ? { ...item, scroll } : item))
     setPosition(position + step)
-    clear()
+    clear(history[position + step])
   }
   function reload() {
     clear()
@@ -257,7 +270,7 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
     }
     window.addEventListener("keydown", navigateByKey)
     return () => window.removeEventListener("keydown", navigateByKey)
-  })
+  }, [history, position])
   const treeLabel = visible ? t("Hide files", "隐藏目录") : t("Show files", "显示目录")
   const version = file?.source.match(/^revision: (.+)$/m)?.[1]
   return <DesignDialog className="source-drawer" dialogRef={dialog} close={close}
@@ -281,11 +294,12 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
           <DesignIconButton label={t("Forward", "前进")} disabled={position >= history.length - 1} onClick={() => move(1)}><ArrowRight/></DesignIconButton>
           <code title={current.file}>{current.file}</code>
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
-            onClick={() => setBacklinks(backlinks ? "" : "*")}><Link2/>{incoming.length}</DesignIconButton>
+            onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>
           <DesignIconButton label={t("Refresh files", "刷新策略文件")} onClick={reload}><RefreshCw/></DesignIconButton>
           <DesignIconButton label={t("Copy YAML", "复制源码")} onClick={() => copy(file.source)}><Copy/></DesignIconButton>
         </div>
         <div className="source-status">
+          <Reference topic={referenceTopic(current.file)}>{t("Syntax", "语法文档")}</Reference>
           <span>{t("Read only", "只读")}</span><span>{t("Line", "行")} {lineNumber(file, current)}</span>
           {copied !== undefined && <span role="status">{copied ? <><Check size={12}/>{t("Copied", "已复制")}</> : t("Copy failed", "复制失败")}</span>}
           {scenario && <button disabled={busy} onClick={() => choose(scenario)}><Play size={13}/>{title(scenario)}</button>}
@@ -303,7 +317,7 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
         </p>}
         {backlinks && <div className="references">
           <div>{t("References", "引用位置")} · {backlinks === "*" ? current.file : backlinks}
-            <DesignIconButton label={t("Close references", "关闭引用")} onClick={() => setBacklinks("")}><X/></DesignIconButton></div>
+            <DesignIconButton label={t("Close references", "关闭引用")} onClick={() => change({ references: "" })}><X/></DesignIconButton></div>
           {incoming.map(ref => {
             const sourceFile = index.files.get(ref.file)!
             const line = lineNumber(sourceFile, ref)
@@ -312,10 +326,10 @@ export default function PolicyDrawer({ symbol, domain, failed, refresh, close, c
             </button>
           })}
         </div>}
-        {sample && <Sample key={sample} table={sample} close={() => setSample("")}/>}
+        {sample && <Sample key={sample} table={sample} close={() => change({ sample: "" })}/>}
         <SourceView index={index} current={current} file={file} jump={navigate} request={request}
-          preview={table => { setSample(table); setBacklinks("") }}
-          references={symbol => { setBacklinks(symbol); setSample("") }}/>
+          preview={sample => change({ sample, references: "" })}
+          references={references => change({ references, sample: "" })}/>
       </section>
     </div>}
   </DesignDialog>

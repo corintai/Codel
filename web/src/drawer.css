@@ -57,7 +57,7 @@ body:has(.source-drawer[open]) { overflow: hidden }
 .code-line .id { color: var(--cc-code-name); font-weight: 600 }
 .code-line .number { color: var(--cc-code-number) }
 .code-line .comment { color: var(--cc-muted); font-style: italic }
-.code-line button { display: inline; color: var(--cc-link); font-weight: inherit; white-space: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--cc-primary-border); text-underline-offset: 3px; overflow-wrap: anywhere; max-width: 100% }
+.code-line button { display: inline; color: var(--cc-link); font-weight: inherit; white-space: inherit; text-align: left; text-decoration: underline dashed var(--cc-primary-border); text-underline-offset: 3px; overflow-wrap: anywhere; max-width: 100% }
 .code-line button.usage-count { display: inline-flex; vertical-align: middle; background: var(--cc-soft); font: 11px/1.35 var(--mono); border-radius: 4px; padding: 1px 4px; margin: 0 4px; gap: 3px; text-decoration: none; color: var(--cc-text-soft); user-select: none }
 .code-line button.usage-count svg { width: 11px; height: 11px }
 @media (max-width: 699px) {

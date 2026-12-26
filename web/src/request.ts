@@ -1,3 +1,23 @@
+// Call only after validating the JSON. Preserve literals when formatting
+// and checking drafts so the browser does not normalize CLI input.
+export function jsonTokens(source: string) {
+  return source.match(/"(?:\\.|[^"\\])*"|[^\s{}\[\],:"]+|[{}\[\],:]/g) ?? []
+}
+
+// JSON.parse collapses duplicate keys and can round a long numeric token
+// before Codel checks its schema. Keep these drafts distinct from a run.
+function comparable(source: string) {
+  let members = 0
+  const value = JSON.parse(source, (_, node) => {
+    if (node && typeof node === "object" && !Array.isArray(node)) members += Object.keys(node).length
+    return node
+  })
+  const tokens = jsonTokens(source)
+  const sensitive = tokens.some(t => /^-?\d/.test(t) && t.length >= 16 &&
+    (!Number.isSafeInteger(Number(t)) || /[.eE]/.test(t))) || tokens.filter(t => t === ":").length !== members
+  return { value, exact: sensitive ? tokens.join("") : undefined }
+}
+
 // Mirror examples.test.contracts.equal for JSON values. Objects ignore member
 // order, arrays retain their order, and booleans stay distinct from numbers.
 export function sameValue(a: unknown, b: unknown): boolean {
@@ -10,19 +30,27 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 
 export function checkRequest(source: string, sample: object, previous?: string) {
-  let input: unknown
+  let parsed
   try {
-    input = JSON.parse(source)
+    parsed = comparable(source)
   } catch {
     return { error: "json", edited: true, stale: true }
   }
+  const { value: input, exact } = parsed
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { error: "object", edited: true, stale: true }
   }
+  let stale = previous !== undefined && source !== previous
+  if (stale && previous !== undefined) {
+    try {
+      const before = comparable(previous)
+      stale = exact !== before.exact || !sameValue(input, before.value)
+    } catch { /* Invalid previous draft. */ }
+  }
   return {
     error: null,
-    edited: !sameValue(input, sample),
-    stale: previous !== undefined && source !== previous && !sameValue(input, JSON.parse(previous)),
+    edited: exact !== undefined || !sameValue(input, sample),
+    stale,
   }
 }
 

@@ -254,11 +254,11 @@ def fixture_stack():
             raise RuntimeError("\n".join(failures)) from None
 
 
-def redis_fixture(stack):
-    cid, host = container(stack, "redis:7-alpine", 6379, {})
+def redis_fixture(stack, *, known=12, flagged=80, host_port=""):
+    cid, host = container(stack, "redis:7-alpine", 6379, {}, host_port)
     command = ["docker", "exec", cid, "redis-cli", "-e"]
     wait_for_service("Redis startup timed out", [*command, "PING"], 60)
-    subprocess.run([*command, "MSET", "device_risk:known", "12", "device_risk:flagged", "80"],
+    subprocess.run([*command, "MSET", "device_risk:known", str(known), "device_risk:flagged", str(flagged)],
                    capture_output=True, check=True, timeout=10)
     return "redis://" + host
 
@@ -272,7 +272,7 @@ def databases(keys, configured=None, *, disposable_options=None):
             if key not in PROVIDERS or key == NEO4J:
                 raise ValueError(f"Unknown SQL test binding {key}.")
             if key == REDIS:
-                env[key] = redis_fixture(stack)
+                env[key] = redis_fixture(stack, host_port=(disposable_options or {}).get(key, {}).get("host_port", ""))
                 continue
             if configured is None or key in DOCKER_ONLY:
                 url, session = disposable(stack, key, **(disposable_options or {}).get(key, {}))

@@ -1,18 +1,17 @@
-"""Local simulator. The browser selects inventory IDs, never paths or CLI options."""
+"""Codel Playground. The browser selects inventory IDs, never paths or CLI options."""
 import argparse
 from contextlib import closing, ExitStack
 import json
 import mimetypes
-import os
-from select import select as wait_for_io
 import sqlite3
 import subprocess
-import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import BoundedSemaphore, Event
+from threading import BoundedSemaphore
 
+from web import fixtures, project
+from web.sessions import Sessions, session_id
 from examples.quickstart.engine import build
 from examples.test.contracts import equal, verify
 from examples.test.inventory import DOMAINS, ROOT, groups
@@ -51,7 +50,7 @@ def catalog(cli):
             })
         domains.append({"id": domain, "title": title, "groups": available})
     version = subprocess.check_output([cli, "--version"], text=True).strip()
-    return {"version": version, "domains": domains}
+    return {"version": version, "domains": domains, "fields": fixtures.FIELDS}
 
 
 def sources(domain):
@@ -111,40 +110,54 @@ def simulate(cli, data, payload):
     domain, group, steps = select(data, payload)
     if payload.get("mode") == "docker":
         raise ValueError("Docker jobs require a worker")
-    return evaluate(cli, domain, group, steps, payload["source"])
+    return evaluate(cli, domain, group, steps, payload["source"], values=fixtures.validated(payload),
+                    preview=payload.get("preview") is True)
 
 
-def evaluate(cli, domain, group, steps, request, runtime=None):
+def evaluate(cli, domain, group, steps, request, runtime=None, values=None, preview=False):
     # Send the editor's exact bytes so duplicate keys and numeric literals reach Codel.
     cmd = policy_command(cli, "explain", domain) + ["--no-daemon", "--profile", "--facts", "/dev/stdin"]
     checks = []
+    used = set()
     with TemporaryDirectory(prefix="codel-web-") as tmp, ExitStack() as stack:
         local = stack.enter_context(providers(Path(tmp), runtime.handler if runtime else Mock))
         env = {k: local[k] for k in ("CORINT_SCENARIO_DB", "CORINT_SCENARIO_QUOTA",
                                      "CORINT_SCENARIO_CHECKS", "NO_PROXY", "no_proxy")}
         env["CODEL_HOME"] = tmp
+        if values:
+            fixtures.local_data(Path(tmp) / "scenario.sqlite", values)
         if runtime:
-            runtime.prepare(stack, domain, group, env)
+            runtime.prepare(domain, group, env)
         for case in steps:
             source = request if case is steps[-1] else json.dumps(case["request"])
-            if runtime and case is steps[-1]:
+            if runtime and not preview and case is steps[-1]:
                 runtime.snapshot(env)
-            proc = subprocess.run(cmd, input=source.encode(), capture_output=True, env=env, timeout=35)
+            include_response = case is steps[-1] and not preview
+            proc = subprocess.run(cmd + (["--response"] if include_response else []),
+                                  input=source.encode(), capture_output=True, env=env, timeout=35)
             if proc.returncode:
                 return {"error": proc.stderr.decode(errors="replace").strip() or "CLI error",
                         "failed": case["id"], "checks": checks}
-            record = json.loads(proc.stdout)
+            output = json.loads(proc.stdout)
+            record = output.pop("record") if include_response else output
             passed = None
-            if equal(json.loads(source), case["request"]):
+            # Earlier steps can affect the current decision through State.
+            if values:
+                used.update(fixtures.consumed(record, values, group))
+            if not used and equal(json.loads(source), case["request"]):
                 try:
                     verify(record, case)
                     passed = True
                 except ValueError:
                     passed = False
             checks.append({"id": case["id"], "passed": passed, "outcome": record["result"]["Ok"]["outcome"]})
-        result = {"checks": checks, "record": record}
-        if runtime:
-            result["deliveries"] = runtime.dispatch(stack, cli, domain, env, request, record)
+        result = {"checks": checks, "record": record, "usedFixtures": sorted(used)}
+        if not preview:
+            # Keep both payloads out of JavaScript's lossy integer conversion.
+            result["recordJson"] = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+            result["responseJson"] = json.dumps(output, ensure_ascii=False, separators=(",", ":"))
+        if runtime and not preview:
+            result["deliveries"] = runtime.dispatch(cli, domain, env, request, record)
     return result
 
 
@@ -153,15 +166,15 @@ class Server(ThreadingHTTPServer):
     daemon_threads = False
 
     def __init__(self, port, cli, data):
-        self.stopping = Event()
         super().__init__(("127.0.0.1", port), Handler)
         self.cli = cli
         self.data = data
         self.slots = BoundedSemaphore(4)
+        self.sessions = Sessions(cli)
         self.docker_slot = BoundedSemaphore(1)
 
     def server_close(self):
-        self.stopping.set()
+        self.sessions.stop()
         super().server_close()
 
 
@@ -170,37 +183,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def docker_run(self, payload):
         domain, group, steps = select(self.server.data, payload)
+        key = session_id(payload)
+        arguments = [domain, group, steps, payload["source"], fixtures.validated(payload),
+                     payload.get("preview") is True, bool(key)]
         if not self.server.docker_slot.acquire(blocking=False):
             return self.send({}, 429)
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/x-ndjson")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            # The fixture owners use signal handlers. Keep them on a dedicated
-            # process's main thread and keep Docker settings out of local runs.
-            with subprocess.Popen([sys.executable, "-m", "web.docker_run", self.server.cli],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  start_new_session=True) as job:
+            with self.server.sessions.acquire(key) as worker:
+                if worker is None:
+                    return self.send({}, 429)
                 try:
-                    job.stdin.write(json.dumps([domain, group, steps, payload["source"]]).encode())
-                    job.stdin.close()
-                    # A job may still be pulling an image when the tab closes.
-                    # Stop the worker and let its signal handler unwind the fixtures.
-                    while not self.server.stopping.is_set():
-                        ready, _, _ = wait_for_io([job.stdout, self.connection], [], [], 0.5)
-                        if self.connection in ready:
-                            break
-                        if job.stdout in ready:
-                            chunk = os.read(job.stdout.fileno(), 65536)
-                            if not chunk:
-                                return
-                            self.wfile.write(chunk)
-                except OSError:
-                    pass
-                job.terminate()
-                # Keep the pipe open while the worker reports final cleanup.
-                job.stdout.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    if not worker.stream(self, arguments):
+                        worker.cancel.set()
+                except (OSError, ValueError):
+                    worker.cancel.set()
         finally:
             self.server.docker_slot.release()
 
@@ -247,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return self.send({}, 403)
-        if self.path != "/api/run":
+        if self.path not in ("/api/run", "/api/session", "/api/project"):
             return self.send({}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.send({}, 415)
@@ -256,10 +256,30 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.connection.settimeout(10)
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length <= MAX_BODY:
+            limit = 8 * 1024 * 1024 if self.path == "/api/project" else MAX_BODY
+            if not 0 < length <= limit:
                 return self.send({}, 413)
             payload = json.loads(self.rfile.read(length))
-            if isinstance(payload, dict) and payload.get("mode") == "docker":
+            if not isinstance(payload, dict):
+                return self.send({}, 400)
+            if self.path == "/api/project":
+                domain, group, steps = select(self.server.data, payload)
+                try:
+                    blob = project.archive(self.server.cli, self.server.data, domain, group, steps[-1],
+                                           payload["source"], payload.get("record"), sources(domain))
+                except project.CatalogError:
+                    return self.send({"error": "catalog"}, 500)
+                except subprocess.CalledProcessError:
+                    return self.send({}, 409)
+                return self.send(blob, mime="application/zip")
+            if self.path == "/api/session":
+                key = session_id(payload)
+                if not key or payload.get("action") not in ("status", "end"):
+                    return self.send({}, 400)
+                if payload["action"] == "end":
+                    self.server.sessions.end(key)
+                return self.send(self.server.sessions.status(key))
+            if payload.get("mode") == "docker":
                 return self.docker_run(payload)
             result = simulate(self.server.cli, self.server.data, payload)
         except (ValueError, RecursionError):
@@ -280,7 +300,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     executable = args.cli.resolve() if args.cli else build()
     with handle_termination(), Server(args.port, executable, catalog(executable)) as server:
-        print(f"Codel simulator: http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"Codel Playground: http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

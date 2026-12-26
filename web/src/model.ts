@@ -1,3 +1,4 @@
+import { jsonTokens } from "./request"
 import { term } from "./labels"
 import { createContext, useContext } from "react"
 import type { Dependency, PolicyIndex } from "./policyIndex"
@@ -21,7 +22,9 @@ export type Scenario = {
   kafka: boolean
 }
 export type Domain = { id: string; title: string; groups: Scenario[] }
-export type Catalog = { version: string; domains: Domain[] }
+export type Overrides = Record<string, number>
+export type FixtureField = { driver: string; metric: string; key: string; value: number; max: number }
+export type Catalog = { fields: Record<string, FixtureField>; version: string; domains: Domain[] }
 export type Selection = { domain: Domain; scenario: Scenario; example: Example }
 export type Decision = {
   outcome: string
@@ -33,6 +36,7 @@ export type TraceEvent = {
   event: string
   path: string[]
   data:
+    | null
     | boolean
     | number
     | string
@@ -45,12 +49,66 @@ export type ProfileEvent = {
   source?: string
   scope?: string[]
   elapsed_us?: number
-  condition?: string
+  step?: string
+  condition?: unknown
   reason?: string
   operator?: string
   left?: unknown
   right?: unknown
   result?: { Ok?: boolean; Err?: unknown }
+}
+export type TraceCondition = {
+  row?: number
+  skips?: number[]
+  expression?: string
+  operator?: string
+  left?: unknown
+  right?: unknown
+  result?: boolean
+  conditions?: TraceCondition[]
+}
+
+export type TraceNode = {
+  id?: string
+  name?: string
+  mode?: string
+  kind?: string
+  target?: string
+  status?: string
+  matched?: boolean
+  score?: number
+  total_score?: number
+  vetoed_by?: string
+  row?: number
+  default?: boolean
+  signal?: string
+  outcome?: string
+  next?: string
+  events?: number[]
+  skips?: number[]
+  conditions?: TraceCondition[]
+  steps?: TraceNode[]
+  members?: TraceNode[]
+  rules?: TraceNode[]
+  pipeline?: TraceNode
+  ruleset?: TraceNode
+  rule?: TraceNode
+  route?: TraceNode
+  table?: TraceNode
+  conclusion?: TraceNode
+  decision?: TraceNode
+}
+
+export type DecisionResponse = {
+  execution_id?: string
+  decision: Decision
+  trace: {
+    pipeline: TraceNode | null
+    summary: { rules: { evaluated: number; matched: number; hits: { id: string }[] } }
+    revision: string
+    as_of: number
+    truncated: boolean
+  }
 }
 export type Execution = {
   facts: Record<string, unknown>
@@ -58,13 +116,15 @@ export type Execution = {
   revision: string
   result: { Ok: Decision }
   trace: TraceEvent[]
-  profile: { events: ProfileEvent[] }
+  profile: { events: ProfileEvent[]; registry?: TraceNode; pipeline?: TraceNode; truncated?: boolean }
   observations: { call: { id: string; kind: string; binding?: string; operation?: string; args?: unknown }; response: object }[]
 }
 export type Service = {
   service: string
-  state: "starting" | "ready" | "cleaning" | "removed" | "cleanupFailed" | "failed"
+  state: "starting" | "retrying" | "ready" | "cleaning" | "removed" | "cleanupFailed" | "failed"
+  container?: string
   host?: string
+  reused?: boolean
   elapsed: number
   timeline?: { state: Service["state"]; elapsed: number }[]
 }
@@ -76,11 +136,14 @@ export type ResponseData = {
   problem?: "prepare" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
   deliveries?: { topic: string; provider: string; message: { delivery_id: string } }[]
   checks: { id: string; passed: boolean | null; outcome: string }[]
+  usedFixtures?: string[]
+  recordJson?: string
+  responseJson?: string
   record?: Execution
   error?: string
   failed?: string
 }
-export type Run = Selection & ResponseData & { mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
+export type Run = Selection & ResponseData & { fixtures?: Overrides; mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 export const Language = createContext("en-US")
@@ -152,7 +215,7 @@ export function searchHaystack(d: Domain, s: Scenario, c: Example) {
 export function format(source: string) {
   let depth = 0
   let output = ""
-  const tokens = source.match(/"(?:\\.|[^"\\])*"|[^\s{}\[\],:"]+|[{}\[\],:]/g) ?? []
+  const tokens = jsonTokens(source)
   const newline = () => "\n" + "  ".repeat(depth)
   tokens.forEach((token, index) => {
     if (token === "{" || token === "[") {

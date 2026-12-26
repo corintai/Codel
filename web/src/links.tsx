@@ -5,6 +5,7 @@ import type { PolicyIndex } from "./policyIndex"
 
 export const PolicyContext = createContext<{
   index?: PolicyIndex
+  manage?: (id: string) => void
   open: (symbol: string, run?: Run) => void
 }>({ open: () => {} })
 
@@ -36,7 +37,8 @@ export function usePolicies(domains: Domain[], active: string) {
     setIndexes({})
     setVersion(v => v + 1)
   }
-  return { indexes, index: indexes[active], failed: failed.includes(active), refresh }
+  const unavailable = domains.filter(d => failed.includes(d.id) || indexes[d.id]?.drivers.size === 0)
+  return { indexes, index: indexes[active], failed: failed.includes(active), unavailable, refresh }
 }
 
 export function Source({ to, children, run, className = "" }: {
@@ -62,7 +64,8 @@ export function traceTarget(trace: TraceEvent[], index: number) {
   if (kind === "rule" || kind === "score" || kind === "veto") return "rule." + id
   if (kind === "observe" || kind === "reuse") return String(data)
   if (kind === "staged") return "state." + data
-  if (kind === "service_failed" && typeof data === "object" && "step" in data) return `step.${scope}.${data.step}`
+  if (kind === "skipped" && data == null) return "pipeline." + scope
+  if (kind === "service_failed" && data && typeof data === "object" && "step" in data) return `step.${scope}.${data.step}`
   if (kind === "parallel_member" || kind === "step" || kind === "skipped" || kind === "edge")
     return [`step.${scope}.${id}`, `step.${pipeline}.${id}`]
   if (kind === "row") {

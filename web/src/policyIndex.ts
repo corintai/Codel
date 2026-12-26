@@ -3,7 +3,7 @@ import { isMap, isNode, isScalar, isSeq, parseAllDocuments } from "yaml"
 export type Place = { file: string; offset: number; end: number }
 export type Token = Place & { style: string; symbol?: string; target?: string; sample?: string }
 export type FileInfo = { source: string; tokens: Token[]; names: string[]; invalid: boolean }
-export type Dependency = { kind: string; driver?: string }
+export type Dependency = { kind: string; driver?: string; provider?: string }
 const sections: Record<string, string> = {
   feature_sources: "asset", state_stores: "store", graphs: "graph",
   lists: "list", models: "model", services: "service", destinations: "destination",
@@ -33,6 +33,10 @@ export function indexPolicy(sources: Record<string, string>) {
   const symbols = new Map<string, Place>()
   const refs = new Map<string, Token[]>()
   const edges = new Map<string, Set<string>>()
+  const schemas = new Map<string, unknown>()
+  const tables = new Map<string, string>()
+  const stepCalls = new Map<string, string>()
+  const setExpressions = new Map<string, string>()
   const drivers = new Map<string, string>()
   const destinations = new Map<string, string>()
   const providers = new Map<string, string[]>()
@@ -99,6 +103,11 @@ export function indexPolicy(sources: Record<string, string>) {
           drivers.set(owner, value("driver") || value("type"))
         }
         const step = root === "pipeline" && (field === "step" || field === "parallel")
+        if (step && id) {
+          for (const kind of calls) {
+            if (value(kind)) stepCalls.set(`step.${pipeline}.${id}`, kind + "." + value(kind))
+          }
+        }
         const routes = node.get("route", true)
         if (step && isSeq(routes)) routes.items.forEach((route, i) => {
           if (isNode(route) && route.range) {
@@ -120,6 +129,12 @@ export function indexPolicy(sources: Record<string, string>) {
             if (isSeq(rows)) define(`row.${owner}.${rows.items.length}`, keyToken)
           }
           if (keyToken && field === "set" && key.startsWith("vars.")) writes.set(keyToken, owner)
+          if (keyToken && field === "set" && path.at(-2) === "results" && row >= 0) {
+            const symbol = `set.${pipeline}.${row}.${key}`
+            define(symbol, keyToken)
+            const source = value(key)
+            if (source.startsWith("${") && source.endsWith("}")) setExpressions.set(symbol, source)
+          }
           if (keyToken && root === "fields" && field === "fields") {
             const parts = path.filter((_, i) => i % 2 === 1)
             keyToken.symbol = ["facts", ...parts, key].join(".")
@@ -130,6 +145,7 @@ export function indexPolicy(sources: Record<string, string>) {
               const resource = kind + "." + key
               childOwner = binding ? "binding." + resource : resource
               keyToken.symbol = childOwner
+              if (catalog && isNode(pair.value)) schemas.set(resource, pair.value.toJSON())
               if (binding) {
                 follow(keyToken, childOwner, resource)
                 if (owner) providers.set(resource, [owner])
@@ -157,6 +173,7 @@ export function indexPolicy(sources: Record<string, string>) {
           } else if (binding && key === "table") {
             const token = mark(pair.value, "value")
             if (token) token.sample = value(key)
+            tables.set(owner.slice("binding.".length), value(key))
           } else {
             visit(pair.value, [...path, key], childOwner, pipeline, row)
           }
@@ -252,7 +269,15 @@ export function indexPolicy(sources: Record<string, string>) {
     for (const token of file.tokens) {
       if (token.symbol?.startsWith("emit.") && !symbols.has(token.target!)) {
         const dest = destinations.get(token.symbol)
-        token.target = dest ? "binding.destination." + dest : undefined
+        if (!dest) {
+          // Inline actions have no declaration. Link to the triggering row
+          // without counting this navigation shortcut as a policy reference.
+          const [, pipeline, row] = token.symbol.split(".")
+          const trigger = `row.pipeline.${pipeline}.${row}`
+          token.target = symbols.get(trigger)?.file === token.file ? trigger : undefined
+          continue
+        }
+        token.target = "binding.destination." + dest
       }
       if (!token.target || !symbols.has(token.target)) continue
       if (!refs.has(token.target)) refs.set(token.target, [])
@@ -267,11 +292,12 @@ export function indexPolicy(sources: Record<string, string>) {
       const [kind] = id.split(".")
       if (kind === "asset" || kind === "store" || kind === "destination") {
         const resource = { asset: "feature", store: "state", destination: "action" }[kind]!
-        for (const provider of providers.get(id) ?? []) found.push({ kind: resource, driver: drivers.get(provider) })
+        for (const provider of providers.get(id) ?? []) found.push({ kind: resource, provider, driver: drivers.get(provider) })
       } else if (calls.has(kind) || ["feature", "list", "emit"].includes(kind)) {
         if (id === "pipeline." + pipeline) continue
-        const driver = drivers.get(providers.get(id)?.[0] ?? "")
-        found.push({ kind: kind === "emit" ? "action" : kind, driver })
+        const provider = providers.get(id)?.[0]
+        const driver = drivers.get(provider ?? "")
+        found.push({ kind: kind === "emit" ? "action" : kind, provider, driver })
       }
     }
     return found
@@ -279,6 +305,6 @@ export function indexPolicy(sources: Record<string, string>) {
   function resolveExpression(text: string, pipeline: string) {
     return expressionLinks(text, pipeline).map(part => ({ ...part, target: aliases.get(part.target) ?? part.target }))
   }
-  return { files, symbols, refs, providers, destinations, dependencies, expressionLinks: resolveExpression }
+  return { drivers, schemas, tables, stepCalls, setExpressions, files, symbols, refs, providers, destinations, dependencies, expressionLinks: resolveExpression }
 }
 export type PolicyIndex = ReturnType<typeof indexPolicy>

@@ -1,0 +1,68 @@
+.result .what-if-trigger { color: var(--cc-link) }
+.trace { font-size: 12px; --indent: 20px; --trace-font: ui-monospace, Menlo, var(--mono) }
+.trace code { font-family: var(--trace-font) }
+.trace .tools { gap: 4px; margin: -6px 0 3px }
+.trace .tools .design-button { color: var(--cc-link) }
+.trace .tools button:first-child { margin-right: auto; color: var(--cc-muted) }
+.trace .tools button[aria-expanded=true] { color: var(--cc-link); background: var(--cc-primary-soft) }
+.trace-filters { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 6px; margin-bottom: 8px }
+.trace-filters .search, .trace-filters .design-select { margin: 0 }
+.trace-filters .design-field { min-width: 0; font-size: 12px; min-height: 32px }
+.trace details { margin: 0 }
+.trace-head {
+  display: grid; grid-template-columns: 14px minmax(0,1fr) fit-content(34%); align-items: baseline;
+  column-gap: 6px; padding: 8px 4px; border-radius: 5px; list-style: none; font-weight: 400;
+}
+.trace-head::-webkit-details-marker { display: none }
+.trace-head > svg { align-self: start; margin-top: 2px; color: var(--cc-muted) }
+.trace-head.leaf > svg { visibility: hidden }
+.trace details[open] > .trace-head > svg { transform: rotate(90deg) }
+.trace summary:hover { background: var(--cc-primary-soft) }
+.trace-head strong { color: var(--cc-link); font-size: 13px; font-weight: 600 }
+.trace-head small { display: block; margin-top: 3px; color: var(--cc-muted); font-size: 12px }
+.trace-head .trace-score { display: inline; margin-left: 8px; font: 11px var(--trace-font); white-space: nowrap }
+.trace-result { font-weight: 600; text-align: right }
+.trace-children { padding-inline-start: var(--indent) }
+.trace-id code { text-decoration: underline dotted; text-underline-offset: 3px }
+.trace .trace-step, .trace-head small .source-link, .trace-check .source-link { display: inline; color: inherit }
+.trace .source-link:is(:hover,:focus-visible) { color: var(--cc-link) }
+.trace-step svg, .trace-head small .source-link svg, .trace-check .source-link svg,
+.trace-outputs code code .source-link svg { display: none }
+.trace-evidence { background: var(--cc-panel-soft); border-radius: 6px; padding: 5px 10px; margin: 1px 0 4px }
+.trace-evidence .trace-evidence { padding: 0; margin: 0 }
+.trace-evidence .trace-head { padding: 5px 0; grid-template-columns: 10px minmax(0,1fr) auto }
+.trace-evidence .trace-head > svg { width: 11px }
+.trace-evidence .trace-children { padding-inline-start: 16px }
+.trace-check { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; padding: 7px 0; column-gap: 8px }
+.trace-evidence [data-state="hit"] { color: var(--cc-success) }
+.trace-evidence [data-state="miss"] { color: var(--cc-muted) }
+.trace-evidence [data-state="error"] { color: var(--cc-danger) }
+.trace-check > code:first-child { color: var(--cc-muted) }
+.trace-values { grid-column: 1 / -1; margin-top: 2px; font: 600 12px/1.5 var(--trace-font) }
+.trace-values > span { white-space: nowrap }
+.trace-detail { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; padding: 4px 8px; color: var(--cc-muted) }
+.trace-detail small { font-size: 11px }
+.trace-head .trace-miss { margin: 0; font-size: 11px }
+.trace-default { margin-left: 8px; color: var(--cc-muted); font-size: 11px }
+.trace-check.trace-skip { grid-template-columns: minmax(0,1fr) fit-content(40%); color: var(--cc-muted) }
+.trace-skip small { text-align: right; font-size: 11px }
+.trace-omitted-group > :not(:first-child) { display: block; margin: 4px 0 0 12px }
+.trace-outputs { padding: 3px 10px 5px }
+.trace-outputs > div { display: grid; grid-template-columns: 6ch minmax(0,1fr); gap: 10px; padding: 4px 0 }
+.trace-outputs > div > span { color: var(--cc-muted); font-family: var(--trace-font) }
+@container (max-width: 470px) {
+  .trace { --indent: 11px }
+  .trace-filters { grid-template-columns: repeat(2, minmax(0,1fr)) }
+  .trace-filters .search { grid-column: span 2 }
+  .trace .tools { gap: 0 }
+  .trace .tools button { padding-inline: 3px }
+  .trace-head { column-gap: 3px; padding: 6px 2px }
+  .trace-evidence { padding: 4px 7px }
+  .trace-evidence .trace-children { padding-inline-start: 10px }
+  .trace-check { padding: 5px 0 }
+  .trace-head small, .trace-result { font-size: 11px }
+}
+@container (max-width: 350px) {
+  .result .what-if-trigger span { display: none }
+  .result .panel-title .tools { gap: 0 }
+}

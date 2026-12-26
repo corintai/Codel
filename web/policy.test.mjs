@@ -4,17 +4,23 @@ import { readFileSync, readdirSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { createServer } from "vite"
 import { expressionLinks, indexPolicy } from "./src/policyIndex.ts"
-import { fixture, suite } from "./src/regression.ts"
+import { downloadRun, fixture, suite } from "./src/regression.ts"
 
+const loaded = new Map()
 function domainIndex(domain) {
+  if (loaded.has(domain)) return loaded.get(domain)
   const root = "../examples/policies/" + domain + "/"
   const files = Object.fromEntries(readdirSync(root, { recursive: true })
     .filter(f => f.endsWith(".yaml")).map(f => [f, readFileSync(root + f, "utf8")]))
   const config = "../examples/config/" + domain + "/"
   const source = readFileSync(config + "bindings.yaml", "utf8")
-  const catalog = domain === "risk" ? JSON.parse(readFileSync(config + "catalog.json", "utf8")) : {}
+  const catalog = JSON.parse(execFileSync("cargo", [
+    "run", "--locked", "--quiet", "-p", "codel-cli", "--", "catalog", "project", "--offline",
+  ], { input: source }))
   const extra = JSON.parse(execFileSync(process.execPath, ["bindings.mjs"], { input: JSON.stringify({ source, catalog }) }))
-  return indexPolicy({ ...files, ...extra })
+  const index = indexPolicy({ ...files, ...extra })
+  loaded.set(domain, index)
+  return index
 }
 
 test("example definitions, references, rows, nested steps and driver filters", () => {
@@ -27,6 +33,9 @@ test("example definitions, references, rows, nested steps and driver filters", (
   assert.match(excerpt("row.table.limits.0"), /^\[/)
   assert.match(excerpt("row.table.limits.2"), /^default:/)
   assert.match(excerpt("row.pipeline.underwrite.4"), /^default:/)
+  assert.match(excerpt("row.pipeline.underwrite.3"), /^when:/)
+  assert.match(excerpt("set.underwrite.3.debt_pct"), /^debt_pct:/)
+  assert.equal(idx.setExpressions.get("set.underwrite.3.debt_pct"), "${feature.debt_percent}")
   assert.match(excerpt("emit.underwrite.4.PREPARE_OFFER"), /^PREPARE_OFFER/)
   assert.match(excerpt("output.pricing.rate"), /^vars.rate/)
   assert.match(excerpt("feature.max_days_late"), /^max_days_late/)
@@ -40,6 +49,21 @@ test("example definitions, references, rows, nested steps and driver filters", (
     for (const token of file.tokens)
       if (token.target) assert.ok(idx.symbols.has(token.target), path + " → " + token.target)
   }
+})
+
+test("action links use the declaration, delivery binding or triggering decision row", () => {
+  const idx = domainIndex("risk")
+  const target = name => {
+    const token = [...idx.files.values()].flatMap(file => file.tokens)
+      .find(t => t.symbol?.startsWith("emit.") && t.symbol.endsWith("." + name))
+    return token?.target
+  }
+  assert.equal(target("DECLINE_APPLICATION"), "row.pipeline.underwrite.0")
+  assert.equal(target("REQUEST_CREDIT_HISTORY"), "row.pipeline.underwrite.1")
+  assert.equal(target("PREPARE_OFFER"), "row.pipeline.underwrite.4")
+  assert.equal(idx.refs.has("row.pipeline.underwrite.0"), false)
+  assert.equal(target("REQUEST_PAYSLIPS"), "action.REQUEST_PAYSLIPS")
+  assert.equal(target("COUNT_RENEWAL_REVIEW"), "binding.destination.renewal_review_counter")
 })
 
 test("Local mode can discover all providers, including nested Docker dependencies", async t => {
@@ -57,6 +81,14 @@ test("Local mode can discover all providers, including nested Docker dependencie
     return { id, groups }
   })
   const indexes = Object.fromEntries(domains.map(d => [d.id, domainIndex(d.id)]))
+  for (const [id, pipeline, operation] of [
+    ["security", "check_access", "access_checks.device"],
+    ["agent-governance", "prompt_injection", "instruction_scan.inspect"],
+    ["fraud", "prepare_payment", "customer_risk.assess"],
+  ]) {
+    assert.ok(indexes[id].symbols.has("service." + operation), operation)
+    assert.ok(indexes[id].dependencies(pipeline).some(d => d.kind === "service" && d.driver === "http"), pipeline)
+  }
   const filter = (options, loaded = indexes) => filterLibrary({ domains }, loaded,
     { query: "", driver: "", resource: "", docker: false, ...options })
   assert.equal(filter({}).count, 80)
@@ -90,8 +122,55 @@ test("regression export preserves input digits, actions and provider operation k
   } } }
   const json = suite(record, '{"id":9007199254740993}')
   assert.match(json, /9007199254740993/)
+  assert.equal(JSON.parse(json).assertions[0].id, "playground_regression")
   assert.deepEqual(JSON.parse(json).assertions[0].required_actions, ["A"])
   assert.deepEqual(fixture(record).responses, { "service.records.check": true })
   record.observations.push({ ...reply, response: { Ok: false } })
   assert.equal(fixture(record), undefined)
+})
+
+test("provider inventory resolves bindings, schema, tables and nested calls", () => {
+  const idx = domainIndex("risk")
+  assert.equal(idx.drivers.get("provider.scenario_neo4j"), "neo4j")
+  assert.ok(idx.schemas.has("asset.borrower_profiles"))
+  assert.equal(idx.tables.get("asset.borrower_profiles"), "profiles")
+  assert.ok(idx.dependencies("renewal").some(x => x.provider === "provider.scenario_neo4j"))
+  assert.ok(idx.dependencies("credit_limit").some(x => x.provider === "provider.scenario_http"))
+})
+
+test("what-if replaces only selected JSON tokens and compares scoped condition occurrences", async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { parameters, variant } = await vite.ssrLoadModule("/src/parameters.ts")
+  const { conditions, conditionDiff } = await vite.ssrLoadModule("/src/analysis.ts")
+  const source = '{"id":9007199254740993, "items":[{"n":1.2,"enabled":false},null,"x"]}'
+  const fields = parameters(source)
+  assert.deepEqual(fields.map(f => f.path), ["facts.id", "facts.items[0].n", "facts.items[0].enabled", "facts.items[2]"])
+  const edits = { [fields[1].from]: "0", [fields[2].from]: "true", [fields[3].from]: 'a"b' }
+  assert.equal(variant(source, fields, edits), '{"id":9007199254740993, "items":[{"n":0,"enabled":true},null,"a\\"b"]}')
+  for (const n of ["", "01", "1e999", "-"]) assert.equal(variant(source, fields, { [fields[1].from]: n }), undefined)
+  const condition = (id, Ok) => ({ kind: "condition", source: "a > b", scope: [id], result: { Ok } })
+  const before = { profile: { events: [
+    { kind: "comparison", left: 2, right: 3, operator: "Gt" }, condition("a", false), condition("b", true), condition("a", true),
+  ] } }
+  const after = { profile: { events: [condition("a", true), condition("a", true), condition("c", false)] } }
+  assert.equal(conditions(before)[0].operands.left, 2)
+  assert.equal(conditions(before)[1].operands, undefined)
+  assert.deepEqual(conditionDiff(before, after).map(d => [d.from, d.to]), [
+    ["miss", "hit"], ["hit", undefined], [undefined, "miss"],
+  ])
+})
+
+test("run exports keep exact numeric tokens from the CLI", () => {
+  const recordJson = '{"as_of":1,"result":{"Ok":{"outcome":"APPROVE","set":{"limit":9007199254740993}}},"observations":[]}'
+  const run = { domain: {}, scenario: {}, example: {}, recordJson, record: JSON.parse(recordJson) }
+  assert.ok(downloadRun(run).includes(recordJson))
+  const responseJson = '{"decision":{"outcome":"APPROVE","set":{"limit":9007199254740993}},"trace":{}}'
+  const withResponse = downloadRun({ ...run, responseJson })
+  assert.ok(withResponse.includes(responseJson))
+  assert.deepEqual(JSON.parse(withResponse).response, JSON.parse(responseJson))
+  assert.deepEqual(JSON.parse(downloadRun(run)).record, run.record)
+  assert.equal(JSON.parse(downloadRun({ ...run, record: undefined })).record, undefined)
 })

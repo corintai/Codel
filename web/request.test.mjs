@@ -30,3 +30,13 @@ test("invalid drafts cannot be run", () => {
     assert.equal(checkRequest(input, sample).error, "object")
   }
 })
+
+test("edits to adjacent 64-bit integers invalidate the previous result", () => {
+  const source = '{"id":9007199254740993}'
+  assert.equal(checkRequest(source, {}, '{"id":9007199254740992}').stale, true)
+  assert.equal(checkRequest('{"id":1.0000000000000000001}', {}, '{"id":1}').stale, true)
+  assert.equal(checkRequest('{"id":2,"id":1}', {}, '{"id":1}').stale, true)
+  assert.equal(checkRequest('{"id":"a:9007199254740993"}', { id: "a:9007199254740993" }).edited, false)
+  assert.equal(checkRequest(" " + source, {}, source).stale, false)
+  assert.equal(checkRequest(source, {}, "{").stale, true)
+})

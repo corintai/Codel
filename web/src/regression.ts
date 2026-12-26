@@ -1,9 +1,19 @@
-import type { Execution } from "./model"
+import type { Execution, Run } from "./model"
+
+// Keep the original CLI record verbatim, including numeric literals.
+export function downloadRun(item: Run) {
+  const { domain, scenario, example, record, recordJson, responseJson, ...rest } = item
+  const metadata = JSON.stringify({ domain: domain.id, pipeline: scenario.pipeline, case: example.id, ...rest }, null, 2)
+  if (!record) return metadata
+  const raw = recordJson ?? JSON.stringify(record)
+  const response = responseJson ? `"response": ${responseJson},` : ""
+  return `{${response}"record": ${raw}${metadata === "{}" ? "}" : "," + metadata.slice(1)}`
+}
 
 export function suite(record: Execution, source: string) {
   const { outcome, set, actions } = record.result.Ok
   const assertion = {
-    id: "studio_regression", outcome, set,
+    id: "playground_regression", outcome, set,
     required_actions: actions?.length ? [...new Set(actions.map(a => a.action))] : undefined,
   }
   // Copy facts verbatim to preserve integer precision.

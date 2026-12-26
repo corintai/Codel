@@ -150,7 +150,7 @@ Run `./quickstart.sh --all` for 80 local cases without Docker or
 The [database guide](docs/guides/quickstart.md#test-database-bindings)
 covers setup and automatic cleanup.
 
-## Try the web simulator
+## Try Codel Playground
 
 From the repository root on macOS or Linux, use Node.js 22.13+, npm,
 Python 3.11+ and stable Rust with Cargo.
@@ -160,15 +160,28 @@ npm --prefix web ci
 npm --prefix web start
 ```
 
-Open [the simulator](http://127.0.0.1:4173) to try 80 local cases. The UI
+Open [Codel Playground](http://127.0.0.1:4173) to try 80 local cases. The UI
 defaults to English and also supports Simplified Chinese. Change `installment` to `4000` in the first request,
-run it and compare the result with the original. The [simulator guide](docs/guides/quickstart.md#web-simulator)
+run it and compare the result with the original. The [Playground guide](docs/guides/quickstart.md#codel-playground)
 covers CLI execution, state and history.
 
+Follow the first-run tips or open **Scenario guide** for the policy design,
+expected outcomes and language reference. After a run, choose **Get code**
+to copy CLI, Python or TypeScript examples and download a project you can
+replay offline. The ZIP includes your request and recorded responses.
+Use synthetic data. Under **Run history**, you can opt to keep recent runs
+and test data across reloads in this tab.
+
 Choose **Docker** for all 118 cases. Install the Docker CLI and `psql`,
-plus Colima on macOS or a local Docker Engine on Linux. The simulator
-starts Colima when needed, shows container status and removes each run's
-containers. Search for **Redis** to check device scores or **ClickHouse**
+plus Colima on macOS or a local Docker Engine on Linux. Playground
+starts Colima when needed and shows container status. By default, it removes
+containers after each run. Choose **Reuse in this tab** to keep them
+until you end the session or leave it idle for ten minutes.
+
+Open **Resources** to inspect bindings and edit synthetic data. Use
+**Trace** to follow the steps, rule matches and comparisons behind a
+decision. **What-if** previews input changes without delivering actions.
+Search for **Redis** to check device scores or **ClickHouse**
 to count recent refund requests. Try **Model alert** to send a message to a temporary Kafka
 broker and inspect the message read back from the topic.
 

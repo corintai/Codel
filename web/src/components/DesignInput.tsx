@@ -8,3 +8,8 @@ export function DesignSearchInput({ children, ...props }: ComponentProps<"input"
     {children}
   </div>
 }
+
+export function DesignInput({ className = "", ...props }: ComponentProps<"input">) {
+  if (props.type === "range") return <input {...props} className={className}/>
+  return <input {...props} className={`design-field numeric-field ${className}`}/>
+}

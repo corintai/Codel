@@ -6,6 +6,30 @@ on:
 permissions:
   contents: read
 jobs:
+  playground:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - run: npm --prefix web test
+      - name: Check Docker recovery, isolation and delivery
+        env:
+          CODEL_WEB_DOCKER_TEST: '1'
+        run: |
+          python3 -m unittest \
+            web.test_server.SimulatorTests.test_docker_session \
+            web.test_server.SimulatorTests.test_docker_lookup_and_aggregate \
+            web.test_server.SimulatorTests.test_docker_failure_and_edited_delivery
   verify:
     runs-on: ubuntu-latest
     steps:

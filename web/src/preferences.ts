@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react"
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react"
 
 export function usePreference(key: string, fallback: string, choices?: readonly string[]) {
   function read() {
@@ -9,11 +9,13 @@ export function usePreference(key: string, fallback: string, choices?: readonly 
     return fallback
   }
   const [value, set] = useState(read)
+  const sync = useEffectEvent((event: StorageEvent) => {
+    if (!event.key || event.key === key) set(read())
+  })
   useEffect(() => {
-    const sync = (event: StorageEvent) => { if (!event.key || event.key === key) set(read()) }
     window.addEventListener("storage", sync)
     return () => window.removeEventListener("storage", sync)
-  })
+  }, [])
   function update(next: string) {
     set(next)
     try { localStorage.setItem(key, next) } catch { /* Keep the in-memory choice. */ }
@@ -21,8 +23,33 @@ export function usePreference(key: string, fallback: string, choices?: readonly 
   return [value, update] as const
 }
 
+// Display choices can accompany any page. Following a shared URL must not
+// overwrite the recipient's defaults. Only explicit selections persist.
+export function useDisplayPreference(param: "lang" | "theme", key: string, fallback: string, choices: string[]) {
+  const [saved, save] = usePreference(key, fallback, choices)
+  const [initial] = useState(saved)
+  function read() {
+    const value = new URLSearchParams(location.search).get(param)
+    return value && choices.includes(value) ? value : undefined
+  }
+  const [override, setOverride] = useState(read)
+  const restore = useEffectEvent(() => setOverride(read() ?? initial))
+  useLayoutEffect(() => {
+    window.addEventListener("popstate", restore)
+    return () => window.removeEventListener("popstate", restore)
+  }, [])
+  function choose(value: string) {
+    const url = new URL(location.href)
+    url.searchParams.set(param, value)
+    if (url.href !== location.href) window.history.pushState(window.history.state, "", url)
+    setOverride(value)
+    save(value)
+  }
+  return [override ?? saved, choose] as const
+}
+
 export function useTheme() {
-  const choice = usePreference("codel.theme", "system", ["system", "light", "dark"])
+  const choice = useDisplayPreference("theme", "codel.theme", "system", ["system", "light", "dark"])
   const [theme] = choice
   useLayoutEffect(() => {
     const query = matchMedia("(prefers-color-scheme: dark)")

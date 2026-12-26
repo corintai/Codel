@@ -12,7 +12,12 @@ need network access to download dependencies.
 Explore credit risk, fraud prevention, data security or agent governance.
 The English menus show what each scenario checks and which Pipeline runs.
 
-## Web simulator
+## Codel Playground
+
+Playground is a local, read-only way to learn the Codel language and try
+the bundled examples. You can edit requests and synthetic inputs. Policy
+authoring, team workflows and production administration stay outside
+this web application.
 
 The [standalone web app](../../web/) runs on macOS and Linux. From the
 checkout, use Node.js 22.13 or later, npm, Python 3.11 or later and stable
@@ -27,13 +32,41 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173). English is the default.
 The language menu remembers your choice of English or Simplified Chinese
 in this browser. Use the theme menu to switch between **Light**, **Dark**
 and **System**. The default follows the system appearance. Both settings
-also update other open simulator tabs on the same origin.
+also update other open Playground tabs on the same origin.
 
-The page starts by running **Low debt burden**. Change
+Select the book icon next to the scenario title to open **Scenario guide**.
+It explains what to try, links to the registry and pipeline, lists the original
+expected decisions and points to the relevant language reference. In the policy drawer,
+select **Syntax** to open the specification for the current file.
+
+The page starts by running **Low debt burden**. Follow the three tips to
+change the installment, run again and inspect the comparison at 60%.
+You can dismiss the tips and reopen them in the first scenario's guide. Change
 `installment` from `1000` to `4000`, select **Run simulation**, then open
 **Compare** to see where the trace diverges.
 
-Open **View policy** to explore the policy in a right-hand drawer.
+Inspect the last run or try a different input.
+
+- **Trace** shows each row the engine tried, in evaluation order. Only
+  **Registry** starts collapsed. Select a row number to open the policy.
+  The selected row shows the decision, output fields and actions.
+  For **Above 40%**, the first three rows miss. The first condition in
+  row 4 is true, so `any` skips the credit score check. The trace marks
+  that check as skipped within its group. **Filter** narrows the tree by
+  expression, scope and result.
+- **What-if** in the Decision header starts with the last run. In **Low debt burden**, leave the
+  original installment at 1000 and change income from 10000 to 5000.
+  The debt ratio reaches 60% and the decision changes to declined.
+  **Sample range** evaluates up to seven points with the CLI. Each point
+  is an observation, so a boundary can fall between samples. Local runs
+  and reusable Docker sessions preview automatically. One-shot Docker
+  runs require **Preview**. Previews have independent State, send no
+  actions and leave history unchanged. **Apply to editor** copies the
+  modified request. Select **Run simulation** to run it normally.
+
+Select the file icon beside a scenario in **Scenarios** to open its policy
+in a right-hand drawer. The current scenario's icon stays visible. When the
+sidebar is hidden, you can also open the pipeline link in **Scenario guide**.
 For example, select `feature.max_days_late` to open its definition in
 `features/repayment.yaml`. Select the count beside the definition to find
 its uses. Follow `loan_repayments` to the catalog and select the source
@@ -59,8 +92,20 @@ outcome such as `REVIEW`. Select a matching case to load its request.
 In the JSON editor, press Command+Enter on macOS or Ctrl+Enter on Linux
 to run it. In **Overview** or **Trace**, select a decision row, rule, step
 or action to open its source. **Trace** groups events by scope, shows
-comparison operands and lists skipped conditions. **Raw** lets you fold
-the CLI response.
+comparison operands and lists skipped conditions. **Raw** shows the
+[Codel decision response](../cli/backtesting.md#decision-response).
+Copy it to inspect the execution ID, decision and trace. **Download run** also saves
+the private recording, including inputs and provider observations.
+
+**Get code** offers copyable CLI, Python and TypeScript examples.
+After a successful run select **Download project**. Playground checks
+that a fresh offline replay of the exported policy matches the record.
+Unzip the archive and run `sh replay.sh` with the matching Codel CLI, or
+follow its [README](playground-export.md) to use an SDK. The example uses the domain's policy files,
+a projected catalog and recorded observations, including responses from
+Docker services. It needs no live bindings, external services or Kafka
+delivery. If you edit the request in the browser, run it again to update
+the export. A change to the policy on disk can also require a new run.
 
 **Compare** shows changed request and output fields alongside the first
 different trace event. You can export the current case even after one run.
@@ -73,19 +118,31 @@ then open **Replay offline** for the `codel explain` command that
 replays those replies in order.
 
 The **Local** mode starts with 80 cases and returns actions without delivery.
-Switch to **Docker** beside **Run history** for all 118 cases, including
-the 38 that read MySQL, PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse. Search and
+In the top bar, open **Local** to the left of the theme menu and select
+**Docker**. This unlocks all 118 cases, including the 38 that read MySQL,
+PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse. Search and
 resource filters cover all 118 cases in either mode, including nested
 calls. For example, search for `Neo4j` or choose it under **Provider type**.
-Selecting a case marked **Docker** switches modes. Containers start only
-when you select **Run simulation**.
-**Resources** shows the features evaluated and calls recorded in the
+Selecting a case marked **Docker** switches modes. Runs and previews start containers on demand.
+The **Resources** tab in a decision shows the features evaluated and calls recorded in the
 actual execution. Select a binding or provider to inspect its declaration.
 
+Open **Resources** in the top navigation to browse providers across all
+four domains. Search for Redis, change the known device score to 90,
+choose **Save test data**, then open **Known device** and run it. Review
+replaces the usual pass. **Reset defaults** restores this provider's
+values. These controls modify named synthetic inputs for SQLite, Redis,
+ClickHouse, Neo4j, MySQL, PostgreSQL and RisingWave. Changing a database
+fixture can replace its container. Schema and original sample previews
+remain unchanged. An edited row pauses the original expectation check
+when a step reads it, including earlier steps that prepare State.
+Unrelated cases keep their checks. History restores the values saved
+with each run.
+
 The loopback server builds the CLI on startup and invokes
-`codel explain --no-daemon --profile --facts /dev/stdin` with the selected
+`codel explain --no-daemon --response --profile --facts /dev/stdin` with the selected
 example policy and test bindings. It sends the request on stdin and reads
-the record from stdout or diagnostics from stderr. Each run has a temporary
+the response and recording from stdout or diagnostics from stderr. Each run has a temporary
 Codel home, SQLite files and a local mock.
 Stateful scenarios replay preceding cases in order. Only the edited step
 skips the example checks. Edits leave the repository untouched.
@@ -109,20 +166,33 @@ cleanup times. Runs with no external dependencies need no containers.
 Search for **Model alert**, select it and run the simulation. After
 the explanation, the CLI runs the selected request with
 `execute --action-mode DISPATCH` against an isolated copy of the State
-from before that step. Earlier steps only prepare State. The simulator
+from before that step. Earlier steps only prepare State. Playground
 checks that the decisions agree, consumes the message from the temporary
 Kafka broker and compares the key, request ID, action and parameters
 with the receipt and expected payload. Expand **Consumed message** to
 inspect the event on `agent.disclosure.review`. Companion HTTP deliveries
 go to the local mock. Other actions are only shown in the decision.
 
-The worker removes its containers and anonymous volumes on completion,
-errors or cancellation. Colima, cached images and other containers remain
-available. Run `CODEL_WEB_DOCKER_TEST=1 npm --prefix web test` to check
+**Clean up after run** is the default. Choose **Reuse in this tab** to keep
+up to three service containers per tab. The least recently used service
+is removed when a fourth is needed. Two tabs can retain sessions at once.
+Playground checks container identity and loopback connectivity before reuse.
+It replaces stopped containers and retries failed startup once. It never
+automatically repeats a dispatch after an uncertain delivery.
+Every run still starts with fresh SQLite State. Kafka verification reads
+each topic from its next offset. Use **End session** to release containers
+and anonymous volumes. Closing the page requests cleanup. The server
+also cleans up after ten idle minutes or when stopped normally. Viewing
+status leaves the idle timer unchanged. Colima, cached images and other
+containers remain available. Run `CODEL_WEB_DOCKER_TEST=1 npm --prefix web test` to check
 all cases and the edited transfer and failure paths with real containers.
 
-**Run history** keeps the latest 20 runs in the tab until you clear it or
-reload. Timestamps use your browser's local time zone. Clearing history
+The history icon opens **Run history** with the latest 20 runs.
+Refreshing clears edits and history by default. Choose **Keep in this tab** to restore your request, test data
+and history from browser session storage on reload. Restoring a run only
+displays the saved result. It never starts containers or resends actions.
+Choose **Clear on refresh** to remove the saved copy.
+Timestamps use your browser's local time zone. Clearing history
 asks for confirmation and keeps the current request and result open.
 Downloaded records include requests and resource responses. Use
 synthetic data. Press Ctrl-C in the terminal to stop the app.
@@ -265,6 +335,7 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-26 | Document Playground, session reuse, test data isolation, decision analysis and downloadable examples. |
 | 2026-12-25 | Document the web simulator, Docker mode, Kafka delivery, policy navigation and offline replay. |
 | 2026-12-22 | Select cases by stable ID. |
 | 2026-12-20 | Document the tour, database configuration and automatic cleanup. |
