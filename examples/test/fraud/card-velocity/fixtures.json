@@ -3,9 +3,14 @@
   "responses": {
     "feature.declines_10m": [
       {
-        "subject": "card-regular",
+        "subject": "CARD-6F412A",
         "status": "declined",
         "occurred_at": 1767225540
+      },
+      {
+        "subject": "CARD-6F412A",
+        "status": "declined",
+        "occurred_at": 1767225270
       }
     ]
   },

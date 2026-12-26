@@ -6,7 +6,7 @@ from contextlib import closing
 import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 def seed(directory):
@@ -179,7 +179,10 @@ class Mock(BaseHTTPRequestHandler):
         if endpoint == "income":
             return self.reply(200, {"monthly": 600000})
         if endpoint == "directory":
-            return self.reply(200, {"allowed": subject == "user%2F7"})
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            allowed = (subject == "user%2F7" and query.get("project") == ["t1"]
+                       and query.get("document") == ["report_2"])
+            return self.reply(200, {"allowed": allowed})
         if endpoint == "healthcheck":
             return self.reply(200, {"online": subject in ("text-small", "text-large")})
         if endpoint == "capacity":
@@ -191,11 +194,11 @@ class Mock(BaseHTTPRequestHandler):
                 "verified": subject in ("normal", "linked", "blocked", "regular", "frozen-7"),
             }})
         if endpoint == "clearance":
-            if subject == "offline":
+            if subject in ("offline", "EMP-7291"):
                 return self.reply(503, {"error": "simulated_outage"})
-            return self.reply(200, {"available": True, "clearance": {"allowed": subject in ("staff", "untrusted")}})
+            return self.reply(200, {"available": True, "clearance": {"allowed": subject in ("staff", "untrusted", "EMP-2086")}})
         if endpoint == "devices":
-            return self.reply(200, {"available": True, "device": {"trusted": subject == "staff"}})
+            return self.reply(200, {"available": True, "device": {"trusted": subject in ("staff", "LAP-2057")}})
         self.reply(404, {})
 
     def model(self, resource, payload):

@@ -52,7 +52,7 @@ def business_cases(args, out):
         counts[domain] = sum(len(g["examples"]) for g in selected)
         keys.extend(required(selected))
     if not args.group:
-        minimum = {"risk": 37, "fraud": 40, "security": 14, "agent-governance": 21}
+        minimum = {"risk": 37, "fraud": 46, "security": 14, "agent-governance": 21}
         if any(n < minimum[domain] for domain, n in counts.items()):
             raise ValueError("business case inventory shrank, review the domain minimums")
     external = bool(keys)

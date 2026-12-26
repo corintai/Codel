@@ -10,6 +10,32 @@ Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
 
+## Decision responses
+
+Codel 0.1.4 adds an opt-in envelope with `execution_id` and `decision`.
+Only PUBLIC reasons appear in the decision. Keep optional traces private
+because operands can reveal input values. Existing `execute` calls keep
+their previous result shape.
+
+| Binding | With a structured trace |
+| --- | --- |
+| C ABI | `{"op":"execute_response","handle":1,"facts":{},"as_of":42,"trace":true}` |
+| Python | `policy.execute_response(facts, 42, trace=True)` |
+| TypeScript | `policy.executeResponse(facts, 42, true)` |
+| Go | `policy.ExecuteResponse(facts, 42, true)` |
+| Java | `policy.executeResponse(facts, 42, true)` |
+
+Pass false to omit the trace. Use the SDK and native library from the
+same build. For Rust, see [Decision response](../cli/backtesting.md#decision-response).
+
+## Action delivery identity
+
+A managed C ABI `dispatch` without `request_id` starts a new execution.
+Use the returned `execution_id` with `action_status` and `recover_actions`
+on the same journal. For host-managed requests, supply the host's stable
+`request_id` instead. Each delivery carries its own `delivery_id`.
+See [Action delivery](../domains/actions/design.md#request-identity).
+
 ## Agent capabilities
 
 | Interface | Discover | Query compiled policy |

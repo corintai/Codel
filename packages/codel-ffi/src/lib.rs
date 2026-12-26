@@ -337,19 +337,26 @@ fn dispatch(
             return Err(bad());
         }
         let journal = std::path::Path::new(req["journal"].as_str().ok_or_else(bad)?);
-        let request_id = match req.get("request_id") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(value.as_str().ok_or_else(bad)?),
+        let identity = |field: &str| {
+            req.get(field)
+                .filter(|v| !v.is_null())
+                .map(|v| v.as_str().ok_or_else(bad))
+                .transpose()
         };
-        if op == "action_status" {
-            return codel::Runtime::action_status(journal, request_id);
+        let request_id = identity("request_id")?;
+        let execution_id = identity("execution_id")?;
+        if execution_id.is_some() && (request_id.is_some() || op == "dispatch") {
+            return Err(bad());
         }
-        let request_id = request_id.ok_or_else(bad)?;
+        let key = request_id.or(execution_id);
+        if op == "action_status" {
+            return codel::Runtime::action_status(journal, key);
+        }
         let rt = runtime
             .as_ref()
             .ok_or_else(|| err("E_BINDING", "Action delivery requires managed bindings"))?;
         if op == "recover_actions" {
-            return rt.recover_actions(journal, request_id);
+            return rt.recover_actions(journal, key.ok_or_else(bad)?);
         }
         let as_of = req["as_of"].as_i64().ok_or_else(bad)?;
         return policy.dispatch(
@@ -470,7 +477,16 @@ fn dispatch(
         }
         "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
         "execute" => policy.execute(facts, as_of, provider),
-        "record_detailed" => {
+        "execute_response" if req["trace"] != true => {
+            if req.get("trace").is_some_and(|v| !v.is_boolean()) {
+                return Err(bad());
+            }
+            policy.execute_response(facts, as_of, provider)
+        }
+        "record_detailed" | "execute_response" => {
+            let execution = (op == "execute_response")
+                .then(codel::Execution::new)
+                .transpose()?;
             let (mut record, details) = match runtime.as_ref() {
                 Some(rt) => {
                     let proofs = codel::Proofs::default();
@@ -491,6 +507,9 @@ fn dispatch(
                 }
             };
             policy.retain_record_numbers(&mut record.record, input)?;
+            if let Some(execution) = execution {
+                return policy.decision_response(execution, &record.record, details);
+            }
             record_response(&op, &req, record, details)
         }
         "record" | "record_json" => {
@@ -545,6 +564,7 @@ fn decode_request(raw: &[u8]) -> Result<(Value, Option<Box<RawValue>>)> {
         op.as_str(),
         "execute_batch"
             | "execute"
+            | "execute_response"
             | "record"
             | "record_json"
             | "record_detailed"

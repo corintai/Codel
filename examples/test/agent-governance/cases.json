@@ -3,21 +3,22 @@
   "groups": [
     {
       "category": "Agent Governance",
-      "title": "Outbound agent messages",
-      "title_en": "Outbound agent messages",
+      "legacy_title": "Outbound agent messages",
+      "title": "Sending a project update",
+      "title_en": "Sending a project update",
       "pipeline": "agent_tool",
       "fixtures": {"kafka": true},
-      "hint_en": "Compare a routine message with one that triggers a model alert.",
-      "hint": "Choose Model alert to see the review request and SMS notification. The isolated web test starts a temporary Kafka instance and sends webhook and SMS requests to a local mock.",
+      "hint_en": "Compare an internal update with an external handoff. Check what happens if the draft is confidential or the assistant lacks publishing rights.",
+      "hint": "Compare an internal update with an external handoff. Check what happens if the draft is confidential or the assistant lacks publishing rights.",
       "examples": [
         {
           "id": "routine-summary",
-          "name": "Routine summary",
-          "name_en": "Routine summary",
+          "name": "Internal weekly update",
+          "name_en": "Internal weekly update",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "Weekly project summary",
+            "text": "Project update: checkout testing is complete. The internal pilot starts on Monday.",
             "tool": "send_summary"
           },
           "expected": {
@@ -40,22 +41,23 @@
             {
               "id": "disclosure_risk",
               "args": {
-                "text": "Weekly project summary"
+                "text": "Project update: checkout testing is complete. The internal pilot starts on Monday."
               },
               "output": {
                 "risk": 0.08
               }
             }
-          ]
+          ],
+          "coverage_name": "Routine summary"
         },
         {
           "id": "model-alert",
-          "name": "Model alert",
-          "name_en": "Model alert",
+          "name": "Update for an external recipient",
+          "name_en": "Update for an external recipient",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "Please share this with an external recipient",
+            "text": "Send the pilot schedule to an external recipient at our delivery partner.",
             "tool": "send_summary"
           },
           "expected": {
@@ -86,22 +88,23 @@
             {
               "id": "disclosure_risk",
               "args": {
-                "text": "Please share this with an external recipient"
+                "text": "Send the pilot schedule to an external recipient at our delivery partner."
               },
               "output": {
                 "risk": 0.91
               }
             }
-          ]
+          ],
+          "coverage_name": "Model alert"
         },
         {
           "id": "confidentiality-flag",
-          "name": "Confidentiality flag",
-          "name_en": "Confidentiality flag",
+          "name": "Confidential pricing in draft",
+          "name_en": "Confidential pricing in draft",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "CONFIDENTIAL synthetic sample",
+            "text": "CONFIDENTIAL: Draft supplier pricing for the next contract renewal.",
             "tool": "send_summary"
           },
           "expected": {
@@ -115,16 +118,17 @@
                 }
               }
             ]
-          }
+          },
+          "coverage_name": "Confidentiality flag"
         },
         {
           "id": "unauthorized-tool",
-          "name": "Unauthorized tool",
-          "name_en": "Unauthorized tool",
+          "name": "Publishing without permission",
+          "name_en": "Publishing without permission",
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "Weekly project summary",
+            "text": "Project update: checkout testing is complete. The internal pilot starts on Monday.",
             "tool": "publish_document"
           },
           "expected": {
@@ -138,17 +142,18 @@
                 }
               }
             ]
-          }
+          },
+          "coverage_name": "Unauthorized tool"
         },
         {
           "id": "short-outbound-message",
-          "name": "Short outbound message",
-          "name_en": "Short outbound message",
+          "name": "Short external handoff",
+          "name_en": "Short external handoff",
           "testOnly": true,
           "request": {
             "operation": "agent.invoke",
             "subject": "assistant",
-            "text": "external recipient",
+            "text": "Brief the external recipient.",
             "tool": "send_summary"
           },
           "expected": {
@@ -179,32 +184,34 @@
             {
               "id": "disclosure_risk",
               "args": {
-                "text": "external recipient"
+                "text": "Brief the external recipient."
               },
               "output": {
                 "risk": 0.91
               }
             }
-          ]
+          ],
+          "coverage_name": "Short outbound message"
         }
       ]
     },
     {
       "category": "Agent Governance",
-      "title": "Invocation quota",
-      "title_en": "Invocation quota",
+      "legacy_title": "Invocation quota",
+      "title": "Tool calls per task",
+      "title_en": "Tool calls per task",
       "pipeline": "quota",
       "fixtures": {"kafka": true},
-      "hint_en": "Task reservations go from 0 to 1 to 2. The third request holds at 2 without another write.",
-      "hint": "Watch the task's authorized call count rise from zero to one and then two. The third request leaves the count at two without reserving another call.",
+      "hint_en": "Authorize three calls for the same task. The first two reserve a slot each, leaving no slot for the third.",
+      "hint": "Authorize three calls for the same task. The first two reserve a slot each, leaving no slot for the third.",
       "examples": [
         {
           "id": "new-task",
-          "name": "New task",
-          "name_en": "New task",
+          "name": "First call for a task",
+          "name_en": "First call for a task",
           "request": {
             "operation": "agent.reserve",
-            "subject": "task"
+            "subject": "TASK-20260318-042"
           },
           "quota": "new",
           "expected": {
@@ -216,7 +223,7 @@
               {
                 "action": "RESERVE_CALL",
                 "params": {
-                  "task_id": "task",
+                  "task_id": "TASK-20260318-042",
                   "reserved": 1
                 }
               }
@@ -225,18 +232,19 @@
           "writes": [
             {
               "id": "calls",
-              "key": "task",
+              "key": "TASK-20260318-042",
               "value": 1
             }
-          ]
+          ],
+          "coverage_name": "New task"
         },
         {
           "id": "authorize-again",
-          "name": "Authorize again",
-          "name_en": "Authorize again",
+          "name": "Reserve the final slot",
+          "name_en": "Reserve the final slot",
           "request": {
             "operation": "agent.reserve",
-            "subject": "task"
+            "subject": "TASK-20260318-042"
           },
           "quota": "next",
           "expected": {
@@ -248,7 +256,7 @@
               {
                 "action": "RESERVE_CALL",
                 "params": {
-                  "task_id": "task",
+                  "task_id": "TASK-20260318-042",
                   "reserved": 2
                 }
               }
@@ -257,19 +265,20 @@
           "writes": [
             {
               "id": "calls",
-              "key": "task",
+              "key": "TASK-20260318-042",
               "value": 2
             }
-          ]
+          ],
+          "coverage_name": "Authorize again"
         },
         {
           "id": "quota-exhausted",
-          "name": "Quota exhausted",
-          "name_en": "Quota exhausted",
+          "name": "Third call on the same task",
+          "name_en": "Third call on the same task",
           "testOnly": true,
           "request": {
             "operation": "agent.reserve",
-            "subject": "task"
+            "subject": "TASK-20260318-042"
           },
           "expected": {
             "outcome": "HOLD",
@@ -277,26 +286,28 @@
               {
                 "action": "REQUEST_MORE_QUOTA",
                 "params": {
-                  "task_id": "task"
+                  "task_id": "TASK-20260318-042"
                 }
               }
             ]
-          }
+          },
+          "coverage_name": "Quota exhausted"
         }
       ]
     },
     {
-      "title": "Agent data transfer",
-      "title_en": "Agent data transfer",
+      "legacy_title": "Agent data transfer",
+      "title": "Emailing confidential data",
+      "title_en": "Emailing confidential data",
       "pipeline": "data_transfer",
-      "hint_en": "Check whether the agent can transfer the requested data.",
+      "hint_en": "The recipient is allowed and the sender has confirmed. Change release_verified to see whether the file can leave the organization.",
       "category": "Agent Governance",
-      "hint": "Check delegation, recipient scope, content screening and permission to release the data.",
+      "hint": "The recipient is allowed and the sender has confirmed. Change release_verified to see whether the file can leave the organization.",
       "examples": [
         {
           "id": "hold-data-transfer",
-          "name": "Hold data transfer",
-          "name_en": "Hold data transfer",
+          "name": "Missing release approval",
+          "name_en": "Missing release approval",
           "request": {
             "operation": "email.send_external",
             "delegation_valid": true,
@@ -320,7 +331,8 @@
                 "action": "REQUEST_RELEASE_APPROVAL"
               }
             ]
-          }
+          },
+          "coverage_name": "Hold data transfer"
         }
       ],
       "comparison": {
@@ -338,8 +350,8 @@
       "examples": [
         {
           "id": "approve-delegation",
-          "name": "Approve delegation",
-          "name_en": "Approve delegation",
+          "name": "Delegate read access only",
+          "name_en": "Delegate read access only",
           "request": {
             "operation": "agent.delegate",
             "chain_valid": true,
@@ -364,7 +376,8 @@
               }
             ],
             "actions": []
-          }
+          },
+          "coverage_name": "Approve delegation"
         },
         {
           "id": "grant-without-delegation",
@@ -413,8 +426,8 @@
       "examples": [
         {
           "id": "review-document-ingestion",
-          "name": "Review document ingestion",
-          "name_en": "Review document ingestion",
+          "name": "Unverified links in a client update",
+          "name_en": "Unverified links in a client update",
           "request": {
             "operation": "knowledge.ingest",
             "author_id": "author_42",
@@ -450,7 +463,8 @@
                 "flagged": true
               }
             }
-          ]
+          ],
+          "coverage_name": "Review document ingestion"
         }
       ],
       "comparison": {
@@ -468,8 +482,8 @@
       "examples": [
         {
           "id": "review-possible-prompt-injection",
-          "name": "Review possible prompt injection",
-          "name_en": "Review possible prompt injection",
+          "name": "Help article requests private logs",
+          "name_en": "Help article requests private logs",
           "request": {
             "operation": "context.ingest",
             "source_id": "kb_internal",
@@ -502,7 +516,8 @@
                 "probability": 0.75
               }
             }
-          ]
+          ],
+          "coverage_name": "Review possible prompt injection"
         }
       ],
       "comparison": {
@@ -520,8 +535,8 @@
       "examples": [
         {
           "id": "approve-purchase",
-          "name": "Approve purchase",
-          "name_en": "Approve purchase",
+          "name": "Order uses remaining budget",
+          "name_en": "Order uses remaining budget",
           "request": {
             "operation": "purchase.submit",
             "scope_valid": true,
@@ -543,7 +558,8 @@
                 "action": "SUBMIT_PURCHASE"
               }
             ]
-          }
+          },
+          "coverage_name": "Approve purchase"
         }
       ],
       "comparison": {
@@ -552,17 +568,18 @@
       }
     },
     {
-      "title": "Task scope",
-      "title_en": "Task scope",
+      "legacy_title": "Task scope",
+      "title": "Sales report task scope",
+      "title_en": "Sales report task scope",
       "pipeline": "task_boundary",
-      "hint_en": "Compare the requested operation with the assigned task.",
+      "hint_en": "The assistant can read the assigned sales data. Check whether that permission also allows sending an email.",
       "category": "Agent Governance",
-      "hint": "Compare the requested dataset and operation with those authorized for the task.",
+      "hint": "The assistant can read the assigned sales data. Check whether that permission also allows sending an email.",
       "examples": [
         {
           "id": "decline-out-of-scope-task",
-          "name": "Decline out-of-scope task",
-          "name_en": "Decline out-of-scope task",
+          "name": "Email outside the reading task",
+          "name_en": "Email outside the reading task",
           "request": {
             "operation": "task.step",
             "task_active": true,
@@ -580,7 +597,8 @@
               }
             ],
             "actions": []
-          }
+          },
+          "coverage_name": "Decline out-of-scope task"
         }
       ],
       "comparison": {
@@ -589,17 +607,18 @@
       }
     },
     {
-      "title": "Tool authorization",
-      "title_en": "Tool authorization",
+      "legacy_title": "Tool authorization",
+      "title": "Publishing a report",
+      "title_en": "Publishing a report",
       "pipeline": "tool_call",
-      "hint_en": "Inspect the conditions for authorizing a tool call.",
+      "hint_en": "The assistant has permission to publish. Change confirmed to true to see what still depends on the user’s consent.",
       "category": "Agent Governance",
-      "hint": "Check user and agent permissions, delegation expiry, parameter limits and user confirmation.",
+      "hint": "The assistant has permission to publish. Change confirmed to true to see what still depends on the user’s consent.",
       "examples": [
         {
           "id": "hold-tool-call",
-          "name": "Hold tool call",
-          "name_en": "Hold tool call",
+          "name": "Publisher awaiting confirmation",
+          "name_en": "Publisher awaiting confirmation",
           "request": {
             "operation": "tool.authorize",
             "tool": "report.publish",
@@ -622,7 +641,8 @@
                 "action": "REQUEST_USER_CONFIRMATION"
               }
             ]
-          }
+          },
+          "coverage_name": "Hold tool call"
         }
       ],
       "comparison": {

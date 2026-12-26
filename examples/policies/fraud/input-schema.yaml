@@ -44,6 +44,22 @@ fields:
   user_id:
     type: STRING
     required: false
+  card_token:
+    type: STRING
+    required: false
+    description: Tokenized card reference, never the card number
+  customer_id:
+    type: STRING
+    required: false
+    description: Customer whose prior refund requests are counted
+  payment_id:
+    type: STRING
+    required: false
+    description: Payment reference in the city history feed
+  city_code:
+    type: STRING
+    required: false
+    description: City code recorded at checkout
   device_id:
     type: STRING
     required: false

@@ -8,8 +8,8 @@
   "calls": ["service.tool_authorization.grant", "service.outbound_scan.inspect", "model.disclosure_risk"],
   "check_args": {
     "service.tool_authorization.grant": {"params": {"subject": "assistant", "tool": "send_summary"}},
-    "service.outbound_scan.inspect": {"params": {"text": "Weekly project summary"}},
-    "model.disclosure_risk": {"text": "Weekly project summary"}
+    "service.outbound_scan.inspect": {"params": {"text": "Project update: checkout testing is complete. The internal pilot starts on Monday."}},
+    "model.disclosure_risk": {"text": "Project update: checkout testing is complete. The internal pilot starts on Monday."}
   },
   "cases": [
     {

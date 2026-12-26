@@ -279,7 +279,11 @@ same ordered values address the same Redis entry. Use distinct prefixes to
 keep unrelated values separate on the same instance.
 
 Put `lookup.keys` and the result declaration on each feature source.
-Redis reads current data only.
+Redis reads current data only. A lookup resolves its URL variable on
+first use, so a policy that skips the lookup can run without Redis.
+Activation still validates literal URLs and the key prefix. For example,
+the [device score binding](../../examples/config/fraud/bindings.yaml)
+uses `device_risk:` to read the key `device_risk:DEV-3A65C8` for a flagged device.
 
 | Feature source declaration | Command | Result |
 |---|---|---|

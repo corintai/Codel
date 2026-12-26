@@ -4,8 +4,8 @@ from contextlib import ExitStack
 import json
 from case_contracts import CONTRACTS
 import os
+import re
 from pathlib import Path
-import socket
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -14,6 +14,7 @@ from uuid import uuid4
 
 
 from example_databases import container, handle_termination
+from scenario_kafka import kafka_broker
 
 
 def docker(*args, **options):
@@ -22,41 +23,6 @@ def docker(*args, **options):
 
 def start(stack, image, port, env, host_port=""):
     return container(stack, image, port, env, host_port)[0]
-
-
-def kafka_broker(stack, topic="risk"):
-    # Kafka needs the mapped port in its advertised listener at startup.
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        addr = f"127.0.0.1:{listener.getsockname()[1]}"
-    cid = start(stack, "apache/kafka:4.0.2", 9092, {
-        "KAFKA_NODE_ID": "1",
-        "KAFKA_PROCESS_ROLES": "broker,controller",
-        "KAFKA_LISTENERS": "PLAINTEXT://:9092,CONTROLLER://:9093,INTERNAL://:29092",
-        "KAFKA_ADVERTISED_LISTENERS": f"PLAINTEXT://{addr},INTERNAL://localhost:29092",
-        "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT",
-        "KAFKA_CONTROLLER_QUORUM_VOTERS": "1@localhost:9093",
-        "KAFKA_CONTROLLER_LISTENER_NAMES": "CONTROLLER",
-        "KAFKA_INTER_BROKER_LISTENER_NAME": "INTERNAL",
-        "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "1",
-        "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS": "0",
-    }, addr.split(":")[1])
-
-    def kafka(command, *args):
-        return docker("exec", cid, f"/opt/kafka/bin/kafka-{command}.sh",
-                      "--bootstrap-server", "localhost:29092", *args,
-                      stderr=subprocess.PIPE, timeout=40)
-
-    for _ in range(60):
-        try:
-            kafka("topics", "--list")
-            break
-        except subprocess.CalledProcessError:
-            time.sleep(1)
-    else:
-        raise TimeoutError("Kafka startup")
-    kafka("topics", "--create", "--topic", topic, "--partitions", "1", "--replication-factor", "1")
-    return addr, kafka
 
 
 def rabbit_broker(stack):
@@ -118,11 +84,15 @@ def test_delivery():
         assert report["complete"] and report["state_committed"], report
         assert report == run(*dispatch) == run("recover-actions")
         event, job = report["dispatch_receipts"]
+        assert event["delivery_id"] != job["delivery_id"]
+        assert all(re.fullmatch(r"dl_[A-Za-z0-9]{6}_[A-Za-z0-9]{11}", r["delivery_id"])
+                   for r in (event, job))
         assert kafka("get-offsets", "--topic", "risk") == "risk:0:1"
         line = kafka("console-consumer", "--topic", "risk", "--from-beginning",
                      "--max-messages", "1", "--property", "print.key=true")
         key, body = line.split("\t", 1)
         assert report["request_id"] == json.loads(body)["request_id"] == "review-17"
+        assert report["execution_id"] == json.loads(body)["execution_id"]
         assert key == event["delivery_id"] == json.loads(body)["delivery_id"]
         message, = json.loads(queue("POST", "/get", {
             "count": 10, "ackmode": "ack_requeue_false", "encoding": "auto",

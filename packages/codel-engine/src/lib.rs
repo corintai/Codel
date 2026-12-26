@@ -3,8 +3,10 @@ use codel_lang::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 mod driver;
+mod identity;
+pub use identity::{generate_id, IdKind};
 mod profile;
-pub use profile::{profile, Metrics};
+pub use profile::{profile, profile_detailed, Metrics};
 mod eval;
 pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
@@ -50,24 +52,49 @@ pub trait Provider: Send + Sync {
     }
     /// Dispatch a bounded group of reads and return one reply per call in input order.
     fn parallel(&self, calls: &[Call]) -> Vec<Result<V>> {
-        std::thread::scope(|scope| {
-            let tasks: Vec<_> = calls
-                .iter()
-                .map(|call| {
-                    std::thread::Builder::new().spawn_scoped(scope, move || self.call(call))
-                })
-                .collect();
-            tasks
-                .into_iter()
-                .map(|task| match task {
-                    Ok(t) => t
-                        .join()
-                        .unwrap_or_else(|_| Err(err("E_PROVIDER", "parallel provider panicked"))),
-                    Err(_) => Err(err("E_PROVIDER", "cannot start parallel provider")),
-                })
-                .collect()
-        })
+        parallel_calls(self, calls, None)
     }
+
+    /// Custom batch providers retain their scheduling and can supply individual
+    /// timings when available. Never attribute a batch duration to each call.
+    fn parallel_timed(&self, calls: &[Call], _durations: &mut [Option<u64>]) -> Vec<Result<V>> {
+        self.parallel(calls)
+    }
+}
+
+/// Default concurrent dispatch, optionally collecting timings in input order.
+pub fn parallel_calls<P: Provider + ?Sized>(
+    provider: &P,
+    calls: &[Call],
+    mut durations: Option<&mut [Option<u64>]>,
+) -> Vec<Result<V>> {
+    let timed = durations.is_some();
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = calls
+            .iter()
+            .map(|call| {
+                std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let start = timed.then(std::time::Instant::now);
+                    let reply = provider.call(call);
+                    (reply, start.map(|s| s.elapsed().as_micros() as u64))
+                })
+            })
+            .collect();
+        tasks
+            .into_iter()
+            .enumerate()
+            .map(|(index, task)| {
+                let task = task.map_err(|_| err("E_PROVIDER", "cannot start parallel provider"))?;
+                let (reply, duration) = task
+                    .join()
+                    .map_err(|_| err("E_PROVIDER", "parallel provider panicked"))?;
+                if let Some(slot) = durations.as_deref_mut().and_then(|d| d.get_mut(index)) {
+                    *slot = duration;
+                }
+                reply
+            })
+            .collect()
+    })
 }
 /// Keep ordered tapes and thread-affine foreign callbacks on the caller thread.
 pub struct OrderedProvider<F>(pub F);
@@ -80,6 +107,9 @@ impl<F: Fn(&Call) -> Result<V> + Send + Sync> Provider for OrderedProvider<F> {
     }
 }
 impl<F: Fn(&Call) -> Result<V> + Send + Sync> Provider for F {
+    fn parallel_timed(&self, calls: &[Call], durations: &mut [Option<u64>]) -> Vec<Result<V>> {
+        parallel_calls(self, calls, Some(durations))
+    }
     fn call(&self, c: &Call) -> Result<V> {
         self(c)
     }
@@ -308,15 +338,8 @@ pub fn record_detailed(
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|_| driver::complete(run.decision(Some(&mut details))));
-    let cache = std::mem::take(&mut run.cache);
     let record = run.finish(result);
-    let mut details = details.finish();
-    for (key, value) in cache {
-        if let Some(id) = key.strip_prefix("feature.") {
-            details.features.insert(id.to_owned(), value);
-        }
-    }
-    (record, details)
+    (record, details.finish())
 }
 
 /// Internal commit boundary for a durable coordinator. Never expose the tentative
@@ -428,8 +451,12 @@ async fn run_policy(
     limits: ExecutionLimits,
     collect: bool,
     trace: bool,
-    diagnostics: Option<&mut Vec<V>>,
+    diagnostics: Option<(&mut Vec<V>, Option<&mut trace::Tree>)>,
 ) -> Record {
+    let (log, details) = match diagnostics {
+        Some((events, tree)) => (Some(events), tree),
+        None => (None, None),
+    };
     let binding = match &provider {
         driver::Driver::Inline(host) => host.bound_program(p),
         driver::Driver::Deferred(_) => Ok(None),
@@ -446,10 +473,10 @@ async fn run_policy(
         limits,
         collect,
         trace,
-        diagnostics,
+        log,
     );
     let result = match &binding {
-        Ok(_) => run.decision(None).await,
+        Ok(_) => run.decision(details).await,
         Err(e) => Err(e.clone()),
     };
     run.finish(result)
@@ -458,6 +485,9 @@ impl Run<'_> {
     fn finish(mut self, result: Result<V>) -> Record {
         if let Err(e) = &result {
             self.event("error", json!(e.code))
+        }
+        if let Some(tree) = self.details {
+            tree.capture_features(self.cache);
         }
         self.record.result = result.map_err(|e| e.stage("execute"));
         self.record
@@ -679,6 +709,9 @@ impl<'a> Run<'a> {
 
     fn event(&mut self, kind: &str, data: V) {
         if self.trace {
+            if let Some(tree) = &mut self.details {
+                tree.event(self.record.trace.len());
+            }
             self.record
                 .trace
                 .push(json!({"path":self.stack,"event":kind,"data":data}));
@@ -720,17 +753,29 @@ impl<'a> Run<'a> {
     }
     async fn prepare_decision(
         &mut self,
-        details: Option<&'a mut trace::Tree>,
+        mut details: Option<&'a mut trace::Tree>,
     ) -> Result<(V, Option<Call>)> {
         self.validate_facts()?;
         let p = self.p;
+        // A standalone detailed record still starts at the selected pipeline.
+        // Only the combined CLI profile also captures the registry search.
+        if self.trace {
+            self.details = details.take();
+            if let Some(tree) = &mut self.details {
+                tree.open("registry", json!({}));
+            }
+        }
         let row = self
             .choose(items(&p.registry))
             .await?
             .ok_or_else(|| err("E_NO_PIPELINE_MATCH", "no Registry route"))?;
         let entry = text(&row["pipeline"]);
-        // Registry selection is complete. CLI recording uses its independent event stream.
-        self.details = details;
+        if let Some(tree) = &mut self.details {
+            tree.set("next", json!(entry));
+            tree.close();
+        } else {
+            self.details = details;
+        }
         let result = self
             .pipeline(entry)
             .await?
@@ -789,6 +834,9 @@ impl<'a> Run<'a> {
         Ok(result)
     }
     async fn when(&mut self, v: &V) -> Result<bool> {
+        self.when_at(v, None).await
+    }
+    async fn when_at(&mut self, v: &V, row: Option<usize>) -> Result<bool> {
         if v.is_null() {
             return Ok(true);
         }
@@ -800,6 +848,9 @@ impl<'a> Run<'a> {
                 json!({"operator":pairs(v).next().map(|(op, _)| op)})
             };
             tree.open("conditions", node);
+            if let Some(row) = row {
+                tree.set("row", json!(row));
+            }
             if v.is_string() && tree.recording() {
                 operands = Some(json!({}));
             }
@@ -850,6 +901,9 @@ impl<'a> Run<'a> {
             if hit == (k == "any") {
                 if let Some(log) = self.diagnostics.as_mut() {
                     for skipped in &items(xs)[i + 1..] {
+                        if let Some(tree) = &mut self.details {
+                            tree.skip(log.len());
+                        }
                         log.push(json!({"kind":"skip","reason":"short_circuit","group":k,"condition":skipped}));
                     }
                 }
@@ -860,7 +914,7 @@ impl<'a> Run<'a> {
     }
     async fn choose<'b>(&mut self, rows: &'b [V]) -> Result<Option<&'b V>> {
         for (i, r) in rows.iter().enumerate() {
-            if self.when(&r["when"]).await? {
+            if self.when_at(&r["when"], Some(i)).await? {
                 if let Some(tree) = &mut self.details {
                     tree.set("row", json!(i));
                     if r.get("when").is_none() {
@@ -1086,6 +1140,9 @@ impl<'a> Run<'a> {
             }
             if !run {
                 if let Some(log) = self.diagnostics.as_mut() {
+                    if let Some(tree) = &mut self.details {
+                        tree.skip(log.len());
+                    }
                     log.push(json!({"kind":"skip","step":next,"reason":"guard_false"}));
                 }
             }
@@ -1104,6 +1161,7 @@ impl<'a> Run<'a> {
                 next = text(&selected.unwrap_or(fallback)["next"]);
                 if let Some(tree) = &mut self.details {
                     if selected.is_none() {
+                        tree.set("row", json!(routes.len()));
                         tree.set("default", json!(true));
                     }
                     tree.set("next", json!(next));

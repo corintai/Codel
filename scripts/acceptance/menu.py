@@ -4,7 +4,8 @@ import shlex
 
 from reporting import duration, estimate
 from suite import DOMAINS, MODES, groups
-from examples.test.scenario_databases import NEO4J, prerequisites, required
+from examples.test.inventory import titles
+from examples.test.scenario_databases import DOCKER_ONLY, fixture_label, prerequisites, required
 
 PRIMARY = {
     "fast": "Quick Test",
@@ -73,24 +74,25 @@ def scenarios():
             return None
         key = domain[0]
         if key == "all":
-            print("SQL uses disposable Docker databases by default. Neo4j always needs Docker.")
+            print("SQL uses disposable Docker databases by default. Neo4j, Redis and ClickHouse always need Docker.")
             return ["scenario"], True
         rows = domains[key]
         choices = {}
         for name, row in rows.items():
             count = len(row["examples"])
             label = f"{row['title_en']} ({name}) - {count} {'case' if count == 1 else 'cases'}"
-            choices[name] = label + (" (Neo4j)" if row.get("fixtures", {}).get("neo4j") else " (SQL)" if row.get("requires_env") else "")
+            fixture = fixture_label(row)
+            choices[name] = f"{label} ({fixture})" if fixture else label
         selected = select(f"{DOMAINS[key]} - Choose scenario groups", choices, multiple=True,
-                          aliases={row["title"]: name for name, row in rows.items()})
+                          aliases={label: name for name, row in rows.items() for label in titles(row)})
         if selected is None:
             continue
         chosen = [rows[name] for name in selected] if selected else rows.values()
         print(f"Selected {inventory(chosen)}.")
         keys = required(chosen)
-        uses_sql = any(key != NEO4J for key in keys)
-        if NEO4J in keys:
-            print("Neo4j always runs in a disposable Docker container.")
+        uses_sql = bool(set(keys) - DOCKER_ONLY)
+        if DOCKER_ONLY.intersection(keys):
+            print("Neo4j, Redis and ClickHouse always run in disposable Docker containers.")
         if uses_sql:
             print("Docker will start temporary databases by default." +
                   (" This also requires psql." if "psql" in prerequisites(keys, False) else ""))

@@ -20,13 +20,13 @@ provider:
               allowed: {type: BOOLEAN, description: "Whether access is allowed"}
           device:
             method: GET
-            path: /devices/{subject}
+            path: /devices/{device_id}
             mapping:
               available: available
               trusted: device.trusted
             description: "Check device trust"
             params:
-              subject: {type: STRING, description: "ID of the requesting principal"}
+              device_id: {type: STRING, description: "Endpoint ID for the export session"}
             response:
               available: {type: BOOLEAN, description: "Whether the authorization result is available"}
               trusted: {type: BOOLEAN, description: "Whether the device is trusted"}

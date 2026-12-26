@@ -2082,15 +2082,34 @@ fn model_outputs_project_before_scalar_validation_and_forwarding() {
         json!({"score":null}),
         json!({"extra":123}),
     ] {
-        let rec = p.record(json!({"n":1,"subject":"u"}), 0, &|c: &codel::Call| {
-            Ok(if c.kind == "model" {
-                prediction.clone()
-            } else {
-                json!({"status":200,"body":{"ok":true}})
-            })
-        });
+        let (rec, details) =
+            p.record_detailed(json!({"n":1,"subject":"u"}), 0, &|c: &codel::Call| {
+                Ok(if c.kind == "model" {
+                    prediction.clone()
+                } else {
+                    json!({"status":200,"body":{"ok":true}})
+                })
+            });
         if prediction["score"].is_number() {
             assert!(rec.result.is_ok(), "{:?}", rec.result);
+            let body = p
+                .decision_response(codel::Execution::new().unwrap(), &rec, details)
+                .unwrap();
+            assert_eq!(
+                body["trace"]["models"][0]["prediction"],
+                json!({"score":0.5})
+            );
+            let mut service = body["trace"]["services"][0].clone();
+            assert!(service
+                .as_object_mut()
+                .unwrap()
+                .remove("duration_us")
+                .unwrap()
+                .is_u64());
+            assert_eq!(
+                service,
+                json!({"id":"store","operation":"consume","status":200})
+            );
             assert_eq!(
                 rec.observations[1].call.args["params"]["data"],
                 json!({"score":0.5})

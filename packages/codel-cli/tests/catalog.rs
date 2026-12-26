@@ -506,6 +506,12 @@ fn endpoint_plan_never_resolves_or_publishes_connection_values() {
         "CORINT_SCENARIO_POSTGRES_URL"
     );
     assert_eq!(find("card_postgres")["sources"], json!(["card_attempts"]));
+    assert_eq!(
+        find("devices_redis")["variable"],
+        "CORINT_SCENARIO_REDIS_URL"
+    );
+    assert_eq!(find("devices_redis")["sources"], json!(["device_scores"]));
+    assert_eq!(find("refunds_clickhouse")["driver"], "clickhouse");
     assert!(find("scenario_sqlite")["sources"]
         .as_array()
         .unwrap()

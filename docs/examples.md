@@ -31,7 +31,7 @@ Use the operation to choose a policy when names sound alike.
 | Domain | First decision | Next step |
 |---|---|---|
 | Risk | `credit.apply` computes monthly debt as a percentage of income in CNY. Review starts above 40%, decline at 60%. | `loan.apply` is a separate product in cents. It checks defaults first, runs a model through 40% and declines above 50%. Try `bureau_check` for MySQL or `renewal` for a guarantor graph. |
-| Fraud | `refund.check` compares the request with the original order and remaining paid balance. | Try `account_takeover` for a blocked device, `card_velocity` for PostgreSQL and `city_payment` for the RisingWave lookup `city_payment_counts`. The [two-stage payment walkthrough](guides/payment.md#4-fixed-input-facts-and-host-mapping) shows how the host builds evidence. |
+| Fraud | `refund.check` compares the request with the original order and remaining paid balance. | Try `account_takeover` for a blocked device, `card_velocity` for PostgreSQL and `city_payment` for the RisingWave lookup `city_payment_counts`. Use `device_score` for Redis and `refund_velocity` for ClickHouse. The [two-stage payment walkthrough](guides/payment.md#4-fixed-input-facts-and-host-mapping) shows how the host builds evidence. |
 | Security | `data.export` checks access and device trust in parallel. | `customer.export` independently checks destination, content and approvals. Sensitive exports request a data security officer for 30 minutes. Compare 299 and 300 seconds in `privileged_operation`. |
 | Agent governance | `agent.reserve` limits calls per task. | `purchase.submit` checks the ledger. 500,000 less 320,000 spent and 30,000 pending leaves 150,000 cents. Confirmed requests for 150,000 and 150,001 yield APPROVE and DECLINE. Without confirmation the first yields HOLD. |
 
@@ -202,7 +202,7 @@ using `where: account_id == facts.account_id`. The `pending` aggregate
 uses `where.all` to add the status filter. It sets `field: amount_cents`
 because its ID differs from the column name.
 
-In the simulator's read-only view, click the name directly. Click the highlighted
+In the read-only Playground view, click the name directly. Click the highlighted
 ID to find it under `feature_sources` in [the Risk bindings](../examples/config/risk/bindings.yaml).
 
 To inspect an Action with two subscribers, follow `to: open_manual_review` in
@@ -210,7 +210,7 @@ To inspect an Action with two subscribers, follow `to: open_manual_review` in
 and inspect the two IDs in the destination’s `providers` list. The host determines which
 configured capabilities are available at execution time.
 
-The four Registries route 42 operations, including all 31 focused scenarios
+The four Registries route 44 operations, including all 31 focused scenarios
 described below. Payment uses two operations. Keep the units for each operation
 when changing a request. For example, `credit.rate` takes a grade and a term
 in months. `credit.quote` takes a subject and income in yuan.
@@ -218,7 +218,7 @@ in months. `credit.quote` takes a subject and income in yuan.
 | Registry | Operations | Resource Bindings | Local / total cases |
 |---|---:|---|---:|
 | [Risk](../examples/policies/risk/registry.yaml) | 12 | [Risk bindings](../examples/config/risk/bindings.yaml) | [28 / 37](../examples/test/risk/cases.json) |
-| [Fraud](../examples/policies/fraud/registry.yaml) | 14 | [Fraud bindings](../examples/config/fraud/bindings.yaml) | [23 / 40](../examples/test/fraud/cases.json) |
+| [Fraud](../examples/policies/fraud/registry.yaml) | 16 | [Fraud bindings](../examples/config/fraud/bindings.yaml) | [23 / 46](../examples/test/fraud/cases.json) |
 | [Security](../examples/policies/security/registry.yaml) | 6 | [Security bindings](../examples/config/security/bindings.yaml) | [9 / 14](../examples/test/security/cases.json) |
 | [Agent governance](../examples/policies/agent-governance/registry.yaml) | 10 | [Agent bindings](../examples/config/agent-governance/bindings.yaml) | [20 / 21](../examples/test/agent-governance/cases.json) |
 
@@ -283,18 +283,18 @@ Omit `--provider scenario_sqlite` to check all three Fraud databases. The full
 check also requires `CORINT_SCENARIO_POSTGRES_URL` and
 `CORINT_SCENARIO_RISINGWAVE_URL`. It fails if either variable is missing.
 The test runner checks only the selected providers, including SQLite.
-A policy resolves a SQL query provider's URL only when it reads from that provider.
+A policy resolves a SQL or Redis lookup provider's URL only when it reads from that provider.
 The bindings use the default timeouts.
 
 The 80 local cases include successive authorizations for the same task.
-Actions appear in the result without delivery. To run all 112
-cases with disposable Neo4j, PostgreSQL, MySQL and RisingWave instances, install
+Actions appear in the result without delivery. To run all 118
+cases with disposable Neo4j, PostgreSQL, MySQL, RisingWave, Redis and ClickHouse instances, install
 Docker and `psql` and run `python3 -B tests/runtime/example_databases.py`.
 The shared runner ignores external URLs by default. Its `test` command
 supports `--docker` for disposable containers and `--configured` for
 [test server bindings](guides/quickstart.md#test-database-bindings).
 Configured mode needs permission to create and drop databases. It loads
-fixtures only into a separate database per selected provider.
+fixtures only into a separate database per selected provider. Neo4j, Redis and ClickHouse always use Docker.
 
 The old `run.py --external` option stops with migration instructions before
 accessing a database. Choose the mode explicitly. Single `execute` and
@@ -303,14 +303,31 @@ accessing a database. Choose the mode explicitly. Single `execute` and
 Offline fixtures can seed a different initial State. The ingestion fixture
 starts with two strikes. With an empty local store the first flagged
 submission goes to review. The purchase preset reads the same available
-balance as its offline fixture. Studio shows 107 presets and
-omits the five marked `testOnly`. Of the visible presets, 23 use Neo4j and eight use external SQL.
+balance as its offline fixture. Codel Playground includes all 118 cases in Docker mode.
+Corint Decision Studio shows 113 presets and
+omits the five marked `testOnly`. Of the visible presets, 23 use Neo4j, three use Redis and 11 use external SQL.
 
 A fixture can return a Boolean membership result. To exercise the matching
 algorithm offline, supply a snapshot such as
 `{"match_type":"PREFIX","entries":["paused/"]}`. A plain array uses the
 Catalog mode when supplied and exact matching otherwise. A snapshot with
 a conflicting mode fails the test.
+
+### Moving saved Playground requests to the current examples
+
+Use the stable pipeline and case IDs to load the updated sample before
+reapplying local edits. The CLI also recognizes the previous English labels.
+Older request bodies may fail to match a route. Previous recordings need
+their original policy and catalog to replay.
+
+| Pipeline | Request fields and source of evidence |
+|---|---|
+| `bureau_check` | Use the application ID **and** applicant ID from the same application, plus `channel`, `requested_cents` and `term_months`. MySQL supplies the three-month count. Four inquiries clear this check, five trigger review, and an unmatched pair requests a report from the originating channel. |
+| `card_velocity` | Use `card_token` instead of `subject`. Send the authorization request ID, amount in cents and currency. PostgreSQL counts declines in ten minutes, excluding approved and older attempts. |
+| `city_payment` | Send `payment_id` and `city_code`. A missing pair in RisingWave puts payment on hold. A known pair with zero prior successes requests location verification. |
+| `device_score` | Send `user_id` and `device_id`. Only Redis supplies the score. |
+| `refund_velocity` | Use `customer_id` instead of `subject` and include the pending refund request ID, amount in cents and currency. ClickHouse counts prior requests only. |
+| `export_data` | Send the employee ID in `subject` and the endpoint ID in `device_id`. The two HTTP checks are independent. |
 
 ## Find a language example
 
@@ -417,7 +434,10 @@ In Decision, choose `corint / agent-governance` and **Model alert**. The
 [agent pipeline](../examples/policies/agent-governance/pipelines/agent.yaml) returns `REVIEW`
 at a risk score of 0.91. Open [the review decision](../examples/policies/agent-governance/pipelines/agent.yaml)
 to see the two intents and [the delivery configuration](../examples/config/agent-governance/bindings.yaml)
-to see their three destinations. The Web simulator only returns the intents.
+to see their three destinations. In Codel Playground, **Actions** shows the projected payload for each
+destination. Local mode previews only. Docker mode sends a committed
+decision to temporary Kafka and loopback HTTP receivers. Check receipt
+IDs, timings and broker read-back separately from the policy outcome.
 In `bindings.yaml`, look for `request_human_confirmation` in `destinations` on
 `agent_review_kafka` and `agent_review_http`. The notification route selects
 `reviewer_sms_http`. The `agent_state_sqlite` provider stores `agent_counters` in SQLite.
@@ -477,8 +497,10 @@ the same [bindings](../examples/config/agent-governance/bindings.yaml).
 
 Create partition 0 for `agent.disclosure.review`, `agent.tool.events` and
 `agent.quota.events`. Set `CODEL_JOURNAL` to a persistent SQLite file in a
-private directory, separate from the State database. Choose a unique `request_id`
-for each logical execution. Retain the original value for recovery. For an
+private directory, separate from the State database. This example acts as
+a host and supplies a unique `request_id` for each logical request. Omit
+`--request-id` for standalone execution and use the returned `execution_id`
+with `--execution-id` for status and recovery. Retain the original value for recovery. For an
 HTTP retry, the host must recover the saved ID before dispatching again.
 
 ```sh
@@ -743,6 +765,7 @@ any error, do not act. A local veto `PASS` never grants permission by itself.
 
 | Date | Changes |
 |---|---|
+| 2026-12-26 | Document Playground case coverage and how to verify Action deliveries. |
 | 2026-12-23 | Keep the four business domains in the examples and move Redis lookup coverage to the runtime tests. |
 | 2026-12-22 | Document case ID conflicts and validation of legacy coverage labels. |
 | 2026-12-22 | Describe stable case IDs for scenario scripts and coverage. |

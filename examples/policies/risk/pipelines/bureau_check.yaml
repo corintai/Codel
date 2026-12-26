@@ -1,10 +1,11 @@
 import:
   features: [features/bureau_check.yaml]
   rulesets: [rulesets/bureau_check.yaml]
+  actions: [actions/bureau_check.yaml]
 
 pipeline:
   id: bureau_check
-  name: "Credit bureau lookup on MySQL"
+  name: "Screen loan applications for frequent credit inquiries"
 
   step:
     - id: evaluate
@@ -21,6 +22,11 @@ pipeline:
         outcome: REVIEW
         actions:
           - action: REVIEW_APPLICATION
+            params:
+              application_id: "${facts.application_id}"
+              requested_cents: "${facts.requested_cents}"
+              term_months: "${facts.term_months}"
+              inquiries_3m: "${feature.inquiries_3m}"
         set:
           inquiries_3m: "${feature.inquiries_3m}"
 
@@ -38,3 +44,8 @@ pipeline:
         outcome: HOLD
         actions:
           - action: REQUEST_DATA
+            params:
+              application_id: "${facts.application_id}"
+              applicant_id: "${facts.applicant_id}"
+              channel: "${facts.channel}"
+              document: CREDIT_BUREAU_REPORT

@@ -3,8 +3,8 @@
 ## Audience
 
 For anyone trying the [example policies](../examples.md) from a checkout.
-Use Bash, Python 3.11+ and stable Rust with Cargo. The first build may
-need network access to download dependencies.
+Use Bash and Python 3.11+. Building the CLI from source also requires
+stable Rust with Cargo. The first build may need network access.
 
 ## Feature Overview
 
@@ -12,10 +12,216 @@ need network access to download dependencies.
 Explore credit risk, fraud prevention, data security or agent governance.
 The English menus show what each scenario checks and which Pipeline runs.
 
+## Codel Playground
+
+Playground is a local, read-only way to learn the Codel language and try
+the bundled examples. You can edit requests and synthetic inputs. Policy
+authoring, team workflows and production administration stay outside
+this web application.
+
+The [standalone web app](../../web/) runs on macOS and Linux. Install
+Node.js 22.13 or later, npm and Python 3.11 or later. From the checkout, run
+
+```sh
+./scripts/start.sh
+```
+
+This starts only Playground. It installs web dependencies on first use,
+builds the web app and uses a compatible `codel` on `PATH`. If the CLI is
+missing or incompatible, the launcher builds it from source with stable
+Rust and Cargo. Playground invokes the CLI over standard input and output
+as needed. No separate daemon is required.
+
+Use `./scripts/start.sh --help` for web options. An explicit `--cli`
+takes precedence and must point to a compatible executable.
+`npm --prefix web start` runs the same launcher. Run `./quickstart.sh`
+separately for the terminal menu or `./quickstart.sh --help` for scenario options.
+
+Open [127.0.0.1:3200](http://127.0.0.1:3200). English is the default.
+The language menu remembers your choice of English or Simplified Chinese
+in this browser. Use the theme menu to switch between **Light**, **Dark**
+and **System**. The default follows the system appearance. Both settings
+also update other open Playground tabs on the same origin.
+
+Select the book icon next to the scenario title to open **Scenario guide**.
+It explains what to try, links to the registry and pipeline, lists the original
+expected decisions and points to the relevant language reference. In the policy drawer,
+select **Syntax** to open the specification for the current file.
+
+The page starts by running **Low debt burden**. Follow the three tips to
+change the installment, run again and inspect the comparison at 60%.
+You can dismiss the tips and reopen them in the first scenario's guide. Change
+`installment` from `1000` to `4000`, select **Run simulation**, then open
+**Compare** to see where the trace diverges.
+
+Inspect the last run or try a different input.
+
+- **Trace** shows each row the engine tried, in evaluation order. Only
+  **Registry** starts collapsed. Select a row number to open the policy.
+  The selected row shows the decision, output fields and actions.
+  For **One yuan above 40%**, the first three rows miss. The first condition in
+  row 4 is true, so `any` skips the credit score check. The trace marks
+  that check as skipped within its group. **Filter** narrows the tree by
+  expression, scope and result.
+- **What-if** in the Decision header starts with the last run. In **Low debt burden**, leave the
+  original installment at 1000 and change income from 10000 to 5000.
+  The debt ratio reaches 60% and the decision changes to declined.
+  **Sample range** evaluates up to seven points with the CLI. Each point
+  is an observation, so a boundary can fall between samples. Local runs
+  and reusable Docker sessions preview automatically. One-shot Docker
+  runs require **Preview**. Previews have independent State, send no
+  actions and leave history unchanged. **Apply to editor** copies the
+  modified request. Select **Run simulation** to run it normally.
+
+Select the file icon beside a scenario in **Scenarios** to open its policy
+in a right-hand drawer. The current scenario's icon stays visible. When the
+sidebar is hidden, you can also open the pipeline link in **Scenario guide**.
+For example, select `feature.max_days_late` to open its definition in
+`features/repayment.yaml`. Select the count beside the definition to find
+its uses. Follow `loan_repayments` to the catalog and select the source
+name there to see its binding. Select `repayments` to preview up to 20
+synthetic rows. The preview uses a fresh sample database. Binding previews
+omit connection settings and credentials.
+
+Search by file or symbol and press Enter to jump to the first match.
+Use Alt+Left and Alt+Right to revisit locations. Drag the drawer and
+file tree edges to resize them. The browser remembers those widths.
+To preview another scenario without replacing the current request, use
+the file icon next to its name in the scenario list. Select the scenario
+name in the drawer to load it. Escape closes the drawer and returns focus
+to the control that opened it.
+
+On desktop, hover over the scenario divider or focus it with Tab to
+reveal the collapse button. Drag the divider or use the arrow keys to
+resize the directory. Double-click or press Enter to reset its width.
+On smaller screens, **Scenarios** opens the directory on demand.
+
+Search by English or Chinese name in either language, or search for an
+outcome such as `REVIEW`. Select a matching case to load its request.
+In the JSON editor, press Command+Enter on macOS or Ctrl+Enter on Linux
+to run it. **Overview** shows the outcome, output fields and action statuses.
+Select an action to jump to its parameters and delivery details in **Actions**.
+In **Trace**, select a decision row, rule, step or action to open its source.
+**Trace** groups events by scope, shows comparison operands and lists skipped
+conditions. **Response** shows the
+[Codel decision response](../cli/backtesting.md#decision-response).
+Copy it to inspect the execution ID, decision and trace. **Download run** also saves
+the private recording, including inputs and provider observations.
+
+**Get code** offers copyable CLI, Python and TypeScript examples.
+After a successful run select **Download project**. Playground checks
+that a fresh offline replay of the exported policy matches the record.
+Unzip the archive and run `sh replay.sh` with the matching Codel CLI, or
+follow its [README](playground-export.md) to use an SDK. The example uses the domain's policy files,
+a projected catalog and recorded observations, including responses from
+Docker services. It needs no live bindings, external services or Kafka
+delivery. If you edit the request in the browser, run it again to update
+the export. A change to the policy on disk can also require a new run.
+
+**Compare** shows changed request and output fields alongside the first
+different trace event. You can export the current case even after one run.
+In **Compare** or after a **What-if** preview, choose **Export test case**.
+**Basic checks** verify the outcome, output fields and required actions.
+**Strict checks** compare the full decision, rule events and resource calls.
+Choose **Download ZIP** to save the current request, assertions and recorded
+responses. Follow the archive's `README.md` to run [`codel verify`](../cli/agent-tools.md#bounded-verification)
+offline against your policy.
+
+The fixture format accepts one response per call key. When the same operation
+returns different replies, as in `beneficiary-verification-offline`, the
+dialog offers ordered replay. The ZIP contains the request, observations and
+instructions for running `codel explain` offline.
+
+The **Local** mode starts with 80 cases and returns actions without delivery.
+In the top bar, open **Local** to the left of the theme menu and select
+**Docker**. This unlocks all 118 cases, including the 38 that read MySQL,
+PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse. Search and
+resource filters cover all 118 cases in either mode, including nested
+calls. For example, search for `Neo4j` or choose it under **Provider type**.
+Selecting a case marked **Docker** switches modes. Runs and previews start containers on demand.
+The **Resources** tab in a decision shows the features evaluated and calls recorded in the
+actual execution. Select a binding or provider to inspect its declaration.
+
+Open **Resources** in the top navigation to browse providers across all
+four domains. Search for Redis, change the score for `DEV-92B7F1` to 90,
+choose **Save test data**, then open **Device score at 79** and run it. Review
+replaces the usual pass. **Reset defaults** restores this provider's
+values. These controls modify named synthetic inputs for SQLite, Redis,
+ClickHouse, Neo4j, MySQL, PostgreSQL and RisingWave. Changing a database
+fixture can replace its container. Schema and original sample previews
+remain unchanged. An edited row pauses the original expectation check
+when a step reads it, including earlier steps that prepare State.
+Unrelated cases keep their checks. History restores the values saved
+with each run.
+
+The loopback server builds the CLI on startup and invokes
+`codel explain --no-daemon --response --profile --facts /dev/stdin` with the selected
+example policy and test bindings. It sends the request on stdin and reads
+the response and recording from stdout or diagnostics from stderr. Each run has a temporary
+Codel home, SQLite files and a local mock.
+Stateful scenarios replay preceding cases in order. Only the edited step
+skips the example checks. Edits leave the repository untouched.
+
+Under **Fraud Prevention**, search for **Redis** to look up a device
+risk score. Keep the user fixed and compare `DEV-92B7F1` (79 points),
+`DEV-3A65C8` (80 points) and `DEV-06D9E2` (no score). Review starts
+at 80. A missing score puts the sign-in on hold. Search for **ClickHouse**
+and compare customers `CUST-70431`, `CUST-92816` and `CUST-65297`.
+They have two, three and zero prior refund requests in the last hour.
+The third prior request triggers review of the pending refund.
+
+For Docker mode, install the Docker CLI and add `psql` to your PATH for
+PostgreSQL and RisingWave. On macOS install Colima. The first request
+that needs a container starts the default Colima profile if necessary.
+On Linux start the local Docker Engine at `/var/run/docker.sock`.
+The server accepts one Docker run at a time. It pulls missing images,
+starts only the required services on loopback ports and loads synthetic
+data. Open the service name under **Containers** to see startup and
+cleanup times. Runs with no external dependencies need no containers.
+
+Search for **Update for an external recipient**, select it and run the simulation. The CLI
+evaluates the selected request once. Playground passes the completed
+decision to `deliver-record`. Earlier steps only prepare State.
+Playground consumes the message from the temporary
+Kafka broker and compares the key, request ID, action and parameters
+with the receipt and expected payload. Expand **Consumed message** to
+inspect the event on `agent.disclosure.review`. Companion HTTP deliveries
+go to the local mock. Other actions are only shown in the decision.
+
+**Clean up after run** is the default. Choose **Reuse in this tab** to keep
+up to three service containers per tab. The least recently used service
+is removed when a fourth is needed. Two tabs can retain sessions at once.
+Playground checks container identity and loopback connectivity before reuse.
+It replaces stopped containers and retries failed startup once. It never
+automatically repeats a dispatch after an uncertain delivery.
+Every run still starts with fresh SQLite State. Kafka verification reads
+each topic from its next offset. Use **End session** to release containers
+and anonymous volumes. Closing the page requests cleanup. The server
+also cleans up after ten idle minutes or when stopped normally. Viewing
+status leaves the idle timer unchanged. Colima, cached images and other
+containers remain available. Run `CODEL_WEB_DOCKER_TEST=1 npm --prefix web test` to check
+all cases and the edited transfer and failure paths with real containers.
+
+The history icon opens **Run history** with the latest 20 runs.
+Refreshing clears edits and history by default. Choose **Keep in this tab** to restore your request, test data
+and history from browser session storage on reload. Restoring a run only
+displays the saved result. It never starts containers or resends actions.
+Choose **Clear on refresh** to remove the saved copy.
+Timestamps use your browser's local time zone. Clearing history
+asks for confirmation and keeps the current request and result open.
+Downloaded records include requests and resource responses. Use
+synthetic data. Press Ctrl-C in the terminal to stop the app.
+
+To reuse a CLI built from this checkout and select another port, run
+`./scripts/start.sh --cli ./target/debug/codel --port 4180`.
+Run `npm --prefix web run design:check` for the shared control, theme and
+date format checks. Run `npm --prefix web test` for the complete suite,
+including integration tests against the CLI.
+
 ## Steps
 
 1. From the repository root, run `./quickstart.sh`. Press Enter twice for
-   **Credit Risk → Loan underwriting**. The CLI builds on first use.
+   **Credit Risk → Loan affordability check**. The CLI builds on first use.
 2. Compare the cases. At 40% debt to income, the application gets
    `APPROVE`. At 40.01% it gets `REVIEW`.
 3. Press Enter for **Low debt burden**. Press `e`, select `installment`
@@ -57,14 +263,14 @@ Quickstart reuses `target/example-tests/scenario.sqlite` and `quota.sqlite`.
 The script locks these dedicated files, clears their tables and views before
 and after each group, and starts and stops the loopback Mock for the group. A group selected with
 `--group` automatically uses disposable Docker containers for external SQL
-dependencies unless you specify `--configured`. A selected graph group needs Docker in either mode. The CLI receives the prepared
+dependencies unless you specify `--configured`. Neo4j, Redis and ClickHouse groups need Docker in either mode. The CLI receives the prepared
 bindings and evaluates requests. It does not install test data.
 
 ## Inputs and Outputs
 
 Enter JSON values, including double quotes for strings. Edits stay in
 memory. Each rerun restores the preceding requests in a fresh State store.
-Try **Agent Governance → Invocation quota** and change the third request's
+Try **Agent Governance → Tool calls per task** and change the third request's
 `subject` to `"other"` to try a new task.
 
 Each case shows the actual outcome alongside the expected outcome.
@@ -75,9 +281,16 @@ original language.
 
 ## Test database bindings
 
-For `[Neo4j]`, choose `d` to start Docker or `s` to skip. Batch runs share one
+For `[Docker]` and `[Neo4j]`, choose `d` to start Docker or `s` to skip. Batch runs share one
 disposable graph and replace its data before each group. The fixture loader
-never writes to a configured graph server.
+never writes to a configured graph server. Redis and ClickHouse also use
+disposable containers even with `--configured`. Both clients run inside
+their containers. Try either group directly.
+
+```sh
+./quickstart.sh -p fraud --group device_score
+./quickstart.sh -p fraud --group refund_velocity
+```
 
 For scenarios marked `[SQL]`, choose `d` for disposable Docker containers,
 `c` for your own test servers or `s` to skip. The default is skip.
@@ -95,9 +308,9 @@ them, use Docker instead. Keep production credentials out of the tour.
 
 | Scenario | Binding | Client | URL format |
 |---|---|---|---|
-| Credit bureau lookup | `CORINT_SCENARIO_MYSQL_URL` | `mysql` | `mysql://user:password@host:3306/database` |
-| Card testing detection | `CORINT_SCENARIO_POSTGRES_URL` | `psql` | `postgres://user:password@host:5432/database` |
-| Payment location | `CORINT_SCENARIO_RISINGWAVE_URL` | `psql` | `postgres://user:password@host:4566/database` |
+| Credit inquiry screening | `CORINT_SCENARIO_MYSQL_URL` | `mysql` | `mysql://user:password@host:3306/database` |
+| Card authorization after declines | `CORINT_SCENARIO_POSTGRES_URL` | `psql` | `postgres://user:password@host:5432/database` |
+| Payment in an unfamiliar city | `CORINT_SCENARIO_RISINGWAVE_URL` | `psql` | `postgres://user:password@host:4566/database` |
 
 The runner connects to the supplied database to create a separate
 `codel_test_…` database. It seeds only that new database and removes it
@@ -118,13 +331,13 @@ Batch runs report missing names and exit without prompting.
 ## FAQ
 
 **How do I run without prompts?** Use `./quickstart.sh --all` for 80 local
-cases. It skips 24 Neo4j and 8 external SQL cases before provisioning.
+cases. It skips 24 Neo4j, 3 Redis and 11 external SQL cases before provisioning.
 A baseline mismatch or execution error returns a nonzero exit code.
 
 **How do I run database scenarios with Docker?** Start Docker and install `psql`.
 Use `./quickstart.sh --docker` for the menu or `./quickstart.sh --all --docker`
-for all 112 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL, RisingWave and
-Neo4j containers as needed and removes them on exit. It ignores
+for all 118 cases. Quickstart retains `--external` as an alias for `--docker`. The script creates disposable MySQL, PostgreSQL, RisingWave,
+Neo4j, Redis and ClickHouse containers as needed and removes them on exit. It ignores
 existing scenario database URLs.
 
 **Can I reuse a build?** Pass `--cli ./target/debug/codel` for a CLI
@@ -136,5 +349,7 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-26 | Document Playground, session reuse, test data isolation, decision analysis and downloadable examples. |
+| 2026-12-25 | Document the web simulator, Docker mode, Kafka delivery, policy navigation and offline replay. |
 | 2026-12-22 | Select cases by stable ID. |
 | 2026-12-20 | Document the tour, database configuration and automatic cleanup. |

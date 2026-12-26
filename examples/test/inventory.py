@@ -4,9 +4,9 @@ import re
 from pathlib import Path
 
 if __package__:
-    from .scenario_databases import DRIVERS, NEO4J, required
+    from .scenario_databases import DOCKER_ONLY, DRIVERS, NEO4J, REDIS, required
 else:
-    from scenario_databases import DRIVERS, NEO4J, required
+    from scenario_databases import DOCKER_ONLY, DRIVERS, NEO4J, REDIS, required
 
 ROOT = Path(__file__).resolve().parent.parent
 DOMAINS = {"risk": "Credit Risk", "fraud": "Fraud Prevention", "security": "Data Security",
@@ -32,10 +32,15 @@ def groups(domain):
             ids.add(key)
         # An ID must never redirect a script that selects another case by name.
         for case in group["examples"]:
-            for name in (case["name"], case["name_en"]):
+            for name in (case["name"], case["name_en"], case.get("coverage_name")):
                 if name in ids and name != case["id"]:
                     raise ValueError(f"{path}: {group['pipeline']}: {case['id']} uses another case ID as a name: {name!r}")
     return rows
+
+
+def titles(group):
+    """Keep old command-line selectors when display labels change."""
+    return {group[k] for k in ("title", "title_en", "legacy_title") if k in group}
 
 
 def dependencies(group):
@@ -55,7 +60,7 @@ def inventory(suites=None, external=False):
 def plan(suites, external, configured):
     _, count, skipped = inventory(suites, external)
     keys = required(g for items in suites.values() for g in items) if external else []
-    providers = [f"{DRIVERS[k]} ({'test server' if configured and k != NEO4J else 'Docker'})" for k in keys]
+    providers = [f"{DRIVERS[k]} ({'test server' if configured and k not in DOCKER_ONLY else 'Docker'})" for k in keys]
     return f"Plan: {count} to run, {skipped} to skip. Providers: " + ", ".join(["local fixtures", *providers])
 
 
@@ -83,16 +88,17 @@ def comparison(domain, group):
 
 def coverage_table():
     """Generate the checked Markdown inventory for the business-case runbook."""
-    lines = ["| Domain | Groups | Local | Neo4j | SQL | Baselines | Fact variants | Provider variants | Comparisons |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| Domain | Groups | Local | Neo4j | Redis | SQL | Baselines | Fact variants | Provider variants | Comparisons |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     totals = []
     for domain in DOMAINS:
         items = groups(domain)
         folder = ROOT / "test" / domain
         _, local, external = inventory({domain: items})
         graph = sum(len(g["examples"]) for g in items if NEO4J in required([g]))
+        redis = sum(len(g["examples"]) for g in items if REDIS in required([g]))
         facts = read(ROOT.parent / "tests" / "data" / f"{domain}.json")
-        counts = [len(items), local, graph, external - graph, len(list(folder.glob("*/request.json"))),
+        counts = [len(items), local, graph, redis, external - graph - redis, len(list(folder.glob("*/request.json"))),
                   sum(len(rows) for rows in facts.values()),
                   sum(len(read(path)["cases"]) for path in folder.glob("*/fixtures.json")),
                   sum(bool(comparison(domain, g)) for g in items)]

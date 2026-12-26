@@ -271,7 +271,7 @@ cache keys, runtime reuse, limits and automatic shutdown.
 
 ## Check SQL schemas on demand
 
-To inspect SQL and HTTP endpoint declarations locally, run
+To inspect SQL, Redis, graph and HTTP endpoint declarations locally, run
 
 ```sh
 codel catalog check --plan --bindings examples/config/fraud/bindings.yaml
@@ -321,8 +321,8 @@ An invalid or missing selected file fails the request. The CLI no longer
 discovers a policy's sibling `bindings.yaml`. To migrate, pass its path with
 `--bindings` or move it and any relative assets to a trusted runtime home.
 Use only policies authorized to use that home's providers.
-SQL Feature and List queries resolve each provider's URL on first use.
-An unused SQL query source needs no connection credentials. Facts-only
+SQL queries and Redis lookups resolve URL variables on first use.
+Unused query sources need no connection credentials. Facts-only
 execution skips ambient bindings. Action simulation, dispatch and recovery
 still require explicit binding paths. Fixtures, compilation and replay
 never open live connections.
@@ -470,8 +470,10 @@ An execution without `--fixture` follows normal runtime binding rules.
 
 Use `execute --action-mode SIMULATE` with the trusted delivery bindings to
 inspect an offline plan. The default `RETURN_ONLY` can still commit State.
-Reuse the same `--request-id` for retries of one dispatch. Run `action-status`
-without a request ID to list pending requests. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
+Standalone `DISPATCH` creates a new execution on every invocation. Use
+`action-status` or `recover-actions` with the saved `--execution-id` and journal
+to inspect or resume it. A host can supply a stable `--request-id` for retries
+of one logical request. Omit both IDs from `action-status` to list pending keys. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
 for `DISPATCH`, `action-status` and `recover-actions`.
 
 ## Review policy changes

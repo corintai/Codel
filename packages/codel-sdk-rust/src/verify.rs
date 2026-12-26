@@ -25,6 +25,39 @@ enum Domain {
     Values(Vec<Value>),
     Boundary { boundary: i64 },
 }
+// Bind a synthetic reply to the actual request. The fixture and live
+// providers may use different representations of the source declaration.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourceCall {
+    kind: String,
+    id: String,
+    binding: String,
+    args: Value,
+}
+
+impl ResourceCall {
+    fn matches_args(&self, policy: &Policy, actual: &Value) -> bool {
+        if same_value(&self.args, actual) {
+            return true;
+        }
+        // A live aggregate can omit the query contract added by the offline
+        // Catalog. Resolve only those metadata fields, never the query values.
+        if self.kind == "feature"
+            && self.args.is_object()
+            && self.args.get("timestamp").is_none()
+            && self.args.get("input_type").is_none()
+        {
+            let mut bound = self.args.clone();
+            policy
+                .0
+                .bind_query_args(&self.id, &self.binding, &mut bound);
+            return same_value(&bound, actual);
+        }
+        false
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Assertion {
@@ -41,6 +74,9 @@ struct Assertion {
     forbidden_actions: Vec<String>,
     #[serde(default)]
     required_actions: Vec<String>,
+    exact_decision: Option<Value>,
+    rule_events: Option<Vec<Value>>,
+    resource_calls: Option<Vec<ResourceCall>>,
     #[serde(default)]
     forbidden_calls: Vec<String>,
     calls: Option<Vec<String>>,
@@ -118,8 +154,18 @@ impl Assertion {
                 )));
             }
         }
+        if self
+            .exact_decision
+            .as_ref()
+            .is_some_and(|d| !d["outcome"].is_string())
+        {
+            return Err(invalid("exact_decision requires an outcome"));
+        }
         if self.id.trim().is_empty()
             || !self.compares()
+                && self.exact_decision.is_none()
+                && self.rule_events.is_none()
+                && self.resource_calls.is_none()
                 && self.outcome.is_none()
                 && self.forbidden_outcomes.is_empty()
                 && self.forbidden_actions.is_empty()
@@ -146,11 +192,47 @@ impl Assertion {
         }
         Ok(())
     }
-    fn failure(&self, out: &Value, record: &Record) -> Option<&'static str> {
+    fn failure(&self, policy: &Policy, out: &Value, record: &Record) -> Option<&'static str> {
         if self.outcome.as_ref().is_some_and(|v| out["outcome"] != *v)
             || self.forbidden_outcomes.iter().any(|v| out["outcome"] == *v)
         {
             return Some("outcome");
+        }
+        if self
+            .exact_decision
+            .as_ref()
+            .is_some_and(|d| !same_value(out, d))
+        {
+            return Some("exact_decision");
+        }
+        if let Some(expected) = &self.resource_calls {
+            if expected.len() != record.observations.len()
+                || expected
+                    .iter()
+                    .zip(&record.observations)
+                    .any(|(wanted, observed)| {
+                        let call = &observed.call;
+                        call.kind != wanted.kind
+                            || call.id != wanted.id
+                            || call.binding != wanted.binding
+                            || !wanted.matches_args(policy, &call.args)
+                    })
+            {
+                return Some("resource_calls");
+            }
+        }
+        if let Some(expected) = &self.rule_events {
+            let mut actual = record
+                .trace
+                .iter()
+                .filter(|e| matches!(e["event"].as_str(), Some("rule" | "score" | "veto")));
+            if expected
+                .iter()
+                .any(|e| actual.next().is_none_or(|v| !same_value(v, e)))
+                || actual.next().is_some()
+            {
+                return Some("rule_events");
+            }
         }
         let has = |id: &String| {
             codel_lang::items(&out["actions"])
@@ -349,7 +431,7 @@ impl Policy {
                     } else if a.no_new_calls && added {
                         Some("new_calls")
                     } else {
-                        a.failure(out, record)
+                        a.failure(p, out, record)
                     };
                     if let Some(field) = failure {
                         s.violations += 1;

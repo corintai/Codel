@@ -132,12 +132,41 @@ provider:
     feature_sources:
       city_payment_counts:
         table: feature_fc_0RkMgAJ0yEy
-        description: "Same-city payment statistics for the user, indexed by payment ID."
+        description: "Same-city payment statistics for the user, indexed by payment ID and city."
         fields:
           payment_id: {type: STRING, description: "Payment ID"}
+          city_code: {type: STRING, description: "City at checkout"}
           user_city_successful_payment_count_7d: {type: INTEGER, description: "Successful payments by this user in the current city over the past seven days"}
         lookup:
-          keys: [payment_id]
+          keys: [payment_id, city_code]
+
+  - id: devices_redis
+    type: kv
+    driver: redis
+    url: '${CORINT_SCENARIO_REDIS_URL}'
+    key_prefix: "device_risk:"
+    feature_sources:
+      device_scores:
+        description: "Most recent fraud risk score by device"
+        lookup:
+          keys: [device_id]
+        value: {type: INTEGER, description: "Device risk score from 0 to 100"}
+
+  - id: refunds_clickhouse
+    type: sql
+    driver: clickhouse
+    url: '${CORINT_SCENARIO_CLICKHOUSE_URL}'
+    default_schema: default
+    feature_sources:
+      refund_requests:
+        description: "Submitted refund requests by account"
+        fields:
+          subject: {type: STRING, description: "Account ID"}
+          occurred_at: {type: INTEGER, description: "Submission time in Unix seconds"}
+        timestamp: occurred_at
+        aggregate:
+          dimensions: [subject]
+          methods: [COUNT]
 
   - id: scenario_neo4j
     type: graph

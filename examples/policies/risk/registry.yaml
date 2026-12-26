@@ -59,10 +59,16 @@ registry:
     when:
       all:
         - facts.operation == "bureau.check"
-        - exists(facts.subject)
-        - trim(facts.subject) != ""
+        - exists(facts.applicant_id)
+        - trim(facts.applicant_id) != ""
         - exists(facts.application_id)
         - facts.application_id > 0
+        - exists(facts.requested_cents)
+        - facts.requested_cents > 0
+        - exists(facts.term_months)
+        - facts.term_months > 0
+        - exists(facts.channel)
+        - trim(facts.channel) != ""
 
   - pipeline: credit_admission
     when:

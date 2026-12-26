@@ -3,4 +3,7 @@ feature:
     from: city_payment_counts
     lookup:
       field: user_city_successful_payment_count_7d
-      where: payment_id == facts.subject
+      where:
+        all:
+          - payment_id == facts.payment_id
+          - city_code == facts.city_code

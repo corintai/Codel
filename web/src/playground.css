@@ -1,0 +1,53 @@
+.scenario-bar { min-height: 32px; gap: 4px }
+.scenario-bar h2 { min-width: 0; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere }
+.scenario-bar .icon-button { flex: none; color: var(--cc-muted) }
+.scenario-bar .icon-button svg { width: 17px; height: 17px }
+.playground-tools { flex: none; margin-left: auto; gap: 6px }
+.playground-tools .design-button { font-size: 13px; padding-block: 4px }
+.playground-tools .design-button.ghost { padding-inline: 8px; color: var(--cc-link) }
+.scenario-bar + .workspace { margin-top: 10px }
+.guide-sources { display: flex; flex-wrap: wrap; gap: 6px 18px }
+.tour, .tour-step, .tab-restore, .guide-export, .reference-link, .guide-cases > div, .guide-ref {
+  display: flex; align-items: center; gap: 10px;
+}
+.tour {
+  background: var(--cc-primary-soft); border: 1px solid var(--cc-primary-border); border-radius: 9px;
+  margin-top: 10px; padding: 8px 12px; font-size: 13px; color: var(--cc-link);
+}
+.tour-step { background: var(--cc-panel); border-radius: 7px; padding: 6px 8px; font: 600 12px var(--mono) }
+.tour p { font-size: 12px; color: var(--cc-text-soft); margin-top: 2px }
+.tour .design-button { background: var(--cc-panel); margin-left: auto; gap: 4px; color: var(--cc-link) }
+.tab-restore { border-bottom: 1px solid var(--cc-border); padding: 0 0 14px; flex-wrap: wrap }
+.tab-restore p { max-width: 460px; font-size: 12px }
+.tab-restore .design-select { border-color: var(--cc-border) }
+.play-guide .tabs { flex: none }
+.guide-scroll { overflow: auto; scrollbar-width: thin; padding: 18px 20px 24px; overscroll-behavior: contain }
+.guide-content { display: flex; flex-direction: column; align-items: start; gap: 10px; font-size: 13px; overflow-wrap: anywhere }
+.guide-content h3 { font-size: 14px; margin-top: 10px }
+.guide-content h3:first-child { margin-top: 0 }
+.guide-content p { color: var(--cc-text-soft); line-height: 1.65 }
+.guide-content .chips, .guide-content .alert { margin: 0 }
+.guide-cases, .snippet { background: var(--cc-soft); border-radius: 8px; width: 100% }
+.guide-cases > div { padding: 8px 12px; justify-content: space-between }
+.guide-cases > div[aria-current=true] { background: var(--cc-primary-soft); color: var(--cc-link); font-weight: 600; border-radius: 8px }
+.guide-ref { justify-content: space-between; gap: 12px; width: 100%; padding-bottom: 10px; border-bottom: 1px solid var(--cc-border) }
+.guide-ref span { text-align: right; color: var(--cc-muted) }
+.reference-link { display: inline-flex; text-decoration: none; color: var(--cc-link); gap: 3px; font-weight: 550 }
+.reference-link:hover { text-decoration: underline }
+.guide-export { flex-wrap: wrap }
+.snippet { background: var(--cc-code); display: flex; flex-direction: row-reverse; align-items: flex-start; justify-content: space-between }
+.snippet .design-button { color: var(--cc-link); margin: 2px }
+.snippet pre { min-width: 0; margin: 0; overflow-wrap: anywhere }
+@media (max-width: 760px) {
+  .tour { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 10px }
+  .tour .icon-button { grid-column: 3; grid-row: 1; align-self: start }
+  .tour .design-button { margin: 0; grid-column: 2 / 4; justify-self: start }
+  .scenario-bar h2 { font-size: 16px }
+  .scenario-bar, .playground-tools { gap: 2px }
+  .scenario-bar + .workspace { margin-top: 8px }
+  .guide-scroll { padding: 12px 14px 18px }
+  .play-guide .tabs { margin: 0 12px; gap: 12px }
+  .snippet { flex-direction: column; align-items: stretch }
+  .snippet .design-button { align-self: end }
+  .snippet pre { padding-top: 0 }
+}

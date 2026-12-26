@@ -12,14 +12,14 @@ from threading import Thread
 if __package__:
     from . import scenario_report
     from .contracts import SEQUENCES, equal, matches, verify, verify_sequence
-    from .inventory import ROOT, DOMAINS, groups, plan
+    from .inventory import ROOT, DOMAINS, groups, plan, titles
     from .fixtures import fixture_directory, reset_tables
     from .mock import Mock, seed
     from . import scenario_databases as db, scenario_graph
 else:
     import scenario_report
     from contracts import SEQUENCES, equal, matches, verify, verify_sequence
-    from inventory import ROOT, DOMAINS, groups, plan
+    from inventory import ROOT, DOMAINS, groups, plan, titles
     from fixtures import fixture_directory, reset_tables
     from mock import Mock, seed
     import scenario_databases as db
@@ -27,9 +27,9 @@ else:
 
 
 @contextmanager
-def providers(directory):
+def providers(directory, handler=Mock):
     seed(directory)
-    with ThreadingHTTPServer(("127.0.0.1", 0), Mock) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         url = f"http://127.0.0.1:{server.server_port}"
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
@@ -49,11 +49,11 @@ def providers(directory):
 
 def select_groups(suite, names, case=None):
     """Select scenarios before provisioning. Stateful cases need their preceding requests."""
-    available = {key for group in suite for key in (group["pipeline"], group["title"])}
+    available = {key for group in suite for key in titles(group) | {group["pipeline"]}}
     missing = set(names) - available
     if missing:
         raise ValueError(f"Unknown scenario groups: {sorted(missing)}")
-    selected = [g for g in suite if g["pipeline"] in names or g["title"] in names]
+    selected = [g for g in suite if g["pipeline"] in names or not titles(g).isdisjoint(names)]
     if case is None:
         return selected
     if len(selected) != 1:
@@ -61,7 +61,7 @@ def select_groups(suite, names, case=None):
     steps = selected[0]["examples"]
     positions = [i for i, item in enumerate(steps) if case == item["id"]]
     if not positions:
-        positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"])]
+        positions = [i for i, item in enumerate(steps) if case in (item["name"], item["name_en"], item.get("coverage_name"))]
     if len(positions) != 1:
         raise ValueError("Unknown or ambiguous case in this group")
     return [dict(selected[0], examples=steps[:positions[0] + 1])]
@@ -124,7 +124,7 @@ def run(args, policy, tmp, env, suite, graph=None):
     if args.command != "test":
         return subprocess.call(cmd + ["--facts", str(data / "request.json")], env=env)
     # Verify the actual providers in use, including aliases not read by a request.
-    sql = [key for key in db.required(suite) if key != db.NEO4J]
+    sql = [key for key in db.required(suite) if key not in (db.NEO4J, db.REDIS)]
     checks = ["scenario_sqlite"] + [db.PROVIDERS[key] for key in sql if key in env]
     catalog = [args.codel, "catalog", "check", "--bindings", bindings(policy.name)]
     if not args.group and len(checks) == 1 + len(sql):
@@ -194,14 +194,14 @@ def main(docker=False):
     parser = argparse.ArgumentParser(description=__doc__)
     local = ROOT.parent / "target/debug/codel"
     parser.add_argument("command", nargs="?", default="test", choices=["execute", "explain", "test"],
-                        help="test skips SQL servers and Neo4j unless you select a group, --docker or --configured")
+                        help="test skips external databases unless you select a group, --docker or --configured")
     parser.add_argument("--codel", default=os.environ.get("CODEL_BIN") or (str(local) if local.is_file() else "codel"))
     parser.add_argument("-p", "--policy", choices=DOMAINS, help="Business domain under examples/policies/")
     parser.add_argument("--group", action="append", help="Pipeline ID in this policy (repeatable)")
     parser.add_argument("--case", help="Run through a case ID or display name in one selected group")
     parser.add_argument("-f", "--facts", type=Path, help="Request JSON relative to the current directory")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--configured", action="store_true", help="Use temporary SQL databases on test servers and Docker for Neo4j")
+    mode.add_argument("--configured", action="store_true", help="Use temporary SQL databases on test servers and Docker for Neo4j, Redis and ClickHouse")
     mode.add_argument("--docker", action="store_true", help="Create disposable Docker containers")
     mode.add_argument("--external", action="store_true", help="Retired. Select --docker or --configured")
     parser.add_argument("--coverage", type=Path, help="Write per-case step, call and assertion coverage for test")

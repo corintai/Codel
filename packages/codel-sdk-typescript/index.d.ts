@@ -29,6 +29,8 @@ export class Policy {
   catalog(): Data
   readonly revision: string
   provider?: Provider
+  /** Trace operands are for trusted diagnostics only. */
+  executeResponse(facts: Data, asOf: number, trace?: boolean): { execution_id: string, decision: Data, trace?: Data }
   execute(facts: Data, asOf: number): Data
   dispatch(facts: Data, asOf: number, requestId: string, journal: string): Data
   recoverActions(requestId: string, journal: string): Data

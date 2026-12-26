@@ -13,7 +13,7 @@ pipeline:
         - id: terminal
           service: access_checks.device
           params:
-            subject: "${facts.subject}"
+            device_id: "${facts.device_id}"
       next: end
 
   decision:

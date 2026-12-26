@@ -118,6 +118,9 @@ class Policy {
   static withBindings(root, bindings, entry, input) {
     return new this(root, undefined, entry, input, bindings)
   }
+  executeResponse(facts, asOf, trace = false) {
+    return request({ op: 'execute_response', handle: this.handle, facts, as_of: asOf, trace }, this.provider)
+  }
   execute(facts, asOf) {
     return request({ op: 'execute', handle: this.handle, facts, as_of: asOf }, this.provider)
   }

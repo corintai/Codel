@@ -222,6 +222,73 @@ records and reports are relative to the working directory. To detect shadowed
 numeric thresholds, use `lint`. It compares simple bounds on the same field
 and preserves strict versus inclusive endpoints.
 
+### Decision response
+
+Run `codel execute --response` for a public decision, or
+`codel explain --response` to include its execution tree. Each command
+evaluates once and can call providers and commit State. For example, a
+policy that selects manual review can return
+
+```json
+{"execution_id":"ex_Nuf7B5_0TBe7qYcOpM","decision":{"outcome":"REVIEW"}}
+```
+
+- `execution_id` identifies one execution. A new evaluation generates a
+  new case-sensitive ID even for identical facts. A host replaying a
+  cached response preserves the original ID. The ID is independent of
+  policy time, the host's request ID and any Action delivery IDs.
+- `decision` contains the policy output with only `PUBLIC` reasons.
+  Plain `execute` and replay still return the original policy result.
+- `trace` contains `pipeline`, `summary.rules`, `revision`, `as_of` and
+  `truncated`. Optional `features`, `services`, `models` and `actions`
+  describe the values and calls used by that run. Service and model calls
+  include `duration_us` when measured. An action indicates intent.
+  The host tracks delivery separately.
+
+In Rust, call `Policy::execute_response` for a public decision. For a
+trace, allocate `let execution = codel::Execution::new()?` before calling
+`Policy::record_detailed`. Pass that execution and the resulting pair to
+`policy.decision_response(execution, &record, details)`. A host that
+already records without tracing can use `execution.response(&decision)`.
+Keep the full recording private. Hosts can add a request ID, HTTP status,
+timing and provider diagnostics. Restrict traces to trusted callers
+because operands and feature values can expose inputs.
+
+Use `--response --profile` for local debugging. It also includes a private
+`record` containing the full result, inputs, observations, events and
+profile. Keep this field out of client responses. With either output
+format, `--record FILE` saves the replay data separately. Add
+`--failure-profile FILE` to save a private partial trace on runtime failure.
+The command still exits with an error. An input rejected before evaluation
+may have no trace.
+
+For an observation array, use `explain --offline --profile --fixture FILE`
+with the original Catalog and `--as-of` time. A missing call makes the
+comparison inconclusive. This mode never fetches data or commits State.
+
+To inspect outbound payloads, add `--plan-actions` to a live
+`explain --response --profile --bindings FILE` invocation. The private
+envelope contains the execution ID and projected parameters. The CLI does
+not allocate a request ID. A trusted host can supply its own `request_id`
+before first delivery.
+Check for `plan_error` before delivery. A decision can already have committed
+State even if projection failed.
+
+`codel deliver-record --policy POLICY --bindings FILE --record PRIVATE_JSON --journal JOURNAL`
+**sends real actions**. Supply only a trusted, committed envelope generated
+by your host. A revision check cannot authenticate a record. Keep the
+same envelope and journal for retries to preserve the original delivery
+IDs. Never supply a downloaded project or client-submitted record.
+
+For strict offline regression checks, use `exact_decision` in a verify
+assertion to compare the full internal result, including ordered actions,
+parameters, reasons and output fields. Optional `rule_events` checks the
+ordered rule, score and veto events. The optional `resource_calls` array checks
+each recorded call in order, including the binding and full argument values.
+Changing a lookup key now fails a strict Playground assertion even if the
+fixture would return the same reply. An empty array asserts no events or
+calls of the corresponding type.
+
 ### Model verification and candidate checks
 
 ```sh
@@ -232,7 +299,13 @@ codel diff --policy baseline --against candidate --records history --target-bind
 ```
 
 Use `--profile` only where sensitive operand values can be shown. The CLI
-prints condition details, timing and metrics separately from the saved record.
+prints the registry and selected pipeline trees, condition details, timing
+and metrics separately from the saved record. Each attempted row's top-level
+condition carries its zero-based `row` index. The parent’s `row` identifies
+the selected row, including a default with no condition. A node’s `events`
+array indexes `trace`, while `skips` indexes `profile.events` for skipped
+checks at that node. If `profile.truncated` is true, use the
+event list for the complete path.
 Replay stays offline. Reverification requires the evidence from a runtime
 record and makes live predictions using recorded inputs. Both `--atol` and
 `--rtol` default to zero.
@@ -257,6 +330,7 @@ unlabelled decision change alone does not fail the gate.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-26 | Describe public decision responses, execution IDs and the detailed execution tree. |
 | 2026-12-22 | Explain destination changes in both comparison reports. |
 | 2026-12-22 | Document optional strict evidence matching. |
 | 2026-12-19 | Separate supported commands from historical proposals. |

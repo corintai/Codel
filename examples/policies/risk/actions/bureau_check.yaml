@@ -1,0 +1,16 @@
+action:
+  - id: REVIEW_APPLICATION
+    description: "Send the loan terms and recent inquiry count to a credit analyst."
+    params:
+      application_id: INTEGER
+      requested_cents: INTEGER
+      term_months: INTEGER
+      inquiries_3m: INTEGER
+
+  - id: REQUEST_DATA
+    description: "Ask the originating channel for the applicant's missing credit report."
+    params:
+      application_id: INTEGER
+      applicant_id: STRING
+      channel: STRING
+      document: STRING

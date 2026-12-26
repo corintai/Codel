@@ -222,7 +222,7 @@ impl RuntimeConfig {
         Ok(())
     }
 
-    fn plan(&self, p: &Program, decision: &V, request_id: &str) -> Result<Vec<Receipt>> {
+    fn plan(&self, p: &Program, decision: &V) -> Result<Vec<Receipt>> {
         let mut receipts = vec![];
         for intent in items(&decision["actions"]) {
             let action = text(&intent["action"]);
@@ -237,7 +237,11 @@ impl RuntimeConfig {
                     to: to.into(),
                     provider: provider.into(),
                     destination: target.fingerprint()?,
-                    delivery_id: digest(&json!([request_id, action, provider])),
+                    // Allocate once per provider, before the first attempt. The
+                    // journal keeps this exact key through retries and upgrades.
+                    delivery_id: codel_engine::generate_id(codel_engine::IdKind::Delivery)?,
+                    elapsed_us: None,
+                    timestamp_ms: None,
                     attempts: 0,
                     status: Status::Pending,
                     error: None,
@@ -276,6 +280,10 @@ struct Receipt {
     provider: String,
     destination: String,
     delivery_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elapsed_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timestamp_ms: Option<u64>,
     attempts: u32,
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -402,15 +410,36 @@ fn project(intent: &V, provider: &DeliveryProvider) -> Result<V> {
     Ok(params)
 }
 
-fn message(request_id: &str, decision: &V, r: &Receipt, provider: &DeliveryProvider) -> Result<V> {
+fn validate_identity(execution_id: &str, request_id: Option<&str>) -> Result<()> {
+    if !valid(execution_id)
+        || execution_id.len() > 256
+        || request_id.is_some_and(|id| !valid(id) || id.len() > 256)
+    {
+        return Err(binding("invalid delivery identity"));
+    }
+    Ok(())
+}
+
+fn message(
+    execution_id: Option<&str>,
+    request_id: Option<&str>,
+    decision: &V,
+    r: &Receipt,
+    provider: &DeliveryProvider,
+) -> Result<V> {
     let intent = items(&decision["actions"])
         .iter()
         .find(|a| a["action"] == r.action)
         .ok_or_else(invalid)?;
     let params = project(intent, provider)?;
-    Ok(
-        json!({"request_id":request_id,"delivery_id":r.delivery_id,"action":r.action,"params":params}),
-    )
+    let mut body = json!({"delivery_id":r.delivery_id,"action":r.action,"params":params});
+    if let Some(id) = execution_id {
+        body["execution_id"] = json!(id);
+    }
+    if let Some(id) = request_id {
+        body["request_id"] = json!(id);
+    }
+    Ok(body)
 }
 
 impl RuntimeConfig {
@@ -440,22 +469,28 @@ impl RuntimeConfig {
     }
 }
 
-impl Runtime {
-    /// One-shot delivery for a host that already committed this decision.
-    /// The host owns scheduling and confirmation. Never evaluate or commit again.
-    pub async fn deliver_committed_actions(
-        &self,
-        p: &Program,
-        decision: &V,
-        request_id: &str,
-    ) -> Result<()> {
-        if request_id.is_empty() {
-            return Err(invalid());
-        }
-        let receipts = self.config.plan(p, decision, request_id)?;
-        for receipt in receipts {
-            let provider = self.config.pending_provider(&receipt)?;
-            let body = message(request_id, decision, &receipt, provider)?;
+/// In-memory delivery plan for an already committed decision. Keep this
+/// instance for retries. Use journaled dispatch for recovery after a restart.
+pub struct CommittedDeliveries<'a> {
+    runtime: &'a Runtime,
+    decision: &'a V,
+    execution_id: &'a str,
+    request_id: Option<&'a str>,
+    pending: std::vec::IntoIter<Receipt>,
+}
+
+impl CommittedDeliveries<'_> {
+    /// Resume at the first unconfirmed provider, reusing the original IDs.
+    pub async fn send(&mut self) -> Result<()> {
+        while let Some(receipt) = self.pending.as_slice().first() {
+            let provider = self.runtime.config.pending_provider(receipt)?;
+            let body = message(
+                Some(self.execution_id),
+                self.request_id,
+                self.decision,
+                receipt,
+                provider,
+            )?;
             let send = provider.live()?.send(&receipt.delivery_id, &body);
             tokio::time::timeout(
                 Duration::from_millis(provider.timeout_ms.unwrap_or(10000)),
@@ -463,21 +498,55 @@ impl Runtime {
             )
             .await
             .map_err(|_| err("E_DELIVERY_UNKNOWN", "delivery timed out"))??;
+            self.pending.next();
         }
         Ok(())
+    }
+}
+
+impl Runtime {
+    pub fn plan_committed_actions<'a>(
+        &'a self,
+        p: &Program,
+        decision: &'a V,
+        execution_id: &'a str,
+        request_id: Option<&'a str>,
+    ) -> Result<CommittedDeliveries<'a>> {
+        validate_identity(execution_id, request_id)?;
+        Ok(CommittedDeliveries {
+            runtime: self,
+            decision,
+            execution_id,
+            request_id,
+            pending: self.config.plan(p, decision)?.into_iter(),
+        })
+    }
+
+    /// One shot only. Each invocation creates new delivery IDs.
+    pub async fn deliver_committed_actions(
+        &self,
+        p: &Program,
+        decision: &V,
+        execution_id: &str,
+        request_id: Option<&str>,
+    ) -> Result<()> {
+        self.plan_committed_actions(p, decision, execution_id, request_id)?
+            .send()
+            .await
     }
 
     /// A journal belongs to a single trusted deployment and State namespace.
     /// Only explicitly opted-in callers use this path.
-    pub fn dispatch_actions(
+    pub fn dispatch_actions<'a>(
         &self,
         p: &Program,
         facts: V,
         as_of: i64,
-        request_id: &str,
+        request_id: impl Into<Option<&'a str>>,
         path: &Path,
     ) -> Result<V> {
-        if !valid(request_id) || request_id.len() > 256 {
+        let request_id = request_id.into();
+        if request_id.is_some_and(|id| !valid(id) || id.len() > 256) {
             return Err(binding("invalid request ID"));
         }
         let mut request = json!([self.config.state_namespace, p.revision, facts, as_of]);
@@ -486,7 +555,7 @@ impl Runtime {
         request.sort_all_objects();
         let request_hash = format!("v2:{}", digest(&request));
         let journal = Journal::open(path, true)?;
-        if let Some(mut entry) = journal.get(request_id)? {
+        if let Some(mut entry) = request_id.map(|id| journal.get(id)).transpose()?.flatten() {
             // Older journals used the original serialization. Keep their
             // transaction IDs intact when the original bytes are retried.
             let matches = if entry.request_hash.starts_with("v2:") {
@@ -501,7 +570,7 @@ impl Runtime {
                             as_of
                         ]))
             };
-            if !matches {
+            if !matches || entry.request_id.as_deref() != request_id {
                 return Err(err(
                     "E_REQUEST_ID",
                     "request ID already used for different input",
@@ -510,8 +579,16 @@ impl Runtime {
             return self.resume(&journal, &mut entry);
         }
         self.config.check_actions(p, true)?;
+        let execution_id = codel_engine::generate_id(codel_engine::IdKind::Execution)?;
+        if journal.contains_execution(&execution_id)?
+            || (request_id.is_none() && journal.get(&execution_id)?.is_some())
+        {
+            return Err(err("E_EXECUTION_ID", "execution ID already in use"));
+        }
         let mut entry = Entry {
-            request_id: request_id.into(),
+            execution_id: Some(execution_id),
+            request_id: request_id.map(str::to_owned),
+            include_execution_id: true,
             request_hash,
             namespace: self.config.state_namespace.clone(),
             phase: Phase::Evaluating,
@@ -526,7 +603,7 @@ impl Runtime {
         let request = self.evaluation(SystemTime::now(), until, None);
         let prepared =
             codel_engine::prepare(p, &request, facts, as_of).and_then(|(decision, commit)| {
-                entry.receipts = self.config.plan(p, &decision, request_id)?;
+                entry.receipts = self.config.plan(p, &decision)?;
                 let commit = commit.as_ref().map(|c| self.bind_commit(c)).transpose()?;
                 if let Some(call) = &commit {
                     entry.state_destination = Some(self.state_identity(call)?);
@@ -550,23 +627,78 @@ impl Runtime {
         self.resume(&journal, &mut entry)
     }
 
-    /// Resume one request ID without reloading a policy or repeating Service calls.
-    pub fn recover_actions(&self, path: &Path, request_id: &str) -> Result<V> {
+    /// Journal an already committed host decision. Only use trusted records.
+    /// A retry must reuse both IDs and cannot replace the original decision.
+    pub fn dispatch_committed<'a>(
+        &self,
+        p: &Program,
+        decision: &V,
+        request_id: impl Into<Option<&'a str>>,
+        execution_id: &str,
+        path: &Path,
+    ) -> Result<V> {
+        let request_id = request_id.into();
+        validate_identity(execution_id, request_id)?;
+        let mut request = json!([
+            "committed",
+            self.config.state_namespace,
+            p.revision,
+            execution_id,
+            decision
+        ]);
+        request.sort_all_objects();
+        let request_hash = format!("committed:{}", digest(&request));
         let journal = Journal::open(path, true)?;
-        let mut entry = journal
-            .get(request_id)?
-            .ok_or_else(|| err("E_REQUEST_ID", "unknown request ID"))?;
+        if let Some(mut entry) = journal.get(request_id.unwrap_or(execution_id))? {
+            if entry.request_hash != request_hash || entry.request_id.as_deref() != request_id {
+                return Err(err(
+                    "E_REQUEST_ID",
+                    "request ID already used for different input",
+                ));
+            }
+            return self.resume(&journal, &mut entry);
+        }
+        // Do not create a second delivery by adding, changing or dropping a host ID.
+        if journal.contains_execution(execution_id)? {
+            return Err(err(
+                "E_EXECUTION_ID",
+                "execution already journaled under another ID",
+            ));
+        }
+        let mut entry = Entry {
+            execution_id: Some(execution_id.into()),
+            request_id: request_id.map(str::to_owned),
+            include_execution_id: true,
+            request_hash,
+            namespace: self.config.state_namespace.clone(),
+            phase: Phase::Committed,
+            decision: decision.clone(),
+            commit: None,
+            state_destination: None,
+            receipts: self.config.plan(p, decision)?,
+            failure: None,
+        };
+        journal.save(&entry)?;
         self.resume(&journal, &mut entry)
     }
 
-    /// Read a receipt or list the request IDs that still need attention.
-    pub fn action_status(path: &Path, request_id: Option<&str>) -> Result<V> {
+    /// Resume by host request ID or standalone execution ID without reloading a policy or repeating Service calls.
+    pub fn recover_actions(&self, path: &Path, key: &str) -> Result<V> {
+        let journal = Journal::open(path, true)?;
+        let mut entry = journal
+            .get(key)?
+            .ok_or_else(|| err("E_REQUEST_ID", "unknown execution or host request ID"))?;
+        self.resume(&journal, &mut entry)
+    }
+
+    /// Read a receipt or list the journal keys that still need attention.
+    pub fn action_status(path: &Path, key: Option<&str>) -> Result<V> {
         let journal = Journal::open(path, false)?;
-        match request_id {
-            Some(request_id) => journal
-                .get(request_id)?
+        match key {
+            Some(key) => journal
+                .get(key)?
                 .map(|e| e.report())
-                .ok_or_else(|| err("E_REQUEST_ID", "unknown request ID")),
+                .ok_or_else(|| err("E_REQUEST_ID", "unknown execution or host request ID")),
             None => Ok(json!({"pending":journal.pending()?})),
         }
     }
@@ -635,11 +767,7 @@ impl Runtime {
             if entry.state_destination.as_ref() != Some(&self.state_identity(call)?) {
                 return Err(binding("State destination changed since preparation"));
             }
-            let tx = digest(&json!([
-                "codel.actions",
-                entry.request_id,
-                entry.request_hash
-            ]));
+            let tx = digest(&json!(["codel.actions", entry.key()?, entry.request_hash]));
             let until = Instant::now() + Duration::from_secs(30);
             let result = self
                 .invoke(call, Some(&tx), until, true, None)
@@ -659,7 +787,7 @@ impl Runtime {
                 }
                 _ => return Err(err(
                     "E_STATE_COMMIT",
-                    "commit outcome unresolved; recover with the original journal and request ID",
+                    "commit outcome unresolved; recover with the original journal and dispatch key",
                 )),
             }
             journal.save(entry)?;
@@ -672,7 +800,18 @@ impl Runtime {
             }
             let provider = self.config.pending_provider(r)?;
             let target = provider.live()?;
-            let body = message(&entry.request_id, &entry.decision, r, provider)?;
+            let execution_id = if entry.include_execution_id {
+                Some(entry.execution_id.as_deref().ok_or_else(invalid)?)
+            } else {
+                None
+            };
+            let body = message(
+                execution_id,
+                entry.request_id.as_deref(),
+                &entry.decision,
+                r,
+                provider,
+            )?;
             for attempt in 0..provider.max_attempts.unwrap_or(1) {
                 if attempt > 0 {
                     std::thread::sleep(Duration::from_millis(100 << (attempt - 1)));
@@ -685,6 +824,7 @@ impl Runtime {
                 let r = &mut entry.receipts[i];
                 let until =
                     Instant::now() + Duration::from_millis(provider.timeout_ms.unwrap_or(10000));
+                let started = Instant::now();
                 match wait(until, target.send(&r.delivery_id, &body)) {
                     Ok(()) => r.status = Status::Succeeded,
                     Err(e) => {
@@ -696,6 +836,11 @@ impl Runtime {
                         r.error = Some(e.code);
                     }
                 }
+                r.elapsed_us = Some(started.elapsed().as_micros() as u64);
+                r.timestamp_ms = SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_millis() as u64);
                 journal.save(entry)?;
                 if entry.receipts[i].status != Status::Unknown {
                     break;

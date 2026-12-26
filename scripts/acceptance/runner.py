@@ -19,6 +19,7 @@ from evidence import TIMINGS, artifact_summary, timing_summary, validate
 from reporting import duration, shareable_log, snapshot
 from suite import DOMAINS, MODES, groups, plan
 
+from examples.test.inventory import titles
 from examples.test.scenario_databases import PROVIDERS, check_tools, configuration
 from examples.test.resources import run_job
 
@@ -53,7 +54,7 @@ def options(argv):
         if not args.domain:
             p.error("--group requires --domain")
         available = groups(args.domain)
-        aliases = {row["title"]: key for key, row in available.items()}
+        aliases = {label: key for key, row in available.items() for label in titles(row)}
         args.group = [aliases.get(name, name) for name in args.group]
         if any(name not in available for name in args.group):
             p.error(f"Available scenario groups: {', '.join(available)}")

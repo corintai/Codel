@@ -59,7 +59,7 @@ class AcceptanceTests(unittest.TestCase):
         job = list(plan(options(["scenario", "--domain", "risk", "--group", "credit_limit"]), self.out))[-1]
         self.assertIn("--coverage", job.command)
         case = groups("risk")["credit_limit"]["examples"][0]
-        row = dict(id=case["id"], name=case["name_en"], outcome="APPROVE", decision_rows=[3],
+        row = dict(id=case["id"], name=case.get("coverage_name", case["name_en"]), outcome="APPROVE", decision_rows=[3],
                    asserted=["actions", "reasons", "models", "outcome", "writes"])
         data = {"risk/credit_limit": {"cases": [row]}}
         self.assertIn("1 cases", artifact_summary(job, data))
@@ -85,10 +85,10 @@ class AcceptanceTests(unittest.TestCase):
         for mode in ("full", "all"):
             check = next(j for j in plan(options([mode]), self.out) if j.name == "quickstart")
             self.assertEqual(check.needs, ("build",))
-            batch = "80 passed, 0 failed, 32 skipped"
+            batch = "80 passed, 0 failed, 38 skipped"
             navigation = "Quickstart editing, trace and State isolation passed"
             validate(check, batch + "\n" + navigation)
-            for partial in (batch, navigation, "79 passed, 1 failed, 32 skipped\n" + navigation):
+            for partial in (batch, navigation, "79 passed, 1 failed, 38 skipped\n" + navigation):
                 with self.assertRaises(ValueError):
                     validate(check, partial)
 

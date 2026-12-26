@@ -424,3 +424,36 @@ fn aggregate_fixture_and_response_must_agree_with_the_catalog_timestamp() {
         }
     }
 }
+
+#[test]
+fn strict_decision_rejects_extra_actions_and_rule_changes() {
+    let p = policy();
+    let strict = suite(
+        json!({"id":"strict","exact_decision":{"outcome":"APPROVE","set":{"total":5.0}},"resource_calls":[]}),
+    );
+    assert_eq!(p.verify_domain(&[], &strict, None).unwrap()["passed"], true);
+    let extra = suite(
+        json!({"id":"calls","resource_calls":[{"kind":"feature","id":"unexpected","binding":"unexpected","args":{}}]}),
+    );
+    assert_eq!(p.verify_domain(&[], &extra, None).unwrap()["passed"], false);
+    for (valid, decision, rules) in [
+        (
+            true,
+            json!({"outcome":"APPROVE","set":{"total":5}}),
+            json!([]),
+        ),
+        (
+            false,
+            json!({"outcome":"APPROVE","set":{"total":5},"actions":[{"action":"NOTIFY"}]}),
+            json!([]),
+        ),
+        (
+            false,
+            json!({"outcome":"APPROVE","set":{"total":5}}),
+            json!([{"event":"rule"}]),
+        ),
+    ] {
+        let check = suite(json!({"id":"strict","exact_decision":decision,"rule_events":rules}));
+        assert_eq!(p.verify_domain(&[], &check, None).unwrap()["passed"], valid);
+    }
+}

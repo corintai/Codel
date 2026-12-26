@@ -237,6 +237,14 @@ public class Policy implements AutoCloseable {
         return request(Map.of("op", "record", "handle", handle, "facts", facts, "as_of", asOf),
             provider).getAsJsonObject();
     }
+    /** Return the execution ID, public decision and optional trusted diagnostics. */
+    public JsonObject executeResponse(JsonObject facts, long asOf, boolean trace) {
+        return request(Map.of("op", "execute_response", "handle", handle, "facts", facts, "as_of", asOf,
+            "trace", trace), provider).getAsJsonObject();
+    }
+    public JsonObject executeResponse(JsonObject facts, long asOf) {
+        return executeResponse(facts, asOf, false);
+    }
     public JsonObject recordDetailed(JsonObject facts, long asOf) {
         return request(Map.of("op", "record_detailed", "handle", handle, "facts", facts, "as_of", asOf),
             provider).getAsJsonObject();

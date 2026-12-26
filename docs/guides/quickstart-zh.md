@@ -7,7 +7,7 @@
 
 Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你和 AI 智能体都可以用 YAML 编写策略，指定要获取哪些数据、应用哪些规则，以及请求执行哪些动作。同一份策略可以在命令行和应用中运行，用来判断是否批准贷款、登录时是否需要额外验证，或是否允许智能体动用预算。
 
-[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [交互式示例](#在终端体验-codel) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
+[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 测试用例](#在终端体验-codel) · [Web 体验](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
 
 <a id="为什么选择-codel"></a>
 
@@ -29,7 +29,25 @@ Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你�
 
 ## 安装 CLI
 
-在 macOS 或使用 glibc 的 Linux 上，打开 Bash 并运行以下命令。预编译版本支持 x64 和 ARM64，无需安装 Rust 工具链。
+两种方式任选其一。想体验当前仓库的示例和 Playground，建议[从 GitHub 源码安装](#从-github-源码安装)。如果只想运行策略，可以[安装预编译二进制](#安装预编译二进制)，无需 Rust 工具链。下面两种方式默认都将 `codel` 安装到 `~/.corint/bin`。
+
+### 从 GitHub 源码安装
+
+在 macOS 或 Linux 上准备好 Git、[稳定版 Rust 和 Cargo](https://rustup.rs/)、C 编译器和链接器。macOS 可运行 `xcode-select --install` 安装命令行工具。Debian 或 Ubuntu 可安装 `git` 和 `build-essential`。首次构建需要联网从 crates.io 下载依赖。
+
+```sh
+git clone https://github.com/corintai/Codel.git
+cd Codel
+cargo install --locked --path packages/codel-cli --root "$HOME/.corint"
+export PATH="$HOME/.corint/bin:$PATH"
+codel --version
+```
+
+请保留这个仓库目录，后面可以直接运行[终端示例](#在终端体验-codel)和 [Web Playground](#体验-codel-playground)。单独使用 CLI 无需安装 Python 或 Node.js。
+
+### 安装预编译二进制
+
+[安装脚本](../../scripts/install.sh)支持 macOS 和使用 glibc 的 Linux，适用于 x64 和 ARM64。需要 Bash、`curl`、`tar`、`awk`，以及 `sha256sum` 或 `shasum`。脚本会从 [GitHub Releases](https://github.com/corintai/Codel/releases/latest) 下载与系统和处理器匹配的压缩包，核对 SHA-256 校验和后安装可执行文件。
 
 ```sh
 curl -fsSL https://corint.ai/codel/install | bash
@@ -37,20 +55,26 @@ export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-[安装脚本](../../scripts/install.sh)会核对压缩包的 SHA-256 校验和，并将 `codel` 安装到 `~/.corint/bin`。请将上面的 `export` 命令添加到 shell 配置文件中，让新目录排在旧安装之前。自定义根目录时可运行 `bash scripts/install.sh --prefix /opt/corint`，并将 `/opt/corint/bin` 加入 PATH。
+也可以运行 `brew install corintai/tap/codel` 或 `npm install -g @corint/codel-cli`（需要 Node.js 18 或更高版本）。如需查看脚本、指定版本、更改安装目录或手动安装压缩包，请参阅[安装指南](../cli/README.md#installation)。
 
-也可以运行 `brew install corintai/tap/codel` 或 `npm install -g @corint/codel-cli`（需要 Node.js 18 或更高版本）。如需查看脚本、指定版本或下载压缩包，请参阅[安装指南](../cli/README.md#installation)。
+### 验证安装
+
+使用上面任一组安装命令后，将其中的 `export PATH` 一行加入 shell 配置文件（如 `~/.zshrc` 或 `~/.bashrc`），新开的终端就能找到 `codel`。运行 `command -v codel` 可确认实际使用的程序路径。CLI 安装后即可使用，无需手动启动服务。
 
 ## 运行第一次决策
 
-选择一个尚无 `demo/` 子目录的工作目录。运行 `codel init --help`，根据帮助信息中显示的选项，使用下表中对应的命令生成入门策略。无需克隆仓库。
+两种安装方式都自带入门策略。在尚无 `demo/` 子目录的工作目录中，创建示例并运行测试。这个例子无需克隆仓库、配置数据库或提供凭据。
 
-| `codel init --help` 显示的选项 | 创建示例的命令 |
-|---|---|
-| `--root`（发布版 v0.1.1） | `codel init --root demo` |
-| `--policy`（[当前源码](../cli/README.md#build-from-source)） | `codel init --policy demo` |
+```sh
+mkdir demo && cd demo
+codel init
+codel test                            # {"outcome":"REVIEW"}
+codel execute                         # {"outcome":"REVIEW"}
+printf '%s\n' '{"amount":99}' > small.json
+codel execute --facts small.json      # {"outcome":"APPROVE"}
+```
 
-CLI 会在 `demo/` 中生成策略、输入字段定义、示例请求和预期结果。这个示例无需数据库、凭据或 AI 服务。根据 `demo/registry.yaml` 中的规则，金额大于或等于 100 的请求会进入人工复核。
+`codel init` 会生成策略、输入字段定义、示例请求和预期结果。`codel test` 会将 `request.json` 的决策结果与 `expected.json` 中的预期结果进行比较。示例金额为 100，刚好达到 `registry.yaml` 中触发人工复核的门槛。
 
 ```yaml
 decision:
@@ -60,49 +84,95 @@ decision:
     results: {outcome: APPROVE}
 ```
 
-在 `demo/` 的上一级目录运行以下命令，先测试示例，再试一个较小的金额。
-
-```sh
-cd demo
-codel test
-codel execute                         # {"outcome":"REVIEW"}
-printf '%s\n' '{"amount":99}' > small.json
-codel execute --facts small.json      # {"outcome":"APPROVE"}
-```
-
-`codel test` 会将原始请求（`amount: 100`）的决策结果与 `expected.json` 中的预期结果进行比较。运行以下命令可以查看并回放这次决策。
+在 `demo/` 中运行以下命令，查看并[回放](../sdk/engine.md#replaying-an-execution)原始决策。回放时会复用已记录的响应，无需再次调用外部服务。
 
 ```sh
 codel explain --record review.json
 codel replay --record review.json
 ```
 
-[回放](../sdk/engine.md#replaying-an-execution)使用已记录的响应，无需再次调用外部服务。
-
-试着把 `registry.yaml` 中的 `>= 100` 改成 `> 100`，再运行 `codel test`。测试会发现，金额恰好为 100 时，决策结果发生了变化。继续之前，请将条件恢复为 `>= 100`。
+试着把 `registry.yaml` 中的 `>= 100` 改成 `> 100`，再运行 `codel test`。测试会发现，金额恰好为 100 时，决策结果发生了变化。将条件恢复为 `>= 100`，然后运行 `cd ..` 返回上一级目录。
 
 `registry.yaml` 文件开头的 `codel: "0.1"` 指定了[语言版本](../../spec/versions.json)，它与 [CLI 和 SDK 的发布版本](../../version.json)相互独立。
 
 ## 在终端体验 Codel
 
-[交互式入门脚本](quickstart.md)会从源码构建 CLI。安装 Git、Bash、Python 3.11 或更高版本，以及带 Cargo 的稳定版 Rust 后，运行以下命令。
+### 获取示例文件
+
+终端场景和 Web Playground 都在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
 
 ```sh
 git clone https://github.com/corintai/Codel.git
 cd Codel
-./quickstart.sh
 ```
 
-连续按两次回车即可进入贷款审批场景。你可以查看策略、修改请求，并将新的决策结果与原结果进行比较。也可以在仓库根目录运行下表中的命令，直接进入指定场景。
+### 运行测试用例
+
+[交互式示例](quickstart.md#steps)需要 Bash 和 Python 3.11 或更高版本。在仓库根目录运行以下命令，使用已安装的 CLI。
+
+```sh
+./quickstart.sh --cli codel
+```
+
+连续按两次回车，进入 **Credit Risk → Loan affordability check**（信用风险 → 贷款还款能力评估）。输入 **3**，查看月供 $2,001 为何触发 `REVIEW`（人工复核）。按 **t** 查看执行轨迹，或按 **e** 选择 `installment`，将月供改为 `2000`，结果就会变成 `APPROVE`（通过）。按 **q** 退出。
+
+也可以跳过菜单，按顺序运行到第 3 个用例。
+
+```sh
+./quickstart.sh --cli codel -p risk --group underwrite --case above-40-percent
+```
+
+脚本会依次运行前面的用例和指定用例。去掉 `--case` 可运行整个场景。如果已安装的 CLI 版本较旧，无法运行当前示例，请按[源码安装](#从-github-源码安装)一节准备构建环境，去掉 `--cli codel`，让脚本从当前仓库构建 CLI。
 
 | 业务问题 | 命令 |
 |---|---|
-| 申请人每月能承担多少还款额？ | `./quickstart.sh -p risk --group underwrite` |
-| 剩余可退款金额只有 600，还能退 601 吗？ | `./quickstart.sh -p fraud --group refund` |
-| 这台设备可以导出客户数据吗？ | `./quickstart.sh -p security --group export_data` |
-| 智能体可以预留第三次调用的额度吗？ | `./quickstart.sh -p agent-governance --group quota` |
+| 申请人每月能承担多少还款额？ | `./quickstart.sh --cli codel -p risk --group underwrite` |
+| 剩余可退款金额只有 600，还能退 601 吗？ | `./quickstart.sh --cli codel -p fraud --group refund` |
+| 这台设备可以导出客户数据吗？ | `./quickstart.sh --cli codel -p security --group export_data` |
+| 智能体可以预留第三次调用的额度吗？ | `./quickstart.sh --cli codel -p agent-governance --group quota` |
 
-入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --all` 可执行 80 个本地用例，无需 Docker。安装 Docker 和 `psql` 后，运行 `./quickstart.sh --all --docker` 可执行全部 112 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
+入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --cli codel --all` 可执行 80 个本地用例，无需 Docker。安装 Docker 和 `psql` 后，运行 `./quickstart.sh --cli codel --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
+
+## 体验 Codel Playground
+
+[Codel Playground](../../web/) 是一个本地 Web 应用，可以用合成数据试运行策略。它按需调用 CLI，通过标准输入输出传递请求和结果。**本地**模式无需 Docker 即可运行 80 个用例，动作仅供预览，不会实际发送。
+
+在 macOS 或 Linux 上安装 Bash、Python 3.11 或更高版本、Node.js 22.13 或更高版本和 npm。首次使用时先[获取示例文件](#获取示例文件)，然后在 `Codel` 目录中运行以下命令。
+
+```sh
+./scripts/start.sh
+```
+
+脚本只启动 Web 应用，首次运行时自动安装 Web 依赖。它会在 `PATH` 中查找 `codel`。如果未找到或版本不兼容，脚本会[从源码构建 CLI](#从-github-源码安装)。也可以自定义端口或指定兼容的 CLI。
+
+```sh
+./scripts/start.sh --port 4180
+./scripts/start.sh --cli "$HOME/.corint/bin/codel"
+```
+
+打开终端显示的地址，默认为 [http://127.0.0.1:3200](http://127.0.0.1:3200)。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止 Web 服务。如需在终端交互式体验示例，单独运行 `./quickstart.sh`。
+
+### 为什么月供多 $1 就会触发复核
+
+1. 选择**信用风险 → 贷款还款能力评估 → 低负债率**。点击书本图标打开**场景指南**。假设申请人月收入为 $10,000，每月还需偿还其他贷款 $2,000。
+2. 将 `installment` 设为 `2000`，点击**运行模拟**。每月还款总额恰好占收入的 40%，**概览**显示 `APPROVE`（通过）。
+3. 将 `installment` 改为 `2001`，再次运行。打开**对比**查看变化，再从**执行轨迹**点击第 4 条决策，在策略抽屉中查看严格大于 40% 的判断。此时结果为 `REVIEW`（人工复核）。
+4. 打开**假设分析**，选择 `facts.installment` 并输入 `4000`。还款占比达到 60%，预览结果为 `DECLINE`（拒绝）。点击**探测临界值**可在指定范围内试算，期间不会投递动作。点击**应用到编辑器**可将修改写回请求。
+
+**本次请求**展示这次运行的输入，**原始响应**可复制 CLI 返回的结果。点击**概览**中的动作名称，可跳转到**动作**查看参数和投递状态。要试改策略，从**执行轨迹**打开决策行，选择**编辑**，修改后点击**试运行**。变更只作用于临时副本。点击**验证全部**可检查当前场景的所有用例。
+
+### 保存测试用例或回放一次运行
+
+- 在**对比**中或完成**假设分析**预览后，点击**导出测试用例**。**基础校验**检查决策结论、输出字段和必需动作，**严格校验**核对完整决策、规则事件和资源调用。下载 ZIP 后，按包内 `README.md` 的说明离线校验或按顺序回放。
+- 选择**获取代码 → 下载示例项目**，获得包含策略、请求、已记录的响应及 CLI、Python 和 TypeScript 示例的[离线回放项目](playground-export.md#中文说明)。在**运行历史**中选择**当前标签页保留**，刷新后仍可查看最近的运行和测试数据。
+
+### 使用 Docker 体验外部服务
+
+将顶部的**本地**切换为 **Docker**，即可体验 44 个场景、118 个用例。安装 Docker CLI，macOS 用户另需安装 Colima，Linux 用户需安装 Docker Engine。PostgreSQL 和 RisingWave 还需要 `psql`。Playground 会按需启动 Colima 和所需容器，并显示运行状态。
+
+打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。用 Docker 模式运行**项目进度发给外部收件人**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
+
+默认启用**标签页内复用**。点击**结束会话**或会话空闲十分钟后，容器会被清理。若想每次运行后立即移除容器，选择**运行后清理**。更多示例请参阅 [Playground 指南](quickstart.md#codel-playground)。
 
 ## 使用 SDK
 
@@ -162,6 +232,8 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-26 | 补充 Codel Playground 的贷款审批试算、策略调试、用例导出、离线回放和容器复用说明。 |
+| 2026-12-25 | 同步本地策略模拟器的启动命令和试用示例。 |
 | 2026-12-24 | 将性能与确定性合并为“高效执行”，紧接着介绍插件扩展机制，突出六项核心特点。 |
 | 2026-12-23 | 同步策略插件特性、Drools 双向转换演示和插件使用与开发指南。 |
 | 2026-12-22 | 更新默认安装目录与自定义路径用法。 |

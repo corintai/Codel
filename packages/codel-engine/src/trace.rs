@@ -3,8 +3,14 @@ use super::*;
 
 #[derive(Default)]
 pub struct ExecutionDetails {
+    /// Registry selection is included only when collecting a detailed profile.
+    pub registry: V,
     pub pipeline: V,
     pub features: BTreeMap<String, V>,
+    /// Keyed by observation index, including repeated invocations of one service.
+    pub call_durations_us: BTreeMap<usize, u64>,
+    /// Runtime signatures may be more specific than the source declarations.
+    pub model_outputs: BTreeMap<String, Vec<String>>,
     pub summary: V,
     pub truncated: bool,
 }
@@ -36,6 +42,26 @@ pub(super) fn resource(id: &str, declaration: &V) -> V {
 }
 
 impl Tree {
+    pub(super) fn model_outputs(&mut self, id: &str, fields: impl Iterator<Item = String>) {
+        self.output
+            .model_outputs
+            .entry(id.to_owned())
+            .or_insert_with(|| fields.collect());
+    }
+
+    pub(super) fn call_duration(&mut self, index: usize, duration: u64) {
+        self.output.call_durations_us.insert(index, duration);
+    }
+
+    // Both detailed recording and profiling already computed these values.
+    pub(super) fn capture_features(&mut self, cache: BTreeMap<String, V>) {
+        for (key, value) in cache {
+            if let Some(id) = key.strip_prefix("feature.") {
+                self.output.features.insert(id.to_owned(), value);
+            }
+        }
+    }
+
     // Charge each node once, excluding descendants already accounted for.
     fn reserve(&mut self, bytes: usize) -> bool {
         if self.bytes + bytes > 512 * 1024 {
@@ -53,6 +79,39 @@ impl Tree {
         }
         let keep = !self.output.truncated && self.reserve(node.to_string().len() + key.len() + 6);
         self.frames.push((key, if keep { node } else { V::Null }));
+    }
+
+    // Link to the original event without duplicating its payload. Reads inside
+    // expressions belong to the enclosing rule, decision or step.
+    pub(super) fn event(&mut self, index: usize) {
+        self.index("events", index);
+    }
+
+    // Short circuits belong to the exact condition or step that skipped them.
+    // Their indices refer to the profile log, not the replay trace.
+    pub(super) fn skip(&mut self, index: usize) {
+        self.index("skips", index);
+    }
+
+    fn index(&mut self, key: &str, index: usize) {
+        if self.output.truncated || self.frames.is_empty() || !self.reserve(16) {
+            return;
+        }
+        if let Some((_, node)) = self
+            .frames
+            .iter_mut()
+            .rev()
+            .find(|(k, _)| key == "skips" || *k != "conditions")
+        {
+            if let Some(fields) = node.as_object_mut() {
+                fields
+                    .entry(key)
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(index));
+            }
+        }
     }
 
     pub(super) fn in_ruleset(&self) -> bool {
@@ -88,6 +147,8 @@ impl Tree {
             } else {
                 parent[key] = node;
             }
+        } else if key == "registry" {
+            self.output.registry = node;
         } else {
             self.output.pipeline = node;
         }

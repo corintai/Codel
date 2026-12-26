@@ -46,7 +46,14 @@ impl Run<'_> {
     pub(super) async fn external_step(&mut self, s: &V) -> Result<()> {
         let call = self.external_call(s).await?;
         self.reserve_calls(1)?;
+        let start = self.details.as_ref().map(|_| std::time::Instant::now());
         let response = self.provider.invoke(&call).await;
+        if let (Some(tree), Some(start)) = (&mut self.details, start) {
+            tree.call_duration(
+                self.record.observations.len(),
+                start.elapsed().as_micros() as u64,
+            );
+        }
         self.record_reply(call, &response);
         self.apply_external(s, response)
     }
@@ -56,7 +63,19 @@ impl Run<'_> {
             calls.push(self.external_call(member).await?);
         }
         self.reserve_calls(calls.len() as u64)?;
-        let mut replies = self.provider.parallel(&calls).await;
+        let mut replies = match (&self.provider, &mut self.details) {
+            (driver::Driver::Inline(provider), Some(tree)) => {
+                let mut durations = vec![None; calls.len()];
+                let replies = provider.parallel_timed(&calls, &mut durations);
+                for (index, duration) in durations.into_iter().enumerate() {
+                    if let Some(us) = duration {
+                        tree.call_duration(self.record.observations.len() + index, us);
+                    }
+                }
+                replies
+            }
+            _ => self.provider.parallel(&calls).await,
+        };
         if replies.len() != calls.len() {
             // A malformed batch cannot be paired reliably. Record the protocol
             // failure for every issued call so offline replay follows the same path.
@@ -89,6 +108,9 @@ impl Run<'_> {
                 let model = text(&s["model"]);
                 let decl = self.p.get("model", model)?;
                 if let Some(fields) = self.p.types.responses.get(&(model.into(), String::new())) {
+                    if let Some(tree) = &mut self.details {
+                        tree.model_outputs(model, fields.keys().cloned());
+                    }
                     let mut prediction = json!({});
                     for (key, ty) in fields {
                         if !matches_type(&v[key], ty) {

@@ -1,0 +1,27 @@
+import:
+  actions: [actions/decisions.yaml]
+  features: [features/refund_velocity.yaml]
+
+pipeline:
+  id: refund_velocity
+  name: "Review repeated refund requests"
+  decision:
+    - when: feature.refund_requests_1h >= 3
+      results:
+        outcome: REVIEW
+        actions:
+          - action: REVIEW_REFUND_REQUEST
+            params:
+              request_id: "${facts.request_id}"
+              customer_id: "${facts.customer_id}"
+              amount_cents: "${facts.amount_cents}"
+              currency: "${facts.currency}"
+              prior_requests: "${feature.refund_requests_1h}"
+        set:
+          requests_1h: "${feature.refund_requests_1h}"
+
+    - default: true
+      results:
+        outcome: PASS
+        set:
+          requests_1h: "${feature.refund_requests_1h}"

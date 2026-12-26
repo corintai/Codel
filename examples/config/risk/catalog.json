@@ -1,6 +1,6 @@
 {
   "schema_version": 12,
-  "revision": "a79abc07f0c1c379569fae78b7a2fd0bd866fc2089c50f958229e7ff461ef702",
+  "revision": "dd9fe8668ac928003342a5a36695815044c04fcff07bbe251e910d652469b192",
   "destinations": {
     "affordability_review": {
       "description": "Manual review queue for repayment capacity",
@@ -58,8 +58,12 @@
       }
     },
     "credit_bureau_reports": {
-      "description": "Credit bureau report summary for each application.",
+      "description": "Credit bureau report for the applicant on a loan application.",
       "fields": {
+        "applicant_id": {
+          "description": "Applicant ID on the bureau report",
+          "type": "STRING"
+        },
         "application_id": {
           "description": "Application ID",
           "type": "INTEGER"
@@ -71,7 +75,8 @@
       },
       "lookup": {
         "keys": [
-          "application_id"
+          "application_id",
+          "applicant_id"
         ]
       }
     },

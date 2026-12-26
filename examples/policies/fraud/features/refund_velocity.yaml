@@ -1,0 +1,7 @@
+feature:
+  - id: refund_requests_1h
+    from: refund_requests
+    aggregate:
+      method: COUNT
+      where: subject == facts.customer_id
+      window: 1h

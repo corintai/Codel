@@ -9,6 +9,8 @@ mod catalog;
 pub mod coverage;
 mod fixtures;
 mod request;
+mod response;
+pub use response::Execution;
 mod verify;
 pub use fixtures::Fixtures;
 mod engine;
@@ -30,8 +32,8 @@ pub use codel_compiler::{
     structured_condition, validate,
 };
 pub use codel_engine::{
-    BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, Metrics, Observation,
-    OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
+    generate_id, BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, IdKind,
+    Metrics, Observation, OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
 };
 pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
@@ -67,8 +69,9 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, Bindings, Capability, ManagedList, Proofs, QueryTrace,
-    ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome, RuntimeRecord,
+    config_env_key, resolve_config_value, Bindings, Capability, CommittedDeliveries, ManagedList,
+    Proofs, QueryTrace, ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome,
+    RuntimeRecord,
 };
 
 #[cfg(feature = "runtime")]
@@ -160,28 +163,53 @@ impl Policy {
     /// Evaluate once and deliver via a durable runtime journal. Inspect `complete`
     /// and the individual dispatch receipts even on a successful decision.
     #[cfg(feature = "runtime")]
-    pub fn dispatch(
+    pub fn dispatch<'a>(
         &self,
         facts: Value,
         as_of: i64,
         runtime: &Runtime,
-        request_id: &str,
+        request_id: impl Into<Option<&'a str>>,
         journal: &Path,
     ) -> Result<Value> {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
     }
-    /// Send the approved intents from a previously committed host result once.
-    /// The caller supplies the original request ID and owns confirmation and retries.
+    /// Deliver once per journal, keyed by the host request ID or standalone execution ID.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch_committed<'a>(
+        &self,
+        runtime: &Runtime,
+        decision: &Value,
+        request_id: impl Into<Option<&'a str>>,
+        execution_id: &str,
+        journal: &Path,
+    ) -> Result<Value> {
+        runtime.dispatch_committed(self.original(), decision, request_id, execution_id, journal)
+    }
+    /// Allocate delivery IDs once. Keep the plan and call `send` again on retry.
+    #[cfg(feature = "runtime")]
+    pub fn plan_committed_actions<'a>(
+        &self,
+        runtime: &'a Runtime,
+        decision: &'a Value,
+        execution_id: &'a str,
+        request_id: Option<&'a str>,
+    ) -> Result<CommittedDeliveries<'a>> {
+        runtime.plan_committed_actions(self.original(), decision, execution_id, request_id)
+    }
+
+    /// Send a committed host result once with fresh delivery IDs.
+    /// For retries use `plan_committed_actions` or journaled `dispatch`.
     #[cfg(feature = "runtime")]
     pub async fn deliver_committed_actions(
         &self,
         runtime: &Runtime,
         decision: &Value,
-        request_id: &str,
+        execution_id: &str,
+        request_id: Option<&str>,
     ) -> Result<()> {
         runtime
-            .deliver_committed_actions(self.original(), decision, request_id)
+            .deliver_committed_actions(self.original(), decision, execution_id, request_id)
             .await
     }
 
@@ -510,6 +538,16 @@ impl Policy {
     ) -> (Record, Vec<Value>) {
         codel_engine::profile(&self.0, provider, facts, as_of, metrics)
     }
+    /// Profile once, including the selected pipeline and its nested conditions.
+    pub fn profile_detailed(
+        &self,
+        facts: Value,
+        as_of: i64,
+        provider: &dyn Provider,
+        metrics: &Metrics,
+    ) -> (Record, Vec<Value>, ExecutionDetails) {
+        codel_engine::profile_detailed(&self.0, provider, facts, as_of, metrics)
+    }
     /// Offline evaluation. Only exact recorded calls, in order, may supply data.
     /// A candidate may skip calls. An unrecorded call invalidates the comparison
     /// even if a policy fallback would otherwise hide it.
@@ -521,6 +559,29 @@ impl Policy {
         observations: &[Observation],
         trace: bool,
     ) -> Result<Record> {
+        self.with_observations(observations, |provider| {
+            self.record_with(facts, as_of, provider, limits, trace)
+        })
+    }
+
+    /// Collect condition operands without touching live resources or writing State.
+    pub fn profile_observations(
+        &self,
+        facts: Value,
+        as_of: i64,
+        observations: &[Observation],
+        metrics: &Metrics,
+    ) -> Result<(Record, Vec<Value>, ExecutionDetails)> {
+        self.with_observations(observations, |provider| {
+            self.profile_detailed(facts, as_of, provider, metrics)
+        })
+    }
+
+    fn with_observations<T>(
+        &self,
+        observations: &[Observation],
+        evaluate: impl FnOnce(&dyn Provider) -> T,
+    ) -> Result<T> {
         let cursor = std::sync::Mutex::new(observations.iter());
         let missing = std::sync::OnceLock::new();
         let provider = |call: &Call| {
@@ -538,8 +599,8 @@ impl Policy {
                     .clone()),
             }
         };
-        let record = self.record_with(facts, as_of, &OrderedProvider(provider), limits, trace);
-        missing.into_inner().map_or(Ok(record), Err)
+        let result = evaluate(&OrderedProvider(provider));
+        missing.into_inner().map_or(Ok(result), Err)
     }
     /// Verify the baseline before evaluating a different revision without live I/O.
     pub fn compare_record(&self, candidate: &Policy, record: &Record) -> Result<Record> {
@@ -709,6 +770,18 @@ impl Policy {
 fn same_value(a: &Value, b: &Value) -> bool {
     if a == b {
         return true;
+    }
+    match (a, b) {
+        (Value::Array(xs), Value::Array(ys)) => {
+            return xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same_value(x, y));
+        }
+        (Value::Object(xs), Value::Object(ys)) => {
+            return xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .all(|(key, x)| ys.get(key).is_some_and(|y| same_value(x, y)));
+        }
+        _ => {}
     }
     let (number, integer) = if a.is_f64() { (a, b) } else { (b, a) };
     number.is_f64()

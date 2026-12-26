@@ -5,3 +5,45 @@ action:
     params:
       queue: STRING
       priority: STRING
+
+  - id: VERIFY_CARD
+    description: "Verify the card for this purchase authorization."
+    params:
+      request_id: STRING
+      card_token: STRING
+      amount_cents: INTEGER
+      currency: STRING
+
+  - id: VERIFY_LOCATION
+    description: "Ask the payer to confirm the city of the purchase."
+    params:
+      payment_id: STRING
+      city_code: STRING
+
+  - id: REQUEST_DATA
+    description: "Request the missing city history for this payment."
+    params:
+      payment_id: STRING
+      city_code: STRING
+
+  - id: REVIEW_SIGN_IN
+    description: "Review the sign-in with its observed device score."
+    params:
+      user_id: STRING
+      device_id: STRING
+      risk_score: INTEGER
+
+  - id: REQUEST_DEVICE_SCORE
+    description: "Obtain a device score before authorizing sign-in."
+    params:
+      user_id: STRING
+      device_id: STRING
+
+  - id: REVIEW_REFUND_REQUEST
+    description: "Review the pending refund alongside prior requests in the last hour."
+    params:
+      request_id: STRING
+      customer_id: STRING
+      amount_cents: INTEGER
+      currency: STRING
+      prior_requests: INTEGER

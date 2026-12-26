@@ -1,0 +1,86 @@
+.source-drawer {
+  position: fixed; inset: 0 0 0 auto; margin: 0; border: 0; padding: 0; max-width: 100%;
+  height: 100vh; height: 100dvh; max-height: 100dvh; border-radius: 0; box-shadow: var(--cc-shadow);
+  overflow: hidden; background: var(--cc-panel); color: var(--cc-text); container-type: inline-size;
+}
+.source-drawer[open] { display: flex; flex-direction: column }
+body:has(.source-drawer[open]) { overflow: hidden }
+.source-drawer::backdrop { background: var(--cc-overlay) }
+@media (prefers-reduced-motion: no-preference) {
+  .source-drawer[open] { animation: show-source .18s ease-out }
+  @keyframes show-source { from { transform: translateX(8%); opacity: .5 } }
+}
+.source-toolbar, .source-status, .references > div, .sample > div {
+  display: flex; gap: 8px; align-items: center; flex-shrink: 0;
+}
+.source-toolbar button, .references > div button, .sample button {
+  min-height: 32px; min-width: 32px; padding: 4px; color: var(--cc-text-soft); font-size: 12px; border-radius: 6px; gap: 4px;
+}
+.source-drawer button:hover:not(:disabled) { background: var(--cc-primary-soft) }
+.source-drawer button:disabled { opacity: .65 }
+.source-drawer button svg { height: 16px; width: 16px }
+.source-body { display: flex; min-height: 0; flex: 1 }
+.source-tree { flex: none; position: relative; display: flex; flex-direction: column; background: var(--cc-workspace-bg); border-right: 1px solid var(--cc-border) }
+.source-tree .search { margin: 12px; padding: 0 9px; min-height: 34px }
+.source-tree nav { margin: 0; padding: 0 8px 18px; scrollbar-width: thin; overscroll-behavior: contain }
+.source-tree nav button { font-size: 12px; width: 100%; text-align: left; justify-content: flex-start; color: var(--cc-text-soft); padding: 7px; border-radius: 6px }
+.source-tree nav button svg { width: 14px; color: var(--cc-muted) }
+.source-tree nav .folder { margin-top: 5px; font-weight: 600; opacity: 1; color: var(--cc-text); gap: 5px }
+.source-tree .folder small { margin-left: auto; font-size: 11px }
+.source-tree .folder svg + svg { color: var(--cc-text-soft) }
+.source-tree nav button.nested { padding-left: 26px }
+.source-tree nav button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.source-tree nav button[aria-current] { background: var(--cc-workspace-selection-bg); color: var(--cc-text); box-shadow: inset 2px 0 var(--cc-primary) }
+.source-tree nav button[aria-current] svg { color: inherit }
+.source-body-main { display: flex; flex-direction: column; flex: 1; min-width: 0 }
+.source-toolbar { border-bottom: 1px solid var(--cc-border); padding: 9px 12px; gap: 4px }
+.source-toolbar > code { min-width: 0; flex: 1; font-size: 12px; margin: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.source-status { padding: 7px 16px; background: var(--cc-panel-soft); color: var(--cc-muted); flex-wrap: wrap; font-size: 11px; gap: 12px; border-bottom: 1px solid var(--cc-border) }
+.source-status button { color: var(--cc-link); gap: 5px; font-size: 12px }
+.source-status .run-version { margin-left: auto; color: var(--cc-muted); font-size: 11px }
+.drawer-warning { padding: 6px 12px; background: var(--cc-warning-bg); color: var(--cc-warning) }
+.references, .sample { flex: none; max-height: 30vh; overflow: auto; padding: 6px 12px 10px; border-bottom: 1px solid var(--cc-border) }
+.references > div, .sample > div { font-size: 12px; font-weight: 550; overflow-wrap: anywhere }
+.references > div button, .sample button { margin-left: auto }
+.references > button { width: 100%; font-size: 12px; padding: 5px; border-radius: 4px; justify-content: start; text-align: left; gap: 12px }
+.references code { color: var(--cc-link); flex: none; max-width: 55% }
+.references span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.source-scroll { position: relative; flex: 1; overflow: auto; overscroll-behavior: contain; font: 13px/1.8 var(--mono); padding: 14px 0 60px; tab-size: 2; scrollbar-width: thin }
+.code-line { display: flex; align-items: baseline; min-height: 1.8em; padding-right: 12px }
+.code-line .line-number { text-align: right; color: var(--cc-muted); width: 4.6em; padding-right: 1.35em; font-size: 12px; flex: none; user-select: none }
+.code-line code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }
+.code-line.located { background: var(--cc-highlight); box-shadow: inset 3px 0 var(--cc-primary) }
+.code-line.located .line-number { color: var(--cc-warning) }
+.code-line .focus { background: var(--cc-highlight-strong); border-radius: 3px }
+.code-line .key { color: var(--cc-code-key) }
+.code-line .value { color: var(--cc-code-string) }
+.code-line .id { color: var(--cc-code-name); font-weight: 600 }
+.code-line .number { color: var(--cc-code-number) }
+.code-line .comment { color: var(--cc-muted); font-style: italic }
+.code-line button { display: inline; color: var(--cc-link); font-weight: inherit; white-space: inherit; text-align: left; text-decoration: underline dashed var(--cc-primary-border); text-underline-offset: 3px; overflow-wrap: anywhere; max-width: 100% }
+.code-line button.usage-count { display: inline-flex; vertical-align: middle; background: var(--cc-soft); font: 11px/1.35 var(--mono); border-radius: 4px; padding: 1px 4px; margin: 0 4px; gap: 3px; text-decoration: none; color: var(--cc-text-soft); user-select: none }
+.code-line button.usage-count svg { width: 11px; height: 11px }
+@media (max-width: 699px) {
+  .source-toolbar { padding: 6px 8px; flex-wrap: wrap }
+  .source-toolbar > code { order: 2; flex-basis: 100%; white-space: normal }
+  .source-toolbar > button:nth-of-type(4) { margin-left: auto }
+  .source-tree { position: absolute; z-index: 2; inset: 118px 0 0; border-top: 1px solid var(--cc-border) }
+  .source-scroll { font-size: 12px }
+  .code-line .line-number { width: 3.3em; padding-right: .8em }
+  .source-status { padding-inline: 10px; gap: 7px }
+}
+.sample button + button { margin-left: 0 }
+.sample > div { position: sticky; top: -6px; left: 0; background: var(--cc-panel) }
+.sample table { border-collapse: collapse; width: 100%; font: 12px/1.6 var(--mono); text-align: left; white-space: nowrap }
+.sample :is(td,th) { padding: 4px 9px; border: 1px solid var(--cc-border) }
+.sample th { background: var(--cc-soft) }
+.sample td small { margin-left: 10px; color: var(--cc-muted) }
+.policy-edit-tools { padding-block: 5px; gap: 6px }
+.policy-edit-tools > span { margin-right: auto }
+.policy-edit-tools .design-button { min-height: 30px; margin: 0; padding: 4px 8px; font-size: 12px }
+.source-body-main > .editor, .policy-diff { flex: 1; min-height: 0; margin: 0; border: 0 }
+.source-body-main > .editor .cm-editor { min-height: 0 }
+.source-body-main > .editor .cm-scroller { max-height: none; overscroll-behavior: contain }
+.policy-diff { overflow: auto; padding: 12px; font: 13px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+.policy-diff .added { background: var(--cc-success-bg); color: var(--cc-success) }
+.policy-diff .removed { background: var(--cc-danger-bg); color: var(--cc-danger); text-decoration: line-through }
