@@ -43,7 +43,7 @@ export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-请保留这个仓库目录，后面可以直接运行[终端示例](#在终端体验-codel)和 [Web Playground](#体验-codel-playground)。单独使用 CLI 无需安装 Python 或 Node.js。
+保留仓库目录即可运行[终端示例](#在终端体验-codel)。原生 CLI 和[Playground](#体验-codel-playground) 无需 Python 或 Node.js。
 
 ### 安装预编译二进制
 
@@ -99,7 +99,7 @@ codel replay --record review.json
 
 ### 获取示例文件
 
-交互式终端脚本和 Docker 联调环境都在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
+交互式终端脚本在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
 
 ```sh
 git clone https://github.com/corintai/Codel.git
@@ -146,24 +146,16 @@ codel playground --repo my-lab
 
 如果浏览器没有自动打开，请使用终端打印的完整地址。不要分享这个会话链接。按 Ctrl+C 停止服务后再尝试下一条启动命令。可以编辑临时策略、查看**执行轨迹**，在**对比**页下载回放项目或回归测试。[离线 Playground](../cli/README.md#offline-playground) 不投递动作，也不写回源项目。
 
-### 从源码仓库启动联调环境
+### 使用测试服务进行模拟
 
-[Codel Playground](../../web/) 是一个本地 Web 应用，可以用合成数据试运行策略。它按需调用 CLI，通过标准输入输出传递请求和结果。**本地**模式无需 Docker 即可运行 80 个用例，动作仅供预览，不会实际发送。
-
-在 macOS 或 Linux 上安装 Bash、Python 3.11 或更高版本、Node.js 22.13 或更高版本和 npm。首次使用时先[获取示例文件](#获取示例文件)，然后在 `Codel` 目录中运行以下命令。
+全部 118 个用例都在同一个场景库中。默认点击**运行模拟**会使用新的合成数据。原生 CLI 可直接运行 80 个本地用例，无需克隆仓库或安装 Python、Node.js。其余 38 个用例带有 Docker 标记。选择**回放用例**会使用录制的时间和资源响应，无需启动服务。打开**运行历史**并点击某条记录旁的**回放**，可以按当时的请求和策略草稿复现决策。两种回放都不会投递动作。环境要求见[模拟器指南](quickstart.md#codel-playground)。
 
 ```sh
-./scripts/start.sh
+codel playground --examples --port 4180
+codel playground --examples --offline
 ```
 
-脚本只启动 Web 应用，首次运行时自动安装 Web 依赖。它会在 `PATH` 中查找 `codel`。如果未找到或版本不兼容，脚本会[从源码构建 CLI](#从-github-源码安装)。也可以自定义端口或指定兼容的 CLI。
-
-```sh
-./scripts/start.sh --port 4180
-./scripts/start.sh --cli "$HOME/.corint/bin/codel"
-```
-
-打开终端显示的地址，默认为 [http://127.0.0.1:3200](http://127.0.0.1:3200)。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止 Web 服务。如需在终端交互式体验示例，单独运行 `./quickstart.sh`。
+使用终端打印的完整私有地址打开页面。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止 Web 服务。如需在终端交互式体验示例，单独运行 `./quickstart.sh`。
 
 ### 为什么月供多 $1 就会触发复核
 
@@ -181,9 +173,9 @@ codel playground --repo my-lab
 
 ### 使用 Docker 体验外部服务
 
-将顶部的**本地**切换为 **Docker**，即可体验 44 个场景、118 个用例。安装 Docker CLI，macOS 用户另需安装 Colima，Linux 用户需安装 Docker Engine。PostgreSQL 和 RisingWave 还需要 `psql`。Playground 会按需启动 Colima 和所需容器，并显示运行状态。
+选择带 Docker 标记的用例，点击**用 Docker 运行**。仅选择用例不会启动容器。点击**全部回放**可以使用录制数据验证整个 Docker 场景。安装 Docker CLI 并启动本机 Docker 引擎。在 macOS 上，Playground 也可以按需启动 Colima。CLI 会初始化各个容器并显示运行状态，无需在宿主机安装数据库客户端。
 
-打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。用 Docker 模式运行**项目进度发给外部收件人**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
+打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。选择**项目进度发给外部收件人**，点击**测试本地投递**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
 
 默认启用**标签页内复用**。点击**结束会话**或会话空闲十分钟后，容器会被清理。若想每次运行后立即移除容器，选择**运行后清理**。更多示例请参阅 [Playground 指南](quickstart.md#codel-playground)。
 

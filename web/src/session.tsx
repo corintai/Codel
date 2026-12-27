@@ -1,3 +1,4 @@
+import { api } from "./api"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { DesignButton, DesignSelect } from "./components/design"
 import { useLabels, type Service } from "./model"
@@ -13,7 +14,7 @@ export function useSession() {
   const [lease, setLease] = useState<Lease>({ services: [], remaining: 0 })
   const sequence = useRef(0)
   const closing = useRef(false)
-  // Selecting reuse alone does not create a worker or start polling.
+  // Selecting reuse alone does not start a container or start polling.
   function start() {
     if (!reuse) return
     setActive(true)
@@ -27,7 +28,7 @@ export function useSession() {
     const seq = ++sequence.current
     if (end) setEnding(true)
     try {
-      const response = await fetch("/api/session", {
+      const response = await api("/api/v1/session", {
         method: "POST", keepalive: end, headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session: id, action: end ? "end" : "status" }),
       })

@@ -56,11 +56,7 @@ function CodeExamples({ version, run, stale, selected, set }: {
     wait(true)
     fail(undefined)
     try {
-      const response = offline ? await post("export", { runId: item.runId }) : await fetch("/api/project", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: item.mode, case: item.example.id, domain: item.domain.id,
-          pipeline: item.scenario.pipeline, record: item.recordJson, draft: item.draft, source: item.source }),
-      })
+      const response = await post("export", { runId: item.runId })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         fail(body?.error === "catalog" ? "catalog" : response.status)
@@ -74,7 +70,7 @@ function CodeExamples({ version, run, stale, selected, set }: {
     } catch { fail(0) }
     finally { wait(false) }
   }
-  if (offline) return <div className="guide-content">
+  if (offline || run?.replay) return <div className="guide-content">
     <h3>{t("Offline replay", "离线回放")}</h3>
     <p>{t("The ZIP includes the exact policy, input and recorded responses. It may contain sensitive information.",
       "压缩包包含本次运行的策略、输入和资源响应，可能含有敏感信息。")}</p>

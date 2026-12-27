@@ -8,7 +8,10 @@ pub(super) fn extract(path: &Path) -> Result<()> {
         path.read_dir()?.next().is_none(),
         "destination must be empty"
     );
-    let mut zip = zip::ZipArchive::new(Cursor::new(include_bytes!("../../assets/examples.zip")))?;
+    unpack(path, include_bytes!("../../assets/examples.zip"))
+}
+pub(super) fn unpack(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     for i in 0..zip.len() {
         let mut file = zip.by_index(i)?;
         let target = path.join(file.enclosed_name().context("invalid bundle path")?);
@@ -39,7 +42,8 @@ impl Source {
             || options.entry.is_some()
             || options.input.is_some()
             || options.catalog.is_some()
-            || options.fixture.is_some();
+            || options.fixture.is_some()
+            || options.bindings.is_some();
         let registry = ["registry.yaml", "registry.yml", "registry.cdl"]
             .into_iter()
             .any(exists);
@@ -95,7 +99,7 @@ impl Source {
             let paths = codel::PolicySetPaths {
                 directory: root.clone(),
                 entry,
-                bindings: None,
+                bindings: options.bindings.clone(),
                 config: root.clone(),
                 tests: root.clone(),
             };
@@ -109,7 +113,23 @@ impl Source {
             }
         }
         ensure!(!sets.is_empty(), "no policy sets");
-        project::Project::new(self.origin, sets)
+        let mut project = project::Project::new(self.origin, sets)?;
+        project.info["capabilities"]["canSimulate"] =
+            json!(self.origin == "examples" && !options.offline_only);
+        if options.live && self.origin != "examples" {
+            ensure!(
+                project.sets.values().all(|s| s.binding.is_some()),
+                "live mode requires --bindings or a repository with bindings for each policy set"
+            );
+            project.info["capabilities"]["live"] = json!(true);
+            project.info["capabilities"]["delivery"] = json!(options.allow_delivery);
+        } else {
+            ensure!(
+                !options.allow_delivery,
+                "delivery requires a trusted project"
+            );
+        }
+        Ok(project)
     }
 }
 

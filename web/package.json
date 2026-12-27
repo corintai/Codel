@@ -4,9 +4,9 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "start": "cd .. && ./scripts/start.sh",
+    "start": "codel playground --examples",
     "design:check": "node --experimental-strip-types --test design.test.mjs",
-    "test": "node --experimental-strip-types --test request.test.mjs policy.test.mjs design.test.mjs && cd .. && python3 -m unittest web.test_server"
+    "test": "node --experimental-strip-types --test request.test.mjs policy.test.mjs design.test.mjs && cd .. && python3 -m unittest scripts.test_playground"
   },
   "engines": {
     "node": ">=22.13"

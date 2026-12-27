@@ -167,7 +167,6 @@ summary { cursor: pointer; font-weight: 550; padding-bottom: 5px }
 footer { margin-top: 16px; font-size: 12px }
 dialog aside { position: static; height: auto; flex: 1; min-height: 0; padding-top: 0 }
 .records { overflow: auto; padding: 18px }
-.records > button:not(.design-button) { justify-content: space-between; width: 100%; padding: 12px 10px; border-radius: 8px; text-align: left; border-bottom: 1px solid var(--cc-border) }
 .records button[aria-current=true] { background: var(--cc-primary-soft) }
 .records small { display: block }
 .records .clear-history { justify-content: center; margin: 12px 0 0 auto }

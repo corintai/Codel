@@ -398,11 +398,14 @@ CLI archive and checksum with `bash scripts/package.sh` from the repository root
 
 ## Offline Playground
 
-Run one command at a time. Stop the local server with Ctrl+C.
+For bundled examples, `codel playground` starts with fresh local simulation.
+Choose **Replay case** to use the recording, or pass `--offline` to disable
+live simulation for the entire process. Local projects open offline by
+default. Stop the local server with Ctrl+C.
 
 ```sh
 codel playground
-codel playground --examples
+codel playground --examples --offline
 codel playground -p demo
 codel playground --repo examples
 codel playground --port 0 --no-open
@@ -412,7 +415,7 @@ codel playground --export-examples my-lab
 Without a source option, the CLI checks only the working directory. A single
 Registry opens a policy. A repository needs both `policies/` and `config/`.
 Ambiguous or incomplete projects produce errors. Otherwise the CLI loads the
-embedded offline repository. Export requires a new or empty directory and
+bundled examples. Export requires a new or empty directory and
 exits without starting a server. Use `--repo my-lab` to explore your copy.
 
 The four source options are mutually exclusive. For a single policy,
@@ -441,12 +444,36 @@ the project again and replaces the snapshot only after successful validation.
 Download drafts before reloading. The last 20 runs are available for up to
 30 minutes within a 32 MiB server history limit.
 
-The Registry selects the actual route. Changing requests or policies uses
+The Registry selects the actual route. In replay, changing the request or policy uses
 the recorded clock and matching calls in order. Missing or ambiguous evidence
 stops the simulation. Each State example has its own initial observations.
 Skipping an invalid recording explicitly runs without its responses and
-leaves the result unverified. The CLI never starts connectors, writes State,
-or delivers actions. For live integration use the [checkout launcher](../guides/quickstart.md#codel-playground).
+leaves the result unverified. Offline mode never starts connectors, writes
+State or delivers actions. A `fixtures.json` next to `cases.json` supplies
+responses for unrecorded cases and fresh previews.
+
+### Live Playground
+
+The default library contains 80 local cases and 38 requiring Docker for
+fresh results. **Run with Docker** starts the required services on demand.
+**Replay case** and **Replay all** use the recordings without Docker.
+After edits, **Use recorded data** reuses the case's observations.
+**Run history → Replay** uses the saved request, draft, time and resource
+responses and checks that the decision matches. Expired entries must be
+run again or replayed from an export. **Test delivery locally** verifies
+actions against isolated HTTP and Kafka endpoints. The legacy
+`--examples --live` command opens the same library. See the
+[simulator guide](../guides/quickstart.md#codel-playground).
+
+Trusted projects can use `codel playground --live --repo ./lab` with bindings
+for each policy set, or `codel playground --live -p ./loan --bindings ./bindings.yaml`.
+Only open trusted test configurations. A manual live run can read connected
+services and commit State. Use a disposable store. Actions are planned by
+default. Adding `--allow-delivery` enables the separate **Run and deliver**
+button. Confirming it runs the policy again and can trigger real external
+actions. The server never takes binding paths from the browser. Batch checks
+and frozen previews do not send actions.
+
 See [export and replay](../guides/playground-export.md) for downloads.
 
 ## Check a source directory

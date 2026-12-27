@@ -19,6 +19,7 @@ pub struct Set {
     pub groups: Vec<V>,
     pub records: Files,
     pub fixture: Option<V>,
+    pub binding: Option<(PathBuf, V)>,
     display: V,
 }
 
@@ -31,12 +32,15 @@ impl Project {
             let display = &set.display;
             let domain = json!({"id":id,"title":display["title"].as_str().unwrap_or(id),
                 "translations":display["translations"]==true,"order":display["order"],"groups":set.groups,
-                "entry":set.entry,"input":set.input,"revision":set.policy.revision(),
+                "hasFixture":set.fixture.is_some(),"entry":set.entry,"input":set.input,"revision":set.policy.revision(),
                 "catalogRevision":set.catalog.as_ref().map(ResourceCatalog::revision)});
             let bytes = serde_json::to_vec(&(&domain, &set.files, &set.records, &set.fixture))?;
             size += bytes.len();
             ensure!(size <= 64 << 20, "project exceeds 64 MiB");
             digest.update(bytes);
+            if let Some((_, doc)) = &set.binding {
+                digest.update(serde_json::to_vec(doc)?);
+            }
             domains.push(domain);
         }
         domains.sort_by_key(|d| d["order"].as_u64().unwrap_or(u64::MAX));
@@ -76,8 +80,11 @@ impl Set {
         )?
         .map(|b| ResourceCatalog::from_json(&b))
         .transpose()?;
+        let mut binding = None;
         if let Some(path) = &paths.bindings {
-            let projection = codel::Bindings::from_yaml(&read(path, true)?.unwrap())?.catalog();
+            let doc = codel::Bindings::decode_yaml(&read(path, true)?.unwrap())?;
+            let projection = codel::Bindings::from_value(&doc)?.catalog();
+            binding = Some((path.parent().unwrap_or(Path::new(".")).to_owned(), doc));
             ensure!(
                 catalog
                     .as_ref()
@@ -94,7 +101,7 @@ impl Set {
         let first = pipelines.first().context("no pipeline")?.clone();
         let tests = &paths.tests;
         let cases = read(&tests.join("cases.json"), false)?;
-        let fixture = if cases.is_none() || options.fixture.is_some() {
+        let fixture = {
             read(
                 options
                     .fixture
@@ -107,8 +114,6 @@ impl Set {
                 Ok(codel::strict_json(&b)?)
             })
             .transpose()?
-        } else {
-            None
         };
         let mut display = V::Null;
         let mut groups = if let Some(raw) = &cases {
@@ -232,6 +237,7 @@ impl Set {
             groups,
             records,
             fixture,
+            binding,
             display,
         })
     }

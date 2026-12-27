@@ -40,10 +40,82 @@ async function main() {
   const browser = await chromium.launch({ channel: process.env.CODEL_TEST_BROWSER })
   try {
     await visit(browser, root, async page => {
-      await page.getByText("118 local cases").waitFor()
+      const button = name => page.getByRole("button", { name, exact: true })
+      await page.getByText("118 cases").waitFor()
+      assert.equal(await page.getByRole("combobox", { name: "Run mode" }).count(), 0)
+      assert.equal(await button("Simulator").count(), 0)
+      await page.getByText(/Built-in examples · Local simulation/).waitFor()
+      await button("Run history").click()
+      await button("Replay").click()
+      await page.getByText("Matches the saved decision").waitFor()
+      await button("Replay case").click()
+      await page.getByText(/Recorded case ·/).waitFor()
+      const download = page.getByRole("button", { name: "Download run" })
+      const prompt = page.waitForEvent("dialog")
+      const started = download.click()
+      const dialog = await prompt
+      assert.equal(dialog.type(), "confirm")
+      assert.match(dialog.message(), /sensitive data/)
+      const saved = page.waitForEvent("download")
+      await dialog.accept()
+      await started
+      const file = await saved
+      assert.match(file.suggestedFilename(), /^codel-.*\.json$/)
+      const run = JSON.parse(readFileSync(await file.path(), "utf8"))
+      assert.equal(run.case, "low-debt-burden")
+      assert.equal(run.record.result.Ok.outcome, "APPROVE")
+      assert.equal(run.record.facts.income, 10000)
+      assert.ok(run.response.execution_id)
       await page.getByRole("tab", { name: "Trace" }).click()
       await page.getByRole("button", { name: "What-if" }).click()
-      await page.getByRole("dialog").waitFor()
+      const preview = page.getByRole("dialog")
+      await preview.getByRole("combobox", { name: "Input field" }).click()
+      await page.getByRole("option", { name: "facts.installment" }).click()
+      await preview.getByRole("spinbutton", { name: "facts.installment" }).fill("4000")
+      await preview.getByTitle("DECLINE", { exact: true }).first().waitFor()
+      // A preview has no saved run ID. Export its edited input, never the parent replay.
+      await preview.getByRole("button", { name: "Export test case" }).click()
+      const zip = page.waitForEvent("download")
+      await button("Download ZIP").click()
+      const facts = execFileSync("unzip", ["-p", await (await zip).path(), "request.json"], { encoding: "utf8" })
+      assert.equal(JSON.parse(facts).installment, 4000)
+    })
+    // PATH is empty for the server. Exercise every local live scenario through
+    // the same controls as a user, including the per-case preview endpoint.
+    await visit(browser, root, async page => {
+      const button = name => page.getByRole("button", { name, exact: true })
+      await page.getByText("118 cases").waitFor()
+      let total = 0, recorded = 0
+      for (const domain of await page.locator("button.domain").all()) {
+        if (await domain.getAttribute("aria-expanded") !== "true") await domain.click()
+        for (const row of await page.locator(".scenario-row > button:first-child").all()) {
+          const count = Number(await row.locator("small").innerText())
+          await row.click()
+          const docker = await row.locator(".docker-required").count() > 0
+          if (docker) {
+            const runDocker = page.getByRole("button", { name: /^Run with Docker/ })
+            if (!recorded) {
+              await runDocker.click()
+              await page.getByText(/Container startup failed/).waitFor()
+            }
+            await button("Replay case").click()
+            await page.getByText(/Recorded case ·/).waitFor()
+            await page.getByText("Matches expected result", { exact: true }).waitFor()
+          }
+          await button(docker ? "Replay all" : "Check all").click()
+          const dialog = page.getByRole("dialog")
+          const status = dialog.getByRole("status")
+          await status.filter({ hasText: count + " / " + count + " ·" }).waitFor()
+          assert.equal(await status.innerText(), count + " / " + count + " · " + count + " passed · No action delivery", await row.innerText())
+          if (docker) recorded += count
+          else total += count
+          await button("Close").click()
+          await dialog.waitFor({ state: "hidden" })
+        }
+      }
+      assert.equal(total, 80)
+      assert.equal(recorded, 38)
+      console.log("Browser checked 80 local simulations and 38 Docker-free replays without external tools")
     })
     execFileSync(cli, ["init", "-p", "demo"], { cwd: root })
     const project = join(root, "demo")

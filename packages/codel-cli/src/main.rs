@@ -70,7 +70,7 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open a local, offline Playground for a policy, repository or bundled examples.
+    /// Open the local Playground for a policy, repository or bundled examples.
     Playground(playground::Options),
     /// Manage local plugins and import, export, verify or publish policies.
     Plugin(codel_plugin_host::Options),
@@ -552,7 +552,8 @@ fn main() -> std::io::Result<()> {
         }
         e.exit()
     });
-    if let Command::Playground(options) = command {
+    if let Command::Playground(mut options) = command {
+        options.offline_only = offline;
         if let Err(e) = playground::start(options) {
             eprintln!("Playground: {e:#}");
             std::process::exit(1);

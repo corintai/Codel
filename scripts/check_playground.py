@@ -15,20 +15,21 @@ from urllib.parse import urlsplit
 
 
 @contextmanager
-def serve(cli, cwd, *args):
+def serve(cli, cwd, *args, simulator=False):
     process = subprocess.Popen(
         [cli, "playground", "--port", "0", "--no-open", *args], cwd=cwd,
-        env=dict(os.environ, PATH="", CODEL_HOME=str(cwd / "unused")),
+        env=dict(os.environ, PATH=os.environ["PATH"] if simulator else "", CODEL_HOME=str(cwd / "unused")),
         stdout=subprocess.PIPE, text=True)
     try:
-        assert "offline" in process.stdout.readline()
+        banner = process.stdout.readline()
         url = urlsplit(process.stdout.readline().strip())
         assert url.hostname == "127.0.0.1" and url.fragment.startswith("token=")
         headers = {"Authorization": "Bearer " + url.fragment[6:],
                    "Content-Type": "application/json", "Origin": "http://" + url.netloc}
 
+
         def request(path, body=None, status=200, **extra):
-            conn = HTTPConnection(url.hostname, url.port, timeout=40)
+            conn = HTTPConnection(url.hostname, url.port, timeout=650 if simulator else 40)
             raw = json.dumps(body).encode() if body is not None else None
             conn.request("POST" if raw else "GET", "/api/v1/" + path if path else "/",
                          raw, {**headers, **extra})
@@ -39,13 +40,18 @@ def serve(cli, cwd, *args):
             assert response.getheader("Cache-Control") == "no-store"
             if response.getheader("Content-Type") == "application/json":
                 return json.loads(data)
+            if response.getheader("Content-Type") == "application/x-ndjson":
+                return [json.loads(line) for line in data.splitlines()]
             return data
 
-        assert b"codel-offline" in request("")
+        assert b"<html" in request("")
         request("project", status=401, Authorization="invalid")
         request("project", status=403, Host="untrusted.invalid")
         request("project", status=403, Origin="https://untrusted.invalid")
         project = request("project")
+        expected_live = "--live" in args or (project["origin"] == "examples" and "--offline" not in args)
+        assert ("live" if expected_live else "offline") in banner
+        assert bool(project["capabilities"].get("simulator")) == (expected_live and project["origin"] == "examples")
         headers["X-Codel-Snapshot"] = project["snapshot"]
         request("run", {}, status=409, **{"X-Codel-Snapshot": "stale"})
         request("run", {"source": "x" * 262144}, status=413)
@@ -54,10 +60,11 @@ def serve(cli, cwd, *args):
         if process.poll() is None:
             process.send_signal(signal.SIGINT)
         try:
-            process.wait(timeout=10)
+            process.wait(timeout=90 if simulator else 10)
         except subprocess.TimeoutExpired:
             process.kill()
             raise
+        process.stdout.close()
         assert process.returncode == 0, process.returncode
 
 
@@ -83,10 +90,27 @@ def check(cli, root):
         domain = project["domains"][0]
         group = domain["groups"][0]
         case = group["examples"][0]
-        run = api("run", dict(domain=domain["id"], pipeline=group["pipeline"],
-                              case=case["id"], source=case["source"]))
+        body = dict(domain=domain["id"], pipeline=group["pipeline"], case=case["id"], source=case["source"])
+        live = api("run", body)
+        assert live["evidence"] == "live" and live["checks"][0]["passed"]
+        replayed = api("run", dict(body, mode="history", runId=live["runId"], source="{}", deliver=True))
+        assert replayed["evidence"] == "history" and "receipts" not in replayed
+        assert replayed["record"]["result"] == live["record"]["result"]
+        run = api("run", dict(body, mode="replay"))
+        for d in project["domains"]:
+            for g in d["groups"]:
+                if not g["containers"]:
+                    continue
+                for c in g["examples"]:
+                    saved = api("run", dict(domain=d["id"], pipeline=g["pipeline"], case=c["id"],
+                                             source=c["source"], mode="replay", preview=True))
+                    assert saved["evidence"] == "replay" and saved["checks"][0]["passed"]
         assert run["checks"][0]["passed"] and run["evidence"] == "replay"
         replay(api("export", {"runId": run["runId"]}), "example")
+    with serve(cli, root, "--offline", "--examples") as (project, api):
+        assert not project["capabilities"]["canSimulate"]
+        api("project", status=403, **{"X-Codel-Simulator": "1"})
+    command("playground", "--live", "--offline", status=2)
     # Exercise the same synthetic cases from disk, without a hardcoded domain ID.
     command("playground", "--export-examples", "workspace")
     repo = root / "workspace"
@@ -180,6 +204,18 @@ def check(cli, root):
             result = api("run", dict(body, case=case["id"], source=case["source"]))
             assert result["evidence"] == "fixture" and result["checks"][0]["passed"]
             assert result["record"]["as_of"] == fixture["as_of"]
+    # Explicit cases and their fallback fixture share a directory.
+    suite = loan / "cases.json"
+    suite.write_text(json.dumps({"groups": [{"pipeline": body["pipeline"], "examples": [
+        {"id": "explicit", "request": {"amount": 100}, "expected": {"outcome": "REVIEW"}}
+    ]}]}))
+    with serve(cli, loan) as (project, api):
+        assert project["domains"][0]["hasFixture"]
+        case = project["domains"][0]["groups"][0]["examples"][0]
+        result = api("run", dict(body, case="explicit", source=case["source"]))
+        assert result["evidence"] == "fixture" and result["checks"][0]["passed"], result
+        api("project", status=403, **{"X-Codel-Simulator": "1"})
+    suite.unlink()
     (loan / "fixtures.json").unlink()
     request.unlink()
     expected.unlink()

@@ -1,4 +1,4 @@
-import { offline } from "./api"
+import { api, offline } from "./api"
 import { PolicyEdit } from "./PolicyEdit"
 import type { Preview } from "./navigation"
 import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider"
@@ -93,7 +93,7 @@ function Sample({ table, close }: { table: string; close: () => void }) {
     const controller = new AbortController()
     setFailed(false)
     if (offline) return
-    fetch("/api/samples", { signal: controller.signal }).then(r => { if (!r.ok) throw Error(); return r.json() })
+    api("/api/v1/samples", { signal: controller.signal }).then(r => { if (!r.ok) throw Error(); return r.json() })
       .then(data => setRows(Array.isArray(data[table]) ? data[table] : [])).catch(() => { if (!controller.signal.aborted) { setRows([]); setFailed(true) } })
     return () => controller.abort()
   }, [table, version])
@@ -299,7 +299,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           <DesignIconButton label={t("Back", "返回上一处")} disabled={position === 0} onClick={() => move(-1)}><ArrowLeft/></DesignIconButton>
           <DesignIconButton label={t("Forward", "前进")} disabled={position >= history.length - 1} onClick={() => move(1)}><ArrowRight/></DesignIconButton>
           <code title={current.file}>{current.file}</code>
-          {tryDraft && !isEditing && (offline ? !["bindings.yaml", "catalog.yaml"].includes(current.file) : /^[^/]+\/[^/]+\.yaml$/.test(current.file)) && <DesignButton disabled={busy}
+          {tryDraft && !isEditing && !["bindings.yaml", "catalog.yaml"].includes(current.file) && <DesignButton disabled={busy}
             onClick={() => edit(current.file)}>{t("Edit", "编辑")}</DesignButton>}
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
             onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>

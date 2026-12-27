@@ -1,11 +1,11 @@
-// Only the embedded CLI server marks its index. The integration server keeps
-// its existing endpoints, Docker sessions and data sources.
-export const offline = typeof document !== "undefined" && !!document.querySelector('meta[name="codel-offline"]')
+// Every view uses the same authenticated, snapshot-scoped Rust API.
+// The server advertises synthetic providers only for its own bundled examples.
+export let offline = true
 let token = ""
 let snapshot = ""
-if (offline) {
+if (typeof location !== 'undefined') {
   token = new URLSearchParams(location.hash.slice(1)).get("token") ?? ""
-  if (token) history.replaceState(null, "", location.pathname)
+  if (token) history.replaceState(null, "", location.pathname + location.search)
   try {
     if (token) sessionStorage.setItem("codel-session", token)
     else token = sessionStorage.getItem("codel-session") ?? ""
@@ -13,16 +13,16 @@ if (offline) {
 }
 
 export async function api(path: string, options: RequestInit = {}) {
-  if (!offline) return fetch(path, options)
+  if (!path.startsWith("/api/v1/")) throw Error("Invalid API route")
   const headers = new Headers(options.headers)
   headers.set("Authorization", "Bearer " + token)
   if (snapshot) headers.set("X-Codel-Snapshot", snapshot)
-  const route = path.replace("/api/catalog", "/api/project").replace("/api/policy/", "/api/sets/")
-    .replace("/api/preview", "/api/run").replace("/api/", "/api/v1/")
+  const route = path
   const response = await fetch(route, { ...options, headers, redirect: "error" })
   if (response.ok && (route === "/api/v1/project" || route === "/api/v1/reload")) {
     const data = await response.json()
     snapshot = data.snapshot
+    offline = !data.capabilities?.simulator
     for (const domain of data.domains) {
       for (const group of domain.groups) {
         group.translations = domain.translations
@@ -40,7 +40,7 @@ export async function api(path: string, options: RequestInit = {}) {
 }
 
 export function post(path: string, body: object) {
-  return api("/api/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  return api("/api/v1/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
 }
 
 export async function downloadOffline(runId: string, kind: string) {

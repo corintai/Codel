@@ -4,9 +4,9 @@
 
 ## 背景、目标和范围
 
-以下保留最初的设计目标和实施前的验证结果。当前命令见 [CLI 指南](cli/README.md#offline-playground)。内置包已录制 118 条用例。CLI 按条回放独立状态，连续事件和真实投递仍由联调环境验证。
+以下保留最初的设计目标和实施前的验证结果。当前命令见 [CLI 指南](cli/README.md#offline-playground)。内置包已录制 118 条用例。内置场景默认实时模拟，按用例选择本地执行或 Docker。点击**回放用例**使用录制数据，点击**运行历史**中的**回放**复现当时的决策。启动时指定 `--offline` 可禁用实时模拟。
 
-维护示例时运行 `python3 -m scripts.record_playground --docker`，使用本地测试依赖重新录制并逐条检查回放。审查合成数据后执行 `npm --prefix web ci`、`npm --prefix web run build` 和 `python3 scripts/bundle_playground.py`。提交源文件、公开 Catalog、记录和 CLI 资源包。使用 `python3 scripts/bundle_playground.py --check` 检查一致性，使用 `python3 scripts/check_playground.py --cli target/debug/codel` 验证独立命令。
+维护示例时先更新公开 Catalog，运行 `python3 scripts/bundle_playground.py` 和 `cargo build -p codel-cli` 将当前示例嵌入 CLI。再运行 `python3 -m scripts.record_playground --docker`，使用本地测试依赖重新录制并逐条检查回放。审查合成数据后执行 `npm --prefix web ci`、`npm --prefix web run build` 和 `python3 scripts/bundle_playground.py`。提交源文件、公开 Catalog、记录和 CLI 资源包。使用 `python3 scripts/bundle_playground.py --check` 检查一致性，使用 `python3 scripts/check_playground.py --cli target/debug/codel` 验证独立命令。
 
 ## 1. 用户体验
 
@@ -131,7 +131,7 @@ my-lab/
 
 ### 本地 API 草案
 
-保留现有页面交互，用版本化接口替换写死示例的处理逻辑。新旧后端过渡期间由前端适配层处理差异。
+保留现有页面交互，用版本化接口替换写死示例的处理逻辑。所有模式共用 Rust 服务提供的 `/api/v1` 接口。
 
 | 接口 | 主要内容 |
 | --- | --- |
@@ -146,7 +146,7 @@ my-lab/
 
 ### 本地边界
 
-仅监听环回地址，保留 [现有服务](../web/server.py) 的 Host、Origin、CSP 和禁缓存检查。为每个进程生成临时会话凭据，浏览器通过启动链接的片段获取后立即移除，数据 API 要求携带凭据。不得放入服务日志、历史记录或导出物。浏览器只能引用服务端已登记的 ID。拒绝路径越界、非普通文件、符号链接和未声明的草稿文件。禁止通过项目启动脚本、插件或容器。
+仅监听环回地址，保留 [Rust 服务](../packages/codel-cli/src/playground/server.rs) 的 Host、Origin、CSP 和禁缓存检查。为每个进程生成临时会话凭据，浏览器通过启动链接的片段获取后立即移除，数据 API 要求携带凭据。不得放入服务日志、历史记录或导出物。浏览器只能引用服务端已登记的 ID。拒绝路径越界、非普通文件、符号链接和未声明的草稿文件。禁止通过项目启动脚本、插件或容器。
 
 初始限制沿用现有服务的 4 个并发任务、单次执行 35 秒和普通请求 256 KiB。大记录与导出另设上限，运行历史限制条数、总字节数与存活期。敏感内容只保留在进程内或进程私有临时目录。浏览器不持久化用户的源代码、请求、Record 或内部原因。
 
@@ -154,9 +154,9 @@ my-lab/
 
 1. **生成标准离线示例仓库**。从现有 `examples/policies`、`examples/test` 和 `examples/config` 生成经筛选的普通仓库。使用合成请求和模拟服务录制，固定评估时间。只带策略、输入契约、公开 Catalog、用例、回放所需的 Record 和展示数据，不带原始绑定、数据库、环境变量、凭据或任意可执行文件。导出和启动使用同一份仓库。
 2. **构建静态资源**。在维护与发布阶段运行前端构建，将 HTML、分块 JS、CSS、图片及离线示例分别制成确定性压缩包。用相对路径白名单、固定排序和归一化时间戳。记录 UI 协议版本、输入摘要、策略版本及文件清单。不要把整个 `web/` 目录打进 CLI。
-3. **确保源码安装可用**。建议在源码树中跟踪两个经过审核的压缩产物及清单，换取现有 `cargo install --locked --path packages/codel-cli` 无需 Node 或 Python。复用 [CLI 已有嵌入方式](../packages/codel-cli/build.rs)，使用独立文件和 `include_bytes!` 支持二进制资源。构建脚本只读取已准备的包，不运行 npm，也不递归构建 CLI。CI 从源码重建并检查一致性，生成产物与源文件必须一起更新。
+3. **确保源码安装可用**。建议在源码树中跟踪三个经过审核的压缩产物及清单，换取现有 `cargo install --locked --path packages/codel-cli` 无需 Node 或 Python。复用 [CLI 已有嵌入方式](../packages/codel-cli/build.rs)，使用独立文件和 `include_bytes!` 支持二进制资源。构建脚本只读取已准备的包，不运行 npm，也不递归构建 CLI。CI 从源码重建并检查一致性，生成产物与源文件必须一起更新。
 4. **发版验收**。沿用[现有打包流程](../scripts/package.sh)分发同一 CLI。校验 macOS、Linux 的 x64 与 ARM64，覆盖压缩包、安装脚本、Homebrew、npm 包装器与源码安装。npm 包装器自身仍需 Node。运行时禁止安装依赖、访问 CDN 或下载示例。记录包体增量和冷启动时间。
-5. **保留高级集成环境**。在 CLI 达到功能对等前保留 `./scripts/start.sh` 及现有 Python/Docker 路径，供真实连接器、可变模拟数据、故障注入和投递联调使用。逐步改成共享项目索引的可选执行后端。离线回放不替代真实连接器验收。
+5. **实时模拟**。Rust 根据内置的静态数据、SQL 和 Cypher 脚本准备合成数据、模拟响应和容器，核对本地投递。运行时无需 Python、Node.js 或宿主机数据库客户端。
 
 ## 5. 已完成的可行性验证
 
@@ -170,7 +170,7 @@ my-lab/
 | agent-governance | 21 | 20 | 1 |
 | 合计 | 118 | 80 | 38 |
 
-验证分别运行了现有模拟器的 `simulate` 和 [项目导出](../web/project.py) 的 `archive`，导出阶段通过离线回放自检。再在空临时目录只取出策略、Catalog、请求、观测，使用原评估时间执行 `explain --offline --no-daemon --profile`，核对命中的 Pipeline、结果、模型调用和 State 写入。80 条均通过。这个测试验证了单条固定输入的离线可行性，没有覆盖所有修改后的请求或跨事件连续模拟。
+验证分别运行了现有模拟器的 `simulate` 和 当时的项目导出函数 `archive`，导出阶段通过离线回放自检。再在空临时目录只取出策略、Catalog、请求、观测，使用原评估时间执行 `explain --offline --no-daemon --profile`，核对命中的 Pipeline、结果、模型调用和 State 写入。80 条均通过。这个测试验证了单条固定输入的离线可行性，没有覆盖所有修改后的请求或跨事件连续模拟。
 
 本地已有 `web/dist` 的文件合计约 994 KiB，逐文件 gzip 合计约 336 KiB。80 份无性能诊断的 Record 逐份 gzip 合计约 64 KiB。以上不含 Rust HTTP 依赖、其余项目文件和未录制用例，不能直接当作 CLI 最终体积增量。
 

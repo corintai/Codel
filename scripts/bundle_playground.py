@@ -3,8 +3,9 @@ import argparse
 import hashlib
 import io
 import json
-import zipfile
 from pathlib import Path
+import sys
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "packages/codel-cli/assets"
@@ -19,7 +20,7 @@ def bundle(name, root, patterns, check):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         for path in files:
-            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or path.name == "bindings.yaml":
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or (name != "simulator" and path.name == "bindings.yaml"):
                 raise SystemExit(f"link in bundle: {path}")
             entry = zipfile.ZipInfo(path.relative_to(root).as_posix())
             entry.create_system = 3
@@ -54,8 +55,29 @@ if __name__ == "__main__":
         "policies/**/*.yaml", "policies/**/*.yml", "policies/**/*.cdl",
         "config/*/catalog.json", "test/*/cases.json", "test/*/records/*.json",
     ], args.check)
+    # Simulator data files are never served as web assets or exported.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT))
+    from examples.test import scenario_databases as db
+    fields = json.loads((ROOT / "examples/test/playground/fields.json").read_text())
+    helpers = bundle("simulator", ROOT, [
+        "examples/test/scenario.sql",
+        "examples/test/*/neo4j/*.cypher", "examples/config/*/bindings.yaml",
+    ], args.check)
+    meta = ASSETS / "simulator.json"
+    config = json.dumps({
+        "fields": fields, "drivers": db.DRIVERS,
+        "reports": db.BUREAU_REPORTS, "cities": db.CITY_HISTORY,
+        "sql": {db.DRIVERS[key]: db.fixture(key)
+                for key in [db.MYSQL, db.POSTGRES, db.RISINGWAVE, db.CLICKHOUSE]},
+    }, sort_keys=True, indent=2) + "\n"
+    if args.check:
+        if meta.read_text() != config:
+            raise SystemExit("stale simulator metadata")
+    else:
+        meta.write_text(config)
     manifest = ASSETS / "manifest.json"
-    content = json.dumps({"api": 1, "web": web["files"], "examples": examples["files"],
+    content = json.dumps({"api": 1, "web": web["files"], "simulator": helpers["files"], "examples": examples["files"],
                           "revisions": examples["revisions"]}, indent=2, sort_keys=True) + "\n"
     if args.check:
         if manifest.read_text() != content:

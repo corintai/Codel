@@ -1,7 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync, readdirSync } from "node:fs"
-import { execFileSync } from "node:child_process"
 import { createServer } from "vite"
 import { expressionLinks, indexPolicy } from "./src/policyIndex.ts"
 import { strFromU8, unzipSync } from "fflate"
@@ -14,11 +13,10 @@ function domainIndex(domain) {
   const files = Object.fromEntries(readdirSync(root, { recursive: true })
     .filter(f => f.endsWith(".yaml")).map(f => [f, readFileSync(root + f, "utf8")]))
   const config = "../examples/config/" + domain + "/"
-  const source = readFileSync(config + "bindings.yaml", "utf8")
-  const catalog = JSON.parse(execFileSync("cargo", [
-    "run", "--locked", "--quiet", "-p", "codel-cli", "--", "catalog", "project", "--offline",
-  ], { input: source }))
-  const extra = JSON.parse(execFileSync(process.execPath, ["bindings.mjs"], { input: JSON.stringify({ source, catalog }) }))
+  const extra = {
+    "bindings.yaml": readFileSync(config + "bindings.yaml", "utf8"),
+    "catalog.yaml": readFileSync(config + "catalog.json", "utf8"),
+  }
   const index = indexPolicy({ ...files, ...extra })
   loaded.set(domain, index)
   return index
@@ -67,7 +65,7 @@ test("action links use the declaration, delivery binding or triggering decision 
   assert.equal(target("COUNT_RENEWAL_REVIEW"), "binding.destination.renewal_review_counter")
 })
 
-test("Local mode can discover all providers, including nested Docker dependencies", async t => {
+test("Unified library shows all providers, including nested Docker dependencies", async t => {
   const vite = await createServer({
     server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
   })
@@ -91,9 +89,8 @@ test("Local mode can discover all providers, including nested Docker dependencie
     assert.ok(indexes[id].dependencies(pipeline).some(d => d.kind === "service" && d.driver === "http"), pipeline)
   }
   const filter = (options, loaded = indexes) => filterLibrary({ domains }, loaded,
-    { query: "", driver: "", resource: "", docker: false, ...options })
-  assert.equal(filter({}).count, 80)
-  assert.equal(filter({ docker: true }).count, 118)
+    { query: "", driver: "", resource: "", ...options })
+  assert.equal(filter({}).count, 118)
   assert.deepEqual(filter({}).drivers, ["clickhouse", "http", "kafka", "memory", "mysql", "neo4j", "postgres", "redis", "risingwave", "sqlite"])
   assert.deepEqual(filter({ resource: "graph" }).drivers, ["neo4j"])
   assert.equal(filter({ query: "PostgreSQL" }).count, 2)
@@ -108,12 +105,10 @@ test("Local mode can discover all providers, including nested Docker dependencie
   }
   for (const [driver, count] of Object.entries({ redis: 3, clickhouse: 3, neo4j: 24, mysql: 3, postgres: 2, risingwave: 3 })) {
     assert.equal(filter({ driver }, {}).count, count)
-    for (const docker of [false, true]) {
-      const result = filter({ driver, docker })
-      assert.equal(result.total, 118)
-      assert.equal(result.count, count)
-      assert.ok(result.domains.every(d => d.groups.every(g => g.scenario.containers.includes(driver))))
-    }
+    const result = filter({ driver })
+    assert.equal(result.total, 118)
+    assert.equal(result.count, count)
+    assert.ok(result.domains.every(d => d.groups.every(g => g.scenario.containers.includes(driver))))
   }
 })
 

@@ -72,9 +72,8 @@ export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-Keep this checkout for the [terminal examples](#try-codel-in-your-terminal)
-and [Web Playground](#try-codel-playground). Python and Node.js are optional
-for the CLI itself.
+Keep the checkout for the [terminal examples](#try-codel-in-your-terminal).
+The native CLI and [Playground](#try-codel-playground) run without Python or Node.js.
 
 ### Install a prebuilt binary
 
@@ -150,7 +149,7 @@ independently of the [CLI and SDK release](version.json).
 
 ### Get the example files
 
-The interactive terminal scripts and Docker integration live in the repository.
+The interactive terminal scripts live in the repository.
 If you built from source, return to your `Codel` directory. If you
 installed a binary and have no checkout, use Git to get the examples.
 
@@ -218,32 +217,22 @@ Edit a temporary policy, explore **Trace** and download a replay project or
 regression test from **Compare**. The [offline Playground](docs/cli/README.md#offline-playground)
 never delivers actions or writes to the source project.
 
-### Integration mode from a checkout
+### Simulate with test services
 
-[Codel Playground](web/) is a local web app for trying policies with
-synthetic data. It calls the CLI on demand over standard input and output.
-**Local** mode runs 80 cases without Docker and previews actions without
-sending them.
-
-On macOS or Linux, install Bash, Python 3.11+, Node.js 22.13+ and npm.
-[Get the example files](#get-the-example-files) if needed, then run this
-command from the `Codel` directory.
-
-```sh
-./scripts/start.sh
-```
-
-The script starts only the web app. It installs web dependencies on first
-use and looks for `codel` on your `PATH`. If the CLI is missing or
-incompatible, the script [builds it from source](#build-from-github).
-You can also choose a port or specify a compatible CLI explicitly.
+The 118 built-in cases share one library. **Run simulation** uses fresh
+synthetic data by default. The native CLI can run 80 cases locally without
+a checkout, Python or Node.js. The other 38 show a Docker label.
+Choose **Replay case** to use recorded time and responses without starting
+services. **Run history → Replay** reproduces a saved run with its original
+request and policy draft. Neither replay sends actions.
+See the [simulator guide](docs/guides/quickstart.md#codel-playground) for prerequisites.
 
 ```sh
-./scripts/start.sh --port 4180
-./scripts/start.sh --cli "$HOME/.corint/bin/codel"
+codel playground --examples --port 4180
+codel playground --examples --offline
 ```
 
-Open the URL printed in the terminal (default [http://127.0.0.1:3200](http://127.0.0.1:3200)).
+Use the full private URL printed in the terminal.
 The interface defaults to English. Select **简体中文** in the language menu
 to switch to Chinese. Press Ctrl+C to stop the server. Run `./quickstart.sh`
 separately for the interactive terminal examples.
@@ -283,14 +272,15 @@ temporary copy. **Check all** tests every case in the current scenario.
 
 ### Try Docker services
 
-Switch **Local** to **Docker** to access all 118 cases across 44 scenarios.
-Install the Docker CLI and either Colima on macOS or Docker Engine on Linux.
-PostgreSQL and RisingWave also require `psql`. Playground starts Colima
-and the required containers on demand and shows their status.
+Select a Docker case and choose **Run with Docker**. Selecting a case alone
+does not start containers. **Replay all** checks a whole Docker scenario from recordings.
+Install the Docker CLI and start the local Docker engine. On macOS,
+Playground can also start Colima on demand. The CLI initializes each
+container and shows its status. No host database clients are required.
 
 Open **Resources** to inspect bindings and edit test data. Search for
 **Redis** to try device scoring or **ClickHouse** to count recent refunds.
-Run **Update for an external recipient** in Docker mode, then open **Actions**
+Choose **Update for an external recipient** and **Test delivery locally**, then open **Actions**
 to inspect the message read back from the temporary Kafka broker.
 
 By default, **Reuse in this tab** keeps containers until you select **End

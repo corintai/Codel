@@ -28,10 +28,10 @@ export type Scenario = {
   containers: string[]
   kafka: boolean
 }
-export type Domain = { translations?: boolean; entry?: string; input?: string; revision?: string; catalogRevision?: string; id: string; title: string; groups: Scenario[] }
+export type Domain = { hasFixture?: boolean; translations?: boolean; entry?: string; input?: string; revision?: string; catalogRevision?: string; id: string; title: string; groups: Scenario[] }
 export type Overrides = Record<string, number>
 export type FixtureField = { driver: string; metric: string; key: string; value: number; max: number }
-export type Catalog = { origin?: string; snapshot?: string; fields: Record<string, FixtureField>; version: string; domains: Domain[] }
+export type Catalog = { capabilities?: { live: boolean; simulator?: boolean; canSimulate?: boolean; delivery: boolean }; origin?: string; snapshot?: string; fields: Record<string, FixtureField>; version: string; domains: Domain[] }
 export type Selection = { domain: Domain; scenario: Scenario; example: Example }
 export type Decision = {
   outcome: string
@@ -157,7 +157,7 @@ export type ResponseData = {
   error?: string
   failed?: string
 }
-export type Run = Selection & ResponseData & { draft?: Record<string, string>; fixtures?: Overrides; mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
+export type Run = Selection & ResponseData & { replay?: "replay" | "history"; deliveryTest?: boolean; draft?: Record<string, string>; fixtures?: Overrides; mode: string; progress?: Progress; id: string; source: string; time: string; status?: number }
 export const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 export const Language = createContext("en-US")
@@ -176,10 +176,9 @@ export function useLabels() {
   }
 }
 
-// Search and filters use the entire inventory. Local mode only limits the
-// unfiltered list, so providers remain discoverable before switching modes.
+// A single inventory includes every scenario, regardless of its providers.
 export function filterLibrary(catalog: Catalog, indexes: Record<string, PolicyIndex>,
-  { docker, query, resource, driver }: { docker: boolean; query: string; resource: string; driver: string }) {
+  { query, resource, driver }: { query: string; resource: string; driver: string }) {
   const search = query.trim().toLowerCase()
   const filtered = !!(search || resource || driver)
   const external = new Set<string>()
@@ -201,7 +200,6 @@ export function filterLibrary(catalog: Catalog, indexes: Record<string, PolicyIn
         if (!driver || dep.driver === driver) resources.add(dep.kind)
         if (dep.driver && (!resource || dep.kind === resource)) drivers.add(dep.driver)
       }
-      if (!docker && !filtered && scenario.containers.length) return []
       total += scenario.examples.filter(e => !e.blank).length
       if ((resource || driver) && !deps.some(d =>
         (!resource || resource === d.kind) && (!driver || driver === d.driver))) return []

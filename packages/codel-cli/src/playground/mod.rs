@@ -1,5 +1,6 @@
 //! Local, read-only workbench. Only the loader touches project paths.
 mod export;
+mod live;
 mod project;
 mod runner;
 mod server;
@@ -19,13 +20,15 @@ type Files = BTreeMap<String, String>;
 #[derive(clap::Args, Debug, Default)]
 #[command(group(clap::ArgGroup::new("source").args(["policy","repo","examples","export_examples"])))]
 pub struct Options {
+    #[arg(skip)]
+    pub offline_only: bool,
     /// Open a single policy directory.
     #[arg(short, long)]
     policy: Option<PathBuf>,
     /// Open a repository containing policies/ and config/.
     #[arg(long)]
     repo: Option<PathBuf>,
-    /// Ignore the working directory and open the built-in offline examples.
+    /// Ignore the working directory and open the built-in examples.
     #[arg(long)]
     examples: bool,
     /// Copy the offline repository to an empty directory and exit.
@@ -43,6 +46,15 @@ pub struct Options {
     /// Offline fixture suite for a single policy.
     #[arg(long, conflicts_with_all=["repo","examples","export_examples"])]
     fixture: Option<PathBuf>,
+    /// Activate trusted project bindings. Built-in examples already simulate by default.
+    #[arg(long, conflicts_with_all = ["export_examples","offline"])]
+    live: bool,
+    /// Trusted bindings for a single live policy.
+    #[arg(long,requires="live",conflicts_with_all=["examples","repo","export_examples"])]
+    bindings: Option<PathBuf>,
+    /// Permit explicit action delivery for a trusted live project.
+    #[arg(long, requires = "live", conflicts_with = "examples")]
+    allow_delivery: bool,
     /// Bind 127.0.0.1 on this port (0 for an ephemeral port).
     #[arg(long)]
     port: Option<u16>,

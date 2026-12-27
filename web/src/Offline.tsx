@@ -12,8 +12,13 @@ export function ProjectInfo({ catalog, selected, busy, dirty, run }: {
   const source = catalog.origin === "examples" ? t("Built-in examples", "内置示例")
     : catalog.origin === "policy" ? t("Local policy", "本地策略") : t("Local repository", "本地仓库")
   const mode = run?.evidence ?? selected.example.evidence
-  const data = mode === "replay" || mode === "record" ? t("Replay", "记录回放")
-    : mode === "fixture" ? t("Fixture", "模拟数据") : mode === "frozen" ? t("Frozen", "冻结试算") : t("Offline", "离线")
+  const data = mode === "frozen" ? t("Frozen", "冻结试算")
+    : run?.replay || mode === "history" || mode === "replay" ? t("Replay", "回放")
+    : run?.deliveryTest ? t("Test delivery", "测试投递")
+    : catalog.capabilities?.simulator ? (selected.scenario.containers.length ? "Docker" : t("Local simulation", "本地模拟"))
+    : catalog.capabilities?.live ? t("Live", "实时")
+    : mode === "record" ? t("Replay", "记录回放")
+    : mode === "fixture" ? t("Fixture", "模拟数据") : t("Offline", "离线")
   async function reload() {
     if (dirty && !confirm(t("Reload discards your request and policy drafts. Download changes first. Continue?",
       "刷新会丢弃请求和策略草稿，请先下载需要保留的修改。继续刷新吗？"))) return
@@ -66,9 +71,10 @@ export function PolicyComparison({ run }: { run: Run }) {
     setError("")
     try {
       const body = { domain: run.domain.id, case: run.example.id, pipeline: run.scenario.pipeline, source: run.source, ignoreRecord: run.ignoreRecord }
-      const base = await (await post("run", body)).json()
+      // Use the draft run's evidence even when a synthetic row differs from the official recording.
+      const base = await (await post("run", { ...body, mode: "replay", runId: run.runId })).json()
       if (!base.runId) throw Error(base.error)
-      const result = await (await post("compare", { ...body, runId: base.runId, draft: run.draft })).json()
+      const result = await (await post("compare", { ...body, runId: base.runId, draft: run.draft, preview: true })).json()
       if (!result.comparison) throw Error(result.error)
       show(result.comparison)
     } catch (e) { setError(String(e)) }

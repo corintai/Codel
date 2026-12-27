@@ -157,6 +157,9 @@ pub fn execute(project: &Project, body: &V, base: Option<&Run>) -> Result<(Run, 
         result["error"] = json!(err.to_string());
     } else {
         result["record"] = tape;
+        if let Some((_, doc)) = &set.binding {
+            plan(&policy, doc, &mut result);
+        }
     }
     if let Some(base) = base.filter(|_| body["compare"] == true) {
         let old = set.compile(&base.files(set))?;
@@ -183,7 +186,7 @@ pub fn execute(project: &Project, body: &V, base: Option<&Run>) -> Result<(Run, 
     ))
 }
 
-fn matches(record: &Record, decision: &V, example: &V) -> bool {
+pub(super) fn matches(record: &Record, decision: &V, example: &V) -> bool {
     let mut state = json!({});
     let mut models = vec![];
     let mut writes = vec![];
@@ -215,4 +218,16 @@ fn matches(record: &Record, decision: &V, example: &V) -> bool {
     check("models", models)
         && check("writes", writes)
         && codel::compare(decision, &example["expected"], &state).is_empty()
+}
+
+pub(super) fn plan(policy: &Policy, doc: &V, result: &mut V) {
+    match codel::Bindings::from_value(doc).and_then(|config| {
+        policy.simulate_bound_actions(&config, &result["record"]["result"]["Ok"])
+    }) {
+        Ok(mut plan) => result["plan"] = plan["dispatch_plan"].take(),
+        Err(e) => {
+            result["problem"] = json!("planning");
+            result["error"] = json!(e.to_string());
+        }
+    }
 }

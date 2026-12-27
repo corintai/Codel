@@ -1,3 +1,4 @@
+import { api } from "./api"
 import { useEffect, useRef, useState } from "react"
 import { ArrowRight, Database, Server } from "lucide-react"
 import { DesignAlert, DesignButton, DesignSelect, Loading } from "./components/design"
@@ -35,7 +36,7 @@ function FixtureEditor({ catalog, driver, keys, values, save, busy }: {
     <h2>{t("Test data", "测试数据")}{changed && <small>{t("Modified", "已修改")}</small>}</h2>
     <p>{t("Saved values apply to subsequent runs in this tab. Changes to a database may restart its container.",
       "保存后对当前标签页后续运行生效。修改数据库测试数据可能重启对应容器。")}</p>
-    {driver === "http" && <p>{t("These settings apply to all local HTTP mocks. Action failures require Docker mode.", "此设置应用于全部本地 HTTP 模拟服务，动作故障仅在 Docker 模式生效。")}</p>}
+    {driver === "http" && <p>{t("These settings apply to all local HTTP mocks. Action failures apply only to test deliveries.", "此设置应用于全部本地 HTTP 模拟服务，动作故障仅对测试投递生效。")}</p>}
     {driver === "redis" && <p>{t("Set empty to 1 to simulate missing keys.", "将 empty 设为 1 可模拟键缺失。")}</p>}
     {driver === "neo4j" && <p>{t("Use 0 to remove all relationships for a graph, 1 to restore them.", "0 表示移除该图的所有关系，1 表示恢复。")}</p>}
     {fields.map(([id, field]) => <label className="fixture" key={id}>
@@ -77,7 +78,7 @@ export default function ResourcesPage({ catalog, unavailable, indexes, selected,
   useEffect(() => {
     const abort = new AbortController()
     setSamplesFailed(false)
-    fetch("/api/samples", { signal: abort.signal })
+    api("/api/v1/samples", { signal: abort.signal })
       .then(r => { if (!r.ok) throw Error(); return r.json() })
       .then(setSamples).catch(() => { if (!abort.signal.aborted) setSamplesFailed(true) })
     return () => abort.abort()

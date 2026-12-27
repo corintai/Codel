@@ -218,6 +218,11 @@ impl Policy {
     pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
         RuntimeConfig::simulate_actions(bindings, self.original(), decision)
     }
+    /// Plan routes from an already validated binding snapshot without opening providers.
+    #[cfg(feature = "runtime")]
+    pub fn simulate_bound_actions(&self, bindings: &Bindings, decision: &Value) -> Result<Value> {
+        bindings.simulate_bound_actions(self.original(), decision)
+    }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
         let mut found = None;

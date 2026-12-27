@@ -1,0 +1,191 @@
+{
+  "clickhouse.refunds_1h.CUST-65297": {
+    "driver": "clickhouse",
+    "key": "CUST-65297",
+    "max": 100,
+    "metric": "refunds_1h",
+    "value": 0
+  },
+  "clickhouse.refunds_1h.CUST-70431": {
+    "driver": "clickhouse",
+    "key": "CUST-70431",
+    "max": 100,
+    "metric": "refunds_1h",
+    "value": 2
+  },
+  "clickhouse.refunds_1h.CUST-92816": {
+    "driver": "clickhouse",
+    "key": "CUST-92816",
+    "max": 100,
+    "metric": "refunds_1h",
+    "value": 3
+  },
+  "http.credit.score": {
+    "driver": "http",
+    "key": "score",
+    "max": 1000,
+    "metric": "credit",
+    "value": 700
+  },
+  "http.fault.mode": {
+    "driver": "http",
+    "key": "mode",
+    "max": 4,
+    "metric": "fault",
+    "value": 0
+  },
+  "http.income.monthly": {
+    "driver": "http",
+    "key": "monthly",
+    "max": 100000000,
+    "metric": "income",
+    "value": 600000
+  },
+  "mysql.inquiries_3m.2603180427": {
+    "driver": "mysql",
+    "key": "2603180427",
+    "max": 1000,
+    "metric": "inquiries_3m",
+    "value": 4
+  },
+  "mysql.inquiries_3m.2603180513": {
+    "driver": "mysql",
+    "key": "2603180513",
+    "max": 1000,
+    "metric": "inquiries_3m",
+    "value": 5
+  },
+  "neo4j.links_enabled.author_network": {
+    "driver": "neo4j",
+    "key": "author_network",
+    "max": 1,
+    "metric": "links_enabled",
+    "value": 1
+  },
+  "neo4j.links_enabled.fraud_account_links": {
+    "driver": "neo4j",
+    "key": "fraud_account_links",
+    "max": 1,
+    "metric": "links_enabled",
+    "value": 1
+  },
+  "neo4j.links_enabled.guarantor_links": {
+    "driver": "neo4j",
+    "key": "guarantor_links",
+    "max": 1,
+    "metric": "links_enabled",
+    "value": 1
+  },
+  "neo4j.links_enabled.restricted_account_links": {
+    "driver": "neo4j",
+    "key": "restricted_account_links",
+    "max": 1,
+    "metric": "links_enabled",
+    "value": 1
+  },
+  "neo4j.links_enabled.session_links": {
+    "driver": "neo4j",
+    "key": "session_links",
+    "max": 1,
+    "metric": "links_enabled",
+    "value": 1
+  },
+  "postgres.declines_10m.CARD-6F412A": {
+    "driver": "postgres",
+    "key": "CARD-6F412A",
+    "max": 100,
+    "metric": "declines_10m",
+    "value": 2
+  },
+  "postgres.declines_10m.CARD-9B507D": {
+    "driver": "postgres",
+    "key": "CARD-9B507D",
+    "max": 100,
+    "metric": "declines_10m",
+    "value": 3
+  },
+  "redis.device_risk.DEV-3A65C8": {
+    "driver": "redis",
+    "key": "DEV-3A65C8",
+    "max": 100,
+    "metric": "device_risk",
+    "value": 80
+  },
+  "redis.device_risk.DEV-92B7F1": {
+    "driver": "redis",
+    "key": "DEV-92B7F1",
+    "max": 100,
+    "metric": "device_risk",
+    "value": 79
+  },
+  "redis.empty.enabled": {
+    "driver": "redis",
+    "key": "enabled",
+    "max": 1,
+    "metric": "empty",
+    "value": 0
+  },
+  "risingwave.successful_payments_7d.PAY-392810": {
+    "driver": "risingwave",
+    "key": "PAY-392810",
+    "max": 10000,
+    "metric": "successful_payments_7d",
+    "value": 4
+  },
+  "risingwave.successful_payments_7d.PAY-394125": {
+    "driver": "risingwave",
+    "key": "PAY-394125",
+    "max": 10000,
+    "metric": "successful_payments_7d",
+    "value": 0
+  },
+  "sqlite.balances.outstanding.acct_4": {
+    "driver": "sqlite",
+    "key": "acct_4",
+    "max": 100000000,
+    "metric": "balances.outstanding",
+    "value": 800000
+  },
+  "sqlite.customer_scores.customer_trust_score.customer/001": {
+    "driver": "sqlite",
+    "key": "customer/001",
+    "max": 100,
+    "metric": "customer_scores.customer_trust_score",
+    "value": 90
+  },
+  "sqlite.customer_scores.customer_trust_score.trusted/001": {
+    "driver": "sqlite",
+    "key": "trusted/001",
+    "max": 100,
+    "metric": "customer_scores.customer_trust_score",
+    "value": 90
+  },
+  "sqlite.profiles.credit_points.basic": {
+    "driver": "sqlite",
+    "key": "basic",
+    "max": 1000,
+    "metric": "profiles.credit_points",
+    "value": 590
+  },
+  "sqlite.profiles.credit_points.gold": {
+    "driver": "sqlite",
+    "key": "gold",
+    "max": 1000,
+    "metric": "profiles.credit_points",
+    "value": 780
+  },
+  "sqlite.profiles.credit_points.overdue": {
+    "driver": "sqlite",
+    "key": "overdue",
+    "max": 1000,
+    "metric": "profiles.credit_points",
+    "value": 705
+  },
+  "sqlite.profiles.credit_points.silver": {
+    "driver": "sqlite",
+    "key": "silver",
+    "max": 1000,
+    "metric": "profiles.credit_points",
+    "value": 705
+  }
+}
