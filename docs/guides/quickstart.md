@@ -220,6 +220,35 @@ Run `npm --prefix web run design:check` for the shared control, theme and
 date format checks. Run `npm --prefix web test` for the complete suite,
 including integration tests against the CLI.
 
+### Develop the Playground
+
+Use Node.js 22.13 or later, npm and stable Rust with Cargo. From the repository
+root, install dependencies once and again when the lockfile changes.
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+The command builds the debug CLI from this checkout, starts the built-in
+examples on a free loopback port and opens Vite at `127.0.0.1:5173` or the
+next available port. Standalone `codel playground` defaults to 3200.
+Use `npm --prefix web run dev -- --no-open` to print the private development
+link without opening a tab. Use the full link to start a new browser session.
+Press Ctrl+C to stop Vite and the Rust backend.
+
+- Save CSS or a React component under `web/src/` to see changes in the
+  browser. React Fast Refresh can preserve component state. Changes to
+  the entry point or modules with mixed exports can reload the page.
+- Saving Rust sources in workspace packages triggers a Cargo rebuild.
+  The current backend stays up if the build fails. After a successful
+  restart the page reloads and the new backend starts with empty run history.
+  Save drafts and export runs you want to keep before changing Rust.
+- The examples come from the CLI's embedded assets. To update those assets
+  after editing example files, run `npm --prefix web run build` and
+  `python3 scripts/bundle_playground.py`, then restart the development command.
+  Frontend edits alone need no bundling or global CLI installation.
+
 ## Steps
 
 1. From the repository root, run `./quickstart.sh`. Press Enter twice for

@@ -146,6 +146,8 @@ codel playground --repo my-lab
 
 如果浏览器没有自动打开，请使用终端打印的完整地址。不要分享这个会话链接。按 Ctrl+C 停止服务后再尝试下一条启动命令。可以编辑临时策略、查看**执行轨迹**，在**对比**页下载回放项目或回归测试。[离线 Playground](../cli/README.md#offline-playground) 不投递动作，也不写回源项目。
 
+从仓库源码[开发 Playground](quickstart.md#develop-the-playground) 时，首次运行 `npm --prefix web ci` 安装依赖，然后运行 `npm --prefix web run dev`。Vite 会在 5173 或下一个可用端口打开开发页面。该命令会自动编译并启动本地 Rust 后端。
+
 ### 使用测试服务进行模拟
 
 全部 118 个用例都在同一个场景库中。默认点击**本地运行**会使用新的合成数据。原生 CLI 可直接运行 80 个本地用例，无需克隆仓库或安装 Python、Node.js。Playground 按场景自动选择运行环境。选择其余 38 个带 Docker 标记的用例时，按钮变为**用 Docker 运行**。仅选择用例不会启动容器。选择**回放用例**会使用录制的时间和资源响应，无需启动服务。打开**运行历史**并点击某条记录旁的**回放**，可以按当时的请求和策略草稿复现决策。两种回放都不会投递动作。环境要求见[模拟器指南](quickstart.md#codel-playground)。

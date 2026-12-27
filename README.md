@@ -217,6 +217,11 @@ Edit a temporary policy, explore **Trace** and download a replay project or
 regression test from **Compare**. The [offline Playground](docs/cli/README.md#offline-playground)
 never delivers actions or writes to the source project.
 
+To [develop the Playground](docs/guides/quickstart.md#develop-the-playground)
+from this checkout, run `npm --prefix web ci` once, then `npm --prefix web run dev`.
+Vite opens the development page on port 5173 or the next free port.
+The command builds and starts the local Rust backend automatically.
+
 ### Simulate with test services
 
 The 118 built-in cases share one library. **Run locally** uses fresh
