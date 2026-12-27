@@ -45,7 +45,7 @@ function path(selection: Selection) {
 }
 
 export function routeHash(route: Route) {
-  const { selected, mode, resultTab, page, preview, menus } = route
+  const { selected, resultTab, page, preview, menus } = route
   const params = new URLSearchParams()
   const playground = path(selected) + "/" + resultTab
   let url = "#/playground/" + playground
@@ -53,7 +53,6 @@ export function routeHash(route: Route) {
     url = "#/resources" + (page ? "/" + page.split("/").map(encodeURIComponent).join("/") : "")
     if (route.providerFilter) params.set("driver", route.providerFilter)
   } else {
-    if (mode === "docker") params.set("mode", mode)
     if (route.runId) params.set("run", route.runId)
     if (route.group !== selected.domain.id) params.set("group", route.group)
     if (route.filterOpen) params.set("filter", "1")
@@ -87,24 +86,27 @@ function decode(part: string) {
   try { return decodeURIComponent(part) } catch { return "" }
 }
 
-export function readRoute(hash: string, catalog: Catalog, fallback?: Selection & { mode: string }, runs: Run[] = []): Route {
+export function scenarioMode({ scenario }: Selection) {
+  return scenario.containers.length ? "docker" : "local"
+}
+
+export function readRoute(hash: string, catalog: Catalog, fallback?: Selection, runs: Run[] = []): Route {
   const [pathname, query] = hash.slice(1).split("?")
   const params = new URLSearchParams(query)
   const get = (key: string) => params.get(key) ?? ""
   const [, section, ...parts] = pathname.split("/")
-  const resources = section === "resources"
+  const resources = (!catalog.origin || catalog.capabilities?.simulator) && section === "resources"
   const [domainId, pipeline, caseId, tab] = section === "playground" ? parts.map(decode) : []
   function resolve(id: string, pipeline: string, caseId: string): Selection | undefined {
     const domain = catalog.domains.find(d => d.id === id)
-    const scenario = domain?.groups.find(s => s.pipeline === pipeline) ?? domain?.groups[0]
+    const scenario = domain?.groups.find(s => s.pipeline === pipeline && s.examples.some(e => e.id === caseId)) ?? domain?.groups.find(s => s.pipeline === pipeline) ?? domain?.groups[0]
     if (domain && scenario) return { domain, scenario, example: scenario.examples.find(e => e.id === caseId) ?? scenario.examples[0] }
   }
   const domain = catalog.domains[0]
-  const scenario = domain.groups.find(s => !s.containers.length)!
+  const scenario = domain.groups.find(s => !s.containers.length) ?? domain.groups[0]
   const match = resolve(domainId, pipeline, caseId)
   const selected = match ?? fallback ?? { domain, scenario, example: scenario.examples[0] }
-  const mode = selected.scenario.containers.length || get("mode") === "docker"
-    ? "docker" : match ? "local" : fallback?.mode ?? "local"
+  const mode = scenarioMode(selected)
   const provider = parts.map(decode)
   const page = resources ? (catalog.domains.some(d => d.id === provider[0]) && /^provider\.[\w.-]+$/.test(provider[1])
     ? provider.slice(0, 2).join("/") : "") : undefined

@@ -77,3 +77,11 @@ header .page-nav { font-weight: 600; white-space: nowrap; height: 32px; overflow
 .check-row details { padding: 8px 0 }
 .check-row summary { overflow-wrap: anywhere }
 .debug-body pre { white-space: pre-wrap }
+
+.run-actions { display: flex; align-items: stretch; flex-wrap: wrap; margin: 16px; gap: 8px }
+.run-actions .primary { margin: 0; flex: 1 1 auto }
+.run-actions button { justify-content: center; white-space: nowrap }
+.request .delivery-test { margin: -8px 16px 10px; font-size: 13px; justify-content: center }
+.history-row { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--cc-border) }
+.history-row > button:first-child { flex: 1; justify-content: space-between; padding: 12px 10px; border-radius: 8px; text-align: left }
+.history-row .design-button { flex-shrink: 0; color: var(--cc-link) }

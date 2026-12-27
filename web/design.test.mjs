@@ -338,6 +338,11 @@ test("links preserve menu and policy navigation without embedding drafts or requ
     "#/resources/risk/provider.redis?driver=redis",
     "#/resources/risk/provider.redis?policy=provider.redis&context=risk%2Flookup%2Fb&file=bindings.yaml&at=10-15",
   ]) assert.equal(routeHash(readRoute(hash, catalog)), hash)
+  const project = { ...catalog, origin: "examples" }
+  assert.equal(readRoute(start + "overview?mode=docker", project).mode, "local")
+  const legacy = readRoute(start + "overview?mode=docker", { ...project, capabilities: { simulator: true } })
+  assert.equal(legacy.mode, "local")
+  assert.equal(routeHash(legacy), start + "overview")
   assert.equal(readRoute("#/playground/risk/lookup/b/raw?mode=local", catalog).mode, "docker")
   assert.equal(routeHash(readRoute(start + "bad?run=gone&view=invalid&source=secret", catalog)), start + "overview")
   assert.equal(routeHash(readRoute("#/playground/%zz", catalog)), start + "overview")

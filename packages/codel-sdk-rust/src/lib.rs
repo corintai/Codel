@@ -218,6 +218,11 @@ impl Policy {
     pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
         RuntimeConfig::simulate_actions(bindings, self.original(), decision)
     }
+    /// Plan routes from an already validated binding snapshot without opening providers.
+    #[cfg(feature = "runtime")]
+    pub fn simulate_bound_actions(&self, bindings: &Bindings, decision: &Value) -> Result<Value> {
+        bindings.simulate_bound_actions(self.original(), decision)
+    }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
         let mut found = None;
@@ -767,7 +772,8 @@ impl Policy {
 }
 // A JSON integer can match its NUMBER representation. Avoid converting
 // two distinct large integers to the same rounded floating-point value.
-fn same_value(a: &Value, b: &Value) -> bool {
+/// Compare JSON using the numeric equivalence rules for Codel expected values.
+pub fn same_value(a: &Value, b: &Value) -> bool {
     if a == b {
         return true;
     }

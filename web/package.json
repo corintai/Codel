@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && vite build",
-    "start": "cd .. && ./scripts/start.sh",
+    "start": "codel playground --examples",
     "design:check": "node --experimental-strip-types --test design.test.mjs",
-    "test": "node --experimental-strip-types --test request.test.mjs policy.test.mjs design.test.mjs && cd .. && python3 -m unittest web.test_server"
+    "test": "node --experimental-strip-types --test request.test.mjs policy.test.mjs design.test.mjs dev.test.mjs && cd .. && python3 -m unittest scripts.test_playground"
   },
   "engines": {
     "node": ">=22.13"
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@types/react": "^19.1.13",
     "@types/react-dom": "^19.1.9",
+    "@vitejs/plugin-react": "^5.2.0",
     "typescript": "^5.9.2",
     "vite": "^7.1.7"
   }

@@ -15,11 +15,18 @@ file-sftp = ["codel/file-sftp"]
 file-hdfs = ["codel/file-hdfs"]
 
 [dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal", "time", "sync", "macros"] }
+tokio-stream = "0.1"
+getrandom = "0.3"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
 codel-plugin-host = { path = "../codel-plugin-host" }
 codel-lang.workspace = true
 regex.workspace = true
 codel = { workspace = true, features = ["runtime"] }
 tempfile = "3"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "event", "net"] }
 signal-hook-registry = "1"

@@ -43,7 +43,7 @@ export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-请保留这个仓库目录，后面可以直接运行[终端示例](#在终端体验-codel)和 [Web Playground](#体验-codel-playground)。单独使用 CLI 无需安装 Python 或 Node.js。
+保留仓库目录即可运行[终端示例](#在终端体验-codel)。原生 CLI 和[Playground](#体验-codel-playground) 无需 Python 或 Node.js。
 
 ### 安装预编译二进制
 
@@ -99,7 +99,7 @@ codel replay --record review.json
 
 ### 获取示例文件
 
-终端场景和 Web Playground 都在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
+交互式终端脚本在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
 
 ```sh
 git clone https://github.com/corintai/Codel.git
@@ -135,27 +135,37 @@ cd Codel
 
 ## 体验 Codel Playground
 
-[Codel Playground](../../web/) 是一个本地 Web 应用，可以用合成数据试运行策略。它按需调用 CLI，通过标准输入输出传递请求和结果。**本地**模式无需 Docker 即可运行 80 个用例，动作仅供预览，不会实际发送。
-
-在 macOS 或 Linux 上安装 Bash、Python 3.11 或更高版本、Node.js 22.13 或更高版本和 npm。首次使用时先[获取示例文件](#获取示例文件)，然后在 `Codel` 目录中运行以下命令。
+原生 CLI 已内置网页、Rust 服务端和 118 个示例用例。在任意目录运行以下命令即可体验内置示例。
 
 ```sh
-./scripts/start.sh
+codel playground --examples
 ```
 
-脚本只启动 Web 应用，首次运行时自动安装 Web 依赖。它会在 `PATH` 中查找 `codel`。如果未找到或版本不兼容，脚本会[从源码构建 CLI](#从-github-源码安装)。也可以自定义端口或指定兼容的 CLI。
+服务默认监听 `127.0.0.1:3200`。如果 3200 已被占用，CLI 会自动选择一个空闲端口。也可以用 `codel playground --examples --port 4180` 指定端口。如果浏览器没有自动打开，请使用终端打印的完整地址，不要分享这个会话链接。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止服务。如果当前发行版尚不支持此命令，请[从 GitHub 源码安装](#从-github-源码安装)。
+
+### 选择策略
+
+在单策略目录或同时包含 `policies/` 和 `config/` 的仓库里运行 `codel playground`，即可打开自己的项目。在空目录中启动会打开内置示例。要打开[入门策略](#运行第一次决策)，在 `demo/` 的上一级目录运行 `codel playground -p demo` 即可。
+
+如果想修改内置示例，可以先将它们导出到新目录或空目录，再按仓库方式打开副本。
 
 ```sh
-./scripts/start.sh --port 4180
-./scripts/start.sh --cli "$HOME/.corint/bin/codel"
+codel playground --export-examples my-lab
+codel playground --repo my-lab
 ```
 
-打开终端显示的地址，默认为 [http://127.0.0.1:3200](http://127.0.0.1:3200)。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止 Web 服务。如需在终端交互式体验示例，单独运行 `./quickstart.sh`。
+[本地项目](../cli/README.md#offline-playground)（包括导出的示例副本）默认离线运行。在浏览器里编辑策略不会改动源文件。如需将可信项目连接到测试服务，请先阅读[实时执行配置](../cli/README.md#live-playground)。
+
+### 实时模拟与回放
+
+内置示例默认使用新的合成数据进行实时模拟。Playground 按场景自动选择运行环境。80 个用例可直接点击**本地运行**，无需克隆仓库或安装 Python、Node.js、Docker。其余 38 个用例显示**用 Docker 运行**。仅选择用例不会启动容器。
+
+点击**回放用例**可使用录制的时间和资源响应，无需启动服务。修改请求或策略后，点击**用记录试算**可使用录制的响应验证改动。在**运行历史**中点击**回放**可使用当时保存的请求和策略草稿。回放不会投递动作。如需为整个会话禁用实时模拟，请运行 `codel playground --examples --offline`。
 
 ### 为什么月供多 $1 就会触发复核
 
 1. 选择**信用风险 → 贷款还款能力评估 → 低负债率**。点击书本图标打开**场景指南**。假设申请人月收入为 $10,000，每月还需偿还其他贷款 $2,000。
-2. 将 `installment` 设为 `2000`，点击**运行模拟**。每月还款总额恰好占收入的 40%，**概览**显示 `APPROVE`（通过）。
+2. 将 `installment` 设为 `2000`，点击**本地运行**。每月还款总额恰好占收入的 40%，**概览**显示 `APPROVE`（通过）。
 3. 将 `installment` 改为 `2001`，再次运行。打开**对比**查看变化，再从**执行轨迹**点击第 4 条决策，在策略抽屉中查看严格大于 40% 的判断。此时结果为 `REVIEW`（人工复核）。
 4. 打开**假设分析**，选择 `facts.installment` 并输入 `4000`。还款占比达到 60%，预览结果为 `DECLINE`（拒绝）。点击**探测临界值**可在指定范围内试算，期间不会投递动作。点击**应用到编辑器**可将修改写回请求。
 
@@ -168,11 +178,22 @@ cd Codel
 
 ### 使用 Docker 体验外部服务
 
-将顶部的**本地**切换为 **Docker**，即可体验 44 个场景、118 个用例。安装 Docker CLI，macOS 用户另需安装 Colima，Linux 用户需安装 Docker Engine。PostgreSQL 和 RisingWave 还需要 `psql`。Playground 会按需启动 Colima 和所需容器，并显示运行状态。
+选择带 Docker 标记的用例，点击**用 Docker 运行**。仅选择用例不会启动容器。点击**全部回放**可以使用录制数据验证整个 Docker 场景。安装 Docker CLI 并启动本机 Docker 引擎。在 macOS 上，Playground 也可以按需启动 Colima。CLI 会初始化各个容器并显示运行状态，无需在宿主机安装数据库客户端。
 
-打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。用 Docker 模式运行**项目进度发给外部收件人**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
+打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。选择**项目进度发给外部收件人**，点击**测试本地投递**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
 
 默认启用**标签页内复用**。点击**结束会话**或会话空闲十分钟后，容器会被清理。若想每次运行后立即移除容器，选择**运行后清理**。更多示例请参阅 [Playground 指南](quickstart.md#codel-playground)。
+
+### 开发 Playground
+
+修改 Playground 本身需要 Node.js 22.13 或更高版本、npm、稳定版 Rust 和 Cargo。在仓库根目录运行以下命令。首次开发或依赖锁文件变化时执行第一条，日常启动只需第二条。
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Vite 使用 5173 或下一个可用端口打开内置示例。开发命令会自动编译 Rust 后端，并在另一个空闲端口启动它。修改 React 组件或 CSS 后，浏览器会自动更新。保存 Rust 代码会触发重新编译，成功后页面自动刷新。无需重新安装全局 CLI。更新内置示例和在重启前保存运行记录的方法见[开发指南](quickstart.md#develop-the-playground)。
 
 ## 使用 SDK
 
@@ -232,6 +253,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-27 | 补充 CLI 离线启动、示例导出和自有策略加载方式。 |
 | 2026-12-26 | 补充 Codel Playground 的贷款审批试算、策略调试、用例导出、离线回放和容器复用说明。 |
 | 2026-12-25 | 同步本地策略模拟器的启动命令和试用示例。 |
 | 2026-12-24 | 将性能与确定性合并为“高效执行”，紧接着介绍插件扩展机制，突出六项核心特点。 |

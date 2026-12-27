@@ -1,3 +1,5 @@
+import { offline } from "./api"
+import { Downloads, PolicyComparison } from "./Offline"
 import { DesignBadge, DesignButton, DesignDialog, DesignIconButton, DesignSelect, DesignTabs } from "./components/design"
 import { outcomeTone } from "./labels"
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -7,7 +9,7 @@ import {
   Download, LoaderCircle, RotateCcw, SearchCheck, SlidersHorizontal,
 } from "lucide-react"
 import { isEdited, sameValue } from "./request"
-import { format, pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
+import { pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
 import Actions, { ActionSummary } from "./Actions"
 import { ConditionChanges } from "./ConditionChanges"
 import { Trace } from "./Trace"
@@ -99,7 +101,7 @@ function Overview({ run, view, openAction }: {
 }
 
 function fixtureText(sample: Run["example"]) {
-  const { request, name_en, id, ...rest } = sample
+  const { request, source, translations, evidence, name_en, id, ...rest } = sample
   return pretty(rest)
 }
 
@@ -208,7 +210,9 @@ export function TestCaseExport({ run }: { run: Run }) {
   const close = () => setMode(null)
   const title = t("Export test case", "导出测试用例")
   const data = useMemo(() => fixture(run.record!), [run.record])
+  if (offline || run.replay) return <Downloads run={run}/>
   return <>
+    {run.runId && run.draft && <Downloads run={run}/>}
     <DesignButton className="export-case" aria-haspopup="dialog" onClick={() => setMode("basic")}>
       <Download size={14}/>{title}
     </DesignButton>
@@ -322,8 +326,8 @@ function Failure({ run }: { run: Run }) {
   const { t, name } = useLabels()
   const problems = {
     planning: t("Could not prepare action payloads.", "无法生成动作投递参数。"),
-    prepare: t("Check the Docker CLI and database tools. PostgreSQL and RisingWave require psql.", "请检查 Docker CLI 和数据库工具。PostgreSQL 和 RisingWave 需要 psql。"),
-    startup: t("Container startup failed. Check the local Docker engine, image downloads and Colima on macOS.", "容器启动失败。请检查本地 Docker 引擎、镜像下载以及 macOS 上的 Colima。"),
+    prepare: t("Check that the Docker CLI can reach the local engine.", "请检查 Docker CLI 能否连接到本机引擎。"),
+    startup: t("Container startup failed. Check Docker or select Replay case to use recorded data.", "容器启动失败。请检查 Docker，或选择“回放用例”使用记录的数据。"),
     evaluating: t("Codel could not evaluate this request.", "Codel 无法执行该请求。"),
     dispatching: t("Could not confirm action delivery.", "无法确认动作投递结果。"),
     verifying: t("Could not verify the message read from Kafka.", "无法验证从 Kafka 回读的消息。"),
@@ -340,11 +344,12 @@ function Failure({ run }: { run: Run }) {
     } catch { /* Non-JSON stderr is displayed verbatim. */ }
   }
   const diagnostics = run.error && (jsonError
-    ? <JsonBlock compact label={t("Diagnostics", "诊断信息")} source={format(run.error)}/>
+    ? <JsonBlock compact label={t("Diagnostics", "诊断信息")} source={run.error}/>
     : <pre>{run.error}</pre>)
   return <div role="alert" className="failure">
     <h3>{run.record ? t("Decision preserved", "已保留决策结果") : t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
-    {run.problem ? <>
+    {run.replay === "history" && run.status === 409 ? t("This run has expired. Run the case again or replay an exported project.", "该记录已过期。请重新运行用例，或回放之前导出的项目。")
+      : run.status === 409 ? t("Project changed. Save drafts before reloading.", "项目已变更，请先保存草稿再刷新。") : run.problem ? <>
       <p>{problems[run.problem]} {run.status === 504 && t("Timed out.", "操作超时。")}</p>
       {run.error && <details><summary>{t("Diagnostics", "诊断信息")}</summary>{diagnostics}</details>}
     </> : run.status === 413 ? t("Request exceeds 256 KiB.", "请求超过 256 KiB。")
@@ -354,7 +359,7 @@ function Failure({ run }: { run: Run }) {
         <p className="failure-summary">
           {typeof parsed.code === "string" && <code>{parsed.code}</code>}
           {typeof parsed.field === "string" && <span className="failure-field">{t("field", "字段")} <Source to={[parsed.field, "facts." + parsed.field, "file.input-schema.yaml"]}><code>{parsed.field}</code></Source></span>}
-          <span>{parsed.code === "E_INPUT_SCHEMA" ? t("Check the required fields and their types against the input schema.", "请对照输入结构检查必填字段及其类型。")
+          <span>{offline && typeof parsed.message === "string" ? parsed.message : parsed.code === "E_INPUT_SCHEMA" ? t("Check the required fields and their types against the input schema.", "请对照输入结构检查必填字段及其类型。")
             : t("Check the input and policy, then try again.", "请检查输入和策略后重试。")}</span>
         </p>
         <details><summary>{t("CLI diagnostics", "CLI 诊断信息")}</summary>{diagnostics}</details>
@@ -364,9 +369,9 @@ function Failure({ run }: { run: Run }) {
 }
 
 function rawResponse(run: Run) {
-  if (run.responseJson) return format(run.responseJson)
+  if (run.responseJson) return run.responseJson
   // Runs saved before the response contract only have a local record.
-  return run.recordJson ? format(run.recordJson) : pretty(run.record)
+  return run.recordJson ?? pretty(run.record)
 }
 
 
@@ -415,9 +420,13 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
       <Icon size={30} />
       <div><strong title={outcome}>{label(outcome)}</strong>
         <span className={failed ? "error" : ""}>{failed ? t("Expectation mismatch", "与预期不符")
+          : run.evidence === "history" ? t("Matches the saved decision", "与历史决策一致")
           : run.usedFixtures?.length ? t("Custom data · not checked", "自定义数据，未核对预期")
+          : run.ignoreRecord ? t("Unverified · recording skipped", "已跳过记录，未验证")
+          : !run.example.expected ? t("No expectation", "未设预期")
           : edited ? t("Edited request · not checked", "已修改请求，未核对预期") : t("Matches expected result", "符合预期")}</span>
       </div>
+      {(offline || run.replay) && <small title={String(record.as_of)}>{new Date(record.as_of * 1000).toLocaleString()}</small>}
       {elapsed != null && <span title={t("Engine time", "引擎耗时")}><Clock3 size={14}/>{(elapsed / 1000).toFixed(2)} ms</span>}
     </div>
     {run.problem && <Failure run={run}/>}
@@ -446,7 +455,7 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
     {tab === "trace" && panel(tab, <Trace record={record}/>)}
     {tab === "resources" && panel(tab, <Resources record={record}/>)}
     {tab === "actions" && panel(tab, <Actions run={run} pipeline={view.pipeline} row={view.row}/>)}
-    {tab === "compare" && panel(tab, <><Comparison current={run} runs={runs}/><TestCaseExport run={run}/></>)}
+    {tab === "compare" && panel(tab, <>{run.draft && run.runId && <PolicyComparison key={run.id} run={run}/>}<Comparison current={run} runs={runs}/><TestCaseExport run={run}/></>)}
   </>
 }
 
@@ -457,6 +466,7 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
   const { t } = useLabels()
   const policies = useContext(PolicyContext)
   function download(item: Run) {
+    if ((offline || item.replay) && !confirm(t("This file may contain sensitive data. Continue?", "此文件可能包含敏感数据，确认下载吗？"))) return
     saveFile("codel-" + item.id + ".json", new Blob([downloadRun(item)], { type: "application/json" }))
   }
   return <section className="panel result" aria-busy={busy}>
@@ -480,7 +490,7 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
       <PolicyContext.Provider value={{ ...policies, open: (symbol, context) => policies.open(symbol, context ?? run) }}>
       {run.record ? <Details key={run.id} run={run} runs={runs} stale={stale} restore={restore}
         tab={tab} setTab={setTab}/> : <div className="details">
-          <Failure run={run}/>
+          {run.checks[0]?.passed ? <p>{t("Expected error matched", "错误符合预期")} · {run.checks[0].outcome}</p> : <Failure run={run}/>}
           {run.partial && <>
             <h3>{t("Trace up to failure", "失败前的执行轨迹")}</h3>
             <Trace record={run.partial}/>

@@ -445,7 +445,12 @@ fn message(
 impl RuntimeConfig {
     /// Inspect delivery without resolving endpoints, opening connectors or writing a journal.
     pub fn simulate_actions(path: &Path, p: &Program, decision: &V) -> Result<V> {
-        let cfg = Self::from_file(path)?;
+        Self::from_file(path)?.simulate_bound_actions(p, decision)
+    }
+
+    /// Project dispatch parameters using the same snapshot used for evaluation.
+    pub fn simulate_bound_actions(&self, p: &Program, decision: &V) -> Result<V> {
+        let cfg = self;
         for (name, provider) in &cfg.actions {
             if !cfg.providers.contains_key(name) {
                 provider.validate()?;

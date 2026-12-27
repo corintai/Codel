@@ -94,7 +94,7 @@ public class Contract {
                     if (!mode.equals(live.reloadStatus().get("mode").getAsString())) throw new AssertionError("mode");
                     Files.writeString(source, original.replace("PASS", "DECLINE"));
                     long deadline = System.nanoTime() + 6_000_000_000L;
-                    while (live.reloadStatus().get("attempts").getAsInt() == 0) {
+                    while (!new JsonPrimitive(true).equals(live.reloadStatus().get("last_reload_success"))) {
                         if (System.nanoTime() >= deadline) throw new AssertionError(live.reloadStatus());
                         Thread.sleep(20);
                     }

@@ -2,8 +2,8 @@
 
 ## Audience
 
-For anyone trying the [example policies](../examples.md) from a checkout.
-Use Bash and Python 3.11+. Building the CLI from source also requires
+For Playground, use the installed CLI. For the terminal scripts and
+[example policies](../examples.md) from a checkout, use Bash and Python 3.11+. Building the CLI from source also requires
 stable Rust with Cargo. The first build may need network access.
 
 ## Feature Overview
@@ -14,30 +14,28 @@ The English menus show what each scenario checks and which Pipeline runs.
 
 ## Codel Playground
 
-Playground is a local, read-only way to learn the Codel language and try
-the bundled examples. You can edit requests and synthetic inputs. Policy
-authoring, team workflows and production administration stay outside
-this web application.
+Start with `codel playground --examples` to browse all 118 cases.
+Edit the request and select **Run locally** or **Run with Docker** as shown for that scenario. To try a temporary change,
+choose **View policy** beside the scenario, then **Edit**. Open **Compare** for regression
+tests and patches. **Get code** downloads a replayable project. Treat downloads
+and the launch URL as private. Stop the server with Ctrl+C.
 
-The [standalone web app](../../web/) runs on macOS and Linux. Install
-Node.js 22.13 or later, npm and Python 3.11 or later. From the checkout, run
+To use your own files, run `codel playground` in a policy directory or
+repository. Try `codel playground --export-examples my-lab`, change to
+`my-lab` and run the same command. See [offline project loading](../cli/README.md#offline-playground)
+for file conventions and limits. No external providers or actions run.
 
-```sh
-./scripts/start.sh
-```
+### Simulate with test services
 
-This starts only Playground. It installs web dependencies on first use,
-builds the web app and uses a compatible `codel` on `PATH`. If the CLI is
-missing or incompatible, the launcher builds it from source with stable
-Rust and Cargo. Playground invokes the CLI over standard input and output
-as needed. No separate daemon is required.
+The built-in examples simulate with fresh data by default. Rust prepares
+temporary data and runs HTTP mocks. The native binary needs no checkout,
+Python, npm or Node.js. **Replay case** uses the bundled recording instead.
+After editing a request or policy, choose **Use recorded data** for a frozen
+simulation. **Run history → Replay** reproduces the saved input, policy
+and observations and verifies the decision. No replay sends actions.
+To prevent all live runs, start with `codel playground --examples --offline`.
 
-Use `./scripts/start.sh --help` for web options. An explicit `--cli`
-takes precedence and must point to a compatible executable.
-`npm --prefix web start` runs the same launcher. Run `./quickstart.sh`
-separately for the terminal menu or `./quickstart.sh --help` for scenario options.
-
-Open [127.0.0.1:3200](http://127.0.0.1:3200). English is the default.
+Use the private launch URL printed in the terminal. English is the default.
 The language menu remembers your choice of English or Simplified Chinese
 in this browser. Use the theme menu to switch between **Light**, **Dark**
 and **System**. The default follows the system appearance. Both settings
@@ -51,7 +49,7 @@ select **Syntax** to open the specification for the current file.
 The page starts by running **Low debt burden**. Follow the three tips to
 change the installment, run again and inspect the comparison at 60%.
 You can dismiss the tips and reopen them in the first scenario's guide. Change
-`installment` from `1000` to `4000`, select **Run simulation**, then open
+`installment` from `1000` to `4000`, select **Run locally**, then open
 **Compare** to see where the trace diverges.
 
 Inspect the last run or try a different input.
@@ -66,12 +64,12 @@ Inspect the last run or try a different input.
 - **What-if** in the Decision header starts with the last run. In **Low debt burden**, leave the
   original installment at 1000 and change income from 10000 to 5000.
   The debt ratio reaches 60% and the decision changes to declined.
-  **Sample range** evaluates up to seven points with the CLI. Each point
-  is an observation, so a boundary can fall between samples. Local runs
+  **Find boundaries** samples the range and narrows intervals where
+  outcomes differ. It can miss changes between samples. Local runs
   and reusable Docker sessions preview automatically. One-shot Docker
   runs require **Preview**. Previews have independent State, send no
   actions and leave history unchanged. **Apply to editor** copies the
-  modified request. Select **Run simulation** to run it normally.
+  modified request. Select **Run locally** to run it normally.
 
 Select the file icon beside a scenario in **Scenarios** to open its policy
 in a right-hand drawer. The current scenario's icon stays visible. When the
@@ -132,13 +130,15 @@ returns different replies, as in `beneficiary-verification-offline`, the
 dialog offers ordered replay. The ZIP contains the request, observations and
 instructions for running `codel explain` offline.
 
-The **Local** mode starts with 80 cases and returns actions without delivery.
-In the top bar, open **Local** to the left of the theme menu and select
-**Docker**. This unlocks all 118 cases, including the 38 that read MySQL,
-PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse. Search and
-resource filters cover all 118 cases in either mode, including nested
-calls. For example, search for `Neo4j` or choose it under **Provider type**.
-Selecting a case marked **Docker** switches modes. Runs and previews start containers on demand.
+All 44 scenarios appear in one library. Of the 118 cases, 80 run locally
+and preview actions. The remaining 38 are marked **Docker** because they
+use MySQL, PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse.
+Playground selects the environment for each scenario. Switching back to
+a local case restores **Run locally**, even during an active Docker session.
+Selecting a case never starts a container. **Run with Docker**, **Check all** and
+fresh previews start the required services on demand. **Replay case** and
+**Replay all** work without Docker. Search and resource filters include all
+providers and nested calls. Try searching for `Neo4j`.
 The **Resources** tab in a decision shows the features evaluated and calls recorded in the
 actual execution. Select a binding or provider to inspect its declaration.
 
@@ -170,8 +170,9 @@ and compare customers `CUST-70431`, `CUST-92816` and `CUST-65297`.
 They have two, three and zero prior refund requests in the last hour.
 The third prior request triggers review of the pending refund.
 
-For Docker mode, install the Docker CLI and add `psql` to your PATH for
-PostgreSQL and RisingWave. On macOS install Colima. The first request
+For Docker cases, install the Docker CLI. The Rust simulator initializes
+PostgreSQL and RisingWave directly, so the host needs no `psql`. On macOS,
+use a running local Docker engine or install Colima. The first request
 that needs a container starts the default Colima profile if necessary.
 On Linux start the local Docker Engine at `/var/run/docker.sock`.
 The server accepts one Docker run at a time. It pulls missing images,
@@ -179,17 +180,18 @@ starts only the required services on loopback ports and loads synthetic
 data. Open the service name under **Containers** to see startup and
 cleanup times. Runs with no external dependencies need no containers.
 
-Search for **Update for an external recipient**, select it and run the simulation. The CLI
-evaluates the selected request once. Playground passes the completed
-decision to `deliver-record`. Earlier steps only prepare State.
+Search for **Update for an external recipient**, select it and choose
+**Test delivery locally**. The CLI evaluates the selected request once
+and dispatches its actions to isolated local receivers. Earlier steps
+only prepare State.
 Playground consumes the message from the temporary
-Kafka broker and compares the key, request ID, action and parameters
+Kafka broker and compares the key, execution ID, action and parameters
 with the receipt and expected payload. Expand **Consumed message** to
 inspect the event on `agent.disclosure.review`. Companion HTTP deliveries
 go to the local mock. Other actions are only shown in the decision.
 
-**Clean up after run** is the default. Choose **Reuse in this tab** to keep
-up to three service containers per tab. The least recently used service
+**Reuse in this tab** keeps up to three service containers by default.
+Choose **Clean up after run** for single-use containers. The least recently used service
 is removed when a fourth is needed. Two tabs can retain sessions at once.
 Playground checks container identity and loopback connectivity before reuse.
 It replaces stopped containers and retries failed startup once. It never
@@ -213,10 +215,39 @@ Downloaded records include requests and resource responses. Use
 synthetic data. Press Ctrl-C in the terminal to stop the app.
 
 To reuse a CLI built from this checkout and select another port, run
-`./scripts/start.sh --cli ./target/debug/codel --port 4180`.
+`./target/debug/codel playground --examples --port 4180`.
 Run `npm --prefix web run design:check` for the shared control, theme and
 date format checks. Run `npm --prefix web test` for the complete suite,
 including integration tests against the CLI.
+
+### Develop the Playground
+
+Use Node.js 22.13 or later, npm and stable Rust with Cargo. From the repository
+root, install dependencies once and again when the lockfile changes.
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+The command builds the debug CLI from this checkout, starts the built-in
+examples on a free loopback port and opens Vite at `127.0.0.1:5173` or the
+next available port. Standalone `codel playground` defaults to 3200.
+Use `npm --prefix web run dev -- --no-open` to print the private development
+link without opening a tab. Use the full link to start a new browser session.
+Press Ctrl+C to stop Vite and the Rust backend.
+
+- Save CSS or a React component under `web/src/` to see changes in the
+  browser. React Fast Refresh can preserve component state. Changes to
+  the entry point or modules with mixed exports can reload the page.
+- Saving Rust sources in workspace packages triggers a Cargo rebuild.
+  The current backend stays up if the build fails. After a successful
+  restart the page reloads and the new backend starts with empty run history.
+  Save drafts and export runs you want to keep before changing Rust.
+- The examples come from the CLI's embedded assets. To update those assets
+  after editing example files, run `npm --prefix web run build` and
+  `python3 scripts/bundle_playground.py`, then restart the development command.
+  Frontend edits alone need no bundling or global CLI installation.
 
 ## Steps
 
@@ -349,6 +380,7 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Add the embedded Playground workflow and its simulator. |
 | 2026-12-26 | Document Playground, session reuse, test data isolation, decision analysis and downloadable examples. |
 | 2026-12-25 | Document the web simulator, Docker mode, Kafka delivery, policy navigation and offline replay. |
 | 2026-12-22 | Select cases by stable ID. |

@@ -10,7 +10,7 @@ function targetsFor(run: Run, action: string) {
     const receipt = run.receipts?.find(r => r.provider === target.provider && r.action === action)
     const kafka = receipt && run.deliveries?.find(d => d.message.delivery_id === receipt.delivery_id)
     const http = receipt && run.http?.[receipt.delivery_id]
-    const status = receipt?.status ?? (run.mode === "docker" ? "UNKNOWN" : "PREVIEW")
+    const status = receipt?.status ?? (!run.replay && (run.mode === "docker" || run.deliveryTest) ? "UNKNOWN" : "PREVIEW")
     return { target, receipt, kafka, http, status: kafka && status === "SUCCEEDED" ? "VERIFIED" : status }
   })
 }

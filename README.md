@@ -72,9 +72,8 @@ export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-Keep this checkout for the [terminal examples](#try-codel-in-your-terminal)
-and [Web Playground](#try-codel-playground). Python and Node.js are optional
-for the CLI itself.
+Keep the checkout for the [terminal examples](#try-codel-in-your-terminal).
+The native CLI and [Playground](#try-codel-playground) run without Python or Node.js.
 
 ### Install a prebuilt binary
 
@@ -150,7 +149,7 @@ independently of the [CLI and SDK release](version.json).
 
 ### Get the example files
 
-The terminal scenarios and Web Playground live in the repository.
+The interactive terminal scripts live in the repository.
 If you built from source, return to your `Codel` directory. If you
 installed a binary and have no checkout, use Git to get the examples.
 
@@ -199,40 +198,60 @@ covers setup and automatic cleanup.
 
 ## Try Codel Playground
 
-[Codel Playground](web/) is a local web app for trying policies with
-synthetic data. It calls the CLI on demand over standard input and output.
-**Local** mode runs 80 cases without Docker and previews actions without
-sending them.
-
-On macOS or Linux, install Bash, Python 3.11+, Node.js 22.13+ and npm.
-[Get the example files](#get-the-example-files) if needed, then run this
-command from the `Codel` directory.
+The native CLI includes the web app, Rust server and 118 example cases.
+To try the examples from any directory, run
 
 ```sh
-./scripts/start.sh
+codel playground --examples
 ```
 
-The script starts only the web app. It installs web dependencies on first
-use and looks for `codel` on your `PATH`. If the CLI is missing or
-incompatible, the script [builds it from source](#build-from-github).
-You can also choose a port or specify a compatible CLI explicitly.
+The server listens on `127.0.0.1:3200` by default and picks a free port if
+3200 is busy. To choose a port, run `codel playground --examples --port 4180`.
+If the browser does not open, use the full URL printed in the terminal.
+Keep that link private. Select **简体中文** in the language menu
+to switch from English to Chinese. Press Ctrl+C to stop the server.
+If your release lacks this command, [build from GitHub](#build-from-github).
+
+### Choose a policy
+
+Run `codel playground` in a policy directory or a repository containing
+`policies/` and `config/`. In an empty directory it opens the built-in examples.
+From the parent directory of the [starter policy](#run-your-first-decision),
+run `codel playground -p demo` to open it directly.
+
+To edit your own copy of the examples, export them to a new or empty
+directory, then open it as a repository.
 
 ```sh
-./scripts/start.sh --port 4180
-./scripts/start.sh --cli "$HOME/.corint/bin/codel"
+codel playground --export-examples my-lab
+codel playground --repo my-lab
 ```
 
-Open the URL printed in the terminal (default [http://127.0.0.1:3200](http://127.0.0.1:3200)).
-The interface defaults to English. Select **简体中文** in the language menu
-to switch to Chinese. Press Ctrl+C to stop the server. Run `./quickstart.sh`
-separately for the interactive terminal examples.
+[Local projects](docs/cli/README.md#offline-playground), including exported
+copies, open offline by default. Edits in the browser leave source files
+unchanged. See [live project setup](docs/cli/README.md#live-playground)
+before connecting a trusted project to test services.
+
+### Simulate or replay a case
+
+Built-in examples use fresh synthetic data by default. Playground selects
+the environment for each scenario. **Run locally** covers 80 cases without
+a checkout, Python, Node.js or Docker. The other 38 show **Run with Docker**.
+Selecting a case alone never starts containers.
+
+Choose **Replay case** to use recorded time and responses without starting
+services. After editing the request or policy, choose **Use recorded data**
+to try the change against those responses. **Run history → Replay** uses
+the saved request and policy draft. Replays never deliver actions.
+To disable live simulation for the whole session, run
+`codel playground --examples --offline`.
 
 ### See why $1 changes a decision
 
 1. Select **Credit Risk → Loan affordability check → Low debt burden**.
    Click the book icon to open the **Scenario guide**. Suppose the applicant
    earns $10,000 a month and already pays $2,000 a month toward other loans.
-2. Set `installment` to `2000` and select **Run simulation**. Monthly payments
+2. Set `installment` to `2000` and select **Run locally**. Monthly payments
    reach exactly 40% of income. **Overview** shows `APPROVE`.
 3. Change `installment` to `2001` and run again. **Compare** shows what
    changed. In **Trace**, open decision row 4 to see the strict `> 40%`
@@ -262,20 +281,39 @@ temporary copy. **Check all** tests every case in the current scenario.
 
 ### Try Docker services
 
-Switch **Local** to **Docker** to access all 118 cases across 44 scenarios.
-Install the Docker CLI and either Colima on macOS or Docker Engine on Linux.
-PostgreSQL and RisingWave also require `psql`. Playground starts Colima
-and the required containers on demand and shows their status.
+Select a Docker case and choose **Run with Docker**. Selecting a case alone
+does not start containers. **Replay all** checks a whole Docker scenario from recordings.
+Install the Docker CLI and start the local Docker engine. On macOS,
+Playground can also start Colima on demand. The CLI initializes each
+container and shows its status. No host database clients are required.
 
 Open **Resources** to inspect bindings and edit test data. Search for
 **Redis** to try device scoring or **ClickHouse** to count recent refunds.
-Run **Update for an external recipient** in Docker mode, then open **Actions**
+Choose **Update for an external recipient** and **Test delivery locally**, then open **Actions**
 to inspect the message read back from the temporary Kafka broker.
 
 By default, **Reuse in this tab** keeps containers until you select **End
 session** or the session is idle for ten minutes. To remove containers after each run,
 choose **Clean up after run**. See the [Playground guide](docs/guides/quickstart.md#codel-playground)
 for more examples.
+
+### Develop the Playground
+
+To change the Playground itself, use Node.js 22.13+, npm and stable Rust
+with Cargo. From the repository root, install dependencies once and again
+when the lockfile changes, then start development.
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Vite opens the built-in examples on port 5173 or the next free port.
+The command builds and starts the Rust backend on a separate free port.
+React and CSS edits update in the browser. Saving Rust code triggers a
+rebuild and reloads the page on success. No global CLI reinstall
+is needed. See the [development guide](docs/guides/quickstart.md#develop-the-playground)
+to update bundled examples or export runs before a restart.
 
 ## Use the SDKs
 

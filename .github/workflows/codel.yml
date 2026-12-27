@@ -21,15 +21,16 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm --prefix web ci
       - run: npm --prefix web run build
+      - run: python3 scripts/bundle_playground.py --check
       - run: npm --prefix web test
       - name: Check Docker recovery, isolation and delivery
         env:
           CODEL_WEB_DOCKER_TEST: '1'
         run: |
           python3 -m unittest \
-            web.test_server.SimulatorTests.test_docker_session \
-            web.test_server.SimulatorTests.test_docker_lookup_and_aggregate \
-            web.test_server.SimulatorTests.test_docker_failure_and_edited_delivery
+            scripts.test_playground.SimulatorTests.test_docker_session \
+            scripts.test_playground.SimulatorTests.test_docker_lookup_and_aggregate \
+            scripts.test_playground.SimulatorTests.test_docker_failure_and_edited_delivery
   verify:
     runs-on: ubuntu-latest
     steps:

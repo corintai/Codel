@@ -1,7 +1,26 @@
 // Call only after validating the JSON. Preserve literals when formatting
 // and checking drafts so the browser does not normalize CLI input.
-export function jsonTokens(source: string) {
+function jsonTokens(source: string) {
   return source.match(/"(?:\\.|[^"\\])*"|[^\s{}\[\],:"]+|[{}\[\],:]/g) ?? []
+}
+
+// Keep literals intact when formatting. Parsing and reserializing would round large integers.
+export function formatJson(source: string, inline = false) {
+  let depth = 0
+  let output = ""
+  const tokens = jsonTokens(source)
+  const newline = () => inline ? " " : "\n" + "  ".repeat(depth)
+  tokens.forEach((token, index) => {
+    if (token === "{" || token === "[") {
+      depth++
+      output += token + (inline || ["}", "]"].includes(tokens[index + 1]) ? "" : newline())
+    } else if (token === "}" || token === "]") {
+      depth--
+      output += (inline || ["{", "["].includes(tokens[index - 1]) ? "" : newline()) + token
+    } else if (token === ",") output += "," + newline()
+    else output += token === ":" ? ": " : token
+  })
+  return output
 }
 
 // JSON.parse collapses duplicate keys and can round a long numeric token

@@ -56,6 +56,11 @@ else
 fi
 (cd "$work/policy demo" && "$cli" test)
 (cd "$work/policy demo" && "$cli" execute)
+# Backfilled archives can predate Playground even when they bundle the spec.
+if ! "$registry" && [[ $version = "$current" ]]; then
+  "$cli" playground --export-examples "$work/offline examples"
+  "$cli" repo validate "$work/offline examples" >/dev/null
+fi
 if "$cli" invalid-command >/dev/null 2>&1; then
   echo 'The npm CLI failed to forward the exit status' >&2
   exit 1
