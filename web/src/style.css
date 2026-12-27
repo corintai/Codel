@@ -200,13 +200,8 @@ dialog aside { position: static; height: auto; flex: 1; min-height: 0; padding-t
   .editor .cm-scroller { font-size: 12px }
   .tools { gap: 8px }
 }
-@media (min-width: 370px) and (max-width: 459px) {
-  header .run-mode .design-select { padding-inline: 4px; gap: 4px }
-  header .run-mode .design-select > svg:first-child { display: none }
-}
 @media (max-width: 369px) {
   header .design-select.compact { width: 32px; justify-content: center; padding: 0 }
-  header .run-mode .design-select > :not(:first-child) { display: none }
 }
 @container (max-width: 520px) {
   .tabs { justify-content: space-between; gap: 6px }

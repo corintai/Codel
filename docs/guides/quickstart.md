@@ -15,8 +15,8 @@ The English menus show what each scenario checks and which Pipeline runs.
 ## Codel Playground
 
 Start with `codel playground --examples` to browse all 118 cases.
-Choose a scenario, edit the request and select **Run simulation**. Use
-**Policy → Edit** to try a temporary change. Open **Compare** for regression
+Edit the request and select **Run locally** or **Run with Docker** as shown for that scenario. To try a temporary change,
+choose **View policy** beside the scenario, then **Edit**. Open **Compare** for regression
 tests and patches. **Get code** downloads a replayable project. Treat downloads
 and the launch URL as private. Stop the server with Ctrl+C.
 
@@ -49,7 +49,7 @@ select **Syntax** to open the specification for the current file.
 The page starts by running **Low debt burden**. Follow the three tips to
 change the installment, run again and inspect the comparison at 60%.
 You can dismiss the tips and reopen them in the first scenario's guide. Change
-`installment` from `1000` to `4000`, select **Run simulation**, then open
+`installment` from `1000` to `4000`, select **Run locally**, then open
 **Compare** to see where the trace diverges.
 
 Inspect the last run or try a different input.
@@ -69,7 +69,7 @@ Inspect the last run or try a different input.
   and reusable Docker sessions preview automatically. One-shot Docker
   runs require **Preview**. Previews have independent State, send no
   actions and leave history unchanged. **Apply to editor** copies the
-  modified request. Select **Run simulation** to run it normally.
+  modified request. Select **Run locally** to run it normally.
 
 Select the file icon beside a scenario in **Scenarios** to open its policy
 in a right-hand drawer. The current scenario's icon stays visible. When the
@@ -132,8 +132,10 @@ instructions for running `codel explain` offline.
 
 All 44 scenarios appear in one library. Of the 118 cases, 80 run locally
 and preview actions. The remaining 38 are marked **Docker** because they
-use MySQL, PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse. Selecting
-a case never starts a container. **Run with Docker**, **Check all** and
+use MySQL, PostgreSQL, RisingWave, Neo4j, Redis or ClickHouse.
+Playground selects the environment for each scenario. Switching back to
+a local case restores **Run locally**, even during an active Docker session.
+Selecting a case never starts a container. **Run with Docker**, **Check all** and
 fresh previews start the required services on demand. **Replay case** and
 **Replay all** work without Docker. Search and resource filters include all
 providers and nested calls. Try searching for `Neo4j`.

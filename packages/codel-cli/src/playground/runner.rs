@@ -17,6 +17,24 @@ impl Run {
     }
 }
 
+// The editor lays out each request independently of the surrounding cases.json.
+// Compare without decoding numbers or discarding spaces inside string literals.
+fn json_content(source: &str) -> impl Iterator<Item = u8> + '_ {
+    let (mut quoted, mut escaped) = (false, false);
+    source.bytes().filter(move |&byte| {
+        if escaped {
+            escaped = false;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if quoted {
+            escaped = byte == b'\\';
+        } else if byte.is_ascii_whitespace() {
+            return false;
+        }
+        true
+    })
+}
+
 pub fn execute(project: &Project, body: &V, base: Option<&Run>) -> Result<(Run, V)> {
     let domain = body["domain"].as_str().context("missing domain")?;
     let set = project.sets.get(domain).context("unknown policy set")?;
@@ -41,7 +59,9 @@ pub fn execute(project: &Project, body: &V, base: Option<&Run>) -> Result<(Run, 
         files.extend(draft.clone());
         set.compile(&files)?
     };
-    let original = source == example["source"] && body["ignoreRecord"] != true;
+    let input = example["source"].as_str().context("missing case source")?;
+    let original = body["ignoreRecord"] != true
+        && (source == input || json_content(source).eq(json_content(input)));
     let mut mode = "offline";
     let mut as_of = project.as_of;
     let mut observations = vec![];
@@ -65,7 +85,6 @@ pub fn execute(project: &Project, body: &V, base: Option<&Run>) -> Result<(Run, 
         let record: Record = codel::strict_json(raw.as_bytes())?;
         set.policy
             .check_record_numbers(raw.as_bytes(), &["facts"], &record)?;
-        let input = example["source"].as_str().unwrap();
         ensure!(
             codel::same_value(&set.policy.parse_facts(input.as_bytes())?, &record.facts),
             "record request mismatch"
@@ -229,5 +248,22 @@ pub(super) fn plan(policy: &Policy, doc: &V, result: &mut V) {
             result["problem"] = json!("planning");
             result["error"] = json!(e.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_content;
+
+    #[test]
+    fn only_layout_whitespace_is_ignored_for_replay() {
+        let raw = r#"{"text":"a \" b\\","id":9007199254740993}"#;
+        let pretty = r#"{
+          "text": "a \" b\\",
+          "id": 9007199254740993
+        }"#;
+        assert!(json_content(raw).eq(json_content(pretty)));
+        assert!(!json_content(raw).eq(json_content(&pretty.replace(" b", "b"))));
+        assert!(!json_content(raw).eq(json_content(&pretty.replace("993", "992"))));
     }
 }

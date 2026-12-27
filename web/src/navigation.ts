@@ -86,7 +86,11 @@ function decode(part: string) {
   try { return decodeURIComponent(part) } catch { return "" }
 }
 
-export function readRoute(hash: string, catalog: Catalog, fallback?: Selection & { mode: string }, runs: Run[] = []): Route {
+export function scenarioMode({ scenario }: Selection) {
+  return scenario.containers.length ? "docker" : "local"
+}
+
+export function readRoute(hash: string, catalog: Catalog, fallback?: Selection, runs: Run[] = []): Route {
   const [pathname, query] = hash.slice(1).split("?")
   const params = new URLSearchParams(query)
   const get = (key: string) => params.get(key) ?? ""
@@ -102,7 +106,7 @@ export function readRoute(hash: string, catalog: Catalog, fallback?: Selection &
   const scenario = domain.groups.find(s => !s.containers.length) ?? domain.groups[0]
   const match = resolve(domainId, pipeline, caseId)
   const selected = match ?? fallback ?? { domain, scenario, example: scenario.examples[0] }
-  const mode = selected.scenario.containers.length ? "docker" : "local"
+  const mode = scenarioMode(selected)
   const provider = parts.map(decode)
   const page = resources ? (catalog.domains.some(d => d.id === provider[0]) && /^provider\.[\w.-]+$/.test(provider[1])
     ? provider.slice(0, 2).join("/") : "") : undefined

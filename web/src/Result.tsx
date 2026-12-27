@@ -9,7 +9,7 @@ import {
   Download, LoaderCircle, RotateCcw, SearchCheck, SlidersHorizontal,
 } from "lucide-react"
 import { isEdited, sameValue } from "./request"
-import { format, pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
+import { pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
 import Actions, { ActionSummary } from "./Actions"
 import { ConditionChanges } from "./ConditionChanges"
 import { Trace } from "./Trace"
@@ -101,7 +101,7 @@ function Overview({ run, view, openAction }: {
 }
 
 function fixtureText(sample: Run["example"]) {
-  const { request, name_en, id, ...rest } = sample
+  const { request, source, translations, evidence, name_en, id, ...rest } = sample
   return pretty(rest)
 }
 
@@ -344,7 +344,7 @@ function Failure({ run }: { run: Run }) {
     } catch { /* Non-JSON stderr is displayed verbatim. */ }
   }
   const diagnostics = run.error && (jsonError
-    ? <JsonBlock compact label={t("Diagnostics", "诊断信息")} source={format(run.error)}/>
+    ? <JsonBlock compact label={t("Diagnostics", "诊断信息")} source={run.error}/>
     : <pre>{run.error}</pre>)
   return <div role="alert" className="failure">
     <h3>{run.record ? t("Decision preserved", "已保留决策结果") : t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
@@ -369,9 +369,9 @@ function Failure({ run }: { run: Run }) {
 }
 
 function rawResponse(run: Run) {
-  if (run.responseJson) return format(run.responseJson)
+  if (run.responseJson) return run.responseJson
   // Runs saved before the response contract only have a local record.
-  return run.recordJson ? format(run.recordJson) : pretty(run.record)
+  return run.recordJson ?? pretty(run.record)
 }
 
 

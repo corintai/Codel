@@ -329,18 +329,18 @@
     "examples/test/security/neo4j/session_links.cypher": "6733720c0a1297e06ada39a02027c42b1edda7a671e65a1b266a94641a72d713"
   },
   "web": {
-    "assets/Editor-C6-ty0MB.js": "c514d2057139914e19d8844c4d38d2889fa8ebe1b353fd64ee714ad273413c66",
-    "assets/PlaygroundGuide-DsAjkoiZ.js": "2550a58b27e8a1993352208665c555e01127511f576a9763c7b8aa9e3631de23",
-    "assets/PolicyDrawer-B6nFvVel.js": "70a2c0ab23dd5a9cc2348d1b2ec9d649ab66b70c7b5c55d035ed6d199b9673bf",
+    "assets/Editor-CqcZLtz9.js": "4a67d50e33fca731c9a74f53e3ccd3802fff9399c3beb521cc2c3435ffe492a5",
+    "assets/PlaygroundGuide-CI6aOVkA.js": "ac3dd71bda73e71e40073e93e56cc6b4f0db91d1af39d13190d39d406d28791f",
+    "assets/PolicyDrawer-Bv_t5j0F.js": "87357986142c7ae1468b27e152d0d0c660c07aab9c9e0746b82565673c8852da",
     "assets/PolicyDrawer-Cv32yIM0.css": "52c229f39a04466b91165294ec8bc8efe6ded6a0edac25430282746ff0393592",
-    "assets/ResourcesPage-SjJxxLxo.js": "9b814f4bc9bc8a353ab1e6adea8c1e44d00c999bc1b57734e7990cd6400cc34b",
-    "assets/WhatIf-CiliX4cu.js": "1d67b20f4f16e0b04dc9306bfd28d692e47eae36580a6072e1b568ec9108651e",
+    "assets/ResourcesPage-Ccxh925f.js": "903cd3ff4bb5196348f4ba9210d74180c8667f1eb3b13ac7835e15d1152b7686",
+    "assets/WhatIf-BKU70dP3.js": "15b504e7a5e5e717c9bbbc0f1e2019268d3dcfe0c4edc435ccb857defd790aca",
     "assets/codel-icon-BYrcbIUL.png": "36bdc77f6168cec13debac4cf1f29f6255cb28b19239144d67c9552b35123699",
     "assets/codel-logo-B6kJYmNn.png": "42b6ba508104fcdc13b453af4342aa13752f20901738c7bdbb35846357b95b5f",
-    "assets/index-BkSbXW4A.js": "61e415bf1f63b0fddf9e09645081a291c37b502fc12e528586cbe19cce9692f1",
-    "assets/index-D53HvD_r.js": "8f264e68b28d99c89ca075877f960c6deb7838f69b6a01a17cb36d3b7c4cd4ee",
-    "assets/index-TxVg3qT3.css": "3555e2be7acdff66e5c734de28252f05213517a668b3a0e43b109ad7468170f2",
-    "assets/reference-U2T-rtfn.js": "16e99ba8f0006160916ebfabbc05f3f8e367864c0b8204f32545368ff9ca9915",
-    "index.html": "e270408036280373d7ef47d43324389e86f3cb9665a54970e54a53d7fe39425c"
+    "assets/index-CVRuqd1M.css": "675290715613174cb30e2f03610ab7ea991a036b78b74293b4ae87ed81ce9acc",
+    "assets/index-MRL7Oxu0.js": "99dcb69ac7ca0297c666bfed1a753e8f999a25adf1f359f7c97425599f2a5253",
+    "assets/index-ig2pXtee.js": "c6ef41ca6164ab558982eb4daebfbd38451caf5760a5873ab85245e7dec59cf9",
+    "assets/reference-s2aCVZR8.js": "b5f8d053a4314652951b205142593fc5c92553591787958241fb4f7ffa354fea",
+    "index.html": "9f5bc2d3e7e38b7a561943528b44329d18bc8c0e6a168d282246c9411d843cd8"
   }
 }

@@ -1,7 +1,8 @@
-import { lazy, memo, Suspense, useEffect, useState } from "react"
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react"
 import { Check, ChevronDown, ChevronRight, Copy } from "lucide-react"
 import { DesignButton, DesignIconButton } from "./design"
 import { JsonSnippet, JsonTokens } from "./Json"
+import { formatJson } from "../request"
 import { useLabels } from "../model"
 
 const ResponseViewer = lazy(() => import("../Editor").then(m => ({ default: m.ResponseViewer })))
@@ -10,7 +11,7 @@ export function JsonValue({ value }: { value: unknown }) {
   if (value === undefined) return <>—</>
   if (value === null || typeof value !== "object")
     return <span className={typeof value === "string" ? "json-string" : "json-literal"}>{JSON.stringify(value)}</span>
-  return <InlineCollection source={JSON.stringify(value)}/>
+  return <InlineCollection source={formatJson(JSON.stringify(value), true)}/>
 }
 
 function InlineCollection({ source }: { source: string }) {
@@ -51,10 +52,11 @@ export function CopyJson({ read, label, iconOnly = false, disabled }: {
   </DesignButton>
 }
 
-export const JsonBlock = memo(function JsonBlock({ source, label, copyLabel, compact }: {
+export const JsonBlock = memo(function JsonBlock({ source: raw, label, copyLabel, compact }: {
   source: string; label: string; copyLabel?: string; compact?: boolean
 }) {
   const { t } = useLabels()
+  const source = useMemo(() => formatJson(raw), [raw])
   return <Suspense fallback={<JsonSnippet source={source}/>}>
     <ResponseViewer source={source} label={label} compact={compact}
       fold={t("Collapse all", "全部折叠")} expand={t("Expand all", "全部展开")}>

@@ -219,9 +219,11 @@ never delivers actions or writes to the source project.
 
 ### Simulate with test services
 
-The 118 built-in cases share one library. **Run simulation** uses fresh
+The 118 built-in cases share one library. **Run locally** uses fresh
 synthetic data by default. The native CLI can run 80 cases locally without
-a checkout, Python or Node.js. The other 38 show a Docker label.
+a checkout, Python or Node.js. Playground picks the environment for each
+scenario. For the remaining 38 cases the button changes to **Run with Docker**.
+Containers start only when needed, never just by selecting a case.
 Choose **Replay case** to use recorded time and responses without starting
 services. **Run history → Replay** reproduces a saved run with its original
 request and policy draft. Neither replay sends actions.
@@ -242,7 +244,7 @@ separately for the interactive terminal examples.
 1. Select **Credit Risk → Loan affordability check → Low debt burden**.
    Click the book icon to open the **Scenario guide**. Suppose the applicant
    earns $10,000 a month and already pays $2,000 a month toward other loans.
-2. Set `installment` to `2000` and select **Run simulation**. Monthly payments
+2. Set `installment` to `2000` and select **Run locally**. Monthly payments
    reach exactly 40% of income. **Overview** shows `APPROVE`.
 3. Change `installment` to `2001` and run again. **Compare** shows what
    changed. In **Trace**, open decision row 4 to see the strict `> 40%`

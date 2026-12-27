@@ -1,4 +1,3 @@
-import { jsonTokens } from "./request"
 import { term } from "./labels"
 import { createContext, useContext } from "react"
 import type { Dependency, PolicyIndex } from "./policyIndex"
@@ -221,23 +220,4 @@ export function searchHaystack(d: Domain, s: Scenario, c: Example) {
     s.pipeline, s.title_en, s.legacy_title, s.hint_en, zhScenario?.[0], zhScenario?.[1],
     c.id, c.name_en, c.coverage_name, c.translations === false ? "" : zh.cases[c.id], c.expected?.outcome ?? "", term(c.expected?.outcome ?? "", "zh-CN"), term(c.expected?.outcome ?? "", "en-US"),
   ].filter(Boolean).join("\n").toLowerCase()
-}
-
-// Keep literals intact when formatting. Parsing and reserializing would round large integers.
-export function format(source: string) {
-  let depth = 0
-  let output = ""
-  const tokens = jsonTokens(source)
-  const newline = () => "\n" + "  ".repeat(depth)
-  tokens.forEach((token, index) => {
-    if (token === "{" || token === "[") {
-      depth++
-      output += token + (["}", "]"].includes(tokens[index + 1]) ? "" : newline())
-    } else if (token === "}" || token === "]") {
-      depth--
-      output += (["{", "["].includes(tokens[index - 1]) ? "" : newline()) + token
-    } else if (token === ",") output += "," + newline()
-    else output += token === ":" ? ": " : token
-  })
-  return output
 }

@@ -1,4 +1,5 @@
 import { api, offline } from "./api"
+import { ReloadProject } from "./Offline"
 import { PolicyEdit } from "./PolicyEdit"
 import type { Preview } from "./navigation"
 import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider"
@@ -181,11 +182,11 @@ function SourceView({ index, file, current, jump, references, preview, request }
   </div>
 }
 
-export default function PolicyDrawer({ preview, change, domain, failed, refresh, close, choose, run, source, busy, original, tryDraft }: {
+export default function PolicyDrawer({ preview, change, domain, failed, refresh, close, choose, run, source, busy, dirty, original, tryDraft }: {
   original?: PolicyIndex; tryDraft?: (file: string, value: string) => void
   preview: Preview; change: (patch: Partial<Preview>) => void
   domain: Domain; failed: boolean; refresh: () => void; close: () => void
-  choose: (s: Scenario) => void; run?: Run; source: string; busy: boolean
+  choose: (s: Scenario) => void; run?: Run; source: string; busy: boolean; dirty: boolean
 }) {
   const { index } = useContext(PolicyContext)
   const { t, domainName, title } = useLabels()
@@ -303,7 +304,8 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
             onClick={() => edit(current.file)}>{t("Edit", "编辑")}</DesignButton>}
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
             onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>
-          <DesignIconButton label={t("Refresh files", "刷新策略文件")} onClick={reload}><RefreshCw/></DesignIconButton>
+          {offline ? <ReloadProject busy={busy} dirty={dirty || isEditing}/> :
+            <DesignIconButton label={t("Refresh files", "刷新策略文件")} onClick={reload}><RefreshCw/></DesignIconButton>}
           <DesignIconButton label={t("Copy YAML", "复制源码")} onClick={() => copy(file.source)}><Copy/></DesignIconButton>
         </div>
         <div className="source-status">

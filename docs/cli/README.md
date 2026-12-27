@@ -439,8 +439,9 @@ repository.
 
 The server listens on 127.0.0.1. Port 3200 falls back to a free port when
 busy. An explicit busy port fails. Use the private launch URL printed by
-the CLI. Session credentials expire when the process exits. Reload reads
-the project again and replaces the snapshot only after successful validation.
+the CLI. Session credentials expire when the process exits. For local projects,
+open **View policy** beside the scenario, then choose **Reload project**.
+The server replaces the snapshot only after it validates the files.
 Download drafts before reloading. The last 20 runs are available for up to
 30 minutes within a 32 MiB server history limit.
 

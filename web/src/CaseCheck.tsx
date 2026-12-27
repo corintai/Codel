@@ -1,4 +1,5 @@
 import { api } from "./api"
+import { formatJson } from "./request"
 import { useEffect, useRef, useState } from "react"
 import { DesignButton, DesignDialog } from "./components/design"
 import { JsonBlock } from "./components/JsonView"
@@ -7,6 +8,13 @@ import { pretty, useLabels, type Overrides, type ResponseData, type Selection } 
 import type { Session } from "./session"
 
 type Check = { id: string; passed: boolean | null; detail?: string }
+
+function diagnostic(text: string) {
+  try {
+    JSON.parse(text)
+    return formatJson(text)
+  } catch { return text }
+}
 
 export default function CaseCheck({ selected, mode, fixtures, session, busy, draft }: {
   selected: Selection; mode: string; fixtures: Overrides; session: Session; busy: boolean; draft?: Record<string,string>
@@ -36,7 +44,7 @@ export default function CaseCheck({ selected, mode, fixtures, session, busy, dra
         if (!response.ok) throw Error("HTTP " + response.status)
         const data: ResponseData = docker ? await readJob(response, () => {}) : await response.json()
         const passed = data.checks.some(c => c.passed === null) ? null : data.checks.length > 0 && data.checks.every(c => c.passed === true)
-        rows.push({ id: example.id, passed, detail: data.error ?? data.problem ?? (passed ? undefined : pretty({
+        rows.push({ id: example.id, passed, detail: data.error ? diagnostic(data.error) : data.problem ?? (passed ? undefined : pretty({
           expected: example.expected, actual: data.record?.result.Ok, checks: data.checks,
         })) })
       } catch (e) { rows.push({ id: example.id, passed: false, detail: String(e) }) }

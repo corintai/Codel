@@ -1,3 +1,5 @@
+import { formatJson } from "./request"
+
 // Every view uses the same authenticated, snapshot-scoped Rust API.
 // The server advertises synthetic providers only for its own bundled examples.
 export let offline = true
@@ -26,7 +28,12 @@ export async function api(path: string, options: RequestInit = {}) {
     for (const domain of data.domains) {
       for (const group of domain.groups) {
         group.translations = domain.translations
-        for (const example of group.examples) example.translations = domain.translations
+        for (const example of group.examples) {
+          example.translations = domain.translations
+          // Raw requests retain the indentation of their enclosing suite.
+          // Normalize once, before the editor, reset and scenario checks share them.
+          if (example.source) example.source = formatJson(example.source)
+        }
       }
     }
     return Response.json(data)

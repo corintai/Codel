@@ -4,21 +4,26 @@ import { DesignButton, DesignIconButton } from "./components/design"
 import { downloadOffline, post } from "./api"
 import { useLabels, type Catalog, type Run, type Selection } from "./model"
 
-export function ProjectInfo({ catalog, selected, busy, dirty, run }: {
-  catalog: Catalog; selected: Selection; busy: boolean; dirty: boolean; run?: Run
+export function ProjectInfo({ catalog, selected, run }: {
+  catalog: Catalog; selected: Selection; run?: Run
 }) {
   const { t } = useLabels()
-  const [loading, setLoading] = useState(false)
   const source = catalog.origin === "examples" ? t("Built-in examples", "内置示例")
     : catalog.origin === "policy" ? t("Local policy", "本地策略") : t("Local repository", "本地仓库")
   const mode = run?.evidence ?? selected.example.evidence
   const data = mode === "frozen" ? t("Frozen", "冻结试算")
     : run?.replay || mode === "history" || mode === "replay" ? t("Replay", "回放")
-    : run?.deliveryTest ? t("Test delivery", "测试投递")
-    : catalog.capabilities?.simulator ? (selected.scenario.containers.length ? "Docker" : t("Local simulation", "本地模拟"))
     : catalog.capabilities?.live ? t("Live", "实时")
     : mode === "record" ? t("Replay", "记录回放")
     : mode === "fixture" ? t("Fixture", "模拟数据") : t("Offline", "离线")
+  return <div className="offline-mode" title={[source, selected.domain.id, selected.domain.revision, selected.domain.catalogRevision, catalog.snapshot].filter(Boolean).join("\n")}>
+    <small>{source} · {data} <code>{selected.domain.revision?.slice(0, 7)}</code></small>
+  </div>
+}
+
+export function ReloadProject({ busy, dirty }: { busy: boolean; dirty: boolean }) {
+  const { t } = useLabels()
+  const [loading, setLoading] = useState(false)
   async function reload() {
     if (dirty && !confirm(t("Reload discards your request and policy drafts. Download changes first. Continue?",
       "刷新会丢弃请求和策略草稿，请先下载需要保留的修改。继续刷新吗？"))) return
@@ -31,10 +36,8 @@ export function ProjectInfo({ catalog, selected, busy, dirty, run }: {
     } catch (e) { alert(String(e)) }
     finally { setLoading(false) }
   }
-  return <div className="run-mode offline-mode" title={[selected.domain.id, selected.domain.revision, selected.domain.catalogRevision, catalog.snapshot].filter(Boolean).join("\n")}>
-    <small>{source} · {data} <code>{selected.domain.revision?.slice(0, 7)}</code></small>
-    <DesignIconButton disabled={busy || loading} label={t("Reload project", "刷新项目")} onClick={() => void reload()}><RefreshCw size={15}/></DesignIconButton>
-  </div>
+  return <DesignIconButton disabled={busy || loading} label={t("Reload project", "刷新项目")}
+    onClick={() => void reload()}><RefreshCw/></DesignIconButton>
 }
 
 export function Downloads({ run }: { run: Run }) {

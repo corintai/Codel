@@ -15,14 +15,14 @@ import {
   BookOpen, FileCode, X, Terminal, Trash2, Database, ChevronLeft, Monitor, Sun, Moon,
 } from "lucide-react"
 import logo from "../../assets/brand/codel-logo.png"
-import { checkRequest, isEdited } from "./request"
+import { checkRequest, formatJson, isEdited } from "./request"
 import {
-  filterLibrary, format, Language, pretty, useLabels,
+  filterLibrary, Language, pretty, useLabels,
   type Catalog, type Overrides, type Progress, type Run, type Selection,
 } from "./model"
 import CaseCheck from "./CaseCheck"
 import Result from "./Result"
-import { MenuContext, readRoute, routeHash, type Route, type ResultTab } from "./navigation"
+import { MenuContext, readRoute, routeHash, scenarioMode, type Route, type ResultTab } from "./navigation"
 import { DockerStatus, readJob } from "./DockerStatus"
 import { PolicyContext, Source, usePolicies } from "./links"
 import { indexPolicy, type PolicyIndex } from "./policyIndex"
@@ -144,7 +144,7 @@ function Library({
   </aside>
 }
 
-type HeaderProps = { page?: string; navigate: (page?: string) => void; runMode?: React.ReactNode }
+type HeaderProps = { page?: string; navigate: (page?: string) => void }
 
 function Playground({ catalog, renderHeader }: {
   catalog: Catalog; renderHeader: (props: HeaderProps) => React.ReactNode
@@ -198,8 +198,9 @@ function Playground({ catalog, renderHeader }: {
   const [running, setBusy] = useState(false)
   const busy = running || session.ending
   const [run, setRun] = useState<Run | undefined>(initialRun)
-  const replaying = !!run?.replay || run?.evidence === "replay" || run?.evidence === "frozen"
-  const showDocker = docker || !!progress || !!run?.deliveryTest
+  const replaying = !running && (!!run?.replay || run?.evidence === "replay" || run?.evidence === "frozen")
+  const testingDelivery = running ? !docker && !!progress : !!run?.deliveryTest
+  const showDocker = docker || testingDelivery
   const [history, setHistory] = useState<Run[]>(restored?.history ?? [])
   useEffect(() => {
     if (!remember) return
@@ -241,7 +242,7 @@ function Playground({ catalog, renderHeader }: {
   useLayoutEffect(() => {
     function restoreLocation() {
       if (location.hash === routeHash(route)) return
-      const next = readRoute(location.hash, catalog, { ...selected, mode }, history)
+      const next = readRoute(location.hash, catalog, selected, history)
       replace.current = true
       const fresh = !window.history.state?.playground
       if (next.page !== undefined) {
@@ -275,7 +276,7 @@ function Playground({ catalog, renderHeader }: {
   const inFlight = useRef(false)
   const resultAnchor = useRef<HTMLDivElement>(null)
   const { error: inputError, edited: changed, stale } = checkRequest(source, example.request, run?.source)
-  const edited = offline ? source !== original : changed
+  const edited = source !== original && (offline ? !!inputError || formatJson(source) !== original : changed)
   const index = scenario.examples.indexOf(example)
 
   function choose(selection: Selection, previous?: Run) {
@@ -283,7 +284,7 @@ function Playground({ catalog, renderHeader }: {
     if (busy || (!previous && selection.example === example)) return
     if (previous) saveFixtures(previous.fixtures ?? {})
     update({ selected: selection, group: selection.domain.id, runId: previous?.id, menus: {}, whatIf: false,
-      mode: selection.scenario.containers.length ? "docker" : "local",
+      mode: scenarioMode(selection),
       resultTab: selection.scenario === scenario ? resultTab : "overview" })
     setSource(previous?.source ?? selection.example.source ?? pretty(selection.example.request))
     setRun(previous)
@@ -373,8 +374,7 @@ function Playground({ catalog, renderHeader }: {
   const tipStep = source === original ? 1 : source === demo && !stale && run?.record ? 3 : 2
   return <MenuContext.Provider value={{ menus: route.menus, change: patch => update({ menus: { ...route.menus, ...patch } }) }}>
   <PolicyContext.Provider value={{ index: previewDomain === domain ? displayed : policies.indexes[domain.id], open: showSource, manage: offline ? undefined : key => navigate(domain.id + "/" + key) }}>
-    {renderHeader({ page, navigate, runMode: page === undefined &&
-      <ProjectInfo catalog={catalog} selected={selected} run={run} busy={busy} dirty={edited || Object.values(copies).some(Boolean)}/> })}
+    {renderHeader({ page, navigate })}
     <div className="layout">
     {!offline && page !== undefined && <Suspense fallback={<Loading>{t("Loading resources…", "正在加载资源…")}</Loading>}>
       <ResourcesPage unavailable={policies.unavailable} catalog={catalog} indexes={policies.indexes} selected={selected} target={page || undefined}
@@ -407,7 +407,6 @@ function Playground({ catalog, renderHeader }: {
         {viewport < 1024 && <DesignIconButton label={t("Scenarios", "场景库")} aria-haspopup="dialog"
           onClick={() => setDrawer("library")}><Menu/></DesignIconButton>}
         <h2>{title(scenario)}</h2>
-        <DesignButton variant="ghost" onClick={() => showSource("file." + domain.entry)}><FileCode/>{t("Policy", "策略源码")}</DesignButton>
         <DesignIconButton label={guideLabel} aria-haspopup="dialog" onClick={() => setGuide(0)}>
           <BookOpen/>
         </DesignIconButton>
@@ -438,6 +437,7 @@ function Playground({ catalog, renderHeader }: {
         }}>{tipStep === 1 ? t("Set to 4,000", "设为 4,000") : tipStep === 2 ? t("Run this request", "运行此请求") : t("See why", "查看原因")}<ChevronRight size={14}/></DesignButton>
         <DesignIconButton label={t("Dismiss tips", "关闭引导")} onClick={() => setTips("hide")}><X size={16}/></DesignIconButton>
       </div>}
+      {offline && <ProjectInfo catalog={catalog} selected={selected} run={run}/>}
       {offline && run?.error && example.evidence === "record" && !run.ignoreRecord && <div className="custom-notice">
         {t("The recording could not be used.", "当前记录无法用于本次请求。")}
         <DesignButton variant="ghost" disabled={busy} onClick={() => void submit(true, draft, true)}>
@@ -458,7 +458,7 @@ function Playground({ catalog, renderHeader }: {
       </div>}
       {customized > 0 && <div className="custom-notice">
         <DesignButton variant="ghost" onClick={() => navigate("")}><Database size={14}/>{t("Custom test data", "自定义测试数据")} ({customized})</DesignButton>
-        {replaying ? t("Replay uses saved responses instead of current edits", "回放使用记录中的响应，忽略当前测试数据修改") : run?.record ? (run.usedFixtures?.length
+        {running ? null : replaying ? t("Replay uses saved responses instead of current edits", "回放使用记录中的响应，忽略当前测试数据修改") : run?.record ? (run.usedFixtures?.length
           ? t("Used in this run · checks paused", "本次使用了自定义数据，暂停核对预期")
           : t("No edited rows read in this run", "本次未读取已修改的数据")) :
           t("Checks pause only for affected runs", "只对受影响的运行暂停核对预期")}
@@ -481,7 +481,7 @@ function Playground({ catalog, renderHeader }: {
           <div className="json-head">
             <h3>{t("Request body", "请求体")} <Source to={"file." + (domain.input ?? "input-schema.yaml")}><small>{t("Schema", "输入结构")}</small></Source></h3>
             <div className="tools">
-              <DesignButton variant="ghost" disabled={busy || !!inputError} onClick={() => setSource(format(source))}><CodeXml/>{t("Format", "格式化")}</DesignButton>
+              <DesignButton variant="ghost" disabled={busy || !!inputError} onClick={() => setSource(formatJson(source))}><CodeXml/>{t("Format", "格式化")}</DesignButton>
               <DesignButton variant="ghost" disabled={busy || source === original} onClick={() => setSource(original)}><RotateCcw/>{t("Reset", "重置")}</DesignButton>
             </div>
           </div>
@@ -496,7 +496,7 @@ function Playground({ catalog, renderHeader }: {
           <div className="run-actions">
           <DesignButton variant="primary" onClick={() => void submit(true, draft, run?.ignoreRecord)} disabled={busy || !!inputError}>
             {busy ? <LoaderCircle className="spin" size={17}/> : <Play size={16} fill="currentColor"/>}
-            {busy ? t("Running…", "运行中…") : live ? t("Run live", "实时执行") : docker ? t("Run with Docker", "用 Docker 运行") : t("Run simulation", "运行模拟")}
+            {busy ? t("Running…", "运行中…") : live ? t("Run live", "实时执行") : docker ? t("Run with Docker", "用 Docker 运行") : offline ? t("Run simulation", "运行模拟") : t("Run locally", "本地运行")}
             {!busy && <kbd className="shortcut">{isMac ? "⌘↵" : "Ctrl+↵"}</kbd>}
           </DesignButton>
           {example.evidence === "record" && (!offline || live) &&
@@ -517,7 +517,7 @@ function Playground({ catalog, renderHeader }: {
         </div>
       </div>
       <footer><ShieldCheck size={15}/>{replaying ? t("Replay uses saved data and never sends actions.", "回放使用已保存的数据，不会投递动作。")
-        : run?.deliveryTest ? t("Test delivery uses only local HTTP and Kafka services.", "测试投递仅使用本机的 HTTP 和 Kafka 服务。")
+        : testingDelivery ? t("Test delivery uses only local HTTP and Kafka services.", "测试投递仅使用本机的 HTTP 和 Kafka 服务。")
         : live ? t("Live bindings. Runs may update state. Delivery requires explicit confirmation.", "使用真实绑定，运行可能更新状态。投递需要单独确认。") : offline ? t("Offline only. No policy files, state or external systems are changed.", "仅离线执行，不修改策略文件、状态或外部系统。") : docker && session.reuse ? t("Containers are shared in this tab. Each run starts with fresh policy state. Kafka deliveries stay local.", "容器在标签页内复用。每次运行使用独立的策略状态，Kafka 消息仅投递到本地。")
         : docker ? t("Temporary containers are removed after each run. Kafka messages stay in the local broker. HTTP actions use a local mock.", "每次运行后自动清理临时容器。Kafka 消息仅投递到本地代理，HTTP 动作使用本地模拟服务。")
         : t("Local simulation with synthetic data. Actions are returned without delivery.", "使用本地模拟数据运行，动作仅展示，不会发送。")}</footer>
@@ -613,7 +613,7 @@ function Playground({ catalog, renderHeader }: {
     {preview && <Suspense fallback={<span role="status">{t("Opening policy…", "正在打开策略…")}</span>}>
       <PolicyContext.Provider value={{ index: displayed, open: showSource }}>
       <PolicyDrawer preview={preview} change={patch => setPreview({ ...preview, ...patch })} domain={previewDomain} failed={policies.failed} refresh={policies.refresh}
-        original={policies.index}
+        dirty={source !== original || Object.values(copies).some(Boolean)} original={policies.index}
         tryDraft={preview.selection || page !== undefined || whatIf || guide !== undefined || (preview.run && preview.run !== run)
           ? undefined : (file, value) => {
             const changes = { ...draft, [file]: value }
@@ -662,7 +662,7 @@ function Workspace({ lang, setLang }: { lang: string; setLang: (lang: string) =>
     api("/api/v1/project").then(r => { if (!r.ok) throw Error(); return r.json() })
       .then(setCatalog).catch(() => setFailed(true))
   }, [])
-  const renderHeader = ({ page, navigate, runMode }: HeaderProps) => (
+  const renderHeader = ({ page, navigate }: HeaderProps) => (
     <header>
       <a href="https://github.com/corintai/Codel" target="_blank" rel="noopener noreferrer"
         aria-label={t("Codel on GitHub (opens in a new tab)", "Codel GitHub 项目主页（在新标签页打开）")}>
@@ -674,7 +674,6 @@ function Workspace({ lang, setLang }: { lang: string; setLang: (lang: string) =>
         {!offline && <button aria-current={page !== undefined ? "page" : undefined} disabled={!catalog} onClick={() => navigate("")}>{resources}</button>}
       </nav>
       {catalog && <code>{catalog.version}</code>}
-      {runMode}
       <DesignSelect compact icon={<ThemeIcon size={16}/>} label={t("Theme", "主题")} value={theme} onChange={setTheme}
         options={[["system", t("System", "跟随系统")], ["light", t("Light", "浅色")], ["dark", t("Dark", "深色")]]}/>
       <DesignSelect compact icon={<Globe size={16}/>} label={t("Language", "语言")} value={lang} onChange={setLang}
