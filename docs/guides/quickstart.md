@@ -64,8 +64,8 @@ Inspect the last run or try a different input.
 - **What-if** in the Decision header starts with the last run. In **Low debt burden**, leave the
   original installment at 1000 and change income from 10000 to 5000.
   The debt ratio reaches 60% and the decision changes to declined.
-  **Sample range** evaluates up to seven points with the CLI. Each point
-  is an observation, so a boundary can fall between samples. Local runs
+  **Find boundaries** samples the range and narrows intervals where
+  outcomes differ. It can miss changes between samples. Local runs
   and reusable Docker sessions preview automatically. One-shot Docker
   runs require **Preview**. Previews have independent State, send no
   actions and leave history unchanged. **Apply to editor** copies the

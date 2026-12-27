@@ -198,51 +198,53 @@ covers setup and automatic cleanup.
 
 ## Try Codel Playground
 
-Run `codel playground` inside a policy directory or a repository containing
-`policies/` and `config/`. In an empty directory it opens the 118 bundled
-examples. The CLI includes the web app and recorded responses. No checkout,
-Node.js, Python or Docker is needed for offline use. If your release lacks
-this command, [build from GitHub](#build-from-github).
+The native CLI includes the web app, Rust server and 118 example cases.
+To try the examples from any directory, run
 
 ```sh
-codel playground
 codel playground --examples
+```
+
+The server listens on `127.0.0.1:3200` by default and picks a free port if
+3200 is busy. To choose a port, run `codel playground --examples --port 4180`.
+If the browser does not open, use the full URL printed in the terminal.
+Keep that link private. Select **简体中文** in the language menu
+to switch from English to Chinese. Press Ctrl+C to stop the server.
+If your release lacks this command, [build from GitHub](#build-from-github).
+
+### Choose a policy
+
+Run `codel playground` in a policy directory or a repository containing
+`policies/` and `config/`. In an empty directory it opens the built-in examples.
+From the parent directory of the [starter policy](#run-your-first-decision),
+run `codel playground -p demo` to open it directly.
+
+To edit your own copy of the examples, export them to a new or empty
+directory, then open it as a repository.
+
+```sh
 codel playground --export-examples my-lab
 codel playground --repo my-lab
 ```
 
-Open the full URL printed by the CLI if your browser does not open.
-Keep this session link private. Press Ctrl+C before starting another example.
-Edit a temporary policy, explore **Trace** and download a replay project or
-regression test from **Compare**. The [offline Playground](docs/cli/README.md#offline-playground)
-never delivers actions or writes to the source project.
+[Local projects](docs/cli/README.md#offline-playground), including exported
+copies, open offline by default. Edits in the browser leave source files
+unchanged. See [live project setup](docs/cli/README.md#live-playground)
+before connecting a trusted project to test services.
 
-To [develop the Playground](docs/guides/quickstart.md#develop-the-playground)
-from this checkout, run `npm --prefix web ci` once, then `npm --prefix web run dev`.
-Vite opens the development page on port 5173 or the next free port.
-The command builds and starts the local Rust backend automatically.
+### Simulate or replay a case
 
-### Simulate with test services
+Built-in examples use fresh synthetic data by default. Playground selects
+the environment for each scenario. **Run locally** covers 80 cases without
+a checkout, Python, Node.js or Docker. The other 38 show **Run with Docker**.
+Selecting a case alone never starts containers.
 
-The 118 built-in cases share one library. **Run locally** uses fresh
-synthetic data by default. The native CLI can run 80 cases locally without
-a checkout, Python or Node.js. Playground picks the environment for each
-scenario. For the remaining 38 cases the button changes to **Run with Docker**.
-Containers start only when needed, never just by selecting a case.
 Choose **Replay case** to use recorded time and responses without starting
-services. **Run history → Replay** reproduces a saved run with its original
-request and policy draft. Neither replay sends actions.
-See the [simulator guide](docs/guides/quickstart.md#codel-playground) for prerequisites.
-
-```sh
-codel playground --examples --port 4180
-codel playground --examples --offline
-```
-
-Use the full private URL printed in the terminal.
-The interface defaults to English. Select **简体中文** in the language menu
-to switch to Chinese. Press Ctrl+C to stop the server. Run `./quickstart.sh`
-separately for the interactive terminal examples.
+services. After editing the request or policy, choose **Use recorded data**
+to try the change against those responses. **Run history → Replay** uses
+the saved request and policy draft. Replays never deliver actions.
+To disable live simulation for the whole session, run
+`codel playground --examples --offline`.
 
 ### See why $1 changes a decision
 
@@ -294,6 +296,24 @@ By default, **Reuse in this tab** keeps containers until you select **End
 session** or the session is idle for ten minutes. To remove containers after each run,
 choose **Clean up after run**. See the [Playground guide](docs/guides/quickstart.md#codel-playground)
 for more examples.
+
+### Develop the Playground
+
+To change the Playground itself, use Node.js 22.13+, npm and stable Rust
+with Cargo. From the repository root, install dependencies once and again
+when the lockfile changes, then start development.
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Vite opens the built-in examples on port 5173 or the next free port.
+The command builds and starts the Rust backend on a separate free port.
+React and CSS edits update in the browser. Saving Rust code triggers a
+rebuild and reloads the page on success. No global CLI reinstall
+is needed. See the [development guide](docs/guides/quickstart.md#develop-the-playground)
+to update bundled examples or export runs before a restart.
 
 ## Use the SDKs
 
