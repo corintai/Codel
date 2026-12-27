@@ -1,3 +1,4 @@
+import { api } from "./api"
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { ArrowUpRight } from "lucide-react"
 import { DesignButton } from "./components/design"
@@ -21,9 +22,12 @@ export function usePolicies(domains: Domain[], active: string) {
       for (const { id } of domains) {
         if (controller.signal.aborted) return
         try {
-          const response = await fetch("/api/policy/" + id, { signal: controller.signal })
+          const response = await api("/api/policy/" + id, { signal: controller.signal })
           if (!response.ok) throw Error()
           const index = indexPolicy(await response.json())
+          const entry = domains.find(d => d.id === id)?.entry
+          const registry = entry && index.symbols.get("file." + entry)
+          if (registry) index.symbols.set("file.registry.yaml", registry)
           if (!controller.signal.aborted) setIndexes(old => ({ ...old, [id]: index }))
         } catch {
           if (!controller.signal.aborted) setFailed(old => [...old, id])

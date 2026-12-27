@@ -92,18 +92,18 @@ export function readRoute(hash: string, catalog: Catalog, fallback?: Selection &
   const params = new URLSearchParams(query)
   const get = (key: string) => params.get(key) ?? ""
   const [, section, ...parts] = pathname.split("/")
-  const resources = section === "resources"
+  const resources = !catalog.origin && section === "resources"
   const [domainId, pipeline, caseId, tab] = section === "playground" ? parts.map(decode) : []
   function resolve(id: string, pipeline: string, caseId: string): Selection | undefined {
     const domain = catalog.domains.find(d => d.id === id)
-    const scenario = domain?.groups.find(s => s.pipeline === pipeline) ?? domain?.groups[0]
+    const scenario = domain?.groups.find(s => s.pipeline === pipeline && s.examples.some(e => e.id === caseId)) ?? domain?.groups.find(s => s.pipeline === pipeline) ?? domain?.groups[0]
     if (domain && scenario) return { domain, scenario, example: scenario.examples.find(e => e.id === caseId) ?? scenario.examples[0] }
   }
   const domain = catalog.domains[0]
   const scenario = domain.groups.find(s => !s.containers.length)!
   const match = resolve(domainId, pipeline, caseId)
   const selected = match ?? fallback ?? { domain, scenario, example: scenario.examples[0] }
-  const mode = selected.scenario.containers.length || get("mode") === "docker"
+  const mode = catalog.origin ? "local" : selected.scenario.containers.length || get("mode") === "docker"
     ? "docker" : match ? "local" : fallback?.mode ?? "local"
   const provider = parts.map(decode)
   const page = resources ? (catalog.domains.some(d => d.id === provider[0]) && /^provider\.[\w.-]+$/.test(provider[1])

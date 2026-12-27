@@ -99,7 +99,7 @@ codel replay --record review.json
 
 ### 获取示例文件
 
-终端场景和 Web Playground 都在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
+交互式终端脚本和 Docker 联调环境都在仓库中。从源码安装的用户直接回到已有的 `Codel` 目录即可。如果安装的是预编译二进制，且还没有仓库，请用 Git 获取示例。
 
 ```sh
 git clone https://github.com/corintai/Codel.git
@@ -134,6 +134,19 @@ cd Codel
 入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --cli codel --all` 可执行 80 个本地用例，无需 Docker。安装 Docker 和 `psql` 后，运行 `./quickstart.sh --cli codel --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
 
 ## 体验 Codel Playground
+
+在单策略目录或同时包含 `policies/` 和 `config/` 的仓库里运行 `codel playground`，即可打开自己的项目。在空目录中启动会打开 118 条内置用例。CLI 已包含前端和录制的资源响应，离线使用无需克隆仓库或安装 Node.js、Python、Docker。如果当前发行版尚不支持此命令，请[从 GitHub 源码安装](#从-github-源码安装)。
+
+```sh
+codel playground
+codel playground --examples
+codel playground --export-examples my-lab
+codel playground --repo my-lab
+```
+
+如果浏览器没有自动打开，请使用终端打印的完整地址。不要分享这个会话链接。按 Ctrl+C 停止服务后再尝试下一条启动命令。可以编辑临时策略、查看**执行轨迹**，在**对比**页下载回放项目或回归测试。[离线 Playground](../cli/README.md#offline-playground) 不投递动作，也不写回源项目。
+
+### 从源码仓库启动联调环境
 
 [Codel Playground](../../web/) 是一个本地 Web 应用，可以用合成数据试运行策略。它按需调用 CLI，通过标准输入输出传递请求和结果。**本地**模式无需 Docker 即可运行 80 个用例，动作仅供预览，不会实际发送。
 
@@ -232,6 +245,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-27 | 补充 CLI 离线启动、示例导出和自有策略加载方式。 |
 | 2026-12-26 | 补充 Codel Playground 的贷款审批试算、策略调试、用例导出、离线回放和容器复用说明。 |
 | 2026-12-25 | 同步本地策略模拟器的启动命令和试用示例。 |
 | 2026-12-24 | 将性能与确定性合并为“高效执行”，紧接着介绍插件扩展机制，突出六项核心特点。 |

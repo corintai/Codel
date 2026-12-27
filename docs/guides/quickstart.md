@@ -2,8 +2,8 @@
 
 ## Audience
 
-For anyone trying the [example policies](../examples.md) from a checkout.
-Use Bash and Python 3.11+. Building the CLI from source also requires
+For offline Playground use the installed CLI. For the terminal scripts and
+[example policies](../examples.md) from a checkout, use Bash and Python 3.11+. Building the CLI from source also requires
 stable Rust with Cargo. The first build may need network access.
 
 ## Feature Overview
@@ -14,10 +14,21 @@ The English menus show what each scenario checks and which Pipeline runs.
 
 ## Codel Playground
 
-Playground is a local, read-only way to learn the Codel language and try
-the bundled examples. You can edit requests and synthetic inputs. Policy
-authoring, team workflows and production administration stay outside
-this web application.
+Start with `codel playground --examples` to try 118 recorded cases offline.
+Choose a scenario, edit the request and select **Run simulation**. Use
+**Policy → Edit** to try a temporary change. Open **Compare** for regression
+tests and patches. **Get code** downloads a replayable project. Treat downloads
+and the launch URL as private. Stop the server with Ctrl+C.
+
+To use your own files, run `codel playground` in a policy directory or
+repository. Try `codel playground --export-examples my-lab`, change to
+`my-lab` and run the same command. See [offline project loading](../cli/README.md#offline-playground)
+for file conventions and limits. No external providers or actions run.
+
+### Integration mode from a checkout
+
+The following instructions cover live test dependencies and editable sample
+data in the integration server.
 
 The [standalone web app](../../web/) runs on macOS and Linux. Install
 Node.js 22.13 or later, npm and Python 3.11 or later. From the checkout, run
@@ -349,6 +360,7 @@ directory. A bare command name is looked up on `PATH`. For contributor checks, s
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Add the embedded Playground workflow and distinguish the integration launcher. |
 | 2026-12-26 | Document Playground, session reuse, test data isolation, decision analysis and downloadable examples. |
 | 2026-12-25 | Document the web simulator, Docker mode, Kafka delivery, policy navigation and offline replay. |
 | 2026-12-22 | Select cases by stable ID. |

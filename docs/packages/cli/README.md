@@ -11,6 +11,10 @@ codel explain --policy demo
 The generated request returns `REVIEW`. Use `codel --help` to list commands
 or `codel <command> --help` for the options in your build.
 
+Run `codel playground --policy demo` to try changes in your browser, or
+`codel playground --examples` to replay the bundled examples offline.
+Keep the launch URL private. Stop the server with Ctrl+C.
+
 Use `codel spec` for the offline language index and `codel skill` for the agent
 instructions. The archive includes `spec/` and `skills/codel-toolkit/`.
 Run `codel upgrade --check` to inspect updates.

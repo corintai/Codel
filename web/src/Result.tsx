@@ -1,3 +1,5 @@
+import { offline } from "./api"
+import { Downloads, PolicyComparison } from "./Offline"
 import { DesignBadge, DesignButton, DesignDialog, DesignIconButton, DesignSelect, DesignTabs } from "./components/design"
 import { outcomeTone } from "./labels"
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -208,6 +210,7 @@ export function TestCaseExport({ run }: { run: Run }) {
   const close = () => setMode(null)
   const title = t("Export test case", "导出测试用例")
   const data = useMemo(() => fixture(run.record!), [run.record])
+  if (offline) return <Downloads run={run}/>
   return <>
     <DesignButton className="export-case" aria-haspopup="dialog" onClick={() => setMode("basic")}>
       <Download size={14}/>{title}
@@ -344,7 +347,7 @@ function Failure({ run }: { run: Run }) {
     : <pre>{run.error}</pre>)
   return <div role="alert" className="failure">
     <h3>{run.record ? t("Decision preserved", "已保留决策结果") : t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
-    {run.problem ? <>
+    {offline && run.status === 409 ? t("Project changed. Save drafts before reloading.", "项目已变更，请先保存草稿再刷新。") : run.problem ? <>
       <p>{problems[run.problem]} {run.status === 504 && t("Timed out.", "操作超时。")}</p>
       {run.error && <details><summary>{t("Diagnostics", "诊断信息")}</summary>{diagnostics}</details>}
     </> : run.status === 413 ? t("Request exceeds 256 KiB.", "请求超过 256 KiB。")
@@ -354,7 +357,7 @@ function Failure({ run }: { run: Run }) {
         <p className="failure-summary">
           {typeof parsed.code === "string" && <code>{parsed.code}</code>}
           {typeof parsed.field === "string" && <span className="failure-field">{t("field", "字段")} <Source to={[parsed.field, "facts." + parsed.field, "file.input-schema.yaml"]}><code>{parsed.field}</code></Source></span>}
-          <span>{parsed.code === "E_INPUT_SCHEMA" ? t("Check the required fields and their types against the input schema.", "请对照输入结构检查必填字段及其类型。")
+          <span>{offline && typeof parsed.message === "string" ? parsed.message : parsed.code === "E_INPUT_SCHEMA" ? t("Check the required fields and their types against the input schema.", "请对照输入结构检查必填字段及其类型。")
             : t("Check the input and policy, then try again.", "请检查输入和策略后重试。")}</span>
         </p>
         <details><summary>{t("CLI diagnostics", "CLI 诊断信息")}</summary>{diagnostics}</details>
@@ -416,8 +419,11 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
       <div><strong title={outcome}>{label(outcome)}</strong>
         <span className={failed ? "error" : ""}>{failed ? t("Expectation mismatch", "与预期不符")
           : run.usedFixtures?.length ? t("Custom data · not checked", "自定义数据，未核对预期")
+          : run.ignoreRecord ? t("Unverified · recording skipped", "已跳过记录，未验证")
+          : !run.example.expected ? t("No expectation", "未设预期")
           : edited ? t("Edited request · not checked", "已修改请求，未核对预期") : t("Matches expected result", "符合预期")}</span>
       </div>
+      {offline && <small title={String(record.as_of)}>{new Date(record.as_of * 1000).toLocaleString()}</small>}
       {elapsed != null && <span title={t("Engine time", "引擎耗时")}><Clock3 size={14}/>{(elapsed / 1000).toFixed(2)} ms</span>}
     </div>
     {run.problem && <Failure run={run}/>}
@@ -446,7 +452,7 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
     {tab === "trace" && panel(tab, <Trace record={record}/>)}
     {tab === "resources" && panel(tab, <Resources record={record}/>)}
     {tab === "actions" && panel(tab, <Actions run={run} pipeline={view.pipeline} row={view.row}/>)}
-    {tab === "compare" && panel(tab, <><Comparison current={run} runs={runs}/><TestCaseExport run={run}/></>)}
+    {tab === "compare" && panel(tab, <>{offline && run.draft && <PolicyComparison run={run}/>}<Comparison current={run} runs={runs}/><TestCaseExport run={run}/></>)}
   </>
 }
 
@@ -457,6 +463,7 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
   const { t } = useLabels()
   const policies = useContext(PolicyContext)
   function download(item: Run) {
+    if (offline && !confirm(t("This file may contain sensitive data. Continue?", "此文件可能包含敏感数据，确认下载吗？"))) return
     saveFile("codel-" + item.id + ".json", new Blob([downloadRun(item)], { type: "application/json" }))
   }
   return <section className="panel result" aria-busy={busy}>
@@ -480,7 +487,7 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
       <PolicyContext.Provider value={{ ...policies, open: (symbol, context) => policies.open(symbol, context ?? run) }}>
       {run.record ? <Details key={run.id} run={run} runs={runs} stale={stale} restore={restore}
         tab={tab} setTab={setTab}/> : <div className="details">
-          <Failure run={run}/>
+          {run.checks[0]?.passed ? <p>{t("Expected error matched", "错误符合预期")} · {run.checks[0].outcome}</p> : <Failure run={run}/>}
           {run.partial && <>
             <h3>{t("Trace up to failure", "失败前的执行轨迹")}</h3>
             <Trace record={run.partial}/>

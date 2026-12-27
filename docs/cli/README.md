@@ -396,6 +396,59 @@ for the build ID and `codel version --json` for metadata including the changelog
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 
+## Offline Playground
+
+Run one command at a time. Stop the local server with Ctrl+C.
+
+```sh
+codel playground
+codel playground --examples
+codel playground -p demo
+codel playground --repo examples
+codel playground --port 0 --no-open
+codel playground --export-examples my-lab
+```
+
+Without a source option, the CLI checks only the working directory. A single
+Registry opens a policy. A repository needs both `policies/` and `config/`.
+Ambiguous or incomplete projects produce errors. Otherwise the CLI loads the
+embedded offline repository. Export requires a new or empty directory and
+exits without starting a server. Use `--repo my-lab` to explore your copy.
+
+The four source options are mutually exclusive. For a single policy,
+`--entry` and `--input` name files under the policy root. Explicit `--catalog`
+and `--fixture` paths resolve from the calling directory. A policy uses the
+same Registry, imports and input schema as the CLI. A repository looks for
+`config/<id>/catalog.json` or projects a public Catalog from bindings.
+A conflicting snapshot blocks loading. The browser never receives bindings.
+
+Put these optional files beside the Registry or under `test/<id>/` in a
+repository.
+
+- `cases.json` follows the [repository contract](#validate-a-repository).
+  Give each example a unique ID of letters, digits, underscores or hyphens
+  to associate `records/<id>.json`. Missing IDs get display positions.
+  A record must replay against the exact policy, Catalog and request.
+- Without a case inventory, use `request.json` and optional `expected.json`
+  as objects or matching arrays. Add `fixtures.json` for offline replies and
+  named variants. Without a request you can enter one in a blank editor.
+  An absent expectation is never counted as a pass.
+
+The server listens on 127.0.0.1. Port 3200 falls back to a free port when
+busy. An explicit busy port fails. Use the private launch URL printed by
+the CLI. Session credentials expire when the process exits. Reload reads
+the project again and replaces the snapshot only after successful validation.
+Download drafts before reloading. The last 20 runs are available for up to
+30 minutes within a 32 MiB server history limit.
+
+The Registry selects the actual route. Changing requests or policies uses
+the recorded clock and matching calls in order. Missing or ambiguous evidence
+stops the simulation. Each State example has its own initial observations.
+Skipping an invalid recording explicitly runs without its responses and
+leaves the result unverified. The CLI never starts connectors, writes State,
+or delivers actions. For live integration use the [checkout launcher](../guides/quickstart.md#codel-playground).
+See [export and replay](../guides/playground-export.md) for downloads.
+
 ## Check a source directory
 
 Use `check` to validate an entire directory or an in-progress set of sources.
@@ -526,6 +579,7 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Document offline Playground startup, project discovery and recording checks. |
 | 2026-12-23 | Use one command group for plugin management and policy execution. |
 | 2026-12-22 | Explain standalone ownership, directory checks and catalog projection. |
 | 2026-12-22 | Document the Corint prefix, directory overrides and migration. |

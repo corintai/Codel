@@ -46,6 +46,7 @@ pub fn capabilities() -> Value {
         "diff",
         "replay",
         "mcp",
+        "playground",
         "lsp",
         "schema",
         "capabilities",
@@ -145,7 +146,7 @@ fn sources(p: &PolicyArgs) -> Result<BTreeMap<String, String>, Box<dyn std::erro
 fn compile(p: &PolicyArgs, s: &BTreeMap<String, String>) -> codel::Result<Policy> {
     Policy::from_sources(&[p.source.entry_in(&p.source.root)?], &s[&p.input], s)
 }
-fn delta(base: &Policy, other: &Policy) -> Value {
+pub(crate) fn delta(base: &Policy, other: &Policy) -> Value {
     let old = base.usage_index();
     let new = other.usage_index();
     let mut impact = BTreeSet::new();

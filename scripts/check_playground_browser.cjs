@@ -1,0 +1,90 @@
+// Release-only smoke test. The browser driver is never packaged in the CLI.
+const { chromium } = require("playwright")
+const assert = require("node:assert/strict")
+const { spawn, execFileSync } = require("node:child_process")
+const { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } = require("node:fs")
+const { tmpdir } = require("node:os")
+const { join, resolve } = require("node:path")
+const { createInterface } = require("node:readline")
+const { once } = require("node:events")
+
+const cli = resolve(process.argv[2])
+async function visit(browser, cwd, check, status = "Matches expected result") {
+  const child = spawn(cli, ["playground", "--no-open", "--port", "0"], {
+    cwd, env: { ...process.env, PATH: "" }, stdio: ["ignore", "pipe", "inherit"],
+  })
+  const closed = once(child, "exit")
+  const page = await browser.newPage({ locale: "en-US" })
+  const errors = []
+  page.on("pageerror", e => errors.push(e.message))
+  page.on("response", r => { if (!r.ok()) errors.push(r.status() + " " + r.url()) })
+  try {
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+    await lines.next()
+    const url = (await lines.next()).value
+    assert.ok(url.startsWith("http://127.0.0.1:"))
+    await page.goto(url)
+    await page.getByText(status, { exact: true }).last().waitFor()
+    assert.ok(!page.url().includes("token="))
+    await check(page)
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+    child.kill("SIGINT")
+    await closed
+  }
+}
+
+async function main() {
+  const root = mkdtempSync(join(tmpdir(), "codel-browser-"))
+  const browser = await chromium.launch({ channel: process.env.CODEL_TEST_BROWSER })
+  try {
+    await visit(browser, root, async page => {
+      await page.getByText("118 local cases").waitFor()
+      await page.getByRole("tab", { name: "Trace" }).click()
+      await page.getByRole("button", { name: "What-if" }).click()
+      await page.getByRole("dialog").waitFor()
+    })
+    execFileSync(cli, ["init", "-p", "demo"], { cwd: root })
+    const project = join(root, "demo")
+    const registry = join(project, "registry.yaml")
+    const original = readFileSync(registry, "utf8")
+    await visit(browser, project, async page => {
+      const click = name => page.getByRole("button", { name, exact: true }).click()
+      await click("Policy")
+      await click("Edit")
+      await page.getByRole("textbox", { name: "registry.yaml" }).click()
+      await page.keyboard.press("ControlOrMeta+a")
+      await page.keyboard.insertText(original.replace(">= 100", "> 100"))
+      await click("Run with changes")
+      await page.getByRole("tab", { name: "Compare" }).click()
+      await click("Compare draft with original")
+      await page.getByText(/REVIEW → APPROVE/).waitFor()
+      assert.equal(readFileSync(registry, "utf8"), original)
+    })
+    // A user-defined set may share an ID with the demo. It must not inherit
+    // the demo's labels, data or expected result.
+    const repo = join(root, "repo")
+    mkdirSync(join(repo, "config"), { recursive: true })
+    mkdirSync(join(repo, "policies"))
+    const policy = join(repo, "policies", "risk")
+    renameSync(project, policy)
+    renameSync(join(policy, "registry.yaml"), join(policy, "registry.cdl"))
+    rmSync(join(policy, "request.json"))
+    rmSync(join(policy, "expected.json"))
+    const tests = join(repo, "test", "risk")
+    mkdirSync(tests, { recursive: true })
+    writeFileSync(join(tests, "request.json"), '{"amount":99}')
+    await visit(browser, repo, async page => {
+      await page.getByRole("button", { name: "risk", exact: true }).waitFor()
+      await page.getByText("Approved", { exact: true }).first().waitFor()
+      await page.getByRole("button", { name: "Policy", exact: true }).click()
+      await page.getByRole("button", { name: "registry.cdl", exact: true }).waitFor()
+    }, "No expectation")
+  } finally {
+    await browser.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+main().catch(e => { console.error(e); process.exitCode = 1 })

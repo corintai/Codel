@@ -150,7 +150,7 @@ independently of the [CLI and SDK release](version.json).
 
 ### Get the example files
 
-The terminal scenarios and Web Playground live in the repository.
+The interactive terminal scripts and Docker integration live in the repository.
 If you built from source, return to your `Codel` directory. If you
 installed a binary and have no checkout, use Git to get the examples.
 
@@ -198,6 +198,27 @@ The [database guide](docs/guides/quickstart.md#test-database-bindings)
 covers setup and automatic cleanup.
 
 ## Try Codel Playground
+
+Run `codel playground` inside a policy directory or a repository containing
+`policies/` and `config/`. In an empty directory it opens the 118 bundled
+examples. The CLI includes the web app and recorded responses. No checkout,
+Node.js, Python or Docker is needed for offline use. If your release lacks
+this command, [build from GitHub](#build-from-github).
+
+```sh
+codel playground
+codel playground --examples
+codel playground --export-examples my-lab
+codel playground --repo my-lab
+```
+
+Open the full URL printed by the CLI if your browser does not open.
+Keep this session link private. Press Ctrl+C before starting another example.
+Edit a temporary policy, explore **Trace** and download a replay project or
+regression test from **Compare**. The [offline Playground](docs/cli/README.md#offline-playground)
+never delivers actions or writes to the source project.
+
+### Integration mode from a checkout
 
 [Codel Playground](web/) is a local web app for trying policies with
 synthetic data. It calls the CLI on demand over standard input and output.

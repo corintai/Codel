@@ -20,6 +20,7 @@
 
 ## Maintain Codel
 
+- [Playground CLI integration proposal (中文)](playground-plan-zh.md) covers installation, project loading and offline execution.
 - [Agent tooling plan](agent-plan.md) · [CLI contracts](cli/agent-tools.md) · [Agent benchmark](runbooks/agent-benchmark.md)
 - [Architecture](architecture.md) · [Rust packages](packages/README.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
 - [Tests and benchmarks](runbooks/testing.md) · [Semantic coverage](runbooks/semantic-coverage.md)
@@ -29,6 +30,7 @@
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Index the Playground CLI integration proposal. |
 | 2026-12-26 | Index the Codel Playground offline replay guide. |
 | 2026-12-25 | Link the local web simulator guide. |
 | 2026-12-23 | Add the plugin usage and development guides. |

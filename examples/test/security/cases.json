@@ -1,4 +1,5 @@
 {
+  "display": {"title": "Data Security", "order": 2, "translations": true},
   "note": "All requests use synthetic data. Run external database cases only in a test environment. Actions are shown for illustration only.",
   "groups": [
     {

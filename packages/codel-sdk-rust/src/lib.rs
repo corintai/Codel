@@ -767,7 +767,8 @@ impl Policy {
 }
 // A JSON integer can match its NUMBER representation. Avoid converting
 // two distinct large integers to the same rounded floating-point value.
-fn same_value(a: &Value, b: &Value) -> bool {
+/// Compare JSON using the numeric equivalence rules for Codel expected values.
+pub fn same_value(a: &Value, b: &Value) -> bool {
     if a == b {
         return true;
     }

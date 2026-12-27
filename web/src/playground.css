@@ -51,3 +51,10 @@
   .snippet .design-button { align-self: end }
   .snippet pre { padding-top: 0 }
 }
+
+.offline-mode { display: flex; align-items: center; gap: 6px; color: var(--cc-muted) }
+.offline-mode small { font-size: 12px; font-variant-numeric: tabular-nums }
+@media (max-width: 760px) {
+  .offline-mode small { max-width: 120px; line-height: 1.25 }
+  .offline-mode code { display: none }
+}

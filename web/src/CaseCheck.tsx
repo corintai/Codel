@@ -1,3 +1,4 @@
+import { api } from "./api"
 import { useEffect, useRef, useState } from "react"
 import { DesignButton, DesignDialog } from "./components/design"
 import { JsonBlock } from "./components/JsonView"
@@ -5,7 +6,7 @@ import { readJob } from "./DockerStatus"
 import { pretty, useLabels, type Overrides, type ResponseData, type Selection } from "./model"
 import type { Session } from "./session"
 
-type Check = { id: string; passed: boolean; detail?: string }
+type Check = { id: string; passed: boolean | null; detail?: string }
 
 export default function CaseCheck({ selected, mode, fixtures, session, busy, draft }: {
   selected: Selection; mode: string; fixtures: Overrides; session: Session; busy: boolean; draft?: Record<string,string>
@@ -25,15 +26,15 @@ export default function CaseCheck({ selected, mode, fixtures, session, busy, dra
     for (const example of cases) {
       if (job.signal.aborted) break
       try {
-        const response = await fetch("/api/run", {
+        const response = await api("/api/run", {
           method: "POST", signal: job.signal, headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ domain: domain.id, pipeline: scenario.pipeline, case: example.id,
             mode, fixtures, draft, session: mode === "docker" ? session.start() : undefined,
-            preview: true, verify: true, source: pretty(example.request) }),
+            preview: true, verify: true, source: example.source ?? pretty(example.request) }),
         })
         if (!response.ok) throw Error("HTTP " + response.status)
         const data: ResponseData = mode === "docker" ? await readJob(response, () => {}) : await response.json()
-        const passed = !!data.record && data.checks.every(c => c.passed === true)
+        const passed = data.checks.some(c => c.passed === null) ? null : data.checks.length > 0 && data.checks.every(c => c.passed === true)
         rows.push({ id: example.id, passed, detail: data.error ?? data.problem ?? (passed ? undefined : pretty({
           expected: example.expected, actual: data.record?.result.Ok, checks: data.checks,
         })) })
@@ -50,10 +51,10 @@ export default function CaseCheck({ selected, mode, fixtures, session, busy, dra
       <div className="debug-body">
         <p role="status">{checks.length} / {cases.length} · {checks.filter(c => c.passed).length} {t("passed", "通过")} · {t("No action delivery", "不投递动作")}</p>
         {cases.map((example, i) => <details key={example.id} open={checks[i]?.passed === false}>
-          <summary>{name(example)} · {!checks[i] ? "…" : checks[i].passed
+          <summary>{name(example)} · {!checks[i] ? "…" : checks[i].passed === null ? t("No expectation", "未设预期") : checks[i].passed
             ? <b className="delivered">{t("Passed", "通过")}</b> : <b className="error">{t("Failed", "失败")}</b>}</summary>
           {checks[i]?.detail && <pre>{checks[i].detail}</pre>}
-          <JsonBlock compact label={t("Request", "请求")} source={pretty(example.request)}/>
+          <JsonBlock compact label={t("Request", "请求")} source={example.source ?? pretty(example.request)}/>
         </details>)}
       </div>
     </DesignDialog>}

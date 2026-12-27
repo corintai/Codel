@@ -8,6 +8,21 @@ Use this guide if you downloaded a run from Codel Playground.
 
 Replay the saved decision offline or change the facts to try another case.
 
+## CLI downloads
+
+In `codel playground`, run a request and open **Compare**. **Replay project**
+includes the policy as evaluated, original request text, an ordered record
+and a replay command. Run `sh replay.sh` after extracting the ZIP. The CLI
+checks replay before download. A Catalog is included when the run used one.
+Use the SDK examples below only when their files are included.
+
+**Regression test** and **Strict test** add a verification suite and fixture
+when the replies can be reproduced by that fixture. Follow the command in
+the ZIP README. If repeated calls require different replies, use ordered
+replay. A downloaded patch can be checked with `codel patch --offline
+--dry-run --policy demo codel-patch.json`. The patch applies to the original
+revision and includes the contents of changed files. Protect all downloads.
+
 ## Steps
 
 Run these commands in the extracted folder. Choose one runtime that matches
@@ -84,4 +99,5 @@ bindings and ignores the bundled scripts.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Explain CLI replay, regression tests and patch downloads. |
 | 2026-12-26 | Add offline replay steps for exported Playground runs. |

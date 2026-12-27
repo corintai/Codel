@@ -1,3 +1,4 @@
+import { offline } from "./api"
 import { PolicyEdit } from "./PolicyEdit"
 import type { Preview } from "./navigation"
 import { VerticalResizeDivider, limit } from "./components/VerticalResizeDivider"
@@ -91,6 +92,7 @@ function Sample({ table, close }: { table: string; close: () => void }) {
   useEffect(() => {
     const controller = new AbortController()
     setFailed(false)
+    if (offline) return
     fetch("/api/samples", { signal: controller.signal }).then(r => { if (!r.ok) throw Error(); return r.json() })
       .then(data => setRows(Array.isArray(data[table]) ? data[table] : [])).catch(() => { if (!controller.signal.aborted) { setRows([]); setFailed(true) } })
     return () => controller.abort()
@@ -297,7 +299,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           <DesignIconButton label={t("Back", "返回上一处")} disabled={position === 0} onClick={() => move(-1)}><ArrowLeft/></DesignIconButton>
           <DesignIconButton label={t("Forward", "前进")} disabled={position >= history.length - 1} onClick={() => move(1)}><ArrowRight/></DesignIconButton>
           <code title={current.file}>{current.file}</code>
-          {tryDraft && !isEditing && /^[^/]+\/[^/]+\.yaml$/.test(current.file) && <DesignButton disabled={busy}
+          {tryDraft && !isEditing && (offline ? !["bindings.yaml", "catalog.yaml"].includes(current.file) : /^[^/]+\/[^/]+\.yaml$/.test(current.file)) && <DesignButton disabled={busy}
             onClick={() => edit(current.file)}>{t("Edit", "编辑")}</DesignButton>}
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
             onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>
@@ -317,7 +319,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           {run?.record && <button className="run-version" title={t("Copy policy revision", "复制策略版本") + " · " + run.record.revision}
             onClick={() => copy(run.record!.revision)}><code>{t("Run", "执行版本")} {run.record.revision.slice(0, 8)}</code></button>}
         </div>
-        {(!initial || file.invalid || !index.files.has("bindings.yaml")) && <p className="drawer-warning" role="status">
+        {(!initial || file.invalid || (!offline && !index.files.has("bindings.yaml"))) && <p className="drawer-warning" role="status">
           {file.invalid ? t("Invalid YAML. Some links are unavailable.", "YAML 格式有误，部分链接不可用。")
             : !initial ? t("Definition not found in current files.", "在当前文件中未找到定义。")
             : t("Binding preview unavailable.", "无法预览绑定信息。")}

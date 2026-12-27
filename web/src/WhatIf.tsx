@@ -1,3 +1,4 @@
+import { api, offline } from "./api"
 import { useMenu } from "./navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowRight, LoaderCircle } from "lucide-react"
@@ -66,11 +67,11 @@ export default function WhatIf({ run, apply, session }: {
   async function evaluate(text: string): Promise<Execution> {
     const controller = new AbortController()
     request.current = controller
-    const response = await fetch(frozen ? "/api/preview" : "/api/run", {
+    const response = await api(frozen ? "/api/preview" : "/api/run", {
       signal: controller.signal,
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ domain: run.domain.id, pipeline: run.scenario.pipeline, case: run.example.id,
-        mode: run.mode, draft: run.draft, baseline: frozen ? run.recordJson ?? JSON.stringify(run.record) : undefined, session: docker ? session.start() : undefined, fixtures: run.fixtures, source: text, preview: true }),
+        mode: run.mode, draft: run.draft, runId: run.runId, baseline: !offline && frozen ? run.recordJson ?? JSON.stringify(run.record) : undefined, session: docker ? session.start() : undefined, fixtures: run.fixtures, source: text, preview: true }),
     })
     if (!response.ok) throw new PreviewError(response.status === 429
       ? t("Playground is busy. Try again.", "Playground 忙，请重试。")
@@ -80,6 +81,7 @@ export default function WhatIf({ run, apply, session }: {
     if (!data.record) {
       let diagnostic
       try { diagnostic = JSON.parse(data.error) } catch { /* Plain stderr or a Docker failure. */ }
+      if (offline) throw new PreviewError(diagnostic?.message ?? data.error)
       if (diagnostic?.code === "E_INCOMPARABLE")
         throw new PreviewError(t("The recording cannot answer this request. Switch to fresh test data.", "原执行记录无法覆盖此次请求，请切换到重新读取测试数据。"))
       if (diagnostic?.code === "E_INPUT_SCHEMA") {
@@ -154,9 +156,9 @@ export default function WhatIf({ run, apply, session }: {
     }
   }
   return <div className="what-if">
-    <DesignSelect value={frozen ? "frozen" : "fresh"} disabled={running || scanning}
+    {!offline && <DesignSelect value={frozen ? "frozen" : "fresh"} disabled={running || scanning}
       label={t("Preview data", "预览数据")} onChange={v => { freeze(v === "frozen"); setSample(undefined); plot([]) }}
-      options={[["frozen", t("Recorded time and responses", "原执行时间与资源响应")], ["fresh", t("Fresh test data", "重新读取测试数据")]]}/>
+      options={[["frozen", t("Recorded time and responses", "原执行时间与资源响应")], ["fresh", t("Fresh test data", "重新读取测试数据")]]}/>}
     <small>{t("Previews never deliver actions.", "预览不会投递动作。")}</small>
     <div className="analysis-filter">
       <DesignSelect label={t("Input field", "输入字段")} value={String(key)} disabled={scanning}
@@ -187,7 +189,7 @@ export default function WhatIf({ run, apply, session }: {
       </DesignButton>}
       <DesignButton variant="ghost" disabled={scanning} onClick={() => { edit({}); plot([]) }}>{t("Reset all", "全部重置")}</DesignButton>
       {current?.record && source && source !== run.source &&
-        <TestCaseExport run={{ ...run, source, record: current.record, recordJson: undefined }}/>}
+        !offline && <TestCaseExport run={{ ...run, source, record: current.record, recordJson: undefined }}/>}
       <DesignButton variant="primary" disabled={running || scanning || !current?.record || source === run.source}
         onClick={() => apply(source!)}>{t("Apply to editor", "应用到编辑器")}</DesignButton>
     </div>

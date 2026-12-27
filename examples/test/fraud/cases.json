@@ -1,4 +1,5 @@
 {
+  "display": {"title": "Fraud Prevention", "order": 1, "translations": true},
   "note": "All requests use synthetic data. Use the units specified for each field. Fields ending in _cents use cents, and interest rates use basis points. Run external database cases only in a test environment. Actions are shown for illustration only.",
   "groups": [
     {

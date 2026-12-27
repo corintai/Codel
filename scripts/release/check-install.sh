@@ -40,6 +40,7 @@ else
   cli=("$work"/codel-cli-*/codel)
   cmp docs/packages/cli/README.md "$(dirname "${cli[0]}")/README.md"
   python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
+  python3 scripts/check_playground.py --cli "${cli[0]}"
   python3 - "${cli[0]}" <<'PYTHON'
 import json
 from pathlib import Path

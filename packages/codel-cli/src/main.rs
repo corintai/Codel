@@ -7,6 +7,7 @@ mod check;
 mod daemon;
 mod format;
 mod history;
+mod playground;
 mod protocol;
 mod tools;
 mod upgrade;
@@ -69,6 +70,8 @@ enum ActionMode {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open a local, offline Playground for a policy, repository or bundled examples.
+    Playground(playground::Options),
     /// Manage local plugins and import, export, verify or publish policies.
     Plugin(codel_plugin_host::Options),
     /// Validate a complete repository or list its validated policy sets.
@@ -549,6 +552,13 @@ fn main() -> std::io::Result<()> {
         }
         e.exit()
     });
+    if let Command::Playground(options) = command {
+        if let Err(e) = playground::start(options) {
+            eprintln!("Playground: {e:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     // Never infer an executable from a policy or forward a local script to the daemon.
     if let Command::Test {
         examples: Some(root),
@@ -832,7 +842,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         }
     };
     match command {
-        Command::Lsp(_) | Command::Mcp(_) => unreachable!("stdio mode"),
+        Command::Lsp(_) | Command::Mcp(_) | Command::Playground(_) => unreachable!("server mode"),
         Command::Verify(options) => verify::run(options),
         Command::Capabilities => Ok(agent::capabilities()),
         Command::Schema { name } => agent::schema(&name),

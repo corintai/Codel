@@ -1,3 +1,4 @@
+import { offline, post } from "./api"
 import { useEffect, useState } from "react"
 import { ArrowRight, BookOpen, Check, Copy, Download, LoaderCircle } from "lucide-react"
 import { DesignAlert, DesignBadge, DesignButton, DesignDialog, DesignTabs } from "./components/design"
@@ -55,7 +56,7 @@ function CodeExamples({ version, run, stale, selected, set }: {
     wait(true)
     fail(undefined)
     try {
-      const response = await fetch("/api/project", {
+      const response = offline ? await post("export", { runId: item.runId }) : await fetch("/api/project", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: item.mode, case: item.example.id, domain: item.domain.id,
           pipeline: item.scenario.pipeline, record: item.recordJson, draft: item.draft, source: item.source }),
@@ -73,6 +74,18 @@ function CodeExamples({ version, run, stale, selected, set }: {
     } catch { fail(0) }
     finally { wait(false) }
   }
+  if (offline) return <div className="guide-content">
+    <h3>{t("Offline replay", "离线回放")}</h3>
+    <p>{t("The ZIP includes the exact policy, input and recorded responses. It may contain sensitive information.",
+      "压缩包包含本次运行的策略、输入和资源响应，可能含有敏感信息。")}</p>
+    <DesignButton variant="primary" disabled={!run?.runId || busy || stale || !run.record} onClick={() => run && void download(run)}>
+      <Download size={16}/>{t("Download project", "下载项目")}
+    </DesignButton>
+    {error != null && <DesignAlert danger>{t("Export failed. Run again and retry.", "导出失败，请重新运行后再试。")}</DesignAlert>}
+    <p>{t("Extract the ZIP, then run this command in the extracted directory.", "解压后进入项目目录，运行以下命令。")}</p>
+    <CodeBlock text="sh replay.sh"/>
+    <p>{t("Open Compare to export a regression test or draft patch.", "在对比页可导出回归测试或草稿补丁。")}</p>
+  </div>
   return <div className="guide-content">
     <h3>{t("1. Download and unzip the example", "1. 下载并解压示例")}</h3>
     <p>{t("The ZIP includes the policy, your request, recorded responses and three runnable examples. Replay uses local files and never sends actions.",
@@ -112,7 +125,7 @@ export default function PlaygroundGuide({ selection, version, run, stale, close,
 }) {
   const { t, title, hint, name, label, domainName } = useLabels()
   const { scenario, example } = selection
-  const notes = scenarioNotes[scenario.pipeline]
+  const notes = selection.domain.translations === false ? undefined : scenarioNotes[scenario.pipeline]
   const topics = new Set(["pipeline", "expression", ...scenario.resources, "registry", "contracts"])
   if (scenario.containers.includes("neo4j")) topics.add("graph")
   const syntax: Record<string, [string, string]> = {
@@ -136,15 +149,15 @@ export default function PlaygroundGuide({ selection, version, run, stale, close,
       tabs={[[t("Scenario guide", "场景指南")], [t("Code examples", "代码示例")], [t("Language reference", "语法文档")]]}/>
     <div className="guide-scroll" role="tabpanel" id="guide-panel" aria-labelledby={`guide-tab-${tab}`} key={tab}>
       {tab === 0 && <div className="guide-content">
-        <h3>{t("What to try", "试验方法")}</h3><p>{hint(scenario)}</p>
-        <h3>{t("How the policy works", "策略设计思路")}</h3><p>{notes && t(...notes)}</p>
+        {hint(scenario) && <><h3>{t("What to try", "试验方法")}</h3><p>{hint(scenario)}</p></>}
+        {notes && <><h3>{t("How the policy works", "策略设计思路")}</h3><p>{t(...notes)}</p></>}
         <div className="guide-sources">
-          <Source to="file.registry.yaml">{domainName(selection.domain)} · <code>registry.yaml</code></Source>
+          <Source to="file.registry.yaml">{domainName(selection.domain)} · <code>{selection.domain.entry ?? "registry.yaml"}</code></Source>
           <Source to={"pipeline." + scenario.pipeline}><code>{scenario.source}</code></Source>
         </div>
         <h3>{t("Expected results with original inputs", "原始输入的预期结果")}</h3>
         <div className="guide-cases">{scenario.examples.map(c => <div key={c.id} aria-current={example === c}>
-          <span>{name(c)}</span><DesignBadge value={c.expected.outcome}/>
+          <span>{name(c)}</span>{c.expected && <DesignBadge value={c.expected.outcome}/>}
         </div>)}</div>
         <p>{t("After a run, open Trace to follow the steps and inspect each comparison. Use What-if to change one input.",
           "运行后，打开执行轨迹查看每一步和条件比较结果。用假设分析调整输入。")}</p>

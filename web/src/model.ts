@@ -9,9 +9,14 @@ export type Example = {
   name_en: string
   coverage_name?: string
   request: object
-  expected: Decision
+  source?: string
+  evidence?: string
+  blank?: boolean
+  translations?: boolean
+  expected?: Decision
 }
 export type Scenario = {
+  translations?: boolean
   title_en: string
   legacy_title?: string
   hint_en: string
@@ -23,10 +28,10 @@ export type Scenario = {
   containers: string[]
   kafka: boolean
 }
-export type Domain = { id: string; title: string; groups: Scenario[] }
+export type Domain = { translations?: boolean; entry?: string; input?: string; revision?: string; catalogRevision?: string; id: string; title: string; groups: Scenario[] }
 export type Overrides = Record<string, number>
 export type FixtureField = { driver: string; metric: string; key: string; value: number; max: number }
-export type Catalog = { fields: Record<string, FixtureField>; version: string; domains: Domain[] }
+export type Catalog = { origin?: string; snapshot?: string; fields: Record<string, FixtureField>; version: string; domains: Domain[] }
 export type Selection = { domain: Domain; scenario: Scenario; example: Example }
 export type Decision = {
   outcome: string
@@ -135,6 +140,9 @@ export type Progress = {
   phase?: "evaluating" | "dispatching" | "verifying"
 }
 export type ResponseData = {
+  ignoreRecord?: boolean
+  runId?: string
+  evidence?: string
   partial?: Omit<Execution,"result"> & {result: {Err: unknown; Ok?: never}}
   http?: Record<string, object>
   plan?: {action: string; provider: string; params: object}[]
@@ -161,10 +169,10 @@ export function useLabels() {
     label: (key: string) => term(key, language),
     plural: (count: number, one: string, other: string, cn: string) => t(new Intl.PluralRules(language).select(count) === "one" ? one : other, cn),
     t,
-    domainName: (d: Domain) => t(d.title, zh.domains[d.id]),
-    title: (s: Scenario) => t(s.title_en, zh.scenarios[s.pipeline]?.[0]),
-    hint: (s: Scenario) => t(s.hint_en, zh.scenarios[s.pipeline]?.[1]),
-    name: (c: Example) => t(c.name_en, zh.cases[c.id]),
+    domainName: (d: Domain) => t(d.title, d.translations === false ? "" : zh.domains[d.id]),
+    title: (s: Scenario) => t(s.title_en, s.translations === false ? "" : zh.scenarios[s.pipeline]?.[0]),
+    hint: (s: Scenario) => t(s.hint_en, s.translations === false ? "" : zh.scenarios[s.pipeline]?.[1]),
+    name: (c: Example) => t(c.name_en, c.translations === false ? "" : zh.cases[c.id]),
   }
 }
 
@@ -194,13 +202,13 @@ export function filterLibrary(catalog: Catalog, indexes: Record<string, PolicyIn
         if (dep.driver && (!resource || dep.kind === resource)) drivers.add(dep.driver)
       }
       if (!docker && !filtered && scenario.containers.length) return []
-      total += scenario.examples.length
+      total += scenario.examples.filter(e => !e.blank).length
       if ((resource || driver) && !deps.some(d =>
         (!resource || resource === d.kind) && (!driver || driver === d.driver))) return []
       const byProvider = search && deps.some(d => d.driver && [d.driver, term(d.driver, "en-US"), term(d.driver, "zh-CN")]
         .some(name => name.toLowerCase().includes(search)))
       const cases = scenario.examples.filter(c => !search || byProvider || searchHaystack(domain, scenario, c).includes(search))
-      count += cases.length
+      count += cases.filter(e => !e.blank).length
       return cases.length ? [{ scenario, cases }] : []
     })
     return { domain, groups }
@@ -209,11 +217,11 @@ export function filterLibrary(catalog: Catalog, indexes: Record<string, PolicyIn
 }
 
 export function searchHaystack(d: Domain, s: Scenario, c: Example) {
-  const zhScenario = zh.scenarios[s.pipeline]
+  const zhScenario = s.translations === false ? undefined : zh.scenarios[s.pipeline]
   return [
-    d.id, d.title, zh.domains[d.id],
+    d.id, d.title, d.translations === false ? "" : zh.domains[d.id],
     s.pipeline, s.title_en, s.legacy_title, s.hint_en, zhScenario?.[0], zhScenario?.[1],
-    c.id, c.name_en, c.coverage_name, zh.cases[c.id], c.expected.outcome, term(c.expected.outcome, "zh-CN"), term(c.expected.outcome, "en-US"),
+    c.id, c.name_en, c.coverage_name, c.translations === false ? "" : zh.cases[c.id], c.expected?.outcome ?? "", term(c.expected?.outcome ?? "", "zh-CN"), term(c.expected?.outcome ?? "", "en-US"),
   ].filter(Boolean).join("\n").toLowerCase()
 }
 

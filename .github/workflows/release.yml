@@ -76,6 +76,13 @@ jobs:
           mkdir dist/upload
           cp dist/*.tar.gz dist/*.whl dist/upload/
           cp dist/corint-codel-*-*-"$EXPECTED_VERSION.tgz" dist/upload/
+      - name: Open the packaged offline Playground in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install chromium --only-shell
+          mkdir "$RUNNER_TEMP/installed-cli"
+          tar -xzf dist/codel-cli-*.tar.gz -C "$RUNNER_TEMP/installed-cli"
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/check_playground_browser.cjs "$RUNNER_TEMP"/installed-cli/codel-cli-*/codel
       - if: matrix.os == 'ubuntu-22.04'
         name: Package shared npm entry point and all Rust crates once
         run: |
