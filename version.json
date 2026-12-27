@@ -1,12 +1,19 @@
 {
-  "version": "0.1.4",
-  "build": 202612261626,
-  "date": "2026-12-26",
+  "version": "0.1.5",
+  "build": 202612272223,
+  "date": "2026-12-27",
   "changelog": [
-    "# Codel v0.1.4",
+    "# Codel v0.1.5",
     "",
-    "- Public decision responses now carry execution IDs. Keep profiled records private.",
-    "- Inspect projected actions and deliver a trusted committed decision without re-evaluating State.",
-    "- Explore policies and regression cases in Codel Playground."
+    "## Playground in the CLI",
+    "",
+    "- Run `codel playground` to open a policy or repository, or use `--examples` to explore 118 built-in cases. The native CLI includes the web app and Rust server. Local simulations run without Python or Node.js.",
+    "- Run 80 cases locally and 38 with Docker on demand. Replay recorded cases without starting containers, or reproduce a saved run with its original request and policy draft.",
+    "- Try policy edits without changing source files. Compare decisions, inspect formatted JSON and export regression tests or replayable projects. Local projects open offline by default.",
+    "",
+    "## Migration",
+    "",
+    "- The standalone Python server and worker have been removed. Replace `./scripts/start.sh` with `codel playground --examples`. Use `--offline` to disable live simulation.",
+    "- For development, `npm --prefix web run dev` starts Vite and the Rust backend, updates React and CSS in the browser and rebuilds the backend after Rust edits."
   ]
 }
