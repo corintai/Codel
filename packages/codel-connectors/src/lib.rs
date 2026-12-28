@@ -13,6 +13,40 @@ pub use datasource::{
 };
 pub use http::{Endpoint, Request};
 
+pub const CONNECTORS: &[(&str, bool)] = &[
+    ("postgres", cfg!(feature = "postgres")),
+    ("mysql", cfg!(feature = "mysql")),
+    ("risingwave", cfg!(feature = "risingwave")),
+    ("clickhouse", cfg!(feature = "clickhouse")),
+    ("redis", cfg!(feature = "redis")),
+    ("neo4j", cfg!(feature = "neo4j")),
+    ("file-s3", cfg!(feature = "file-s3")),
+    ("file-gcs", cfg!(feature = "file-gcs")),
+    ("file-oss", cfg!(feature = "file-oss")),
+    ("file-sftp", cfg!(feature = "file-sftp")),
+    ("file-hdfs", cfg!(feature = "file-hdfs")),
+];
+
+pub fn disabled(name: &str) -> Error {
+    err(
+        "E_BINDING",
+        format!(
+            "connector '{name}' is not compiled in this build. Rebuild with --connectors {name}"
+        ),
+    )
+}
+
+pub fn require(name: &str) -> Result<()> {
+    match name {
+        "sqlite" => Ok(()),
+        _ => match CONNECTORS.iter().find(|(id, _)| *id == name) {
+            Some((_, true)) => Ok(()),
+            Some(_) => Err(disabled(name)),
+            None => Err(invalid()),
+        },
+    }
+}
+
 pub fn invalid() -> Error {
     err("E_BINDING", "invalid resource binding")
 }
@@ -104,5 +138,25 @@ mod config_tests {
             "${NOT_RESOLVED}"
         );
         std::env::remove_var("CODEL_CONFIG_TEST_LITERAL");
+    }
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    #[test]
+    fn shared_transport_never_enables_a_disabled_driver() {
+        for &(name, enabled) in CONNECTORS {
+            assert_eq!(require(name).is_ok(), enabled);
+            if !enabled {
+                let e = require(name).unwrap_err();
+                assert_eq!(e.code, "E_BINDING");
+                assert!(e.message.contains(name));
+            }
+        }
+        assert!(require("sqlite").is_ok());
+        assert_eq!(require("postgres").is_ok(), cfg!(feature = "postgres"));
+        assert_eq!(require("risingwave").is_ok(), cfg!(feature = "risingwave"));
     }
 }

@@ -1,9 +1,16 @@
 //! Read-only Bolt queries. Only deployment-owned, validated identifiers enter Cypher.
-use super::{config_env_key, invalid, resolve_config_value, unavailable, Result, V};
+use super::{config_env_key, invalid, Result, V};
+#[cfg(feature = "neo4j")]
+use super::{resolve_config_value, unavailable};
+#[cfg(feature = "neo4j")]
 use neo4rs::{query, ConfigBuilder, Graph};
 use serde::Deserialize;
+#[cfg(feature = "neo4j")]
 use serde_json::json;
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
+#[cfg(feature = "neo4j")]
+use std::time::Duration;
+#[cfg(feature = "neo4j")]
 use tokio::sync::OnceCell;
 
 #[derive(Deserialize)]
@@ -27,6 +34,7 @@ pub struct Neo4j {
     timeout_ms: Option<u64>,
     max_count: Option<i64>,
     mappings: BTreeMap<String, Mapping>,
+    #[cfg(feature = "neo4j")]
     #[serde(skip)]
     pool: OnceCell<Graph>,
 }
@@ -56,6 +64,10 @@ fn endpoint(url: &str) -> Result<()> {
 }
 
 impl Neo4j {
+    #[cfg(not(feature = "neo4j"))]
+    pub async fn traverse(&self, _: &str, _: &V, _: u64) -> Result<V> {
+        Err(super::disabled("neo4j"))
+    }
     pub fn validate(&self) -> Result<()> {
         if self.mappings.is_empty()
             || !(1..=1024).contains(&self.pool_size.unwrap_or(10))
@@ -99,6 +111,7 @@ impl Neo4j {
         self.mappings.keys().map(String::as_str)
     }
 
+    #[cfg(feature = "neo4j")]
     async fn connect(&self) -> Result<Graph> {
         let url = resolve_config_value(&self.url)?;
         endpoint(&url)?;
@@ -113,6 +126,7 @@ impl Neo4j {
         Graph::connect(config).await.map_err(|_| unavailable())
     }
 
+    #[cfg(feature = "neo4j")]
     pub async fn traverse(&self, asset: &str, start: &V, hops: u64) -> Result<V> {
         let m = self.mappings.get(asset).ok_or_else(invalid)?;
         if !(1..=64).contains(&hops) {

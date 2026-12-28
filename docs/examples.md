@@ -468,7 +468,7 @@ loopback providers, then calls the Codel CLI with the same `bindings.yaml`
 used for the offline preview. No config generation or Decision server is needed.
 
 ```sh
-cargo build --locked -p codel-cli
+cargo build --locked -p codel-cli --features kafka
 python3 -B tests/runtime/agent_actions.py
 ```
 

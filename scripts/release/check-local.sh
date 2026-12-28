@@ -9,10 +9,11 @@ trap 'exit 130' INT
 export CODEL_DIST="$work/dist" CODEL_NO_DAEMON=1
 unset CODEL_HOME CODEL_LIBRARY NODE_PATH PYTHONPATH
 python3 scripts/release/version.py
-bash scripts/package.sh --npm
+bash scripts/release/package-cli.sh
 bash scripts/package-bindings.sh
 CODEL_HOME="$work/home" bash scripts/release/check-install.sh
 bash scripts/release/check-cli.sh
+python3 -B scripts/release/check_upgrade.py
 
 # A local rehearsal can include uncommitted fixes. The release workflow
 # still requires a clean, pinned checkout.

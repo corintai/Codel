@@ -71,11 +71,16 @@ def guard(data, sha):
 
 
 def payload(version):
-    names = {"version.json", "RELEASE_NOTES.md", f"corint-codel-{version}.tgz"}
+    names = {"version.json", "RELEASE_NOTES.md"}
+    for platform in PLATFORMS:
+        names.add(f"codel-cli-{version}-{platform}.tar.gz")
+        names.add(f"codel-cli-{version}-{platform}-full.tar.gz")
+    if os.environ.get("GITHUB_ONLY") == "true":
+        return sorted(names)
+    names.add(f"corint-codel-{version}.tgz")
     names.add(f"corint-codel-cli-{version}.tgz")
     names.update(f"{name}-{version}.crate" for name in CRATES)
     for platform in PLATFORMS:
-        names.add(f"codel-cli-{version}-{platform}.tar.gz")
         names.add(f"corint-codel-{platform}-{version}.tgz")
         names.add(f"corint-codel-cli-{platform}-{version}.tgz")
         os_name, cpu = platform.split("-")
@@ -116,16 +121,25 @@ def draft(data, sha):
     tag = "v" + data["version"]
     shutil.copy(VERSION, DIST)
     notes = DIST / "RELEASE_NOTES.md"
-    notes.write_text(
-        "\n".join(data["changelog"]) + "\n\n## Installation\n\n"
-        f"- CLI via Bash `curl -fsSL https://raw.githubusercontent.com/corintai/Codel/main/scripts/install.sh | bash -s -- --version {data['version']}`\n"
-        f"- CLI via npm `npm install -g @corint/codel-cli@{data['version']}`\n"
-        "- CLI via Homebrew (latest) `brew install corintai/tap/codel`\n"
-        f"- Rust SDK `cargo add codel@{data['version']}`\n"
-        f"- Python SDK `pip install corint-codel=={data['version']}`\n"
-        f"- TypeScript SDK `npm install @corint/codel@{data['version']}`\n"
-        "- CLI downloads and SHA256SUMS are attached below.\n"
-    )
+    install = f"curl -fsSL https://raw.githubusercontent.com/corintai/Codel/{tag}/scripts/install.sh | bash -s -- --version {data['version']}"
+    lines = [
+        *data["changelog"], "", "## Installation", "",
+        f"- Standard CLI `{install}`",
+        f"- Full CLI `{install} --full`",
+        "- Run `codel capabilities` to check installed connectors and `codel playground --examples` to try them.",
+        "- Standalone installations support `codel upgrade --full` and `codel upgrade --standard` at the same version.",
+        "- CLI downloads and SHA256SUMS are attached below.",
+    ]
+    if os.environ.get("GITHUB_ONLY") != "true":
+        lines.extend([
+            f"- CLI via npm `npm install -g @corint/codel-cli@{data['version']}`",
+            "- CLI via Homebrew (latest) `brew install corintai/tap/codel`",
+            f"- Rust SDK `cargo add codel@{data['version']}`",
+            f"- Python SDK `pip install corint-codel=={data['version']}`",
+            f"- TypeScript SDK `npm install @corint/codel@{data['version']}`",
+            "- Full CLI archives are exclusive to GitHub Releases. npm, Homebrew and PyPI distribute Standard.",
+        ])
+    notes.write_text("\n".join(lines) + "\n")
     meta = manifest(data, sha)
     MANIFEST.write_text(json.dumps(meta, indent=2) + "\n")
     SUMS.write_text(checksums(meta))

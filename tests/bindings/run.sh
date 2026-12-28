@@ -12,7 +12,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
-cargo build --locked -p codel-ffi -p codel-cli --features remote-files
+if [[ "${CODEL_TEST_BASE:-0}" == 1 ]]; then
+  cargo build --locked -p codel-ffi -p codel-cli
+else
+  cargo build --locked -p codel-ffi -p codel-cli --features all-connectors
+fi
 export CODEL_TAPES="$out"
 export CODEL_RELOAD="$out/reload"
 mkdir "$CODEL_RELOAD"

@@ -5,25 +5,13 @@ import sys
 
 import numpy as np
 
-driver, path, checksum, width = sys.argv[1:]
+path, checksum, width = sys.argv[1:]
 with open(path, "rb") as stream:
     data = stream.read()
 if hashlib.sha256(data).hexdigest() != checksum:
     raise ValueError("model digest changed")
 
-if driver == "xgboost":
-    import xgboost
-    model = xgboost.Booster(params={"nthread": 1})
-    model.load_model(bytearray(data))
-    count = model.num_features()
-    predict = model.inplace_predict
-elif driver == "lightgbm":
-    import lightgbm
-    model = lightgbm.Booster(model_str=data.decode())
-    count = model.num_feature()
-    predict = lambda x: model.predict(x, num_threads=1)
-else:
-    raise ValueError("unsupported driver")
+count, predict = load_model(data)
 if count != int(width):
     raise ValueError("model width mismatch")
 del data

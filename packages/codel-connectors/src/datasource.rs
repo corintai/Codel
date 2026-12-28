@@ -11,7 +11,9 @@ use codel_lang::json;
 use codel_lang::FeatureQuery;
 use serde::Deserialize;
 use sql::{Events, Template};
-use sqlx::{Column, Row, TypeInfo, ValueRef};
+#[cfg(feature = "sql-network")]
+use sqlx::Column;
+use sqlx::{Row, TypeInfo, ValueRef};
 use std::sync::{Arc, RwLock, Weak};
 use std::{
     collections::BTreeMap,
@@ -89,6 +91,7 @@ struct DatasetPlan {
 
 #[derive(Default)]
 struct Mapping {
+    #[cfg_attr(not(feature = "redis"), allow(dead_code))]
     redis: Option<RedisRead>,
     // A snapshot can be keyed by a later equality in where.all.
     key_predicate: Option<usize>,
@@ -114,6 +117,7 @@ pub enum RedisPlan {
     Json(BTreeMap<String, String>),
 }
 
+#[cfg_attr(not(feature = "redis"), allow(dead_code))]
 enum RedisRead {
     Value(String),
     Hash(String, String),
@@ -135,6 +139,7 @@ impl RedisPlan {
 }
 
 impl RedisRead {
+    #[cfg(feature = "redis")]
     fn command(&self, key: &str) -> redis::Cmd {
         let mut cmd = redis::Cmd::new();
         match self {
@@ -144,6 +149,7 @@ impl RedisRead {
         cmd
     }
 
+    #[cfg(any(feature = "redis", test))]
     fn result(&self, raw: Option<String>) -> Result<V> {
         let missing = || json!({"found":false});
         let Some(raw) = raw else {
@@ -174,6 +180,7 @@ impl RedisRead {
 }
 
 impl Mapping {
+    #[cfg(any(feature = "redis", test))]
     fn redis_key(&self, prefix: &str, values: &V) -> Result<String> {
         let values = values.as_object().ok_or_else(invalid)?;
         if self.keys.is_empty() || values.len() != self.keys.len() {
@@ -570,10 +577,14 @@ struct Prepared {
 }
 
 enum Database {
+    #[cfg(feature = "pg-wire")]
     Pg(sqlx::PgPool),
     Sqlite(sqlx::SqlitePool),
+    #[cfg(feature = "mysql")]
     MySql(sqlx::MySqlPool),
+    #[cfg(feature = "redis")]
     Redis(redis::Client),
+    #[cfg(feature = "clickhouse")]
     ClickHouse(reqwest::Client, reqwest::Url),
 }
 pub struct Source {
@@ -597,6 +608,9 @@ struct ListSnapshot {
 type Rows = Vec<Vec<V>>;
 
 impl Source {
+    pub fn check_connector(&self) -> Result<()> {
+        require(&self.config.driver)
+    }
     pub fn cache_stats(&self) -> V {
         use std::sync::atomic::Ordering::Relaxed;
         let hits = self.hits.load(Relaxed);
@@ -644,15 +658,18 @@ impl Source {
     }
 
     fn connect(config: &Config) -> Result<Database> {
+        require(&config.driver)?;
         let url = resolve_config_value(&config.url)?;
         let size = config.pool_size;
         Ok(match config.driver.as_str() {
+            #[cfg(feature = "pg-wire")]
             "risingwave" | "postgres" => Database::Pg(
                 sqlx::postgres::PgPoolOptions::new()
                     .max_connections(size)
                     .connect_lazy(&url)
                     .map_err(|_| invalid())?,
             ),
+            #[cfg(feature = "mysql")]
             "mysql" => {
                 let options = url
                     .parse::<sqlx::mysql::MySqlConnectOptions>()
@@ -677,7 +694,9 @@ impl Source {
                             .read_only(true),
                     ),
             ),
+            #[cfg(feature = "redis")]
             "redis" => Database::Redis(redis::Client::open(url).map_err(|_| invalid())?),
+            #[cfg(feature = "clickhouse")]
             "clickhouse" => {
                 let url = reqwest::Url::parse(&url).map_err(|_| invalid())?;
                 if !matches!(url.scheme(), "https" | "http")
@@ -719,7 +738,15 @@ impl Source {
             }
             // Validate literal URLs now. Other pipelines in the same registry
             // can run without resolving an unused Redis environment variable.
-            if variable.is_some() {
+            if variable.is_none()
+                && !cfg!(feature = "redis")
+                && !config.url.starts_with("redis://")
+                && !config.url.starts_with("rediss://")
+                && !config.url.starts_with("redis+unix://")
+            {
+                return Err(invalid());
+            }
+            if variable.is_some() || !cfg!(feature = "redis") {
                 tokio::sync::OnceCell::new()
             } else {
                 tokio::sync::OnceCell::new_with(Some(Self::connect(&config)?))
@@ -857,6 +884,7 @@ impl Source {
         trace: Option<&QueryTrace>,
         scans: Option<&EvaluationScans>,
     ) -> Result<V> {
+        self.check_connector()?;
         let prepared = self.prepared(c, strict)?;
         let m = &prepared.mapping;
         if m.current {
@@ -974,6 +1002,7 @@ impl Source {
     ) -> Result<V> {
         let m = &prepared.mapping;
         let strict = prepared.strict;
+        #[cfg(feature = "redis")]
         if self.config.driver == "redis" {
             let key = m.redis_key(
                 self.config.key_prefix.as_deref().ok_or_else(invalid)?,
@@ -1203,10 +1232,14 @@ impl Source {
             }};
         }
         match self.database().await? {
+            #[cfg(feature = "pg-wire")]
             Database::Pg(pool) => fetch!(pool, pg),
             Database::Sqlite(pool) => fetch!(pool, sqlite),
+            #[cfg(feature = "mysql")]
             Database::MySql(pool) => fetch!(pool, mysql),
+            #[cfg(feature = "redis")]
             Database::Redis(_) => Err(invalid()),
+            #[cfg(feature = "clickhouse")]
             Database::ClickHouse(client, base) => {
                 let mut url = base.clone();
                 url.query_pairs_mut()
@@ -1273,6 +1306,7 @@ fn clickhouse_type(ty: &str) -> Result<&str> {
     Ok("DECIMAL")
 }
 
+#[cfg(any(feature = "sql-network", feature = "clickhouse", test))]
 fn decimal_number(text: &str) -> Result<V> {
     // Parse the complete decimal once, including digits beyond the integer range.
     let n = text.parse::<f64>().map_err(|_| invalid())?;
@@ -1285,6 +1319,7 @@ fn decimal_number(text: &str) -> Result<V> {
 // ClickHouse prints whole floats such as 1e16 as JSON integer tokens.
 // Decode using column types to preserve NUMBER without widening INTEGER.
 // Request quoted nonfinite floats so they cannot become SQL nulls.
+#[cfg(any(feature = "clickhouse", test))]
 fn clickhouse_rows(data: &[u8], mut receive: impl FnMut(Vec<V>) -> Result<()>) -> Result<()> {
     let mut rows = serde_json::Deserializer::from_slice(data).into_iter::<Vec<V>>();
     let mut header = || rows.next().ok_or_else(invalid)?.map_err(|_| invalid());
@@ -1346,6 +1381,7 @@ fn number(n: f64) -> Result<V> {
         .map(V::Number)
         .ok_or_else(invalid)
 }
+#[cfg(feature = "sql-network")]
 fn decimal(n: sqlx::types::BigDecimal) -> Result<V> {
     use num_traits::ToPrimitive;
     // Preserve exact, safe integer lookups. Larger whole decimals are NUMBER.
@@ -1359,6 +1395,7 @@ fn decimal(n: sqlx::types::BigDecimal) -> Result<V> {
     }
     decimal_number(&n.to_string())
 }
+#[cfg(feature = "pg-wire")]
 fn pg(row: &sqlx::postgres::PgRow, i: usize) -> Result<V> {
     use sqlx::types::{
         chrono::{DateTime, NaiveDate, NaiveDateTime, Utc},
@@ -1396,6 +1433,7 @@ fn sqlite(row: &sqlx::sqlite::SqliteRow, i: usize) -> Result<V> {
         _ => return Err(invalid()),
     })
 }
+#[cfg(feature = "mysql")]
 fn mysql(row: &sqlx::mysql::MySqlRow, i: usize) -> Result<V> {
     if row.try_get_raw(i).map_err(|_| invalid())?.is_null() {
         return Ok(V::Null);

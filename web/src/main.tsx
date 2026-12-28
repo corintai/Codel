@@ -20,6 +20,7 @@ import {
   filterLibrary, Language, pretty, useLabels,
   type Catalog, type Overrides, type Progress, type Run, type Selection,
 } from "./model"
+import { useUpgrade } from "./Upgrade"
 import CaseCheck from "./CaseCheck"
 import Result from "./Result"
 import { MenuContext, readRoute, routeHash, scenarioMode, type Route, type ResultTab } from "./navigation"
@@ -300,12 +301,21 @@ function Playground({ catalog, renderHeader }: {
     revealResult.current = false
   }, [run])
 
+  const upgrade = useUpgrade(catalog)
+  const missing = upgrade.full ? undefined : scenario.missingConnectors?.join(", ")
+  const noKafka = !upgrade.full && scenario.kafka && scenario.kafkaDisabled
   async function submit(fromUser = false, overlay = draft, ignoreRecord = false, deliver = false,
-    action?: "replay" | "history" | "frozen" | "delivery") {
+    action?: "replay" | "history" | "frozen" | "delivery", upgraded = false) {
     const replay = action === "frozen" ? "replay" : action === "delivery" ? undefined : action
     const useSavedRun = action === "history" || action === "frozen"
     const deliveryTest = action === "delivery"
     const stream = !replay && (docker || deliveryTest)
+    if (!upgraded && !replay && (missing || (deliveryTest && noKafka))) {
+      if (fromUser && !busy && !inputError) upgrade.request(missing || "Kafka", () => {
+        if (active.current.selected.example === example) void submit(true, overlay, ignoreRecord, deliver, action, true)
+      })
+      return
+    }
     if (useSavedRun && !run?.runId) return
     if (deliver && (!allowDelivery || !confirm(t("Run with live bindings and send the resulting actions?", "将使用真实绑定执行并投递本次动作，确认继续吗？")))) return
     if (inFlight.current || busy || inputError) return
@@ -446,7 +456,12 @@ function Playground({ catalog, renderHeader }: {
       </div>}
       {storageError && <DesignAlert danger>{t("Tab storage is unavailable or full. Changes will be lost on refresh.", "标签页存储不可用或已满，刷新后会丢失修改。")}</DesignAlert>}
       {!showDocker && session.active && <SessionBar session={session} busy={busy}/>}
-      {showDocker && <DockerStatus scenario={scenario} progress={progress} run={run} session={session} busy={busy}/>}
+      {upgrade.dialog}
+      {missing && <DesignAlert>
+        {t("Live simulation requires Codel Full", "实时模拟需要 Codel 完整版")} · {missing}.
+        {" "}{t("You can also replay this case without Docker.", "也可以直接回放，无需 Docker。")}
+      </DesignAlert>}
+      {showDocker && !missing && <DockerStatus scenario={scenario} progress={progress} run={run} session={session} busy={busy}/>}
       {replaying && run?.record && <div className="custom-notice" role="status">
         <History size={15}/>{run.evidence === "history" ? t("History replay", "历史回放") : run.evidence === "frozen" ? t("Frozen simulation", "冻结试算") : t("Recorded case", "用例回放")}
         {" · "}{t("Using recorded time and responses. No services contacted or actions sent.", "使用记录的时间和资源响应，未连接外部服务或投递动作。")}
@@ -470,7 +485,7 @@ function Playground({ catalog, renderHeader }: {
             <span className="expected">{example.expected ? <>{t("Expected", "预期")} <DesignBadge value={example.expected.outcome}/></> : t("No expectation", "未设预期")}</span>
           </div>
           {!example.blank && <div className="presets">
-            <h3>{t("Test cases", "测试用例")} <small>{scenario.examples.length}</small><CaseCheck key={domain.id + "/" + scenario.pipeline} selected={selected} mode={mode} draft={draft} busy={busy} fixtures={fixtures} session={session}/></h3>
+            <h3>{t("Test cases", "测试用例")} <small>{scenario.examples.length}</small><CaseCheck key={domain.id + "/" + scenario.pipeline} selected={selected} mode={mode} missing={missing} upgrade={upgrade.request} draft={draft} busy={busy} fixtures={fixtures} session={session}/></h3>
             <div className="chips">{scenario.examples.map(c => <button key={c.id} disabled={busy}
               aria-pressed={c === example} onClick={() => choose({ domain, scenario, example: c })}>
               {c === example && <Check size={14}/>}{name(c)}
@@ -496,7 +511,7 @@ function Playground({ catalog, renderHeader }: {
           <div className="run-actions">
           <DesignButton variant="primary" onClick={() => void submit(true, draft, run?.ignoreRecord)} disabled={busy || !!inputError}>
             {busy ? <LoaderCircle className="spin" size={17}/> : <Play size={16} fill="currentColor"/>}
-            {busy ? t("Running…", "运行中…") : live ? t("Run live", "实时执行") : docker ? t("Run with Docker", "用 Docker 运行") : offline ? t("Run simulation", "运行模拟") : t("Run locally", "本地运行")}
+            {busy ? t("Running…", "运行中…") : missing ? t("Upgrade to run", "升级后运行") : live ? t("Run live", "实时执行") : docker ? t("Run with Docker", "用 Docker 运行") : offline ? t("Run simulation", "运行模拟") : t("Run locally", "本地运行")}
             {!busy && <kbd className="shortcut">{isMac ? "⌘↵" : "Ctrl+↵"}</kbd>}
           </DesignButton>
           {example.evidence === "record" && (!offline || live) &&
@@ -507,8 +522,11 @@ function Playground({ catalog, renderHeader }: {
           {!offline && !docker && (scenario.kafka || !!run?.plan?.length) &&
             <DesignButton variant="ghost" className="delivery-test" disabled={busy || !!inputError}
               onClick={() => void submit(true, draft, false, false, "delivery")}>
-              <Box size={15}/>{t("Test delivery locally", "测试本地投递")}{scenario.kafka && " · Kafka (Docker)"}
+              <Box size={15}/>{noKafka ? t("Upgrade to test delivery", "升级后测试投递") : t("Test delivery locally", "测试本地投递")}{scenario.kafka && " · Kafka (Docker)"}
             </DesignButton>}
+          {!offline && noKafka && !missing && <DesignAlert>
+            {t("Kafka delivery requires Codel Full. You can still run the decision and inspect its delivery plan.", "Kafka 投递需要 Codel 完整版。仍可实时决策并查看投递计划。")}
+          </DesignAlert>}
         </section>
         <div className="result-slot" ref={resultAnchor}>
           <Result tab={resultTab} setTab={setResultTab} onWhatIf={() => setWhatIf(true)}
@@ -537,7 +555,7 @@ function Playground({ catalog, renderHeader }: {
         <Suspense fallback={
           <Loading>{t("Loading analysis…", "正在加载分析…")}</Loading>
         }>
-          <WhatIf session={session} run={run} apply={text => {
+          <WhatIf replayOnly={!!missing} session={session} run={run} apply={text => {
             if (stale) return setReplacement(text)
             setSource(text)
             setWhatIf(false)

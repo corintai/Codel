@@ -5,15 +5,16 @@ set -euo pipefail
 die() { printf 'codel: %s\n' "$*" >&2; exit 1; }
 
 download() {
-  curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 -o "$2" "$1"
+  curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 180 -o "$2" "$1"
 }
 
 main() {
   local releases=https://github.com/corintai/Codel/releases
   local dir="" prefix=""
-  local version="" system arch sums record hash archive actual
+  local version="" suffix="" system arch sums record hash archive actual
   while (( $# )); do
     case "$1" in
+      --full) suffix=-full; shift ;;
       --prefix)
         [[ $# -ge 2 && $2 = /* ]] || die 'Expected --prefix /absolute/path'
         prefix=$2
@@ -23,7 +24,7 @@ main() {
         version=${2#v}
         shift 2 ;;
       -h|--help)
-        echo 'Usage: bash install.sh [--version X.Y.Z] [--prefix /absolute/path]'
+        echo 'Usage: bash install.sh [--version X.Y.Z] [--full] [--prefix /absolute/path]'
         echo 'Install PREFIX/bin/codel under ~/.corint by default.'
         echo 'Precedence: --prefix, CODEL_INSTALL_DIR (exact bin directory), CORINT_INSTALL_PREFIX.'
         return ;;
@@ -69,7 +70,7 @@ main() {
   sums=latest/download
   if [[ -n $version ]]; then sums="download/v$version"; fi
   download "$releases/$sums/SHA256SUMS" "$work/sums"
-  record=$(awk -v platform="$system-$arch" '
+  record=$(awk -v platform="$system-$arch$suffix" '
     NF == 2 && $2 ~ ("^codel-cli-[0-9]+[.][0-9]+[.][0-9]+-" platform "[.]tar[.]gz$") {
       print $1, $2
       count++
@@ -82,7 +83,10 @@ main() {
     version=${archive#codel-cli-}
     version=${version%%-*}
   fi
-  [[ $archive = "codel-cli-$version-$system-$arch.tar.gz" ]] || die 'Unexpected release version.'
+  [[ $archive = "codel-cli-$version-$system-$arch$suffix.tar.gz" ]] || die 'Unexpected release version.'
+  if [[ -n $suffix && -n ${CODEL_EXPECT_FULL_SHA256:-} ]]; then
+    [[ $hash = "$CODEL_EXPECT_FULL_SHA256" ]] || die 'Full archive differs from the build pinned in Standard.'
+  fi
   download "$releases/download/v$version/$archive" "$work/archive"
   if command -v sha256sum >/dev/null; then
     actual=$(sha256sum < "$work/archive")

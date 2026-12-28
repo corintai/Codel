@@ -2,9 +2,12 @@
 //! baseline before publishing the entire write set and its recovery receipt.
 use super::*;
 use codel_engine::Call;
+#[cfg(any(feature = "postgres", feature = "redis"))]
 use codel_lang::json;
 use serde::Deserialize;
+#[cfg(any(feature = "postgres", feature = "redis"))]
 use sha2::{Digest, Sha256};
+#[cfg(any(feature = "postgres", feature = "redis"))]
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
@@ -13,34 +16,44 @@ pub struct RemoteStore {
     driver: String,
     url: String,
     namespace: String,
+    #[cfg(any(feature = "postgres", feature = "redis"))]
     #[serde(skip)]
     db: Option<Backend>,
     #[serde(skip)]
     destination: String,
 }
+#[cfg(any(feature = "postgres", feature = "redis"))]
 enum Backend {
+    #[cfg(feature = "postgres")]
     Postgres(sqlx::PgPool, tokio::sync::OnceCell<()>),
+    #[cfg(feature = "redis")]
     Redis(redis::Client),
 }
+#[cfg(any(feature = "postgres", feature = "redis"))]
 fn failure() -> Error {
     err("E_STATE_COMMIT", "state transaction could not be confirmed")
 }
+#[cfg(any(feature = "postgres", feature = "redis"))]
 fn conflict() -> Error {
     err("E_STATE_CONFLICT", "state baseline changed")
 }
+#[cfg(any(feature = "postgres", feature = "redis"))]
 fn digest(v: &str) -> String {
     format!("{:x}", Sha256::digest(v.as_bytes()))
 }
+#[cfg(any(feature = "postgres", feature = "redis"))]
 fn key(name: &str, v: &V) -> String {
     digest(&json!([name, v]).to_string())
 }
 
+#[cfg(any(feature = "postgres", feature = "redis"))]
 struct Batch {
     // Each key appears once. A missing value is represented by the empty string.
     changes: BTreeMap<String, (String, String)>,
     receipt: String,
     fingerprint: String,
 }
+#[cfg(any(feature = "postgres", feature = "redis"))]
 impl Batch {
     fn new(c: &Call, id: Option<&str>) -> Result<Self> {
         let mut changes = BTreeMap::new();
@@ -98,6 +111,7 @@ impl Batch {
 }
 
 // Compare opaque bytes. Lua conversion of JSON numbers would lose numeric identity.
+#[cfg(feature = "redis")]
 const REDIS_BATCH: &str = r#"
 local receipt = ARGV[1]
 if receipt ~= '' then
@@ -123,18 +137,50 @@ end
 if #updates>0 then redis.call('HSET', KEYS[1], unpack(updates)) end
 return result
 "#;
+#[cfg(feature = "postgres")]
 const GET: &str = "SELECT v FROM codel_kv WHERE scope=$1 AND k=$2";
+#[cfg(feature = "postgres")]
 const PUT: &str = "INSERT INTO codel_kv(scope,k,v) VALUES($1,$2,$3)
                    ON CONFLICT(scope,k) DO UPDATE SET v=excluded.v";
 impl RemoteStore {
+    pub fn check_connector(&self) -> Result<()> {
+        require(&self.driver)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.namespace.trim().is_empty()
+            || self.url.trim().is_empty()
+            || !matches!(self.driver.as_str(), "redis" | "postgres")
+        {
+            return Err(invalid());
+        }
+        config_env_key(&self.url)?;
+        Ok(())
+    }
+    #[cfg(not(any(feature = "redis", feature = "postgres")))]
     pub fn open(&mut self) -> Result<()> {
+        self.check_connector()
+    }
+    #[cfg(not(any(feature = "redis", feature = "postgres")))]
+    pub async fn run(&self, _: &str, _: &Call, _: Option<&str>, _: bool) -> Result<V> {
+        Err(disabled(&self.driver))
+    }
+    #[cfg(not(any(feature = "redis", feature = "postgres")))]
+    pub async fn forget(&self, _: &str, _: &str) -> Result<()> {
+        Err(disabled(&self.driver))
+    }
+
+    #[cfg(any(feature = "postgres", feature = "redis"))]
+    pub fn open(&mut self) -> Result<()> {
+        self.check_connector()?;
         if self.namespace.trim().is_empty() {
             return Err(invalid());
         }
         let url = resolve_config_value(&self.url)?;
         self.destination = digest(&json!([self.driver, url, self.namespace]).to_string());
         self.db = Some(match self.driver.as_str() {
+            #[cfg(feature = "redis")]
             "redis" => Backend::Redis(redis::Client::open(url).map_err(|_| invalid())?),
+            #[cfg(feature = "postgres")]
             "postgres" => Backend::Postgres(
                 sqlx::postgres::PgPoolOptions::new()
                     .max_connections(8)
@@ -149,16 +195,20 @@ impl RemoteStore {
     pub fn destination(&self) -> String {
         self.destination.clone()
     }
+    #[cfg(any(feature = "postgres", feature = "redis"))]
     fn scope_key(&self, scope: &str) -> String {
         format!(
             "codel:{}",
             digest(&json!([self.namespace, scope]).to_string())
         )
     }
+    #[cfg(any(feature = "postgres", feature = "redis"))]
     pub async fn forget(&self, scope: &str, tx: &str) -> Result<()> {
+        self.check_connector()?;
         let scope = self.scope_key(scope);
         let key = format!("tx:{}", digest(tx));
         match self.db.as_ref().ok_or_else(invalid)? {
+            #[cfg(feature = "postgres")]
             Backend::Postgres(pool, _) => {
                 sqlx::query("DELETE FROM codel_kv WHERE scope=$1 AND k=$2")
                     .bind(scope)
@@ -167,6 +217,7 @@ impl RemoteStore {
                     .await
                     .map_err(|_| unavailable())?;
             }
+            #[cfg(feature = "redis")]
             Backend::Redis(client) => {
                 let mut conn = client
                     .get_multiplexed_async_connection()
@@ -182,9 +233,13 @@ impl RemoteStore {
         }
         Ok(())
     }
+    #[cfg(any(feature = "postgres", feature = "redis"))]
     pub async fn run(&self, scope: &str, c: &Call, id: Option<&str>, status: bool) -> Result<V> {
+        self.check_connector()?;
         let scope = self.scope_key(scope);
         let db = self.db.as_ref().ok_or_else(invalid)?;
+        #[cfg(feature = "postgres")]
+        #[allow(irrefutable_let_patterns)]
         if let Backend::Postgres(pool, ready) = db {
             ready
                 .get_or_try_init(|| async {
@@ -202,12 +257,14 @@ impl RemoteStore {
         if c.kind == "state" {
             let k = key(&c.id, &c.args);
             let value: Option<String> = match db {
+                #[cfg(feature = "postgres")]
                 Backend::Postgres(pool, _) => sqlx::query_scalar(GET)
                     .bind(&scope)
                     .bind(k)
                     .fetch_optional(pool)
                     .await
                     .map_err(|_| unavailable())?,
+                #[cfg(feature = "redis")]
                 Backend::Redis(client) => {
                     let mut conn = client
                         .get_multiplexed_async_connection()
@@ -228,6 +285,7 @@ impl RemoteStore {
         }
         let batch = Batch::new(c, id)?;
         let result = match db {
+            #[cfg(feature = "redis")]
             Backend::Redis(client) => {
                 let mut conn = client
                     .get_multiplexed_async_connection()
@@ -249,6 +307,7 @@ impl RemoteStore {
                     .await
                     .map_err(|_| failure())?
             }
+            #[cfg(feature = "postgres")]
             Backend::Postgres(pool, _) => {
                 let mut tx = pool.begin().await.map_err(|_| failure())?;
                 // Serialize the absence check as well as updates to existing rows.

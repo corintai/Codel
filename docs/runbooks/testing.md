@@ -215,7 +215,7 @@ Check for committed State before retrying.
 
 ### File bindings
 
-The binding suite builds the native library with `remote-files`. Its
+The binding suite builds the full native library by default. Its
 [file checks](../../tests/runtime/files.py) use temporary files and a loopback HTTP
 fixture for S3, GCS and OSS. No cloud account is needed. For a live SFTP
 or HDFS check, provide a read-only test file containing exactly `[1]`

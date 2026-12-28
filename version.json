@@ -1,19 +1,19 @@
 {
-  "version": "0.1.5",
-  "build": 202612272223,
-  "date": "2026-12-27",
+  "version": "0.1.6",
+  "build": 202612281200,
+  "date": "2026-12-28",
   "changelog": [
-    "# Codel v0.1.5",
+    "# Codel v0.1.6",
     "",
-    "## Playground in the CLI",
+    "## Choose your connectors",
     "",
-    "- Run `codel playground` to open a policy or repository, or use `--examples` to explore 118 built-in cases. The native CLI includes the web app and Rust server. Local simulations run without Python or Node.js.",
-    "- Run 80 cases locally and 38 with Docker on demand. Replay recorded cases without starting containers, or reproduce a saved run with its original request and policy draft.",
-    "- Try policy edits without changing source files. Compare decisions, inspect formatted JSON and export regression tests or replayable projects. Local projects open offline by default.",
+    "- Standard includes local storage, SQLite and HTTP/HTTPS. Full adds 15 optional connectors for databases, file stores, messaging and model inference. Run `codel capabilities` to see what is installed.",
+    "- Build a custom CLI with `./scripts/package.sh --connectors postgres,redis`. List all supported names with `./scripts/package.sh --list-connectors`.",
     "",
-    "## Migration",
+    "## Run Playground examples",
     "",
-    "- The standalone Python server and worker have been removed. Replace `./scripts/start.sh` with `codel playground --examples`. Use `--offline` to disable live simulation.",
-    "- For development, `npm --prefix web run dev` starts Vite and the Rust backend, updates React and CSS in the browser and rebuilds the backend after Rust edits."
+    "- Start with `codel playground --examples`. Standard runs 80 local cases. Both editions replay all 118 cases without Docker.",
+    "- For the 38 live Docker cases, confirm the upgrade in Playground to install Full and resume the pending operation with your edits. Cancel to keep Standard and replay the case.",
+    "- This release is available directly from GitHub. Use the pinned installer below."
   ]
 }

@@ -45,6 +45,8 @@ codel --version
 
 保留仓库目录即可运行[终端示例](#在终端体验-codel)。原生 CLI 和[Playground](#体验-codel-playground) 无需 Python 或 Node.js。
 
+默认安装标准版，内置 SQLite 和 HTTP/HTTPS。在 Cargo 安装命令后加上 `--features all-connectors` 可安装含全部 15 个可选连接器的完整版，也可以用 `--features postgres,redis` 自定义构建。运行 `codel capabilities` 可查看当前版本类型和[已编译的连接器](../runtime/connectors.md#build-selection)。
+
 ### 安装预编译二进制
 
 [安装脚本](../../scripts/install.sh)支持 macOS 和使用 glibc 的 Linux，适用于 x64 和 ARM64。需要 Bash、`curl`、`tar`、`awk`，以及 `sha256sum` 或 `shasum`。脚本会从 [GitHub Releases](https://github.com/corintai/Codel/releases/latest) 下载与系统和处理器匹配的压缩包，核对 SHA-256 校验和后安装可执行文件。
@@ -56,6 +58,30 @@ codel --version
 ```
 
 也可以运行 `brew install corintai/tap/codel` 或 `npm install -g @corint/codel-cli`（需要 Node.js 18 或更高版本）。如需查看脚本、指定版本、更改安装目录或手动安装压缩包，请参阅[安装指南](../cli/README.md#installation)。
+
+### 选择标准版或完整版
+
+独立安装脚本默认安装**标准版**。如需直接安装**完整版**，请在 [GitHub Releases](https://github.com/corintai/Codel/releases) 中选择所需版本，使用发布说明里的完整版安装命令。安装后，运行以下命令查看可用连接器并体验内置示例。
+
+```sh
+codel capabilities
+codel playground --examples
+```
+
+| 版本 | Playground 实时模拟 | 压缩包文件名后缀 |
+| --- | --- | --- |
+| 标准版 | 80 个本地用例，支持 SQLite 和 HTTP/HTTPS | `-arm64.tar.gz` 或 `-x64.tar.gz` |
+| 完整版 | 全部 118 个用例，其中 38 个需要 Docker | `-arm64-full.tar.gz` 或 `-x64-full.tar.gz` |
+
+两个版本均可在没有 Docker 的情况下回放全部 118 个用例。如果已经用独立安装包安装，先停止 Playground，再按需选择一条命令。
+
+```sh
+codel upgrade --full       # 启用全部 15 个可选连接器
+codel upgrade --standard   # 切回体积较小的标准版
+codel upgrade --rollback   # 离线恢复上一个可执行文件
+```
+
+切换时版本号不变，常规升级会保留当前类型。如需与 Homebrew 或 npm 安装的 CLI 并存，在完整版安装命令末尾加上 `--prefix "$HOME/.codel-full"`，然后运行 `"$HOME/.codel-full/bin/codel" playground --examples`。详见[升级选项](../cli/README.md#upgrade)。
 
 ### 验证安装
 
@@ -131,7 +157,7 @@ cd Codel
 | 这台设备可以导出客户数据吗？ | `./quickstart.sh --cli codel -p security --group export_data` |
 | 智能体可以预留第三次调用的额度吗？ | `./quickstart.sh --cli codel -p agent-governance --group quota` |
 
-入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --cli codel --all` 可执行 80 个本地用例，无需 Docker。安装 Docker 和 `psql` 后，运行 `./quickstart.sh --cli codel --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
+入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --cli codel --all` 可执行 80 个本地用例，无需 Docker。使用完整版并安装 Docker 和 `psql` 后，运行 `./quickstart.sh --cli codel --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
 
 ## 体验 Codel Playground
 
@@ -158,7 +184,9 @@ codel playground --repo my-lab
 
 ### 实时模拟与回放
 
-内置示例默认使用新的合成数据进行实时模拟。Playground 按场景自动选择运行环境。80 个用例可直接点击**本地运行**，无需克隆仓库或安装 Python、Node.js、Docker。其余 38 个用例显示**用 Docker 运行**。仅选择用例不会启动容器。
+内置示例默认使用新的合成数据进行实时模拟。Playground 按场景自动选择运行环境。80 个用例可直接点击**本地运行**，无需克隆仓库或安装 Python、Node.js、Docker。其余 38 个用例需要外部连接器和 Docker 才能实时运行。仅选择用例不会下载软件或启动容器。
+
+在标准版中点击**升级后运行**，确认安装位置后选择**升级并运行**。Playground 会安装完整版，自动重连并继续执行已编辑的请求。取消后可在标准版中回放用例。升级提示仅适用于内置示例，两个版本均可回放全部 118 个用例。
 
 点击**回放用例**可使用录制的时间和资源响应，无需启动服务。修改请求或策略后，点击**用记录试算**可使用录制的响应验证改动。在**运行历史**中点击**回放**可使用当时保存的请求和策略草稿。回放不会投递动作。如需为整个会话禁用实时模拟，请运行 `codel playground --examples --offline`。
 
@@ -178,7 +206,7 @@ codel playground --repo my-lab
 
 ### 使用 Docker 体验外部服务
 
-选择带 Docker 标记的用例，点击**用 Docker 运行**。仅选择用例不会启动容器。点击**全部回放**可以使用录制数据验证整个 Docker 场景。安装 Docker CLI 并启动本机 Docker 引擎。在 macOS 上，Playground 也可以按需启动 Colima。CLI 会初始化各个容器并显示运行状态，无需在宿主机安装数据库客户端。
+在完整版中选择带 Docker 标记的用例，点击**用 Docker 运行**。仅选择用例不会启动容器。点击**全部回放**可以使用录制数据验证整个 Docker 场景。安装 Docker CLI 并启动本机 Docker 引擎。在 macOS 上，Playground 也可以按需启动 Colima。CLI 会初始化各个容器并显示运行状态，无需在宿主机安装数据库客户端。
 
 打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。选择**项目进度发给外部收件人**，点击**测试本地投递**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
 

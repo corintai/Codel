@@ -136,6 +136,18 @@ impl Policy {
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
         runtime.check(self.original(), &self.requirements())
     }
+    /// Check only resources reachable from a selected pipeline. Runtime calls
+    /// still enforce their own grants and connector availability independently.
+    #[cfg(feature = "runtime")]
+    pub fn check_pipeline_runtime(&self, runtime: &Runtime, pipeline: &str) -> Result<()> {
+        self.original().get("pipeline", pipeline)?;
+        let usage = self.usage_index();
+        let root = format!("pipeline.{pipeline}");
+        let mut required = self.requirements();
+        required.retain(|(kind, id), _| usage.impact(&format!("{kind}.{id}")).contains(&root));
+        runtime.check_selected(self.original(), &required)
+    }
+
     /// Offline logical compatibility check, independent of live activation.
     #[cfg(feature = "runtime")]
     pub fn check_catalog(&self, catalog: &ResourceCatalog) -> Result<()> {

@@ -527,6 +527,51 @@ fn confirmed_conflict_withholds_intents() {
 }
 
 #[test]
+fn unavailable_deliveries_keep_offline_plans_but_never_dispatch() {
+    for (driver, target) in [
+        (
+            "rabbitmq",
+            json!({"url":"http://127.0.0.1:1","routing_key":"cases"}),
+        ),
+        ("kafka", json!({"brokers":["127.0.0.1:1"],"topic":"cases"})),
+    ] {
+        if !connector_capabilities()["disabled"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(driver))
+        {
+            continue;
+        }
+        let dir = tempdir().unwrap();
+        let mut cfg = config("http://127.0.0.1:1");
+        let provider = &mut cfg["provider"][1];
+        *provider = json!({"id":"web","type":"mq","driver":driver});
+        provider
+            .as_object_mut()
+            .unwrap()
+            .extend(target.as_object().unwrap().clone());
+        cfg["destinations"]["open_case"]["providers"] = json!(["web"]);
+        let rt = runtime(dir.path(), &cfg);
+        let p = compile(SOURCE);
+        let facts = json!({"id":"A"});
+        let decision =
+            json!({"actions":[{"action":"open_case","params":{"count":1,"internal":"private"}}]});
+        assert_eq!(
+            rt.config.simulate_bound_actions(&p, &decision).unwrap()["dispatch_plan"][0]
+                ["provider"],
+            "web"
+        );
+        let error = rt
+            .dispatch_actions(&p, facts, 7, "d", &dir.path().join("j"))
+            .unwrap_err();
+        assert_eq!(error.code, "E_BINDING");
+        assert!(error.message.contains(driver));
+        assert!(!dir.path().join("state.db").exists());
+    }
+}
+
+#[cfg(feature = "rabbitmq")]
+#[test]
 fn rabbitmq_requires_positive_routing_ack() {
     let dir = tempdir().unwrap();
     let (url, worker) = receiver(vec![r#"{"routed":false}"#, r#"{"routed":true}"#]);

@@ -37,6 +37,12 @@ pub(super) enum Store {
     Remote(Box<codel_connectors::RemoteStore>),
 }
 impl Store {
+    pub fn check_connector(&self) -> Result<()> {
+        match self {
+            Self::Remote(store) => store.check_connector(),
+            Self::Local(_) => Ok(()),
+        }
+    }
     pub fn prepare(&mut self, base: &Path) -> Result<()> {
         match self {
             Self::Local(s) => {
@@ -47,6 +53,10 @@ impl Store {
                 Ok(())
             }
             Self::Remote(remote) => {
+                remote.validate()?;
+                if remote.check_connector().is_err() {
+                    return Ok(());
+                }
                 let _entered = executor()?.enter();
                 remote.open()
             }

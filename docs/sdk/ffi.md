@@ -2,10 +2,9 @@
 
 The Python wheel and the matching npm platform package each contain the
 native runtime. Releases ship a self-contained CLI and no separate FFI archive.
-For a source build matching the packaged storage backends, run
-`cargo build --release --locked -p codel-ffi --features remote-files`.
-Omit `--features remote-files` for local and HTTPS files only, or enable
-individual [storage features](../runtime/connectors.md#file-locations).
+Build Standard with `cargo build --release --locked -p codel-ffi`.
+Add `--features all-connectors` for Full, `--features postgres,redis` for a subset,
+or choose other [connectors](../runtime/connectors.md#build-selection).
 Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.

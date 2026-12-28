@@ -26,9 +26,10 @@ def source(cli, domain, env, group):
     return root / metadata["node"]["source"]
 
 
-def build():
+def build(external=False):
     print("Preparing the Codel CLI. The first build may take a few minutes...", flush=True)
     build = subprocess.run(["cargo", "build", "--locked", "--quiet", "-p", "codel-cli",
+                            *(["--features", "all-connectors"] if external else []),
                             "--message-format=json-render-diagnostics"],
                            check=True, stdout=subprocess.PIPE, text=True)
     for line in build.stdout.splitlines():

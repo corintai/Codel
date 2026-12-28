@@ -4,6 +4,69 @@ Start with the [binding contract](bindings.md#binding-contract) and check provid
 
 [SQL](#sql-and-redis) · [Redis](#redis-lookup-keys) · [Files](#file-locations) · [HTTP](#http-data-requests) · [Model services](#http-model-service) · [Local models](#local-models)
 
+## Build selection
+
+Standard is the default for CLI installations and native SDK packages.
+Full adds all 15 optional connectors. The Rust SDK
+starts with the policy engine alone. Its `runtime` feature adds SQLite
+(queries, State and local storage), HTTP/HTTPS resources and services,
+HTTPS files, HTTP models and HTTP action delivery. Local files and in-memory
+resources are always available with the runtime. These capabilities are
+built into every CLI, including the base build.
+
+From a checkout, choose one build per command. Custom packaging uses Python 3
+at build time. Running Playground does not need a Python or Node.js installation.
+
+```sh
+./scripts/package.sh --list-connectors
+./scripts/package.sh
+./scripts/package.sh --connectors postgres,redis,kafka
+./scripts/package.sh --connectors all
+./scripts/package-bindings.sh --connectors mysql,file-s3
+cargo build --release --locked -p codel-cli --features postgres,redis
+```
+
+| Capability | Optional names |
+|---|---|
+| SQL | `postgres`, `risingwave`, `mysql`, `clickhouse` |
+| Key-value and graph | `redis`, `neo4j` |
+| Delivery | `kafka`, `rabbitmq` |
+| Remote files | `file-s3`, `file-gcs`, `file-oss`, `file-sftp`, `file-hdfs` |
+| Local inference | `model-xgboost`, `model-lightgbm` |
+
+Select both a model and its storage backend for remote artifacts.
+[Local model workers](#local-models) need their own Python dependencies.
+RisingWave shares a PostgreSQL transport, but each driver needs its own
+selection. The same rule applies to ClickHouse and RabbitMQ over HTTP.
+Build the intended Cargo package separately to avoid workspace feature unification.
+
+Both scripts accept `none` (default), `all`, or a comma-separated list of
+unique names. A custom build writes to `dist/custom/<selection>/` in canonical
+order with a `connectors.json` manifest. Override the output root with
+`CODEL_DIST`. Standard and Full CLI archives go to `dist/`. Full adds a
+`-full` suffix. Both include `connectors.json`. Switch a standalone CLI
+with `codel upgrade --full` or `codel upgrade --standard`. Normal upgrades
+preserve the installed edition.
+Use `codel upgrade --check` to check versions on a custom build and rebuild
+with the same selection to update it.
+
+Read `connectors.builtin`, `connectors.enabled` and `connectors.disabled` in
+`codel capabilities` or the runtime SDK's `capabilities()`. They describe the
+binary. Hosts must still authorize resources and delivery destinations.
+A missing driver produces `E_BINDING` during activation of a required route,
+a live schema check, a connector call or actual delivery. Binding decoding,
+catalog projection, action simulation and recorded replay remain available.
+
+A registry containing several pipelines can still load when only some of
+them need an omitted driver. The general runtime validates the shared
+contracts and rejects an unavailable driver when it is called. To check
+a particular pipeline in advance use `policy.check_pipeline_runtime(&runtime, id)`.
+Playground checks the selected pipeline before live evaluation. Its base
+build runs the 80 local examples and replays all 118 recordings. For the
+38 container cases, Playground offers an upgrade before a live run when a connector is missing.
+Cancel to keep using recordings without Docker. A missing Kafka connector prevents broker delivery and leaves
+decision evaluation and the projected delivery plan available.
+
 ## Check SQL schemas
 
 Call `Bindings::check_sql_schema` explicitly on **trusted, authorized**
@@ -315,12 +378,12 @@ The `file` driver describes the contents. Change only `path` to move a
 single JSON List or a model between storage systems. The host must approve
 the new location before loading it. `root` supports local directories only.
 
-The CLI, Decision and packaged native libraries enable `remote-files`.
+Full includes all five remote file backends. Standard reads local and HTTPS files.
 The OpenDAL 0.60 backends require Rust 1.95 or later to build.
 When embedding the Rust SDK or building the FFI directly, enable only the
 backends needed. Each file feature on `codel` also enables `runtime`.
 A disabled backend fails with `E_BINDING` during activation. To build a
-smaller CLI, use `--no-default-features --features file-s3`, for example.
+smaller CLI, use `--features file-s3`, for example.
 
 | Example `path` | Cargo feature | Host configuration |
 |---|---|---|

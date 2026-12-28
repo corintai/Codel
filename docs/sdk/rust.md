@@ -78,6 +78,9 @@ repository behavior.
 ## Providing data
 
 Enable the `runtime` feature to use the [standard bindings](../runtime/README.md).
+This includes SQLite and HTTP/HTTPS. Select individual
+[connectors](../runtime/connectors.md#build-selection) or `all-connectors`
+to add optional drivers. Every connector feature enables `runtime`.
 For remote storage, select `file-s3`, `file-gcs`, `file-oss`, `file-sftp` or
 `file-hdfs`. Each enables the runtime. `remote-files` selects all five.
 See [file locations](../runtime/connectors.md#file-locations) for credentials

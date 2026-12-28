@@ -1,4 +1,4 @@
-"""Run after cargo build -p codel-cli. Requires Docker and no external brokers."""
+"""Run after cargo build -p codel-cli --features kafka,rabbitmq. Requires Docker and no external brokers."""
 from base64 import b64encode
 from contextlib import ExitStack
 import json

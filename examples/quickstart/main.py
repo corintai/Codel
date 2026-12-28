@@ -180,6 +180,7 @@ def main():
     status = 0
     try:
         cli = resolve_cli(args.cli)
+        built_for_local = False
         for selection, interactive in ([(suites, False)] if batch else select(suites)):
             try:
                 external, configured = setup(selection, args)
@@ -192,8 +193,9 @@ def main():
             with handle_termination():
                 active = [domain for domain, items in selection.items()
                           if external or any(not required([g]) for g in items)]
-                if active and cli is None:
-                    cli = build()
+                if active and (cli is None or (external and built_for_local)):
+                    cli = build(external)
+                    built_for_local = not external
                 for domain in active:
                     check_bindings(cli, domain)
                 failed, quit_requested = run(cli, selection, external, configured, interactive)

@@ -20,3 +20,9 @@ instructions. The archive includes `spec/` and `skills/codel-toolkit/`.
 Run `codel upgrade --check` to inspect updates.
 
 [Current documentation](https://github.com/corintai/Codel/tree/main/docs) · [Releases](https://github.com/corintai/Codel/releases)
+
+Standard includes SQLite and HTTP/HTTPS. Use `codel capabilities` to check
+the edition and connectors. Switch standalone installations at the same
+version with `codel upgrade --full` or `codel upgrade --standard`. Use
+`codel upgrade --rollback` to restore the previous standalone executable.
+Built-in Playground scenarios can prompt for Full before starting Docker.

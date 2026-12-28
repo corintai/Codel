@@ -6,7 +6,18 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["remote-files"]
+default = []
+all-connectors = ["postgres", "mysql", "risingwave", "clickhouse", "redis", "neo4j", "kafka", "rabbitmq", "remote-files", "model-xgboost", "model-lightgbm"]
+postgres = ["codel/postgres", "dep:sqlx"]
+mysql = ["codel/mysql"]
+risingwave = ["codel/risingwave", "dep:sqlx"]
+clickhouse = ["codel/clickhouse"]
+redis = ["codel/redis"]
+neo4j = ["codel/neo4j"]
+kafka = ["codel/kafka"]
+rabbitmq = ["codel/rabbitmq"]
+model-xgboost = ["codel/model-xgboost"]
+model-lightgbm = ["codel/model-lightgbm"]
 remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
 file-s3 = ["codel/file-s3"]
 file-gcs = ["codel/file-gcs"]
@@ -26,7 +37,7 @@ codel-lang.workspace = true
 regex.workspace = true
 codel = { workspace = true, features = ["runtime"] }
 tempfile = "3"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
+sqlx = { optional = true, version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rustix = { version = "1", features = ["fs", "event", "net"] }
 signal-hook-registry = "1"

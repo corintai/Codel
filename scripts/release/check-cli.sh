@@ -57,6 +57,9 @@ fi
 (cd "$work/policy demo" && "$cli" test)
 (cd "$work/policy demo" && "$cli" execute)
 # Backfilled archives can predate Playground even when they bundle the spec.
+if [[ $version = "$current" ]]; then
+  "$cli" capabilities | python3 -c 'import json,sys; assert json.load(sys.stdin)["connectors"]["enabled"] == []'
+fi
 if ! "$registry" && [[ $version = "$current" ]]; then
   "$cli" playground --export-examples "$work/offline examples"
   "$cli" repo validate "$work/offline examples" >/dev/null

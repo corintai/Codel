@@ -178,6 +178,25 @@ class Sandbox(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check_bundle.check_python({})
 
+    @patch.dict(os.environ, GITHUB_ONLY="true")
+    def test_github_only_release(self):
+        data = version.metadata("0.2.0", NOTES, 0)
+        version.VERSION.write_text(json.dumps(data))
+        d = artifacts.DIST
+        d.mkdir()
+        for platform in PLATFORMS:
+            for suffix in ("", "-full"):
+                (d / f"codel-cli-0.2.0-{platform}{suffix}.tar.gz").touch()
+        with patch.object(artifacts, "output", return_value="[]"), patch.object(subprocess, "run"):
+            artifacts.draft(data, "abc")
+        artifacts.verify(data, "abc")
+        notes = (d / "RELEASE_NOTES.md").read_text()
+        self.assertIn("--version 0.2.0 --full", notes)
+        self.assertNotIn("npm install", notes)
+        (d / "unwanted.crate").touch()
+        with self.assertRaises(SystemExit):
+            artifacts.verify(data, "abc")
+
     def test_release_assets(self):
         data = version.metadata("0.2.0", NOTES, 0)
         version.VERSION.write_text(json.dumps(data))
@@ -189,6 +208,7 @@ class Sandbox(unittest.TestCase):
         (d / "corint-codel-cli-0.2.0.tgz").touch()
         for p in PLATFORMS:
             (d / f"codel-cli-0.2.0-{p}.tar.gz").touch()
+            (d / f"codel-cli-0.2.0-{p}-full.tar.gz").touch()
             (d / f"corint-codel-{p}-0.2.0.tgz").touch()
             (d / f"corint-codel-cli-{p}-0.2.0.tgz").touch()
         for platform in (
@@ -202,6 +222,9 @@ class Sandbox(unittest.TestCase):
             artifacts.draft(data, "abc")
             self.assertEqual(gh.call_args.args[0][-1], artifacts.SUMS)
         artifacts.verify(data, "abc")
+        names = artifacts.payload("0.2.0")
+        self.assertEqual([n for n in names if "-full" in n],
+                         sorted(f"codel-cli-0.2.0-{p}-full.tar.gz" for p in PLATFORMS))
         self.assertIn("npm install @corint/codel@0.2.0", (d / "RELEASE_NOTES.md").read_text())
         with self.assertRaises(SystemExit):
             artifacts.verify(data, "different")

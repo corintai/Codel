@@ -26,3 +26,7 @@ release and `codel upgrade` to install it through npm. If your CLI predates
 this command, run `npm install -g --include=optional @corint/codel-cli@latest`.
 
 For the TypeScript SDK, use [@corint/codel](https://www.npmjs.com/package/@corint/codel).
+
+npm installs Standard with SQLite and HTTP/HTTPS. Run `codel capabilities`
+to inspect the connectors. To run all external services, install a
+[standalone Full CLI](https://github.com/corintai/Codel/releases) separately.

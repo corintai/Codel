@@ -57,7 +57,7 @@ def run(driver):
         if result.returncode:
             raise RuntimeError(result.stderr.replace(password, "***"))
         print("Testing", driver, flush=True)
-        subprocess.run(["cargo", "test", "--locked", "-p", "codel-runtime", "--lib",
+        subprocess.run(["cargo", "test", "--locked", "-p", "codel-runtime", "--features", driver, "--lib",
                         "external_prepared_aggregates", "--", "--ignored"],
                        env=dict(os.environ, CODEL_TEST_DRIVER=driver, CODEL_TEST_SCHEMA=schema,
                                 CODEL_TEST_DATABASE=url), check=True)

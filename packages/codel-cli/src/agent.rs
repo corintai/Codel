@@ -25,13 +25,18 @@ pub fn schema(name: &str) -> Report {
 
 pub fn capabilities() -> Value {
     let mut info = codel::capabilities();
+    info["edition"] = json!(crate::upgrade::edition());
     let mut app = Cli::command();
     app.build();
     let commands: BTreeMap<_, _> = app
         .get_subcommands()
         .filter(|cmd| !cmd.is_hide_set())
         .map(|cmd| {
-            let flags: Vec<_> = cmd.get_arguments().filter_map(|a| a.get_long()).collect();
+            let flags: Vec<_> = cmd
+                .get_arguments()
+                .filter(|a| !a.is_hide_set())
+                .filter_map(|a| a.get_long())
+                .collect();
             (
                 cmd.get_name(),
                 json!({"flags":flags,"description":cmd.get_about().map(ToString::to_string)}),

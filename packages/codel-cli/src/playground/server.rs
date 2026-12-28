@@ -15,6 +15,8 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+mod restart;
+
 struct Session {
     project: Arc<project::Project>,
     runs: VecDeque<(String, Instant, usize, Arc<runner::Run>)>,
@@ -39,6 +41,9 @@ struct Server {
     loading: Mutex<()>,
     simulator: Option<live::Simulator>,
     docker: Arc<Semaphore>,
+    offer: Option<V>,
+    restart: tokio::sync::Notify,
+    replacement: Mutex<Option<(PathBuf, std::fs::File)>>,
 }
 
 pub(super) fn random() -> Result<String> {
@@ -61,19 +66,28 @@ fn assets() -> Result<BTreeMap<String, axum::body::Bytes>> {
 
 pub fn serve(source: source::Source, project: project::Project) -> Result<()> {
     let port = source.options.port;
-    let socket = match TcpListener::bind(("127.0.0.1", port.unwrap_or(3200))) {
-        Err(e) if port.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
-            TcpListener::bind(("127.0.0.1", 0))?
-        }
-        result => result?,
+    let mut session = Session {
+        project: Arc::new(project),
+        runs: VecDeque::new(),
+    };
+    let (socket, token) = if let Some(fd) = source.options.resume_listener {
+        restart::resume(fd, &mut session)?
+    } else {
+        let socket = match TcpListener::bind(("127.0.0.1", port.unwrap_or(3200))) {
+            Err(e) if port.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
+                TcpListener::bind(("127.0.0.1", 0))?
+            }
+            result => result?,
+        };
+        (socket, random()?)
     };
     socket.set_nonblocking(true)?;
+    let retained = socket.try_clone()?;
     let host = socket.local_addr()?.to_string();
-    let token = random()?;
     let builtin = source.origin == "examples" && !source.options.offline_only;
     let url = format!("http://{host}/#token={token}");
     let simulator = builtin
-        .then(|| live::Simulator::new(&project))
+        .then(|| live::Simulator::new(&session.project))
         .transpose()?;
     let state = Arc::new(Server {
         host,
@@ -83,18 +97,20 @@ pub fn serve(source: source::Source, project: project::Project) -> Result<()> {
         loading: Mutex::new(()),
         simulator,
         docker: Arc::new(Semaphore::new(1)),
-        session: RwLock::new(Session {
-            project: Arc::new(project),
-            runs: VecDeque::new(),
-        }),
+        session: RwLock::new(session),
+        offer: builtin.then(crate::upgrade::playground_offer).flatten(),
+        restart: tokio::sync::Notify::new(),
+        replacement: Mutex::new(None),
         source,
     });
+    let control = state.clone();
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?
         .block_on(async move {
             let listener = tokio::net::TcpListener::from_std(socket)?;
+            if state.source.options.resume_listener.is_none() {
             println!(
                 "Codel Playground · {} · {}\n{url}",
                 if state.simulator.is_some() || state.source.options.live {
@@ -104,6 +120,7 @@ pub fn serve(source: source::Source, project: project::Project) -> Result<()> {
                 },
                 state.source.origin
             );
+            }
             if !state.source.options.no_open {
                 let mut open = std::process::Command::new(if cfg!(target_os = "macos") {
                     "open"
@@ -143,7 +160,7 @@ pub fn serve(source: source::Source, project: project::Project) -> Result<()> {
                             tokio::signal::unix::SignalKind::terminate(),
                         )
                         .unwrap();
-                        tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}}
+                        tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{},_=state.restart.notified()=>{}}
                     }
                     #[cfg(not(unix))]
                     let _ = tokio::signal::ctrl_c().await;
@@ -155,8 +172,14 @@ pub fn serve(source: source::Source, project: project::Project) -> Result<()> {
                     .await;
                 })
                 .await?;
-            Ok(())
-        })
+            Ok::<_, std::io::Error>(())
+        })?;
+    let replacement = control.replacement.lock().unwrap().take();
+    drop(control);
+    if let Some((exe, history)) = replacement {
+        restart::exec(exe, retained, history)?;
+    }
+    Ok(())
 }
 
 async fn handler(State(server): State<Arc<Server>>, request: Request) -> Response {
@@ -223,7 +246,11 @@ async fn dispatch(server: Arc<Server>, request: Request) -> Response {
     if parts.method == Method::GET && api == "project" {
         if simulation {
             return match server.simulator.as_ref().unwrap().info(&project) {
-                Ok(info) => json_response(Status::OK, info),
+                Ok(mut info) => {
+                    info["upgrade"] = json!(server.offer);
+                    info["edition"] = json!(crate::upgrade::edition());
+                    json_response(Status::OK, info)
+                }
                 Err(e) => error(Status::INTERNAL_SERVER_ERROR, &e.to_string()),
             };
         }
@@ -267,7 +294,7 @@ async fn dispatch(server: Arc<Server>, request: Request) -> Response {
     }
     if !post
         || !(matches!(api, "run" | "compare" | "export" | "reload")
-            || (simulation && api == "session"))
+            || (simulation && matches!(api, "session" | "upgrade")))
     {
         return Status::NOT_FOUND.into_response();
     }
@@ -288,6 +315,38 @@ async fn dispatch(server: Arc<Server>, request: Request) -> Response {
     let Ok(data) = codel::strict_json::<V>(&raw) else {
         return error(Status::BAD_REQUEST, "invalid JSON");
     };
+    if simulation && api == "upgrade" {
+        if !server
+            .offer
+            .as_ref()
+            .is_some_and(|o| o["available"] == true)
+            || data != json!({"confirm": "install-full", "version": env!("CARGO_PKG_VERSION")})
+        {
+            return error(Status::FORBIDDEN, "Full upgrade not authorized");
+        }
+        // No simulation, history mutation or second upgrade during the handoff.
+        let Ok(others) = server.slots.clone().try_acquire_many_owned(3) else {
+            return error(Status::CONFLICT, "Another operation is running");
+        };
+        return match tokio::task::spawn_blocking(move || {
+            let _exclusive = (permit, others);
+            let history = restart::prepare(&server)?;
+            let exe = crate::upgrade::playground_full().map_err(|e| anyhow::anyhow!("{e}"))?;
+            *server.replacement.lock().unwrap() = Some((exe, history));
+            server.slots.close();
+            server.restart.notify_one();
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        {
+            Ok(Ok(())) => json_response(Status::ACCEPTED, json!({"restarting":true})),
+            Ok(Err(e)) => {
+                eprintln!("Playground upgrade: {e:#}");
+                error(Status::BAD_GATEWAY, "Full CLI installation failed")
+            }
+            Err(_) => error(Status::INTERNAL_SERVER_ERROR, "Upgrade interrupted"),
+        };
+    }
     if simulation && api == "session" {
         return match tokio::task::spawn_blocking(move || {
             server.simulator.as_ref().unwrap().sessions.control(&data)

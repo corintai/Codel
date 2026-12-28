@@ -25,7 +25,7 @@ with `VELOCITY_DB` set to a disposable RisingWave PostgreSQL URL.
 
 ```sh
 psql -X "$VELOCITY_DB" -v ON_ERROR_STOP=1 -f tests/bindings/velocity.sql
-cargo build --locked -p codel-cli -p codel-ffi
+cargo build --locked -p codel-cli -p codel-ffi --features risingwave
 target/debug/codel execute --policy tests/bindings/runtime --as-of 120 \
   --bindings tests/bindings/velocity.json
 target/debug/codel explain --policy tests/bindings/runtime --as-of 120 \
