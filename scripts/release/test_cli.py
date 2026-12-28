@@ -42,14 +42,17 @@ cp "$FIXTURE/${3##*/}" "$2"
             tool.chmod(0o755)
         with self.sums.open("w") as checksums:
             for platform in PLATFORMS:
-                name = f"codel-cli-1.2.3-{platform}"
-                file = self.base / (name + ".tar.gz")
-                data = f"#!/bin/sh\n# {platform}\necho codel-cli 1.2.3\n".encode()
-                with tarfile.open(file, "w:gz") as archive:
-                    entry = tarfile.TarInfo(name + "/codel")
-                    entry.size = len(data)
-                    archive.addfile(entry, io.BytesIO(data))
-                print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=checksums)
+                self.archive(checksums, platform, "codel-cli 1.2.3")
+
+    def archive(self, checksums, platform, printed):
+        name = f"codel-cli-1.2.3-{platform}"
+        file = self.base / (name + ".tar.gz")
+        data = f"#!/bin/sh\n# {platform}\necho '{printed}'\n".encode()
+        with tarfile.open(file, "w:gz") as archive:
+            entry = tarfile.TarInfo(name + "/codel")
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+        print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=checksums)
 
     def install(self, *args, system="Darwin", cpu="arm64", **overrides):
         return subprocess.run(
@@ -122,16 +125,10 @@ cp "$FIXTURE/${3##*/}" "$2"
         self.assertIn("/download/v1.2.3/codel-cli-1.2.3-darwin-arm64", requests[-1])
 
     def test_only_explicit_full_uses_the_second_github_archive(self):
-        with self.sums.open("a") as sums:
+        with self.sums.open("w") as sums:
             for platform in PLATFORMS:
-                name = f"codel-cli-1.2.3-{platform}-full"
-                file = self.base / (name + ".tar.gz")
-                data = f"#!/bin/sh\n# {platform}-full\necho codel-cli 1.2.3\n".encode()
-                with tarfile.open(file, "w:gz") as archive:
-                    entry = tarfile.TarInfo(name + "/codel")
-                    entry.size = len(data)
-                    archive.addfile(entry, io.BytesIO(data))
-                print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=sums)
+                self.archive(sums, platform, "codel-cli 1.2.3 (Standard)")
+                self.archive(sums, platform + "-full", "codel-cli 1.2.3 (Full)")
         for platform in PLATFORMS:
             system, cpu = platform.split("-")
             machine = dict(system=system.title(), cpu="x86_64" if cpu == "x64" else cpu)
@@ -143,6 +140,23 @@ cp "$FIXTURE/${3##*/}" "$2"
             cli_npm.build(self.base, self.base / "out", "1.2.3", PLATFORMS, self.sums)
             self.assertEqual([call.args[0].name for call in pack.call_args_list],
                              [f"codel-cli-1.2.3-{p}.tar.gz" for p in PLATFORMS])
+
+    def test_version_and_edition_must_match_before_replacement(self):
+        for args, suffix, printed in [
+            ([], "", "codel-cli 1.2.3 (Full)"),
+            (["--full"], "-full", "codel-cli 1.2.3 (Standard)"),
+            ([], "", "codel-cli 1.2.3 (Custom)"),
+            ([], "", "codel-cli 1.2.30 (Standard)"),
+            ([], "", "codel-cli 1.2.3 (Standard) extra"),
+        ]:
+            with self.subTest(printed=printed):
+                with self.sums.open("w") as sums:
+                    self.archive(sums, "darwin-arm64" + suffix, printed)
+                result = self.install(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("version or edition check failed", result.stderr)
+                self.assertEqual(self.target.read_text(), "previous")
+                self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
     def test_failures_preserve_existing_binary(self):
         self.assertNotEqual(self.install("--version", "../latest").returncode, 0)

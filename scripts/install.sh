@@ -11,10 +11,10 @@ download() {
 main() {
   local releases=https://github.com/corintai/Codel/releases
   local dir="" prefix=""
-  local version="" suffix="" system arch sums record hash archive actual
+  local version="" suffix="" edition=Standard printed system arch sums record hash archive actual
   while (( $# )); do
     case "$1" in
-      --full) suffix=-full; shift ;;
+      --full) suffix=-full; edition=Full; shift ;;
       --prefix)
         [[ $# -ge 2 && $2 = /* ]] || die 'Expected --prefix /absolute/path'
         prefix=$2
@@ -96,7 +96,11 @@ main() {
   [[ ${actual%% *} = "$hash" ]] || die 'SHA-256 mismatch. Installation stopped.'
   tar -xzOf "$work/archive" "${archive%.tar.gz}/codel" > "$work/codel"
   chmod 755 "$work/codel"
-  [[ $("$work/codel" --version) = "codel-cli $version" ]] || die 'CLI version check failed.'
+  # Older releases omit the edition. When present it must match the selected archive.
+  # Clear the staging directory so the CLI knows this installer supports editions.
+  printed=$(CODEL_INSTALL_DIR= "$work/codel" --version) || die 'CLI version check failed.'
+  [[ $printed = "codel-cli $version" || $printed = "codel-cli $version ($edition)" ]] ||
+    die 'CLI version or edition check failed.'
   # Bind ownership to this binary even when other tools use Cargo in this prefix.
   if command -v sha256sum >/dev/null; then
     actual=$(sha256sum < "$work/codel")

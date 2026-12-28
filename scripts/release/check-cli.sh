@@ -35,7 +35,8 @@ print("full" if verify_installed(Path(sys.argv[1]), sys.argv[2], sys.argv[3]) el
 PYTHON
 )
 cli="$work/bin/codel"
-[[ $("$cli" --version) = "codel-cli $version" ]]
+printed=$("$cli" --version)
+[[ $printed = "codel-cli $version" || $printed = "codel-cli $version (Standard)" ]]
 export HOME="$work/home"
 if [[ $layout = full ]]; then
   spec=$("$cli" spec --path)

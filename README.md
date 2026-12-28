@@ -78,7 +78,9 @@ The native CLI and [Playground](#try-codel-playground) run without Python or Nod
 Standard is the default and includes SQLite and HTTP/HTTPS. Add
 `--features all-connectors` to the Cargo install command for Full with all
 15 optional connectors, or `--features postgres,redis` for a custom build.
-Use `codel capabilities` to check the edition and
+Run `codel --version` to see the version and edition (Standard, Full or Custom).
+Use `codel version` for the build ID, `codel version --json` for machine-readable
+metadata and `codel capabilities` for the
 [compiled connectors](docs/runtime/connectors.md#build-selection).
 
 ### Install a prebuilt binary

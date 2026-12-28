@@ -11,6 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.check_playground import serve
 
 
+def check_edition(cli, expected):
+    assert json.loads(subprocess.check_output([cli, "capabilities"]))["edition"] == expected
+    metadata = json.loads(subprocess.check_output([cli, "version", "--json"]))
+    assert metadata["edition"] == expected
+    short = subprocess.check_output([cli, "--version"], text=True)
+    assert short == f"codel-cli {metadata['version']} ({expected.title()})\n"
+
+
 def check(work):
     release = Path(os.getenv("CODEL_DIST", "dist")).resolve()
     archives = list(release.glob("codel-cli-*.tar.gz.sha256"))
@@ -37,6 +45,7 @@ fi
     with patch.dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", FIXTURE=str(work),
                     ARCHIVES=str(release), VERSION=version):
         subprocess.run(["bash", "scripts/install.sh", "--prefix", work, "--version", version], check=True)
+        check_edition(cli, "standard")
         original = cli.read_bytes()
         with serve(cli, work, "--examples", simulator=True) as (project, api):
             assert project["edition"] == "standard" and project["upgrade"]["available"]
@@ -60,12 +69,13 @@ fi
             assert api("upgrade", request, 202)["restarting"]
             full = api("project")
             assert full["edition"] == "full" and not full["upgrade"]
+            check_edition(cli, "full")
             assert all(not g["missingConnectors"] for d in full["domains"] for g in d["groups"])
             assert api("run", dict(run, mode="history", runId=saved["runId"]))["evidence"] == "history"
             api("upgrade", request, 403)
         for flag, expected in [("--rollback", "standard"), ("--full", "full"), ("--standard", "standard")]:
             subprocess.run([cli, "upgrade", flag, "--yes"], check=True)
-            assert json.loads(subprocess.check_output([cli, "capabilities"]))["edition"] == expected
+            check_edition(cli, expected)
             if expected == "standard":
                 assert cli.read_bytes() == original
         with serve(cli, work, "--examples", "--offline") as (_, api):

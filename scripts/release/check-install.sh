@@ -56,6 +56,11 @@ full = Path(sys.argv[1]).parent.with_name(Path(sys.argv[1]).parent.name + "-full
 other = json.loads(subprocess.check_output([full / "codel", "capabilities"]))["connectors"]
 if other["disabled"] or other["enabled"] != caps["disabled"] or other != json.loads((full / "connectors.json").read_text()):
     raise SystemExit("Full CLI is missing connectors")
+release = json.loads(Path("version.json").read_text())
+for cli, edition in [(sys.argv[1], "standard"), (full / "codel", "full")]:
+    metadata = json.loads(subprocess.check_output([cli, "version", "--json"]))
+    if metadata != dict(release, edition=edition):
+        raise SystemExit(f"Incorrect release metadata or edition for {cli}")
 for path in sorted(Path("packages/codel-cli/schema").glob("*.json")):
     actual = json.loads(subprocess.check_output([sys.argv[1], "schema", path.stem]))
     if actual != json.loads(path.read_text()):
@@ -70,7 +75,6 @@ PYTHON
     "${cli[0]}" test -p "examples/policies/${example%/*}" -f "$data/request.json" \
       --expected "$data/expected.json" "${args[@]}"
   done
-  "${cli[0]}" version --json | python3 -c 'import json,sys; assert json.load(sys.stdin)==json.load(open("version.json"))'
   "$py" -m pip install --no-index "$dest"/corint_codel-"$version"-*.whl
   (cd "$work/app" && npm install --no-audit --no-fund "$dest/corint-codel-$version.tgz" \
     "$dest/corint-codel-$(node -p 'process.platform + "-" + process.arch')-$version.tgz")

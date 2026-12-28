@@ -45,7 +45,9 @@ codel --version
 
 保留仓库目录即可运行[终端示例](#在终端体验-codel)。原生 CLI 和[Playground](#体验-codel-playground) 无需 Python 或 Node.js。
 
-默认安装标准版，内置 SQLite 和 HTTP/HTTPS。在 Cargo 安装命令后加上 `--features all-connectors` 可安装含全部 15 个可选连接器的完整版，也可以用 `--features postgres,redis` 自定义构建。运行 `codel capabilities` 可查看当前版本类型和[已编译的连接器](../runtime/connectors.md#build-selection)。
+默认安装标准版，内置 SQLite 和 HTTP/HTTPS。在 Cargo 安装命令后加上 `--features all-connectors` 可安装含全部 15 个可选连接器的完整版，也可以用 `--features postgres,redis` 自定义构建。
+
+运行 `codel --version` 可查看版本号和构建类型（Standard、Full 或 Custom）。用 `codel version` 查看构建编号，用 `codel version --json` 获取可供脚本读取的元数据，用 `codel capabilities` 查看[已编译的连接器](../runtime/connectors.md#build-selection)。
 
 ### 安装预编译二进制
 

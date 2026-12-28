@@ -150,6 +150,24 @@ fn confirm(options: &Options) -> Result<bool> {
     ))
 }
 
+// Older standalone upgraders compare the staged binary's --version with
+// "codel-cli X.Y.Z" verbatim. Only their temporary probe needs the old format.
+pub(crate) fn legacy_version_probe() -> bool {
+    let Some(dir) = env::var_os("CODEL_INSTALL_DIR").map(std::path::PathBuf::from) else {
+        return false;
+    };
+    dir.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b".codel-upgrade-"))
+        && env::current_exe().is_ok_and(|exe| {
+            exe.parent().is_some_and(|work| {
+                work.parent() == Some(dir.as_path())
+                    && work
+                        .file_name()
+                        .is_some_and(|name| name.as_encoded_bytes().starts_with(b".codel."))
+            })
+        })
+}
+
 pub(crate) fn edition() -> &'static str {
     let info = codel::capabilities();
     let connectors = &info["connectors"];

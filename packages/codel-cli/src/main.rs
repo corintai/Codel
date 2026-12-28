@@ -364,7 +364,7 @@ enum Command {
     },
     /// Check for updates, upgrade the CLI or restore the previous binary.
     Upgrade(upgrade::Options),
-    /// Print the CLI version and build ID.
+    /// Print the CLI version, edition and build ID.
     Version {
         /// Print release metadata including the changelog as JSON.
         #[arg(long)]
@@ -514,6 +514,15 @@ impl Evaluation {
     }
 }
 
+fn edition_label() -> &'static str {
+    match upgrade::edition() {
+        "standard" => "Standard",
+        "full" => "Full",
+        "custom" => "Custom",
+        _ => unreachable!("unknown CLI edition"),
+    }
+}
+
 fn main() -> std::io::Result<()> {
     if std::env::args_os().len() == 1 {
         Cli::command().print_help()?;
@@ -549,6 +558,15 @@ fn main() -> std::io::Result<()> {
             )
         {
             upgrade::notify();
+        }
+        // Resolve connector capabilities only when printing the version.
+        if e.kind() == clap::error::ErrorKind::DisplayVersion && !upgrade::legacy_version_probe() {
+            println!(
+                "codel-cli {} ({})",
+                env!("CARGO_PKG_VERSION"),
+                edition_label()
+            );
+            std::process::exit(e.exit_code());
         }
         e.exit()
     });
@@ -744,8 +762,9 @@ fn main() -> std::io::Result<()> {
     if let Command::Version { json: false } = command {
         let metadata: Value = serde_json::from_str(codel::VERSION_JSON).expect("version.json");
         println!(
-            "Codel CLI {} (build {})",
+            "Codel CLI {} ({}, build {})",
             env!("CARGO_PKG_VERSION"),
+            edition_label(),
             metadata["build"]
         );
         upgrade::notify();
@@ -859,7 +878,11 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Plugin(_) => unreachable!("local plugin operation"),
         Command::Backtest(_) => unreachable!("backtest has its own publication protocol"),
         Command::Upgrade(_) => unreachable!("upgrade has a separate output format"),
-        Command::Version { .. } => Ok(serde_json::from_str(codel::VERSION_JSON)?),
+        Command::Version { .. } => {
+            let mut metadata: Value = serde_json::from_str(codel::VERSION_JSON)?;
+            metadata["edition"] = json!(upgrade::edition());
+            Ok(metadata)
+        }
         Command::Init { root } => init(root),
         Command::Check { root } => check::run(&root),
         Command::Catalog(command) => catalog::run(command, home),
