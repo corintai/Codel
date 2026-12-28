@@ -1,19 +1,21 @@
 {
-  "version": "0.1.6",
-  "build": 202612281200,
+  "version": "0.1.7",
+  "build": 202612282242,
   "date": "2026-12-28",
   "changelog": [
-    "# Codel v0.1.6",
+    "# Codel v0.1.7",
     "",
-    "## Choose your connectors",
+    "## Compare policies on the same samples",
     "",
-    "- Standard includes local storage, SQLite and HTTP/HTTPS. Full adds 15 optional connectors for databases, file stores, messaging and model inference. Run `codel capabilities` to see what is installed.",
-    "- Build a custom CLI with `./scripts/package.sh --connectors postgres,redis`. List all supported names with `./scripts/package.sh --list-connectors`.",
+    "- Run `codel backtest` with a wide CSV containing request fields and simulated resource responses. No live service access is required.",
+    "- Save the original run with `--save-baseline`, then use `--baseline-run` to replay the archived samples against a new policy. The terminal shows outcome counts, rate changes and excluded samples.",
+    "- Detailed results now default to `results.sqlite`. Scripts that read JSONL files need `--output-format jsonl`. Use `--overwrite` to replace an existing report.",
+    "- CSV replay checks resource names and Catalog contracts on each side. It preserves aggregate types and keeps unchanged Service calls comparable when another operation is added.",
+    "- Try the [backtesting guide](https://github.com/corintai/Codel/blob/v0.1.7/docs/cli/backtesting.md) or the [中文指南](https://github.com/corintai/Codel/blob/v0.1.7/docs/cli/backtesting-zh.md).",
     "",
-    "## Run Playground examples",
+    "## Check your CLI edition",
     "",
-    "- Start with `codel playground --examples`. Standard runs 80 local cases. Both editions replay all 118 cases without Docker.",
-    "- For the 38 live Docker cases, confirm the upgrade in Playground to install Full and resume the pending operation with your edits. Cancel to keep Standard and replay the case.",
-    "- This release is available directly from GitHub. Use the pinned installer below."
+    "- Run `codel --version` or `codel version` to see Standard, Full or Custom. The JSON output of `codel version --json` includes `edition`.",
+    "- This release ships Standard and Full CLI archives through GitHub Releases only."
   ]
 }

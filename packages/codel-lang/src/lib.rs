@@ -219,7 +219,7 @@ pub type OperationTypes = BTreeMap<(String, String), FieldTypes>;
 
 /// Execution constraints inferred from source and refined by a Catalog.
 /// Kept separate from declarations, which are part of recorded calls.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExecutionTypes {
     pub variables: FieldTypes,
     pub states: FieldTypes,
@@ -248,6 +248,9 @@ pub struct Program {
     pub warnings: Vec<V>,
     /// Exact offline Catalog applied to this program, separate from the source revision.
     pub catalog_revision: Option<String>,
+    /// Effective journal declarations for live calls whose wire request uses
+    /// the original source declaration. Contains no provider configuration.
+    pub runtime_declarations: Resources,
     /// Logical bindings from a resolved Catalog, independent of policy declarations.
     pub source_timestamps: BTreeMap<String, String>,
     pub source_publications: BTreeMap<String, String>,

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 package=codel-cli
 source scripts/connectors.sh
 cli="${CARGO_TARGET_DIR:-target}/release/codel"
-version=$("$cli" --version | awk '{print $2}')
+version=$("$cli" version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$(uname -m)" in
   x86_64) arch=x64 ;;

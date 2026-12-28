@@ -30,6 +30,14 @@ fn same_policy(baseline: &Policy, candidate: &Policy, record: &Record) -> bool {
     baseline.revision() == candidate.revision()
         && baseline.0.catalog_revision == candidate.0.catalog_revision
         && baseline.0.resources.get("action") == candidate.0.resources.get("action")
+        && baseline.0.runtime_declarations == candidate.0.runtime_declarations
+        && baseline.0.types == candidate.0.types
+        && baseline.0.feature_types == candidate.0.feature_types
+        && baseline.0.feature_inputs == candidate.0.feature_inputs
+        && baseline.0.source_timestamps == candidate.0.source_timestamps
+        && baseline.0.source_publications == candidate.0.source_publications
+        && baseline.0.row_types == candidate.0.row_types
+        && baseline.0.access_predicates == candidate.0.access_predicates
         // A plain baseline may have recovered additional types from the tape.
         && record.action_types.iter().all(|(id, fields)| {
             candidate.0.get("action", id).is_ok_and(|decl| {
@@ -84,12 +92,14 @@ pub struct CheckedRow<T> {
     row: T,
     baseline_invalid: bool,
     candidate_invalid: bool,
+    sample: Option<Box<event::sample::Sample>>,
 }
 
 impl<T> From<T> for CheckedRow<T> {
     fn from(row: T) -> Self {
         Self {
             row,
+            sample: None,
             baseline_invalid: false,
             candidate_invalid: false,
         }
@@ -101,6 +111,7 @@ impl<T> CheckedRow<T> {
         let invalid = |p: &Policy| p.check_request_numbers(bytes, &["facts"]).is_err();
         Self {
             row,
+            sample: None,
             baseline_invalid: plan.baseline.is_some_and(invalid),
             candidate_invalid: invalid(plan.candidate),
         }
@@ -109,6 +120,7 @@ impl<T> CheckedRow<T> {
     pub fn from_record(row: T, bytes: &[u8], candidate: &Policy) -> Self {
         Self {
             row,
+            sample: None,
             baseline_invalid: false,
             candidate_invalid: candidate
                 .check_request_numbers(bytes, &["record", "facts"])
@@ -119,6 +131,7 @@ impl<T> CheckedRow<T> {
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> CheckedRow<U> {
         CheckedRow {
             row: f(self.row),
+            sample: self.sample,
             baseline_invalid: self.baseline_invalid,
             candidate_invalid: self.candidate_invalid,
         }

@@ -100,6 +100,10 @@ Use these manual upgrade commands if your CLI predates `codel upgrade`
 Run `command -v codel` to check which installation your shell uses.
 The Bash installer leaves your shell profiles unchanged.
 
+If a saved copy of the Bash installer reports `CLI version check failed`
+when installing a release that displays its edition, download the current
+installer and use the same prefix. Include `--full` to keep Full.
+
 ## Offline specification and agent skill
 
 The executable embeds the full language specification and the Codel Toolkit
@@ -402,8 +406,15 @@ codel test --policy ./my-policy
 ```
 
 The target directory must be new or empty. In an empty directory, run `codel init`. The generated Registry declares the language
-version. `codel --version` prints the implementation version. Use `codel version`
-for the build ID and `codel version --json` for metadata including the changelog.
+version. `codel --version` (or `codel -V`) prints the CLI version and edition,
+such as `codel-cli 0.1.6 (Standard)`. The edition reflects the compiled connectors
+and matches `codel capabilities`. `codel version` adds the build ID, for example
+`Codel CLI 0.1.6 (Standard, build 202612281200)`.
+
+Scripts can read `codel version --json` for the release fields (`version`,
+`build`, `date` and `changelog`) and a top-level `edition` of `standard`, `full`
+or `custom`. The shared release file `version.json` is the same for all editions.
+
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
 

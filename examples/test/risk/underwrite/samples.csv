@@ -1,0 +1,4 @@
+id,as_of,operation,subject,income,monthly_debt,installment,feature.credit_points,feature.max_days_late
+loan-1,1767225600,credit.apply,alice,10000,2000,1000,690,0
+loan-2,1767225601,credit.apply,bob,10000,2000,1000,710,0
+loan-3,1767225602,credit.apply,carol,10000,2000,1000,720,0

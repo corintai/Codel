@@ -1,6 +1,10 @@
 use super::*;
 use codel::{backtest::*, err, Result};
 
+fn invoke_jsonl(root: &Path, out: &str, args: &[&str]) -> Value {
+    invoke(root, out, &[args, JSONL].concat(), 0)
+}
+
 fn invoke(root: &Path, out: &str, args: &[&str], status: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_codel"))
         .current_dir(root)
@@ -100,7 +104,7 @@ fn run_events_both(root: &Path, out: &str, rows: &[EventRow], args: &[&str]) -> 
         || false,
     )
     .unwrap();
-    invoke(root, out, args, 0);
+    invoke_jsonl(root, out, args);
     let dir = root.join(out);
     let result = Run {
         pairs: lines(&fs::read(dir.join("decisions.jsonl")).unwrap()),
@@ -310,8 +314,14 @@ fn e3_e6_validate_skipped_observations_and_options_before_execution() {
         assert_eq!(d["line"], 2);
         assert_eq!(d["file"], "input");
     }
-    skipped.observations[0].source = Source::Mock;
+    skipped.observations[0].source = Source::Sample;
     skipped.observations[0].available_at = None;
+    save(root, std::slice::from_ref(&skipped));
+    assert_eq!(
+        invoke(root, "spoof", &["--allow-mock"], 1)["code"],
+        "E_DATASET"
+    );
+    skipped.observations[0].source = Source::Mock;
     save(root, std::slice::from_ref(&skipped));
     assert_eq!(invoke(root, "no", &[], 1)["code"], "E_DATASET");
     for args in [
@@ -879,7 +889,7 @@ fn continuous_isolated_histories_match_sdk_and_report_effects() {
         ("double", COUNT.replace("value: 1", "value: 2"), true),
     ] {
         let candidate = write_policy(root, "new", &doc, COUNT_SCHEMA);
-        invoke(root, dir, CONTINUOUS, 0);
+        invoke_jsonl(root, dir, CONTINUOUS);
         let out = root.join(dir);
         let pairs = lines(&fs::read(out.join("decisions.jsonl")).unwrap());
         let mut plan = EventPlan::new(&candidate);
@@ -973,8 +983,11 @@ fn continuous_missing_or_ambiguous_read_blocks_only_affected_side() {
                 .to_vec();
         }
         save(root, &rows);
-        invoke(root, dir, CONTINUOUS, 0);
+        invoke_jsonl(root, dir, CONTINUOUS);
         let out = root.join(dir);
+        let other = format!("{dir}-db");
+        invoke(root, &other, CONTINUOUS, 0);
+        sqlite::equivalent(&out, &root.join(other));
         let summary = read(&out.join("summary.json"));
         assert_eq!(summary["baseline"]["ok"], 4);
         assert_eq!(summary["candidate"]["blocked"], 2);
@@ -1054,7 +1067,7 @@ fn continuous_snapshot_validation_and_event_order_are_preflighted() {
         json!({"schema_version":1,"entries":[entry]}).to_string(),
     )
     .unwrap();
-    invoke(root, "warm", &args, 0);
+    invoke_jsonl(root, "warm", &args);
     let warm = lines(&fs::read(root.join("warm/decisions.jsonl")).unwrap());
     assert_eq!(warm[0]["candidate"]["decision"]["outcome"], "DECLINE");
     assert_eq!(
@@ -1134,7 +1147,7 @@ fn continuous_confirmed_error_discards_staged_writes_and_peer_still_commits() {
         row.facts["divisor"] = json!(if i == 0 { 0 } else { 1 });
     }
     save(root, &rows);
-    invoke(root, "run", CONTINUOUS, 0);
+    invoke_jsonl(root, "run", CONTINUOUS);
     let pairs = lines(&fs::read(root.join("run/decisions.jsonl")).unwrap());
     assert_eq!(pairs[0]["candidate"]["code"], "E_DIVISION_BY_ZERO");
     assert_eq!(pairs[0]["candidate"]["state"]["staged"], json!(["strikes"]));
@@ -1147,7 +1160,7 @@ fn continuous_confirmed_error_discards_staged_writes_and_peer_still_commits() {
     assert_eq!(pairs[3]["baseline"]["decision"]["outcome"], "DECLINE");
     assert_eq!(pairs[3]["candidate"]["decision"]["outcome"], "REVIEW");
     save(root, &rows[..3]);
-    invoke(root, "prefix", CONTINUOUS, 0);
+    invoke_jsonl(root, "prefix", CONTINUOUS);
     assert_eq!(
         lines(&fs::read(root.join("prefix/decisions.jsonl")).unwrap()),
         pairs[..3]
@@ -1177,7 +1190,7 @@ fn independent_records_require_exact_commit_arguments() {
         ("double", COUNT.replace("value: 1", "value: 2"), 0),
     ] {
         write_policy(root, "new", &doc, COUNT_SCHEMA);
-        invoke(root, dir, &["--baseline", "old"], 0);
+        invoke_jsonl(root, dir, &["--baseline", "old"]);
         let summary = read(&root.join(dir).join("summary.json"));
         assert_eq!(summary["comparable"], expected);
         assert_eq!(summary["missing"], 4 - expected);
@@ -1213,7 +1226,7 @@ fn continuous_frozen_catalog_supplies_state_types() {
         "--catalog",
         catalog,
     ];
-    invoke(root, "result", &args, 0);
+    invoke_jsonl(root, "result", &args);
     assert_eq!(
         read(&root.join("result/manifest.json"))["candidate"]["catalog_revision"],
         read(Path::new(catalog))["revision"]
@@ -1235,6 +1248,173 @@ fn list_projection(policy: &Policy, mode: &str, root: &Path) -> (Policy, codel::
         policy.with_catalog(&catalog).unwrap(),
         codel::Runtime::from_bindings(bindings, root).unwrap(),
     )
+}
+
+#[test]
+fn runtime_preparation_preserves_distinct_list_modes_and_checks_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let raw = write_policy(
+        root,
+        "new",
+        &condition("facts.name in list.denied"),
+        "name: example\nfields: {name: {type: STRING, required: true}}",
+    );
+    let (_, prefix) = list_projection(&raw, "PREFIX", root);
+    let (_, exact) = list_projection(&raw, "EXACT", root);
+    let base = raw.with_runtime(&prefix).unwrap();
+    let next = raw.with_runtime(&exact).unwrap();
+    let mut plan = EventPlan::new(&next);
+    plan.baseline = Some(&base);
+    let facts = json!({"name":"staff/one"});
+    let items = prepare_event_observations(&plan, &facts, 1000, |call, _| {
+        let prefix = call.declaration["match_type"] == "PREFIX";
+        Ok(Some(freeze(usize::from(!prefix), Ok(json!(prefix)))))
+    })
+    .unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0].observation.call.declaration["match_type"],
+        "PREFIX"
+    );
+    assert_eq!(items[1].observation.call.declaration["match_type"], "EXACT");
+    let mut bad = items[0].clone();
+    bad.observation.call.args = json!(42);
+    let row = event("bad", facts.clone(), vec![bad.clone()]);
+    assert_eq!(row.validate(&plan).unwrap_err().code, "E_DATASET");
+    let bad = Supplement {
+        source: bad.source,
+        source_id: bad.source_id,
+        available_at: bad.available_at,
+        observation: bad.observation,
+    };
+    assert_eq!(
+        bad.validate(&base, 1000, false).unwrap_err().code,
+        "E_DATASET"
+    );
+    let mut wrong_exact = bad.clone();
+    wrong_exact.observation.call.declaration["match_type"] = json!("EXACT");
+    assert_eq!(
+        wrong_exact.validate(&next, 1000, false).unwrap_err().code,
+        "E_DATASET"
+    );
+    let r = base.record_runtime(facts, 1000, &prefix).record;
+    let pair = Plan {
+        baseline: &base,
+        candidate: &next,
+    };
+    let extra = prepare_supplement(pair, &r, false, |call| {
+        assert_eq!(call.declaration["match_type"], "EXACT");
+        Ok(Some(freeze(0, Ok(json!(false))).reply))
+    })
+    .unwrap();
+    assert_eq!(extra[0].observation.call.declaration["match_type"], "EXACT");
+    run_supplemented(
+        pair,
+        SupplementOptions::default(),
+        [Ok(SupplementedRow {
+            row: Row {
+                id: "one".into(),
+                record: r,
+            },
+            observations: extra,
+        })],
+        |pair| {
+            assert!(pair.diff.as_ref().unwrap().outcome_changed);
+            assert_eq!(
+                pair.candidate.evidence.as_ref().unwrap().supplement_used,
+                vec![0]
+            );
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn runtime_and_catalog_apply_the_same_model_and_state_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let state = condition("state.attempts.found")
+        + "state: [{id: attempts, from: counters, key: facts.amount}]\n";
+    let model = SIMPLE.replace(
+        "  decision:",
+        "  step: [{id: m, model: risk, params: {a: 1}, next: end}]\n  decision:",
+    );
+    let facts = json!({"amount":1});
+    for (kind, doc, provider, good, bad) in [
+        (
+            "state",
+            state,
+            json!({"id":"count","type":"sql","driver":"sqlite","path":"counts.sqlite",
+            "state_stores":{"counters":{"description":"Counts","key_types":["INTEGER"],"value_types":["INTEGER"]}}}),
+            json!({"found":true,"value":1,"revision":"a"}),
+            json!({"found":true,"value":"bad","revision":"a"}),
+        ),
+        (
+            "model",
+            model,
+            json!({"id":"predictor","type":"http","url":"https://example.invalid","models":{
+                "risk":{"path":"/predict","description":"Score","inputs":{"a":{"type":"INTEGER","description":"A"}},"outputs":{"score":{"type":"INTEGER","description":"Score"}}}
+            }}),
+            json!({"score":2}),
+            json!({"score":false}),
+        ),
+    ] {
+        let raw = write_policy(root, kind, &doc, SCHEMA);
+        let bindings = codel::Bindings::from_value(&json!({"provider":[provider]})).unwrap();
+        let catalog = raw.with_catalog(&bindings.catalog()).unwrap();
+        let runtime = codel::Runtime::from_bindings(bindings, root).unwrap();
+        let runtime = raw.with_runtime(&runtime).unwrap();
+        for p in [&runtime, &catalog] {
+            let plan = EventPlan::new(p);
+            let mut entries = prepare_event_observations(&plan, &facts, 1000, |call, _| {
+                assert_eq!(call.kind, kind);
+                assert_eq!(
+                    if kind == "state" {
+                        &call.declaration["value_type"]
+                    } else {
+                        &call.declaration["fields"]["score"]
+                    },
+                    "INTEGER"
+                );
+                Ok(Some(freeze(0, Ok(good.clone()))))
+            })
+            .unwrap();
+            entries[0].observation.response = Ok(bad.clone());
+            let row = event("invalid", facts.clone(), entries);
+            assert_eq!(row.validate(&plan).unwrap_err().code, "E_DATASET");
+            if kind == "state" {
+                InitialState::empty().validate(&plan).unwrap();
+                let snapshot = |v: Value| {
+                    InitialState::from_json(&serde_json::to_vec(&json!({"schema_version":1,
+                    "entries":[{"provider":"counters","state":"attempts","key":1,"value":v,"revision":"r0"}]})).unwrap()).unwrap()
+                };
+                let seed = snapshot(json!(1));
+                assert_eq!(
+                    snapshot(json!("bad")).validate(&plan).unwrap_err().code,
+                    "E_DATASET"
+                );
+                run_continuous(
+                    plan,
+                    &seed,
+                    [Ok(event("one", facts.clone(), vec![]))],
+                    |row| {
+                        assert_eq!(
+                            row.candidate.result.decision.as_ref().unwrap()["outcome"],
+                            "DECLINE"
+                        );
+                        Ok(())
+                    },
+                    |_| {},
+                    || false,
+                )
+                .unwrap();
+            }
+        }
+    }
 }
 
 #[test]
@@ -1286,7 +1466,7 @@ fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
     }
     let both = event("both", facts.clone(), live);
     save(root, &[both]);
-    invoke(root, "both", &cli_args, 0);
+    invoke_jsonl(root, "both", &cli_args);
     let pair = read(&root.join("both/decisions.jsonl"));
     assert_eq!(pair["baseline"]["observations_used"], json!([0]));
     assert_eq!(pair["candidate"]["observations_used"], json!([1]));
@@ -1315,7 +1495,7 @@ fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
     };
     let args = [cli_args.as_slice(), &["--supplement", "extra"]].concat();
     save_extra(&extra);
-    invoke(root, "supplement", &args, 0);
+    invoke_jsonl(root, "supplement", &args);
     let pair = read(&root.join("supplement/decisions.jsonl"));
     assert_eq!(pair["candidate"]["decision"]["outcome"], "APPROVE");
     extra[0].observation.call = bare.observations[0].observation.call.clone();
@@ -1435,3 +1615,553 @@ fn conflicting_model_and_state_projections_require_explicit_declarations() {
         }
     }
 }
+
+fn reuse(root: &Path, out: &str, flags: &[&str], status: i32) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_codel"))
+        .current_dir(root)
+        .args([
+            "backtest",
+            "--policy",
+            "new",
+            "--baseline-run",
+            "saved",
+            "--output",
+            out,
+            "--progress",
+            "jsonl",
+        ])
+        .args(flags)
+        .output()
+        .unwrap();
+    if status != 0 {
+        assert!(!root.join(out).exists());
+        let events = lines(&output.stderr);
+        if events.last().is_some_and(|e| e["code"] == "E_DATASET") {
+            assert!(events.iter().all(|e| e["phase"] != "publish"));
+        }
+    }
+    check(output, status)
+}
+
+#[test]
+fn saved_jsonl_rejects_corruption_before_evaluating_any_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_policy(root, "new", SIMPLE, SCHEMA);
+    save(root, &[event("one", json!({"amount":1}), vec![])]);
+    invoke_jsonl(root, "saved", &["--save-baseline"]);
+    let file = root.join("saved/decisions.jsonl");
+    let original = fs::read_to_string(&file).unwrap();
+    assert!(original.contains("APPROVE"));
+    for damaged in [
+        original.replace("APPROVE", "DECLINE"),
+        original[..10].to_owned(),
+        format!("{original}\n"),
+        original.repeat(2),
+    ] {
+        fs::write(&file, damaged).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_codel"))
+            .current_dir(root)
+            .args([
+                "backtest",
+                "-p",
+                "new",
+                "--baseline-run",
+                "saved",
+                "--output",
+                "bad",
+                "--progress",
+                "jsonl",
+            ])
+            .output()
+            .unwrap();
+        let events = lines(&out.stderr);
+        assert!(events
+            .iter()
+            .all(|e| e["phase"] != "evaluate" && e["phase"] != "publish"));
+        let error = check(out, 1);
+        assert_eq!(error["code"], "E_DATASET");
+        assert_eq!(error["stage"], "validate");
+        assert!(!root.join("bad").exists());
+    }
+    fs::write(&file, original).unwrap();
+    let path = root.join("saved/manifest.json");
+    let mut manifest = read(&path);
+    manifest["decisions_sha256"] = json!("0".repeat(64));
+    fs::write(path, manifest.to_string()).unwrap();
+    assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
+}
+
+#[test]
+fn saved_policy_paths_are_inherited_and_independently_overridable() {
+    for format in ["jsonl", "sqlite"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("new");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("custom.yaml"), SIMPLE).unwrap();
+        fs::write(dir.join("fields.yaml"), SCHEMA).unwrap();
+        save(root, &[event("test", json!({"amount":2}), vec![])]);
+        invoke(
+            root,
+            "saved",
+            &[
+                "--save-baseline",
+                "--entry",
+                "custom.yaml",
+                "--input",
+                "fields.yaml",
+                "--output-format",
+                format,
+            ],
+            0,
+        );
+        fs::write(
+            dir.join("custom.yaml"),
+            SIMPLE.replace("APPROVE", "DECLINE"),
+        )
+        .unwrap();
+        reuse(root, "custom", JSONL, 0);
+        assert_eq!(read(&root.join("custom/summary.json"))["changed"], 1);
+        write_policy(root, "new", SIMPLE, SCHEMA);
+        for (out, flags, entry, input) in [
+            ("both", &[][..], "custom.yaml", "fields.yaml"),
+            (
+                "entry",
+                &["--entry", "registry.yaml"][..],
+                "registry.yaml",
+                "fields.yaml",
+            ),
+            (
+                "input-only",
+                &["--input", "input-schema.yaml"][..],
+                "custom.yaml",
+                "input-schema.yaml",
+            ),
+        ] {
+            reuse(root, out, &[flags, JSONL].concat(), 0);
+            let m = read(&root.join(out).join("manifest.json"));
+            assert_eq!(m["baseline"]["entry"], "custom.yaml");
+            assert_eq!(m["baseline"]["input"], "fields.yaml");
+            assert_eq!(m["candidate"]["entry"], entry);
+            assert_eq!(m["candidate"]["input"], input);
+            assert_eq!(
+                read(&root.join(out).join("summary.json"))["changed"],
+                usize::from(entry == "custom.yaml")
+            );
+        }
+    }
+}
+
+#[test]
+fn saved_event_run_replays_imports_after_in_place_edits_and_checks_every_sample() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let risk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/risk");
+    copy(&risk, &root.join("new"));
+    fs::write(root.join("new/bindings.yaml"), "not part of the archive").unwrap();
+    let rows = [24, 12].map(|term| {
+        event(
+            &format!("q{term}"),
+            json!({"operation":"credit.rate","grade":"B","term_months":term,"extra":true}),
+            vec![],
+        )
+    });
+    save(root, &rows);
+    let receipt = invoke_jsonl(root, "saved", &["--save-baseline", "--project-facts"]);
+    let saved = root.join("saved");
+    let manifest = read(&saved.join("manifest.json"));
+    assert_eq!(
+        manifest["dataset_sha256"],
+        digest(&saved.join("inputs/events.jsonl"))
+    );
+    assert_eq!(
+        manifest["saved_baseline"]["policy_sha256"],
+        digest(&saved.join("inputs/policy.json"))
+    );
+    assert!(!fs::read_to_string(saved.join("inputs/policy.json"))
+        .unwrap()
+        .contains("not part of the archive"));
+    fs::remove_file(root.join("input")).unwrap();
+    let path = root.join("new/rules/term-premium.yaml");
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap().replace("+ 100", "+ 125"),
+    )
+    .unwrap();
+    reuse(root, "comparison", JSONL, 0);
+    let out = root.join("comparison");
+    let m = read(&out.join("manifest.json"));
+    assert_eq!(m["baseline_run"]["run_id"], receipt["run_id"]);
+    assert_eq!(
+        m["baseline_run"]["manifest_sha256"],
+        digest(&saved.join("manifest.json"))
+    );
+    assert_eq!(m["baseline"], manifest["candidate"]);
+    assert_ne!(m["candidate"]["revision"], m["baseline"]["revision"]);
+    assert_eq!(m["dataset_sha256"], manifest["dataset_sha256"]);
+    assert_eq!(m["input_mode"], "project");
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 6);
+    let old = lines(&fs::read(saved.join("decisions.jsonl")).unwrap());
+    let pairs = lines(&fs::read(out.join("decisions.jsonl")).unwrap());
+    for (i, row) in pairs.iter().enumerate() {
+        assert_eq!(row["id"], old[i]["id"]);
+        assert_eq!(row["baseline"], old[i]["candidate"]);
+    }
+    assert_eq!(pairs[0]["baseline"]["decision"]["set"]["rate_bps"], 650);
+    assert_eq!(pairs[0]["candidate"]["decision"]["set"]["rate_bps"], 675);
+    let s = read(&out.join("summary.json"));
+    assert_eq!(s["denominator"], 2);
+    assert_eq!(s["excluded"], 0);
+    assert_eq!(s["changed"], 1);
+    assert_eq!(s["outcome_changed"], 0);
+    assert_eq!(s["fields_changed"], json!({"set":1}));
+    assert_eq!(s["output_fields_changed"], json!({"rate_bps":1}));
+    for arg in [
+        ["--dataset", "input"],
+        ["--mode", "continuous"],
+        ["--baseline", "new"],
+    ] {
+        assert_eq!(reuse(root, "bad", &arg, 2)["code"], "E_USAGE");
+    }
+    for name in [
+        "inputs/events.jsonl",
+        "inputs/policy.json",
+        "summary.json",
+        "decisions.jsonl",
+    ] {
+        let path = saved.join(name);
+        let before = fs::read(&path).unwrap();
+        let mut altered = before.clone();
+        altered.insert(0, b' ');
+        fs::write(&path, altered).unwrap();
+        assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
+        fs::write(path, before).unwrap();
+    }
+    let path = saved.join("decisions.jsonl");
+    let mut tampered = old;
+    tampered[1]["candidate"]["decision"]["outcome"] = json!("DECLINE");
+    fs::write(&path, format!("{}\n{}\n", tampered[0], tampered[1])).unwrap();
+    let mut forged = manifest;
+    forged["files"]["decisions.jsonl"] = json!(digest(&path));
+    fs::write(saved.join("manifest.json"), forged.to_string()).unwrap();
+    let error = reuse(root, "bad", &[], 1);
+    assert_eq!(error["code"], "E_REPLAY");
+    assert_eq!(error["line"], 2);
+}
+
+#[test]
+fn saved_continuous_run_pins_catalog_and_initial_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let doc = COUNT
+        .replace("moderation", "risk_counters")
+        .replace(", value_type: INTEGER", "");
+    write_policy(root, "new", &doc, COUNT_SCHEMA);
+    save(root, &stream());
+    let snapshot = json!({"schema_version":1,"entries":[{"provider":"risk_counters","state":"strikes","key":"A","value":1,"revision":"r0"}]});
+    fs::write(root.join("start"), snapshot.to_string()).unwrap();
+    let catalog = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/config/risk/catalog.json"
+    );
+    invoke(
+        root,
+        "saved",
+        &[
+            "--save-baseline",
+            "--mode",
+            "continuous",
+            "--initial-state",
+            "start",
+            "--catalog",
+            catalog,
+        ],
+        0,
+    );
+    fs::remove_file(root.join("start")).unwrap();
+    write_policy(
+        root,
+        "new",
+        &doc.replace("value: 1", "value: 2"),
+        COUNT_SCHEMA,
+    );
+    reuse(root, "comparison", JSONL, 0);
+    let rows = lines(&fs::read(root.join("comparison/decisions.jsonl")).unwrap());
+    assert_eq!(rows[0]["baseline"]["decision"]["outcome"], "REVIEW");
+    assert_eq!(rows[0]["candidate"]["decision"]["outcome"], "DECLINE");
+    let summary = read(&root.join("comparison/summary.json"));
+    assert_eq!(summary["history"], "assumed_scenario");
+    assert_eq!(summary["writes_changed"], 4);
+    assert_eq!(summary["changed"], 1);
+    fs::write(
+        root.join("saved/inputs/initial.json"),
+        r#"{"schema_version":1,"entries":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
+}
+
+#[test]
+fn saved_run_preserves_errors_and_excludes_pairs_without_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_policy(root, "new", SIMPLE, SCHEMA);
+    save(
+        root,
+        &[
+            event("valid", json!({"amount":1}), vec![]),
+            event("invalid", json!({}), vec![]),
+        ],
+    );
+    invoke_jsonl(root, "saved", &["--save-baseline"]);
+    let single = read(&root.join("saved/summary.json"));
+    assert_eq!(single["denominator"], 1);
+    assert_eq!(single["excluded"], 1);
+    assert!(single["changed"].is_null());
+    write_policy(
+        root,
+        "new",
+        &condition("facts.amount in list.denied"),
+        SCHEMA,
+    );
+    reuse(root, "comparison", JSONL, 0);
+    let s = read(&root.join("comparison/summary.json"));
+    assert_eq!(s["excluded"], 2);
+    assert_eq!(s["missing"], 1);
+    assert_eq!(s["error"], 1);
+    for key in ["denominator", "comparable", "changed", "unchanged"] {
+        assert_eq!(s[key], 0);
+    }
+    let pairs = lines(&fs::read(root.join("comparison/decisions.jsonl")).unwrap());
+    assert_eq!(pairs[0]["candidate"]["status"], "missing");
+    assert_eq!(pairs[1]["baseline"]["code"], "E_INPUT_SCHEMA");
+    assert!(pairs.iter().all(|p| p["diff"].is_null()));
+}
+
+#[test]
+fn guarded_router_counts_only_evaluated_branches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let doc = SIMPLE.replace(
+        "  decision:",
+        r#"  step:
+    - id: branch
+      when: facts.amount > 0
+      route:
+        - {when: facts.amount > 1, next: end}
+        - {default: true, next: end}
+  decision:"#,
+    );
+    write_policy(root, "new", &doc, SCHEMA);
+    let rows = [0, 1, 2].map(|n| event(&n.to_string(), json!({"amount":n}), vec![]));
+    let r = run_events_both(root, "report", &rows, &[]);
+    let routes = &r.coverage["candidate"]["routes"]["requests"];
+    assert_eq!(routes["route/check/branch/default"], 1);
+    assert_eq!(routes["route/check/branch/0"], 1);
+    let path = r.pairs[0]["candidate"]["path"].as_array().unwrap();
+    assert!(path.contains(&json!("skipped/step/check/branch")));
+    assert!(!path.contains(&json!("route/check/branch/default")));
+}
+
+#[test]
+fn sqlite_saved_baselines_roundtrip_both_formats_and_reject_forged_results() {
+    for save_sql in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_policy(root, "new", SIMPLE, SCHEMA);
+        save(
+            root,
+            &[
+                event("good", json!({"amount":42}), vec![]),
+                event("bad", json!({}), vec![]),
+            ],
+        );
+        let (sql, lines) = if save_sql {
+            ("saved", "other")
+        } else {
+            ("other", "saved")
+        };
+        invoke_jsonl(root, lines, &["--save-baseline"]);
+        invoke(root, sql, &["--save-baseline"], 0);
+        sqlite::equivalent(&root.join(lines), &root.join(sql));
+        let path = root.join("saved/manifest.json");
+        let m = read(&path);
+        for field in ["output_format", "decisions_sha256"] {
+            let mut incomplete = m.clone();
+            incomplete.as_object_mut().unwrap().remove(field);
+            fs::write(&path, incomplete.to_string()).unwrap();
+            assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
+        }
+        fs::write(&path, m.to_string()).unwrap();
+        fs::remove_file(root.join("input")).unwrap();
+        write_policy(root, "new", &condition("facts.amount > 10"), SCHEMA);
+        reuse(root, "db", &[], 0);
+        reuse(root, "json", JSONL, 0);
+        sqlite::equivalent(&root.join("json"), &root.join("db"));
+        assert_eq!(
+            read(&root.join("db/manifest.json"))["baseline_run"]["run_id"],
+            m["run_id"]
+        );
+        if !save_sql {
+            continue;
+        }
+        let db = root.join("saved/results.sqlite");
+        let original = fs::read(&db).unwrap();
+        let mut bad = m.clone();
+        bad["sqlite_schema_version"] = json!(99);
+        fs::write(&path, bad.to_string()).unwrap();
+        assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
+        fs::write(&path, m.to_string()).unwrap();
+        for (stmt,code) in [
+            ("UPDATE payloads SET body=json_set(body,'$.set','fake') WHERE payload_id=(SELECT decision_id FROM side_results WHERE sample_index=0)","E_REPLAY"),
+            ("DELETE FROM side_results WHERE sample_index=0","E_DATASET"),
+            ("UPDATE samples SET as_of=999 WHERE sample_index=0","E_REPLAY"),
+        ]{
+            fs::write(&db,&original).unwrap();
+            fs::write(&path,m.to_string()).unwrap();
+            let conn=rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(stmt).unwrap();
+            drop(conn);
+            assert_eq!(reuse(root,"bad",&[],1)["code"],"E_DATASET");
+            let mut forged=m.clone();
+            forged["files"]["results.sqlite"]=json!(digest(&db));
+            fs::write(&path,forged.to_string()).unwrap();
+            let error=reuse(root,"bad",&[],1);
+            assert_eq!(error["code"],code);
+            if code=="E_REPLAY" {assert_eq!(error["line"],1);}
+        }
+    }
+}
+
+#[test]
+fn sqlite_continuous_baseline_preserves_file_order_with_equal_clocks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_policy(root, "new", COUNT, COUNT_SCHEMA);
+    save(root, &stream());
+    invoke(
+        root,
+        "saved",
+        &[
+            "--mode",
+            "continuous",
+            "--initial-state",
+            "empty",
+            "--save-baseline",
+            "--output-format",
+            "sqlite",
+        ],
+        0,
+    );
+    write_policy(
+        root,
+        "new",
+        &COUNT.replace("value: 1", "value: 2"),
+        COUNT_SCHEMA,
+    );
+    reuse(root, "db", &[], 0);
+    reuse(root, "json", JSONL, 0);
+    sqlite::equivalent(&root.join("json"), &root.join("db"));
+    assert_eq!(read(&root.join("json/summary.json"))["writes_changed"], 4);
+}
+
+#[test]
+fn prepare_one_list_position_in_both_binding_orders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let raw = write_policy(
+        root,
+        "new",
+        &condition("facts.name in list.denied"),
+        "name: example\nfields: {name: {type: STRING, required: true}}",
+    );
+    let (catalog, runtime) = list_projection(&raw, "PREFIX", root);
+    let bound = raw.with_runtime(&runtime).unwrap();
+    let facts = json!({"name":"staff/one"});
+    for (a, b) in [
+        (&raw, &bound),
+        (&bound, &raw),
+        (&catalog, &bound),
+        (&bound, &catalog),
+    ] {
+        let mut plan = EventPlan::new(b);
+        plan.baseline = Some(a);
+        let items = prepare_event_observations(&plan, &facts, 1000, |_, _| {
+            Ok(Some(freeze(0, Ok(json!(true)))))
+        })
+        .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].observation.call.declaration["match_type"],
+            "PREFIX"
+        );
+        run_events(
+            plan,
+            [Ok(event("both", facts.clone(), items))],
+            |r| {
+                assert!(!r.diff.as_ref().unwrap().decision.changed);
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn supplements_classify_effective_list_contracts_even_when_baseline_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let schema = "name: example\nfields: {name: {type: STRING, required: true}}";
+    let old = write_policy(
+        root,
+        "old",
+        &condition("false && (facts.name in list.denied)"),
+        schema,
+    );
+    let raw = write_policy(root, "new", &condition("facts.name in list.denied"), schema);
+    let (old_catalog, prefix) = list_projection(&old, "PREFIX", root);
+    let (_, exact) = list_projection(&raw, "EXACT", root);
+    let old_rt = old.with_runtime(&prefix).unwrap();
+    let facts = json!({"name":"staff/one"});
+    for baseline in [&old_rt, &old_catalog] {
+        let record = baseline.record(facts.clone(), 1000, &Unbound);
+        assert!(record.observations.is_empty());
+        for (rt, expected) in [(&exact, "substitution"), (&prefix, "newly_reached")] {
+            let candidate = raw.with_runtime(rt).unwrap();
+            let plan = Plan {
+                baseline,
+                candidate: &candidate,
+            };
+            let observations = prepare_supplement(plan, &record, false, |_| {
+                Ok(Some(freeze(0, Ok(json!(false))).reply))
+            })
+            .unwrap();
+            run_supplemented(
+                plan,
+                SupplementOptions::default(),
+                [Ok(SupplementedRow {
+                    row: Row {
+                        id: "one".into(),
+                        record: record.clone(),
+                    },
+                    observations,
+                })],
+                |r| {
+                    let ev = r.candidate.evidence.as_ref().unwrap();
+                    assert_eq!(ev.evidence_used[0].classification, Some(expected));
+                    assert_eq!(ev.source_substituted, expected == "substitution");
+                    Ok(())
+                },
+                |_| {},
+                || false,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[path = "wide.rs"]
+mod wide;

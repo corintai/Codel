@@ -193,6 +193,31 @@ esac"#
 }
 
 #[test]
+fn only_legacy_upgrade_probes_use_the_plain_version() {
+    let f = Fixture::new(".codel-upgrade-test/.codel.test/codel");
+    // The installer resolves the destination with pwd -P before invoking the CLI.
+    let staged = f.exe.canonicalize().unwrap();
+    let stage = f.file(".codel-upgrade-test").canonicalize().unwrap();
+    let probe = |exe: &Path, dir: &Path| {
+        let output = Command::new(exe)
+            .arg("--version")
+            .env("CODEL_INSTALL_DIR", dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let plain = format!("codel-cli {}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(probe(&staged, &stage), format!("{plain}\n"));
+    let normal = probe(&staged, Path::new(""));
+    assert!(normal.starts_with(&format!("{plain} (")));
+    assert_eq!(
+        probe(Path::new(env!("CARGO_BIN_EXE_codel")), &stage),
+        normal
+    );
+}
+
+#[test]
 fn check_compares_builds_and_never_downloads_a_binary() {
     let f = Fixture::standalone();
     let report = ok(f.run(&["--check", "--json"]));

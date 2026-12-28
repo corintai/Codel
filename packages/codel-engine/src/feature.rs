@@ -189,7 +189,7 @@ pub fn validate_aggregate_response(method: &str, response: &V) -> Result<V> {
     typed_aggregate_response(method, response, None)
 }
 
-fn typed_aggregate_response(method: &str, response: &V, input: Option<&str>) -> Result<V> {
+pub fn typed_aggregate_response(method: &str, response: &V, input: Option<&str>) -> Result<V> {
     let invalid = || provider_error("invalid aggregate response");
     if response["aggregate"] != method
         || pairs(response).any(|(k, _)| {

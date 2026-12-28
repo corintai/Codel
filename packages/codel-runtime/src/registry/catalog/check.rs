@@ -107,7 +107,25 @@ impl ResourceCatalog {
         }
         // Raw live calls retain their source identity for positional replay.
         // Runtime::attach_evidence projects the journal before hashing it.
-        if live.is_some() {
+        p.runtime_declarations.clear();
+        if let Some(config) = live {
+            // Keep the projected identity for offline comparison without
+            // changing the wire calls sent to live providers.
+            for kind in ["list", "model", "state"] {
+                for (id, raw) in p.resources.get(kind).into_iter().flatten() {
+                    let Some(contract) = config.contracts.get(text(&raw["from"])) else {
+                        continue;
+                    };
+                    let mut projected = raw.clone();
+                    Self::project_declaration(kind, &mut projected, contract);
+                    if projected != *raw {
+                        p.runtime_declarations
+                            .entry(kind.to_owned())
+                            .or_default()
+                            .insert(id.clone(), projected);
+                    }
+                }
+            }
             return Ok(p);
         }
         for kind in ["list", "model", "state", "action"] {

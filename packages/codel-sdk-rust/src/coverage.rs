@@ -26,6 +26,8 @@ pub fn path(trace: &[Value]) -> Vec<String> {
             "row" if trace.get(i + 1).is_some_and(|next| next["event"] == "edge") => {
                 format!("route/{parent}/{step}/{data}")
             }
+            // A skipped router follows the fallback edge without evaluating it.
+            "edge" if i > 0 && trace[i - 1]["event"] == "skipped" => continue,
             "edge" if i == 0 || trace[i - 1]["event"] != "row" => {
                 format!("route/{parent}/{step}/default")
             }

@@ -207,7 +207,8 @@ def score(cli, root, kind, spec, expected, initial, reference, submitted, unexpe
     (root / "input.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     def decisions(policy):
         output = policy + "-results"
-        invoke("backtest", "-p", policy, "--dataset", "input.jsonl", "--output", output)
+        invoke("backtest", "-p", policy, "--dataset", "input.jsonl",
+               "--output-format", "jsonl", "--output", output)
         data = (root / output / "decisions.jsonl").read_text().splitlines()
         require(len(data) == len(rows), "incomplete result")
         results = []

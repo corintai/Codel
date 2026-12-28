@@ -7,7 +7,7 @@
 
 Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你和 AI 智能体都可以用 YAML 编写策略，指定要获取哪些数据、应用哪些规则，以及请求执行哪些动作。同一份策略可以在命令行和应用中运行，用来判断是否批准贷款、登录时是否需要额外验证，或是否允许智能体动用预算。
 
-[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 测试用例](#在终端体验-codel) · [Web 体验](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
+[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 测试用例](#在终端体验-codel) · [策略回测](../cli/backtesting-zh.md) · [Web 体验](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
 
 <a id="为什么选择-codel"></a>
 
@@ -45,7 +45,9 @@ codel --version
 
 保留仓库目录即可运行[终端示例](#在终端体验-codel)。原生 CLI 和[Playground](#体验-codel-playground) 无需 Python 或 Node.js。
 
-默认安装标准版，内置 SQLite 和 HTTP/HTTPS。在 Cargo 安装命令后加上 `--features all-connectors` 可安装含全部 15 个可选连接器的完整版，也可以用 `--features postgres,redis` 自定义构建。运行 `codel capabilities` 可查看当前版本类型和[已编译的连接器](../runtime/connectors.md#build-selection)。
+默认安装标准版，内置 SQLite 和 HTTP/HTTPS。在 Cargo 安装命令后加上 `--features all-connectors` 可安装含全部 15 个可选连接器的完整版，也可以用 `--features postgres,redis` 自定义构建。
+
+运行 `codel --version` 可查看版本号和构建类型（Standard、Full 或 Custom）。用 `codel version` 查看构建编号，用 `codel version --json` 获取可供脚本读取的元数据，用 `codel capabilities` 查看[已编译的连接器](../runtime/connectors.md#build-selection)。
 
 ### 安装预编译二进制
 
@@ -249,7 +251,7 @@ cargo build --locked -p codel-cli
 target/debug/codel impact --offline -p examples/policies/risk rule.high_utilization
 ```
 
-结果会列出 `repayment_risk` 规则集和 `credit_scoring` 流程。信用额度使用率达到 80% 时，这条规则会加 35 分。[示例申请人](../../examples/test/risk/credit-scoring/request.json)有两次逾期还款记录，总分为 80，审批结果为 `DECLINE`。当使用率降至 79.99% 时，总分降至 45，审批结果变为 `REVIEW`。可以用已记录的请求进行[回测](../cli/backtesting.md)，比较调整阈值前后的决策结果。
+结果会列出 `repayment_risk` 规则集和 `credit_scoring` 流程。信用额度使用率达到 80% 时，这条规则会加 35 分。[示例申请人](../../examples/test/risk/credit-scoring/request.json)有两次逾期还款记录，总分为 80，审批结果为 `DECLINE`。当使用率降至 79.99% 时，总分降至 45，审批结果变为 `REVIEW`。可以用已记录的请求进行回测，比较调整阈值前后的决策结果。
 
 ## 用 Codel 修改 Drools 规则
 
@@ -281,6 +283,7 @@ Codel 采用 [Apache 许可证 2.0 版](../../LICENSE)，适用范围包括语�
 
 | 日期 | 变更 |
 | --- | --- |
+| 2026-12-28 | 添加独立的策略回测指南链接。 |
 | 2026-12-27 | 补充 CLI 离线启动、示例导出和自有策略加载方式。 |
 | 2026-12-26 | 补充 Codel Playground 的贷款审批试算、策略调试、用例导出、离线回放和容器复用说明。 |
 | 2026-12-25 | 同步本地策略模拟器的启动命令和试用示例。 |

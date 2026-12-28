@@ -346,7 +346,14 @@ let line = serde_json::json!({
 Write one such line per supplemented ID for the CLI. For embedded runs,
 preflight the whole dataset, check unique IDs and validate each entry with
 `Supplement::validate_for_plan`. Paired Events and supplements reject a bare
-List, Model or State declaration when the two Catalogs resolve it differently.
+List, Model or State declaration when the policies resolve it differently.
+For policies bound with `with_runtime`, preparation exposes each binding's
+List match mode, Model output fields and State value type to the resolver.
+Feature queries also carry the source timestamp field and, when applicable,
+the input type. Preserve these details in frozen evidence. Validation and
+continuous State initialization use the same types as `with_catalog`. The
+resolver can share one position for equivalent reads across policies.
+Use distinct positions when the resolved contracts differ.
 Pair each Record with its ordered entries in a
 `SupplementedRow`. Pass an empty vector for an omitted ID. Use
 `backtest::run_supplemented(plan, options, rows, sink, progress, cancelled)`

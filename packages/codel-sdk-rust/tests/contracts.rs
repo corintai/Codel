@@ -2556,3 +2556,291 @@ pipeline:
         assert!(bind(&parallel.replace("GUARD", cond), "").is_err());
     }
 }
+
+#[test]
+fn backtest_keeps_recorded_list_mode_across_runtime_and_catalog_comparisons() {
+    use codel::backtest::{prepare_supplement, Plan, Status};
+    let p = value("", "facts.subject in list.paused_channels");
+    let bindings = |mode| {
+        Bindings::from_value(&json!({"provider":[{
+        "id":"memory","type":"memory","entries":["paused/"],"lists":{"paused_channels":{
+            "description":"Paused","key":{"type":"STRING","description":"Member"},"match_type":mode
+        }}
+    }]})).unwrap()
+    };
+    let prefix = Runtime::from_bindings(bindings("PREFIX"), Path::new(".")).unwrap();
+    let exact = Runtime::from_bindings(bindings("EXACT"), Path::new(".")).unwrap();
+    let base = p.with_runtime(&prefix).unwrap();
+    let next = p.with_runtime(&exact).unwrap();
+    let facts = json!({"subject":"paused/web","n":0});
+    let saved = base.record_runtime(facts.clone(), 100, &prefix).record;
+    assert_eq!(saved.result.as_ref().unwrap()["set"]["v"], true);
+    assert_eq!(
+        next.record_runtime(facts, 100, &exact)
+            .record
+            .result
+            .unwrap()["set"]["v"],
+        false
+    );
+    let compatible = p.with_catalog(&prefix.catalog()).unwrap();
+    let plan = Plan {
+        baseline: &p,
+        candidate: &compatible,
+    };
+    assert_eq!(
+        plan.compare_record(&saved, || false)
+            .unwrap()
+            .candidate
+            .status,
+        Status::Ok
+    );
+    assert!(prepare_supplement(plan, &saved, false, |_| panic!(
+        "original evidence must win"
+    ))
+    .unwrap()
+    .is_empty());
+    for candidate in [&base, &p] {
+        let reverse = Plan {
+            baseline: &compatible,
+            candidate,
+        };
+        assert_eq!(
+            reverse
+                .compare_record(&saved, || false)
+                .unwrap()
+                .candidate
+                .status,
+            Status::Ok
+        );
+        assert!(prepare_supplement(reverse, &saved, false, |_| panic!(
+            "must reuse the recorded read"
+        ))
+        .unwrap()
+        .is_empty());
+    }
+    assert_eq!(
+        Plan {
+            baseline: &compatible,
+            candidate: &next
+        }
+        .compare_record(&saved, || false)
+        .unwrap()
+        .candidate
+        .status,
+        Status::Missing
+    );
+    let mut legacy = saved.clone();
+    legacy.observations[0]
+        .call
+        .declaration
+        .as_object_mut()
+        .unwrap()
+        .remove("match_type");
+    use codel::backtest::{run_events, EventObservation, EventPlan, EventRow, Matching, Source};
+    let mut events = EventPlan::new(&next);
+    events.baseline = Some(&base);
+    let event = |record: &codel::Record| EventRow {
+        id: "list-mode".into(),
+        as_of: record.as_of,
+        facts: record.facts.clone(),
+        observations: vec![EventObservation {
+            source: Source::Historical,
+            source_id: "prefix".into(),
+            available_at: Some(record.as_of),
+            matching: Matching::Ordered,
+            observation: record.observations[0].clone(),
+        }],
+    };
+    run_events(
+        events.clone(),
+        [Ok(event(&saved))],
+        |row| {
+            assert_eq!(row.baseline.as_ref().unwrap().result.status, Status::Ok);
+            assert_eq!(row.candidate.result.status, Status::Missing);
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
+    assert_eq!(
+        event(&legacy).validate(&events).unwrap_err().code,
+        "E_DATASET"
+    );
+    let edited = value("", "!(facts.subject in list.paused_channels)")
+        .with_runtime(&exact)
+        .unwrap();
+    for candidate in [&next, &edited] {
+        let plan = Plan {
+            baseline: &base,
+            candidate,
+        };
+        for record in [&saved, &legacy] {
+            let result = plan.compare_record(record, || false).unwrap();
+            assert_eq!(result.candidate.status, Status::Missing);
+            assert!(result.diff.is_none());
+            assert_eq!(
+                base.compare_record_strict(candidate, record)
+                    .unwrap_err()
+                    .code,
+                "E_INCOMPARABLE"
+            );
+        }
+    }
+}
+
+#[test]
+fn runtime_feature_keys_retain_query_identity_across_replay_and_preparation() {
+    use codel::backtest::*;
+    let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
+    let bind = |ts: &str| {
+        let b = Bindings::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+        "feature_sources":{"events":{"description":"Events","fields":{"uid":"STRING","at":"INTEGER","posted":"INTEGER"},
+                "timestamp":ts,"aggregate":{"dimensions":["uid"],"methods":["COUNT"]}}}}]})).unwrap();
+        let rt = Runtime::from_bindings(b, Path::new(".")).unwrap();
+        raw.with_runtime(&rt).unwrap()
+    };
+    let a = bind("at");
+    let b = bind("posted");
+    let facts = json!({"subject":"x","n":0});
+    let rows = json!({"timestamp":"at","rows":[]});
+    let record = raw.record(facts.clone(), 120, &|_: &codel::Call| Ok(rows.clone()));
+    assert_eq!(a.replay(&record).unwrap(), record);
+    assert_eq!(b.replay(&record).unwrap_err().code, "E_REPLAY");
+    assert_eq!(
+        Plan {
+            baseline: &a,
+            candidate: &b
+        }
+        .compare_record(&record, || false)
+        .unwrap()
+        .candidate
+        .status,
+        Status::Missing
+    );
+    let reply = |response| FrozenReply {
+        source: Source::Historical,
+        source_id: "s".into(),
+        available_at: Some(120),
+        response,
+    };
+    let base = value("", "0");
+    let no_reads = base.record(facts.clone(), 120, &codel::Unbound);
+    let plan = Plan {
+        baseline: &base,
+        candidate: &a,
+    };
+    for response in [
+        Ok(rows),
+        Ok(json!({"aggregate":"COUNT","value":0})),
+        Err(codel::err("E_TIMEOUT", "offline")),
+    ] {
+        let entries = prepare_event_observations(&EventPlan::new(&a), &facts, 120, |call, _| {
+            assert_eq!(call.args["timestamp"], "at");
+            Ok(Some(EventReply {
+                position: 0,
+                matching: Matching::Ordered,
+                reply: reply(response.clone()),
+            }))
+        })
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        let extra = prepare_supplement(plan, &no_reads, false, |call| {
+            assert_eq!(call.args["timestamp"], "at");
+            Ok(Some(reply(response.clone())))
+        })
+        .unwrap();
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0].observation, entries[0].observation);
+        assert_eq!(
+            extra[0].validate(&b, 120, false).unwrap_err().code,
+            "E_DATASET"
+        );
+        run_supplemented(
+            plan,
+            SupplementOptions::default(),
+            [Ok(SupplementedRow {
+                row: Row {
+                    id: "r".into(),
+                    record: no_reads.clone(),
+                },
+                observations: extra,
+            })],
+            |r| {
+                assert_eq!(r.candidate.evidence.as_ref().unwrap().supplement_used, [0]);
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn runtime_temporal_and_sum_evidence_require_compatible_query_metadata() {
+    use codel::backtest::*;
+    let b = Bindings::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+        "feature_sources":{"events":{"description":"Log","fields":{"uid":"STRING","at":"INTEGER","amount":"INTEGER"},
+                "timestamp":"at","aggregate":{"dimensions":["uid"],"methods":["SUM"]},"temporal":{"dimensions":["uid"]}}}}]})).unwrap();
+    let rt = Runtime::from_bindings(b, Path::new(".")).unwrap();
+    let facts = json!({"subject":"x","n":0});
+    for (query, input) in [
+        (
+            "aggregate: {method: SUM, field: amount, where: uid == facts.subject, window: 1m}",
+            Some("INTEGER"),
+        ),
+        (
+            "temporal: {method: TIME_SINCE, where: uid == facts.subject, unit: DAYS}",
+            None,
+        ),
+    ] {
+        let p = value(
+            &format!("feature: [{{id: metric, from: events, {query}}}]"),
+            "feature.metric",
+        );
+        let bound = p.with_runtime(&rt).unwrap();
+        let catalog = p.with_catalog(&rt.catalog()).unwrap();
+        let mut plan = EventPlan::new(&bound);
+        plan.baseline = Some(&catalog);
+        let mut entries = prepare_event_observations(&plan, &facts, 120, |call, _| {
+            assert_eq!(call.args["timestamp"], "at");
+            assert_eq!(call.args["input_type"].as_str(), input);
+            Ok(Some(EventReply {
+                position: 0,
+                matching: Matching::Ordered,
+                reply: FrozenReply {
+                    source: Source::Historical,
+                    source_id: "log".into(),
+                    available_at: Some(119),
+                    response: Ok(
+                        json!({"timestamp":"at","rows":[{"uid":"x","at":100,"amount":3}]}),
+                    ),
+                },
+            }))
+        })
+        .unwrap();
+        assert_eq!(entries.len(), 1);
+        let mut row = historical_event(&p.record(facts.clone(), 120, &codel::Unbound));
+        row.observations = entries.clone();
+        run_events(
+            plan.clone(),
+            [Ok(row.clone())],
+            |r| {
+                assert_eq!(r.candidate.result.status, Status::Ok);
+                assert!(!r.diff.as_ref().unwrap().decision.changed);
+                Ok(())
+            },
+            |_| {},
+            || false,
+        )
+        .unwrap();
+        if input.is_some() {
+            row.observations[0].observation.call.args["input_type"] = json!("STRING");
+            assert_eq!(row.validate(&plan).unwrap_err().code, "E_DATASET");
+            entries[0].observation.response.as_mut().unwrap()["input_type"] = json!("STRING");
+            row.observations = entries;
+            assert_eq!(row.validate(&plan).unwrap_err().code, "E_DATASET");
+        }
+    }
+}

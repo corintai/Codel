@@ -1,5 +1,6 @@
 """Check public Cargo forwarding, packaging arguments and base dependency isolation."""
 import json
+from pathlib import Path
 import subprocess
 
 
@@ -33,16 +34,22 @@ def main():
         present = {line.split()[0] for line in tree.splitlines()}
         assert not present & excluded, (package, present & excluded)
         assert {"sqlx-sqlite", "reqwest", "rusqlite"} <= present
+    release = json.loads(Path("version.json").read_text())
     for choice in ("", "risingwave", "postgres,redis,kafka", "all-connectors"):
         args = ["cargo", "run", "--locked", "-q", "-p", "codel-cli"]
         if choice:
             args += ["--features", choice]
-        args += ["--", "capabilities"]
-        report = json.loads(output(*args))
+        args += ["--"]
+        report = json.loads(output(*args, "capabilities"))
         info = report["connectors"]
-        assert report["edition"] == {"": "standard", "all-connectors": "full"}.get(choice, "custom")
-        if report["edition"] == "custom":
-            change = subprocess.run([*args[:-1], "upgrade", "--full", "--yes"], capture_output=True)
+        edition = {"": "standard", "all-connectors": "full"}.get(choice, "custom")
+        assert report["edition"] == edition
+        assert json.loads(output(*args, "version", "--json")) == dict(release, edition=edition)
+        version, label = release["version"], edition.title()
+        assert output(*args, "--version") == f"codel-cli {version} ({label})\n"
+        assert output(*args, "version") == f"Codel CLI {version} ({label}, build {release['build']})\n"
+        if edition == "custom":
+            change = subprocess.run([*args, "upgrade", "--full", "--yes"], capture_output=True)
             assert change.returncode != 0 and b"Custom connector build" in change.stderr
         expected = set(names) if choice == "all-connectors" else set(filter(None, choice.split(",")))
         assert set(info["enabled"]) == expected

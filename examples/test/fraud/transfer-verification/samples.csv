@@ -1,0 +1,6 @@
+id,as_of,operation,transfer_id,sender_id,amount_cents,model.transfer_fraud_risk.probability,service.transfer_identity.status
+001,1767225600,transfer.submit,tx/7,u1,125000,0.8,verified
+002,1767225600,transfer.submit,tx/7,u1,125000,0.85,
+003,1767225600,transfer.submit,tx/7,u1,125000,0.95,
+004,1767225600,transfer.submit,tx/7,u1,125000,0.1,
+005,1767225600,transfer.submit,tx/7,u1,125000,,
