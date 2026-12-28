@@ -3,7 +3,7 @@ use crate::{
     backtest::{supplement, Plan},
     err, Call, Policy, Result, Value,
 };
-use codel_lang::{matches_type, scalar_type, text, Operator};
+use codel_lang::{matches_type, text};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
@@ -25,7 +25,7 @@ fn state_key(policy: &Policy, declaration: &Value, key: &Value) -> bool {
 fn state_value(decl: &Value, value: &Value) -> bool {
     decl["value_type"]
         .as_str()
-        .map_or_else(|| scalar(value), |ty| matches_type(value, ty))
+        .map_or_else(|| supplement::scalar(value), |ty| matches_type(value, ty))
 }
 
 fn state_read(decl: &Value, reply: &Value) -> bool {
@@ -50,6 +50,7 @@ fn valid_commit(policy: &Policy, call: &Call) -> bool {
             let Ok(d) = policy.0.get("state", id) else {
                 return false;
             };
+            let d = policy.state_contract(id, d);
             seen.insert(id)
                 && write.as_object().is_some_and(|o| o.len() == 5)
                 && write["from"] == d["from"]
@@ -73,7 +74,7 @@ fn valid_for(policy: &Policy, item: &EventObservation, call: &Call) -> bool {
                 && policy.0.get("state", &call.id).is_ok_and(|d| {
                     d == &call.declaration
                         && state_key(policy, d, &call.args)
-                        && ok.is_none_or(|v| state_read(d, v))
+                        && ok.is_none_or(|v| state_read(policy.state_contract(&call.id, d), v))
                 })
         }
         "service" => {
@@ -90,68 +91,12 @@ fn valid_for(policy: &Policy, item: &EventObservation, call: &Call) -> bool {
                 && (ordered || operation["parallel"] == true)
                 && call.args["params"].is_object()
                 && call.args.as_object().is_some_and(|o| o.len() == 2)
-                && supplement::valid_reply(call, observation)
+                && supplement::valid_reply(policy, call, observation)
         }
         _ => {
-            supplement::eligible(policy, call)
-                && supplement::valid_reply(call, observation)
-                && match call.kind.as_str() {
-                    "model" => call
-                        .args
-                        .as_object()
-                        .is_some_and(|params| params.values().all(scalar)),
-                    "feature" => valid_query(policy, call),
-                    "lookup" => valid_lookup(call),
-                    "list" => match text(&call.declaration["match_type"]) {
-                        "REGEX" | "PREFIX" => call.args.is_string(),
-                        _ => scalar(&call.args),
-                    },
-                    "graph" => scalar(&call.args),
-                    _ => false,
-                }
+            supplement::eligible(policy, call) && supplement::valid_reply(policy, call, observation)
         }
     }
-}
-
-fn scalar(v: &Value) -> bool {
-    !v.is_null() && !v.is_object() && !v.is_array() && matches_type(v, scalar_type(v))
-}
-
-fn valid_lookup(call: &Call) -> bool {
-    let lookup = &call.declaration["lookup"];
-    let field = codel_lang::lookup_field(&call.id, lookup);
-    let key = &call.args["key"];
-    let expected = &lookup["equals"];
-    call.args.as_object().is_some_and(|o| o.len() == 2)
-        && call.args["field"] == field
-        && expected.as_object().is_some_and(|fields| {
-            key.as_object()
-                .is_some_and(|k| k.keys().eq(fields.keys()) && k.values().all(scalar))
-        })
-}
-
-fn valid_query(policy: &Policy, call: &Call) -> bool {
-    let Some(query) = policy.0.queries.get(&call.id) else {
-        return false;
-    };
-    let Some(filters) = call.args["filters"].as_array() else {
-        return false;
-    };
-    scalar(&call.args["dimension"])
-        && call.args["window_seconds"] == serde_json::json!(query.window_seconds)
-        && filters.len() == query.predicates.len()
-        && filters.iter().zip(&query.predicates).all(|(f, pred)| {
-            f.as_array().is_some_and(|v| v.len() == 3)
-                && f[0] == serde_json::json!(pred.path)
-                && f[1] == format!("{:?}", pred.op)
-                && match pred.op {
-                    Operator::In | Operator::NotIn => f[2]
-                        .as_array()
-                        .is_some_and(|items| items.iter().all(scalar)),
-                    Operator::Eq | Operator::Ne => f[2].is_null() || scalar(&f[2]),
-                    _ => scalar(&f[2]),
-                }
-        })
 }
 
 impl EventObservation {
@@ -189,8 +134,8 @@ impl EventObservation {
         }) {
             return Err(invalid());
         }
-        // An unbound caller and its projected counterpart may share the
-        // observation. Validate each independently and index equal keys once.
+        // Each side can only consume observations valid for its own bindings.
+        // Two different runtime contracts can produce identical raw calls.
         let resolve = |policy: &Policy| {
             let call = policy.resolve_observation(&self.observation, false);
             valid_for(policy, self, &call).then_some(call)
@@ -200,7 +145,6 @@ impl EventObservation {
         if a.is_none() && b.is_none() {
             return Err(invalid());
         }
-        let b = b.filter(|key| Some(key) != a.as_ref());
         Ok([a, b])
     }
 }
@@ -214,13 +158,15 @@ impl EventRow {
         self.index(plan).map(drop)
     }
 
-    pub(super) fn index(&self, plan: &EventPlan<'_>) -> Result<Positions<'_>> {
-        let mut index = Positions::new();
+    pub(super) fn index(&self, plan: &EventPlan<'_>) -> Result<[Positions<'_>; 2]> {
+        let mut indexes = [Positions::new(), Positions::new()];
         if self.id.trim().is_empty() || !self.facts.is_object() {
             return Err(invalid());
         }
         for (i, item) in self.observations.iter().enumerate() {
-            for key in item.validate(plan, self.as_of)?.into_iter().flatten() {
+            let keys = item.validate(plan, self.as_of)?;
+            for (index, key) in indexes.iter_mut().zip(keys) {
+                let Some(key) = key else { continue };
                 let positions = index.entry(key).or_default();
                 if let Some(&first) = positions.first() {
                     if self.observations[first].matching != item.matching
@@ -233,7 +179,7 @@ impl EventRow {
                 positions.push(i);
             }
         }
-        Ok(index)
+        Ok(indexes)
     }
 }
 

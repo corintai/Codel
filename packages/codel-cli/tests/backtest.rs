@@ -654,3 +654,6 @@ pipeline:
     assert_eq!(row["candidate"]["status"], "missing");
     assert!(row["diff"].is_null());
 }
+
+#[path = "backtest/sqlite.rs"]
+mod sqlite;

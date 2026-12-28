@@ -2,6 +2,99 @@
 
 Use `backtest` for a complete offline run or [`diff --records`](#compare-historical-records-offline) for a sampled report. Both commands accept historical Records. Use `backtest` for [independent Events](#backtest-independent-events) or [ordered State simulation](#backtest-continuous-events).
 
+## Save a baseline before editing a policy
+
+Run one policy on a batch of [Events](#backtest-independent-events) with
+`--save-baseline`. After editing the same policy directory, pass the saved
+directory to `--baseline-run`. The second run uses the archived samples
+and verifies the original results before publishing a comparison. Use
+[Records](#backtest-independent-records) instead when you already have
+recordings from earlier executions.
+
+Try this from the workspace root with a freshly built CLI. It edits only
+a temporary copy of the pricing policy.
+
+```sh
+work=$(mktemp -d)
+cp -R examples/policies/risk "$work/policy"
+cat > "$work/events.jsonl" <<'JSONL'
+{"schema_version":1,"kind":"event","id":"q24","as_of":1767225600,"facts":{"operation":"credit.rate","grade":"B","term_months":24},"observations":[]}
+{"schema_version":1,"kind":"event","id":"q12","as_of":1767225601,"facts":{"operation":"credit.rate","grade":"B","term_months":12},"observations":[]}
+JSONL
+target/debug/codel backtest --policy "$work/policy" --dataset "$work/events.jsonl" \
+  --save-baseline --output "$work/original"
+
+rule="$work/policy/rules/term-premium.yaml"
+sed 's/+ 100/+ 125/' "$rule" > "$work/edited.yaml"
+mv "$work/edited.yaml" "$rule"
+target/debug/codel backtest --policy "$work/policy" --baseline-run "$work/original" \
+  --output "$work/comparison"
+cat "$work/comparison/summary.json"
+cat "$work/comparison/decisions.jsonl"
+```
+
+Both decisions stay `APPROVE`. Only `q24` changes, from 650 to 675 basis
+points in `set.rate_bps`. Expect `denominator=2`, `changed=1`,
+`outcome_changed=0` and `output_fields_changed={"rate_bps":1}`.
+A zero denominator means there is no usable comparison.
+
+Keep the entire saved directory private. Its extra `inputs/` directory
+contains the exact dataset, policy sources, input schema, any offline
+Catalog and any supplied initial State. These may include personal data.
+Share only the comparison reports with authorized consumers. They can
+also contain sensitive decisions.
+
+Use `--save-baseline` on a single-policy Event run, including
+[continuous simulations](#backtest-continuous-events). The comparison
+inherits the original dataset, mode, field projection and initial State.
+Omit `--dataset`, `--baseline`, `--mode`, `--project-facts` and
+`--initial-state` with `--baseline-run`. The candidate inherits the saved
+registry and input schema paths relative to the new `--policy` directory
+and uses the saved Catalog. Override any of these independently with
+`--entry`, `--input` or `--catalog`. The baseline always uses its archived files.
+If a report file fails its checksum, validation stops with `E_DATASET`
+before either policy runs. If the recomputed baseline differs from a saved
+decision, `E_REPLAY` identifies the first mismatched line.
+Supply `--allow-mock` on both commands if the data contains mocks.
+New calls without frozen evidence remain `missing`. Reuse the baseline for
+more edits by choosing a fresh output directory each time.
+
+## Query a SQLite result
+
+Add `--output-format sqlite` to any backtest. Keep passing a fresh **directory**
+to `--output`. The CLI writes `manifest.json` and `results.sqlite` there.
+Only `--save-baseline` adds the private `inputs/` archive. The CLI includes
+SQLite. You can use any compatible SQLite reader with JSON support to
+inspect the database after checking the manifest and file hash.
+
+To try it, run the pricing example above, then compare again using the
+same saved baseline. The second command uses the optional SQLite shell.
+
+```sh
+target/debug/codel backtest --policy "$work/policy" --baseline-run "$work/original" \
+  --output-format sqlite --output "$work/queries"
+sqlite3 -readonly "$work/queries/results.sqlite" <<'SQL'
+SELECT id, baseline_outcome, candidate_outcome,
+       json_extract(baseline_json, '$.decision.set.rate_bps') AS old_rate,
+       json_extract(candidate_json, '$.decision.set.rate_bps') AS new_rate
+FROM decisions WHERE changed = 1 ORDER BY sample_index LIMIT 50;
+SELECT summary_json FROM run_reports;
+SQL
+```
+
+Expect one changed row, `q24`, with rates 650 and 675. Filter on
+`outcome_changed = 1` for changes to the outcome alone. New SQLite reports
+index both filters independently. Use `samples` for lists,
+`decisions` for detail and `errors` for diagnostics. Use
+`sample_index > last_seen_index` and order by `sample_index` to page through
+large runs. Ineligible pairs have NULL change flags.
+
+The default remains `--output-format jsonl`. Either output format can
+[save or replay a baseline](#save-a-baseline-before-editing-a-policy).
+The CLI detects the saved format from its manifest. Replaying a SQLite
+baseline without specifying an output format produces JSONL.
+See the [SQLite layout and checksums](../domains/backtesting/design.md#sqlite-results).
+
 ## Backtest independent Records
 
 Use `backtest` for a complete per-request comparison. Point `--baseline`
@@ -60,7 +153,7 @@ inconsistent tape even if it claims an input error. The same distinction
 applies to `diff --records`. Replay alone cannot prove that a Record came
 from production.
 
-On exit 0, read the manifest path from stdout. Verify the five file hashes
+On exit 0, read the manifest path from stdout. For the default format, verify the five file hashes
 in `manifest.json` and check `summary.json` for exclusions before using
 `decisions.jsonl`, `errors.jsonl`, `transitions.json` and `coverage.json`.
 Protect the files as sensitive data. Optional progress and failure events
@@ -330,6 +423,7 @@ unlabelled decision change alone does not fail the gate.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-28 | Save an Event baseline, compare edits and query SQLite reports. |
 | 2026-12-26 | Describe public decision responses, execution IDs and the detailed execution tree. |
 | 2026-12-22 | Explain destination changes in both comparison reports. |
 | 2026-12-22 | Document optional strict evidence matching. |

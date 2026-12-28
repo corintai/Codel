@@ -156,6 +156,13 @@ fn p2a_1_4_engine_calls_visibility_and_strict_baseline() {
         ],
     );
     invoke(root, "run", ARGS, 0);
+    invoke(
+        root,
+        "db",
+        &["--supplement", "extra", "--output-format", "sqlite"],
+        0,
+    );
+    sqlite::equivalent(&root.join("run"), &root.join("db"));
     let pairs = decisions(root, "run");
     for row in &pairs[..2] {
         assert_eq!(row["baseline"]["decision"]["outcome"], "APPROVE");
@@ -297,6 +304,91 @@ fn p2a_6_missing_required_fact_is_a_row_error() {
 }
 
 #[test]
+fn typed_feature_filters_reject_invalid_unused_evidence_in_both_inputs() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let (base, _) = policies(root, true);
+    let file = root.join("candidate/registry.yaml");
+    let doc = fs::read_to_string(&file).unwrap().replace(
+        "where: device_id == facts.device_id",
+        r#"where:
+        all:
+          - device_id == facts.device_id
+          - status matches '^p'
+          - amount > 50
+          - country in ["CN", "JP"]
+          - owner == facts.device_id
+          - name starts_with "z"
+          - cost <= -1
+          - archived == null"#,
+    );
+    fs::write(file, doc).unwrap();
+    let candidate = Policy::load_repository(&root.join("candidate")).unwrap();
+    let plan = Plan {
+        baseline: &base,
+        candidate: &candidate,
+    };
+    let good = extra(plan, &request(&base, 60, false), 0, count(8));
+    let skipped = request(&base, 85, false);
+    let event = |supp: &Value| {
+        json!({"schema_version":1,"kind":"event","id":"tx-0",
+        "facts":skipped.facts,"as_of":skipped.as_of,"observations":supp["observations"]})
+    };
+    dataset(root, &skipped, 1);
+    let mut other = good.clone();
+    let filters = |s: &mut Value, i: usize, v: Value| {
+        s["observations"][0]["observation"]["call"]["args"]["filters"][i][2] = v;
+    };
+    filters(&mut other, 3, json!("another-device"));
+    write(root, "extra", &[other]);
+    invoke(root, "valid", ARGS, 0);
+    for (i, operand) in [
+        (0, json!(42)),
+        (0, json!("[")),
+        (1, json!(true)),
+        (2, json!(["CN", 1])),
+        (3, json!(2)),
+        (4, json!(false)),
+        (5, json!("1")),
+        (5, json!(-1.5)),
+        (6, json!(true)),
+    ] {
+        let mut bad = good.clone();
+        filters(&mut bad, i, operand);
+        write(root, "events", &[event(&bad)]);
+        write(root, "extra", &[bad]);
+        let err = invoke(root, "bad", ARGS, 1);
+        assert_eq!(err["code"], "E_DATASET");
+        assert_eq!(err["file"], "extra");
+        let output = Command::new(env!("CARGO_BIN_EXE_codel"))
+            .current_dir(root)
+            .args([
+                "backtest",
+                "-p",
+                "candidate",
+                "--dataset",
+                "events",
+                "--output",
+                "bad",
+                "--progress",
+                "jsonl",
+                "--output-format",
+                "sqlite",
+            ])
+            .output()
+            .unwrap();
+        assert!(lines(&output.stderr)
+            .iter()
+            .all(|e| e["phase"] != "evaluate"));
+        let err = check(output, 1);
+        assert_eq!(err["code"], "E_DATASET");
+        assert_eq!(err["file"], "events");
+        assert_eq!(err["line"], 1);
+        assert!(!root.join("bad").exists());
+    }
+}
+
+#[test]
 fn p2a_4_7_8_reject_invalid_unused_entries_before_replay() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path();
@@ -319,6 +411,12 @@ fn p2a_4_7_8_reject_invalid_unused_entries_before_replay() {
         ("/observations/0/source_id", json!(" ")),
         ("/observations/0/available_at", json!(100001)),
         ("/observations/0/observation/call/as_of", json!(99999)),
+        ("/observations/0/observation/call/args/filters", json!([{}])),
+        (
+            "/observations/0/observation/call/args/window_seconds",
+            json!(1),
+        ),
+        ("/observations/0/observation/call/args/dimension", json!([])),
         ("/observations/0/observation/response/Ok", json!(8)),
         ("/observations/0/observation/call/kind", json!("state")),
         ("/observations/0/observation/call/kind", json!("action")),
@@ -333,6 +431,13 @@ fn p2a_4_7_8_reject_invalid_unused_entries_before_replay() {
         assert_eq!(error["file"], "extra");
         assert_eq!(error["line"], 2);
     }
+    let mut mock = input.clone();
+    mock["observations"][0]["source"] = json!("mock");
+    mock["observations"][0]["available_at"] = Value::Null;
+    write(root, "extra", &[mock]);
+    let error = invoke(root, "bad", &["--supplement", "extra", "--allow-mock"], 1);
+    assert_eq!(error["code"], "E_DATASET");
+    assert_eq!(error["line"], 1);
     let mut bad = input.clone();
     bad["facts"] = json!({});
     write(root, "extra", &[bad]);

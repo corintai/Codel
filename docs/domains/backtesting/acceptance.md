@@ -12,6 +12,20 @@ See the [host integration proposals](roadmap.md#future-acceptance-criteria) for 
 
 ## Common checks
 
+File counts below refer to the default JSONL mode without a private input
+archive. Repeat with [SQLite](design.md#sqlite-results) and compare every
+reconstructed row, diagnostic, report and logical digest. For saved Event
+baselines test both replay directions, a modified decision with an updated
+file hash, and equal event times in continuous mode. Verify cancellation
+leaves no partial report. Check that an ID lookup and pages filtered by
+`changed=1` or `outcome_changed=1` use indexes without materializing the
+full sides view. Corrupt or truncate a saved JSONL decision file and
+expect `E_DATASET` before evaluation. Verify inherited and overridden
+registry and input names with both default and custom files present.
+Check invalid Feature filter types even on skipped branches. Compare
+runtime-bound and Catalog-bound List, Model and State validation, including
+preparation and the initial State snapshot.
+
 | ID | Exercise | Required observation |
 |---|---|---|
 | C1 | Independently reduce N completed rows against the target inventory of each requested policy. | Exit 0. Exactly six files. Version 1 on every JSON file and JSONL row. IDs appear once in order at indices 0 through N−1. One diagnostic per unsuccessful side. All [counting identities](design.md#counting-and-exclusions), coverage, hashes and row counts reconcile. |
@@ -86,3 +100,4 @@ dispatches.
 | Date | Changes |
 | --- | --- |
 | 2026-12-19 | Keep checks for the three supported workflows together. |
+| 2026-12-28 | Cover saved baselines, SQLite queries and offline evidence types. |

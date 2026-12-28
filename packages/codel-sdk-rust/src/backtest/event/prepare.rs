@@ -25,7 +25,9 @@ pub fn prepare_event_observations(
     }
     let mut combined = BTreeMap::new();
     let mut prefixes = Vec::new();
-    for policy in plan.policies() {
+    let policies = [plan.baseline, Some(plan.candidate)];
+    for (side, policy) in policies.into_iter().enumerate() {
+        let Some(policy) = policy else { continue };
         let (request, _) = input(policy, facts, plan.input_mode);
         let mut used = BTreeSet::new();
         let mut issued = HashMap::new();
@@ -42,11 +44,12 @@ pub fn prepare_event_observations(
                 let mut responses = Vec::new();
                 for call in calls {
                     let occurrence = issued.entry(call.clone()).or_insert(0);
+                    let frozen = policy.frozen_call(call);
                     let Some(EventReply {
                         position,
                         matching,
                         reply,
-                    }) = resolve(call, *occurrence)?
+                    }) = resolve(&frozen, *occurrence)?
                     else {
                         gap = true;
                         break;
@@ -57,27 +60,24 @@ pub fn prepare_event_observations(
                         available_at: reply.available_at,
                         matching,
                         observation: Observation {
-                            call: call.clone(),
+                            call: frozen,
                             response: reply.response,
                         },
                     };
                     let keys = item.validate(plan, as_of)?;
-                    if !keys.iter().flatten().any(|key| key.as_ref() == call) {
+                    if keys[side].as_deref() != Some(call) {
                         return Err(invalid());
                     }
                     // Store the unambiguous projected form when an unbound and
                     // bound policy resolve the same frozen source position.
                     if let Some(field) = super::super::supplement::projection_field(call) {
-                        let projected = keys.into_iter().flatten().find_map(|v| match v {
-                            std::borrow::Cow::Owned(key)
-                                if key.declaration.get(field).is_some() =>
-                            {
-                                Some(key)
-                            }
-                            _ => None,
+                        let projected = policies.into_iter().zip(keys).find_map(|(owner, key)| {
+                            let key = key?;
+                            let decl = owner?.runtime_declaration(&key).unwrap_or(&key.declaration);
+                            decl.get(field).map(|_| decl.clone())
                         });
                         if let Some(key) = projected {
-                            item.observation.call = key;
+                            item.observation.call.declaration = key;
                         }
                     }
                     if combined
@@ -127,14 +127,15 @@ pub fn prepare_event_observations(
         facts: facts.clone(),
         observations: combined.into_values().collect(),
     };
-    let index = row.index(plan)?;
+    let indexes = row.index(plan)?;
+    let active = &indexes[2 - prefixes.len()..];
     // Recheck the merged sequence with the same atomic matcher used during
     // comparison. Never let divergent branches supply unverified replies.
     // Ambiguity can shorten the verified prefix. A new or substituted
     // invocation would silently use evidence from the other policy.
-    for (policy, verified) in plan.policies().zip(prefixes) {
+    for ((policy, verified), index) in plan.policies().zip(prefixes).zip(active) {
         let (side, _) =
-            super::evaluate_side(plan, (policy, false), &row, &index, &|| false, 0, None)?;
+            super::evaluate_side(plan, (policy, false), &row, index, &|| false, 0, None)?;
         for (i, &offset) in side.result.observations_used.iter().enumerate() {
             if verified.get(i) != Some(&positions[offset]) {
                 return Err(invalid());

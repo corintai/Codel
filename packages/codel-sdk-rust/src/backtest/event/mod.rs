@@ -64,7 +64,11 @@ impl<'a> EventPlan<'a> {
 pub struct EventObservation {
     pub source: Source,
     pub source_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::supplement::timestamp",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub available_at: Option<i64>,
     #[serde(default)]
     pub matching: Matching,
@@ -284,7 +288,7 @@ fn evaluate_row(
     cancelled: &impl Fn() -> bool,
 ) -> Result<EventResult> {
     let row = checked.row;
-    let positions = row.index(plan)?;
+    let [baseline_positions, candidate_positions] = row.index(plan)?;
     let (left, right) = match stores {
         Some((b, c)) => (b.as_mut(), Some(c)),
         None => (None, None),
@@ -296,7 +300,7 @@ fn evaluate_row(
                 plan,
                 (p, checked.baseline_invalid),
                 &row,
-                &positions,
+                &baseline_positions,
                 cancelled,
                 index,
                 left,
@@ -307,7 +311,7 @@ fn evaluate_row(
         plan,
         (plan.candidate, checked.candidate_invalid),
         &row,
-        &positions,
+        &candidate_positions,
         cancelled,
         index,
         right,
@@ -358,6 +362,10 @@ fn evaluate_row(
 
 impl Stats {
     fn add_event(&mut self, result: &EventResult) {
+        if let Some(diff) = &result.diff {
+            self.writes_changed += usize::from(diff.writes_changed == Some(true));
+            self.source_substituted += usize::from(diff.source_substituted);
+        }
         if let Some(base) = &result.baseline {
             self.add_pair(
                 &base.result,
@@ -371,13 +379,18 @@ impl Stats {
     }
     fn finish_events(self, plan: &EventPlan<'_>, count: usize) -> RunSummary {
         match plan.baseline {
-            Some(baseline) => self.finish(
-                Plan {
-                    baseline,
-                    candidate: plan.candidate,
-                },
-                count,
-            ),
+            Some(baseline) => {
+                let substituted = self.source_substituted;
+                let mut reports = self.finish(
+                    Plan {
+                        baseline,
+                        candidate: plan.candidate,
+                    },
+                    count,
+                );
+                reports.summary["source_substituted"] = serde_json::json!(substituted);
+                reports
+            }
             None => self.finish_single(plan.candidate, count),
         }
     }

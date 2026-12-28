@@ -4,8 +4,8 @@
 verify the original decision. P2-A also lets the candidate use supplemental
 historical evidence. [Independent Events](../../cli/backtesting.md#backtest-independent-events)
 simulate one or two policies from frozen requests. [Continuous Events](../../cli/backtesting.md#backtest-continuous-events)
-carry each policy's committed State forward. All four workflows publish
-six result files.
+carry each policy's committed State forward. All four workflows support the
+default six files or a [SQLite report](#sqlite-results).
 
 [Recording](#production-recording) · [Architecture](#execution-architecture) · [CLI](#agent-invocation) ·
 [Inputs](#dataset-contract) · [Repeated calls](#repeated-calls) · [Outputs](#result-files) ·
@@ -134,7 +134,7 @@ Codel Engine ── Record ──► Decision storage
                              comparison and coverage
                                             │ row sink and final counts
                                             ▼
-                       CLI publishes six files ──► Cognition
+                       CLI publishes a report ──► Cognition
 ```
 
 The [Rust SDK runner](../../../packages/codel-sdk-rust/src/backtest/mod.rs)
@@ -201,7 +201,10 @@ no progress stream.
 | P2-B | `event` | `independent` | Optional | What does each policy return for these facts and per-request observations? |
 | P3 | `event` with `--initial-state FILE` or `empty` | `continuous` | Optional | How do earlier State writes change later decisions? |
 
-Require `--policy`, `--dataset` and `--output`. Reject unsupported combinations. Never infer a baseline
+Require `--policy`, `--output` and either `--dataset` or a
+[saved Event baseline](#saved-event-baselines) via `--baseline-run`.
+Accept `--output-format jsonl` (default) or `--output-format sqlite` for
+either input. Reject unsupported combinations. Never infer a baseline
 from the first record, a deployed version or the working directory.
 The CLI never resolves live bindings. Supply a frozen `--catalog FILE`
 for offline type resolution. It covers both sides unless a separate
@@ -470,8 +473,10 @@ orphan IDs, overrides, invalid observation shapes, unsupported operations,
 State, commits, Actions and writes. Require a nonblank opaque `source_id`,
 a valid source and `call.as_of == record.as_of` for every entry, even unused
 ones. Report file and line with `E_DATASET` and exit 1 before evaluation.
-A valid observation whose arguments differ from the actual call cannot
-satisfy it.
+Validate Feature filter operands against the compiled operator and the
+literal or input field type, including array membership and regex syntax.
+Apply the same checks to Events. A valid observation whose arguments
+differ from the actual call cannot satisfy it.
 
 - `historical` requires integer Unix seconds `available_at <= record.as_of`.
   This is the availability of the underlying evidence, independent of the
@@ -692,9 +697,35 @@ a bounded window and emit them in input order.
 state and no State observations. See [ordered simulation](roadmap.md#continuous-simulation)
 for snapshot validation, isolation, commit rules and missing evidence.
 
+### Saved Event baselines
+
+[Save a single-policy Event run](../../cli/backtesting.md#save-a-baseline-before-editing-a-policy)
+to reuse its samples after the policy directory changes. Only an explicit
+`--save-baseline` adds a private `inputs/` directory alongside the
+report files. Publish them together. The manifest adds `saved_baseline` with
+`schema_version=1` and `policy_sha256` for `inputs/policy.json`. This
+file holds the entry and input names, input schema text, imported sources
+including the registry, and optional offline Catalog. The existing
+`dataset_sha256` covers `inputs/events.jsonl` byte for byte.
+`initial_state.sha256` covers `inputs/initial.json` for a warm start.
+
+With `--baseline-run DIR`, verify all report file hashes before evaluation.
+Reject a mismatch with `E_DATASET`. Compile the old policy from the saved
+sources. The candidate inherits the saved entry and input paths relative
+to its own root, unless independently overridden. Validate the recorded
+inputs and recompute the old side. Recheck the JSONL bytes consumed by
+replay and finish all baseline checks before reporting the publish phase.
+For every sample require the saved index, ID, clock, status
+and full side result to match. A row mismatch fails with `E_REPLAY` and a
+one-based line number. Never publish a partial comparison. A new run uses
+the current engine and may fail verification across engine changes. Its
+manifest adds `baseline_run.run_id` and `baseline_run.manifest_sha256`
+for the original run. Keep the trusted baseline separately. Hashes alone
+cannot authenticate its origin.
+
 ### Result files
 
-Treat the six files as one versioned result. Top-level JSON objects and each JSONL
+In JSONL mode treat the six files as one versioned result. Top-level JSON objects and each JSONL
 row carry integer `schema_version: 1`. Readers ignore additional optional
 fields and reject unsupported versions. Breaking changes to fields,
 classification or counting require a new version.
@@ -872,10 +903,20 @@ inclusive `incomparable` count as historical diff. Ambiguity can reduce the
 number of comparable pairs relative to that command. Side diagnostic counts
 may exceed the number of excluded requests.
 
-Continuous summaries repeat `history=assumed_scenario`. The `denominator`
+In every mode, `denominator`
 counts comparable pairs, or successful decisions for a single policy.
 `excluded` counts each other row once, even when both sides failed.
 A denominator of zero means no comparison is available.
+
+For comparable pairs, `fields_changed` counts requests per changed
+decision field and `output_fields_changed` counts them per changed
+`set` key. Omit zero entries. One request can change multiple fields.
+Count `path_changed`, `hits_changed` and `observations_changed` separately.
+These counts and maps are null in a single-policy run. Paired Event and
+supplemented Record summaries also count `source_substituted` among
+comparable pairs. Continuous summaries repeat `history=assumed_scenario`
+and count comparable pairs with `writes_changed` (null in single mode).
+A change in writes alone leaves the decision count unchanged.
 
 ```text
 total = comparable + incomparable
@@ -898,11 +939,11 @@ The corresponding `summary.json` makes the price change visible.
 }
 ```
 
-Each side's `outcomes` counts its own successes. Use only `transitions.json`
+Each side's `outcomes` counts its own successes. Use only the transitions report
 for paired distributions. Zero comparable pairs give empty paired
 distributions and no change rate.
 
-**Single-policy runs.** Publish all six files. Use the candidate status
+**Single-policy runs.** Publish all six files in JSONL mode. Use the candidate status
 as row status and omit `diff`. Omit `baseline` from decisions, summary,
 coverage and manifest. Emit diagnostics only for unsuccessful candidate
 rows. In the summary set `comparable`, `incomparable`, `changed`, `unchanged`,
@@ -912,6 +953,52 @@ rows. In the summary set `comparable`, `incomparable`, `changed`, `unchanged`,
 Events `blocked=0`. In `transitions.json` use `pairs=[]`, `before={}` and
 `after={}` alongside `schema_version`. Retain the candidate's outcome
 distribution and coverage even when there is no baseline.
+
+### SQLite results
+
+The [SQLite output option](../../cli/backtesting.md#query-a-sqlite-result)
+publishes one immutable run per directory with `manifest.json` and
+`results.sqlite`. The original input spool stays private. A single writer
+inserts rows in order into a transaction in staging, builds partial
+indexes for changed samples, changed outcomes and errors, checks counts and database
+integrity, and closes the database before hashing and publishing.
+A completed report requires no SQLite sidecar files.
+
+Check `output_format` in the manifest. Older manifests without this key
+use JSONL. SQLite format requires `sqlite_schema_version=1` and a matching
+`PRAGMA user_version`. Verify `files["results.sqlite"]` against the bytes
+before opening the database read-only. Use SQLite with STRICT tables and
+JSON functions. Reject unknown formats and schema versions.
+
+| Relation | Contents |
+|---|---|
+| `samples` | One row per request. `sample_index` is the zero-based primary key, `id` is unique. Also includes `as_of`, pair or single status, both available outcomes, `changed` and `outcome_changed`. Flags are 0 or 1 for comparable rows and NULL otherwise. |
+| `decisions` | View over samples with `baseline_json`, `candidate_json` and `diff_json`. Parse each non-NULL value as the corresponding complete object in a v1 decision row. SQL NULL means the key is absent. |
+| `sides` | One row per evaluated or blocked side, with status, optional code, path, hits, decision and reconstructed `side_json`. |
+| `errors` | `error_json` stores the complete v1 diagnostic for each unsuccessful side. Read in `sample_index, side` order. |
+| `run_reports` | A single row with `summary_json`, `transitions_json` and `coverage_json`. Preserves all target IDs including unvisited ones. |
+| `side_results`, `diffs`, `payloads` | Internal references to exact JSON fragments. Repeated paths, hits, decisions, remaining details and differences can share storage. A bounded dictionary limits memory. Payload IDs carry no cross-run identity. |
+
+Use `ORDER BY sample_index` even when event times coincide. Each side
+retains its own paths, evidence and state when decisions match. A router
+skipped by its guard takes the fallback edge without covering the
+default route. Count a default route only when the router ran.
+
+For both formats, `decisions_sha256` hashes the logical v1 decision rows in
+input order, one compact UTF-8 serde_json value followed by LF per row,
+recursively sorting object keys and preserving array order. This is
+separate from checksums of the actual files. Preserve numeric types and
+distinguish a missing field from an explicit JSON null. On replay, validate
+the saved file hashes, reconstruct one prior decision at a time, check it
+against the recomputed side and verify the logical digest when present.
+Require that digest for SQLite baselines. The new output format is
+independent of the saved format.
+
+Only the manifest carries `executed_at` (UTC Unix milliseconds at run
+start) and `duration_ms` (elapsed whole milliseconds on a monotonic clock
+through output checks, before the final manifest write and rename).
+These are run measurements. The evaluation clock for each sample remains
+`as_of` in UTC Unix seconds. Runtime measurements never affect comparisons.
 
 ### Reproducibility and process lifecycle
 
@@ -940,7 +1027,8 @@ files used here and cannot establish where their contents came from.
 Identify consumed source IDs separately. Keep clocks, worker counts and
 run IDs out of decision rows.
 For identical builds and pinned inputs, stable ordering and serialization
-must produce identical hashes for the five data files.
+must produce identical hashes for the five default data files and the same
+logical decision digest across both output formats.
 
 Write privately to a fresh staging directory alongside the destination.
 Flush results, write a `completed` manifest and atomically rename without
@@ -1021,6 +1109,7 @@ See the [acceptance criteria](acceptance.md) and [P3 cases](roadmap.md#p3-contin
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-28 | Define reusable Event baselines, SQLite results and comparable change counts. |
 | 2026-12-22 | Map the destination flag and counts to historical diff reports. |
 | 2026-12-22 | Share ambiguity checks with strict SDK and CLI operations. |
 | 2026-12-22 | Report logical Action destination changes separately from decision changes. |

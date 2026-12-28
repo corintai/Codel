@@ -386,3 +386,29 @@ fn p2a_3_partial_preparation_keeps_evidence_but_never_commits_a_partial_group() 
     assert_eq!(pair["candidate"]["reason"], "unrecorded_call");
     assert_eq!(pair["candidate"]["evidence_used"], json!([]));
 }
+
+#[test]
+fn newly_reached_graph_preserves_hops_in_source_comparison() {
+    let doc = EMPTY.replace("  decision:", "  step:\n    - {id: g, graph: links, start: facts.user, hops: 2, when: \"false\", next: end}\n  decision:");
+    let base = policy(&doc);
+    let r = empty(&base);
+    for (hops, label) in [(2, "newly_reached"), (3, "substitution")] {
+        let candidate = policy(
+            &doc.replace("false", "true")
+                .replace("hops: 2", &format!("hops: {hops}")),
+        );
+        let plan = Plan {
+            baseline: &base,
+            candidate: &candidate,
+        };
+        let extra = prepare_supplement(plan, &r, false, |_| {
+            Ok(Some(historical(Ok(json!({"complete":true,"count":2})))))
+        })
+        .unwrap();
+        let row = compare(plan, &r, extra);
+        assert_eq!(
+            row["candidate"]["evidence_used"][0]["classification"],
+            label
+        );
+    }
+}

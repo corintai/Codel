@@ -10,7 +10,8 @@ pub(super) fn compare(
     candidate_invalid: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(Side, Side)> {
-    let resolved = baseline.resolved_record(record);
+    let wire = record;
+    let resolved = baseline.resolved_record(wire);
     let record = resolved.as_ref();
     let traced = codel_engine::replay_traced(&baseline.0, record, cancelled)?;
     let mut before = Side::complete(traced, (0..record.observations.len()).collect());
@@ -34,6 +35,8 @@ pub(super) fn compare(
         return Ok((before.clone(), before));
     }
     super::check(cancelled)?;
+    let tape = baseline.comparison_record(candidate, wire, resolved);
+    let record = tape.as_ref();
     let mut cursor = Cursor::default();
     let mut missing = None;
     let result = codel_engine::evaluate_tape(&candidate.0, record, true, |calls| {
@@ -57,7 +60,7 @@ pub(super) fn compare(
                 Pick::Extra(i) => {
                     evidence.supplement_used.push(i);
                     let entry = &entries[i];
-                    let classification = entry.classification(baseline, record);
+                    let classification = entry.classification(baseline, candidate, record);
                     evidence.source_substituted |= classification == "substitution";
                     EvidenceRef {
                         source: match entry.source {
@@ -177,7 +180,8 @@ impl Policy {
         if super::same_policy(self, candidate, record) {
             return Ok(verified);
         }
-        candidate.simulate_tape(record, &self.resolved_record(record).observations, true)
+        let tape = self.comparison_record(candidate, record, self.resolved_record(record));
+        candidate.simulate_tape(record, &tape.observations, true)
     }
 }
 

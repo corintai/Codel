@@ -50,6 +50,7 @@ impl InitialState {
         let mut defs = BTreeMap::new();
         for policy in plan.policies() {
             for (id, d) in policy.resources("state") {
+                let d = policy.state_contract(id, d);
                 let path = text(&d["key"]);
                 let mut field = &policy.0.input;
                 for name in path.strip_prefix("facts.").ok_or_else(invalid)?.split('.') {
@@ -273,12 +274,11 @@ pub fn run_continuous(
     if count == 0 {
         return Err(invalid());
     }
-    let excluded = stats.excluded(plan.baseline.is_some());
+    let writes_changed = plan.baseline.map(|_| stats.writes_changed);
     let mut reports = stats.finish_events(&plan, count);
     // Event time and file order alone never prove a complete write history.
     reports.summary["history"] = json!("assumed_scenario");
-    reports.summary["excluded"] = json!(excluded);
-    reports.summary["denominator"] = json!(count - excluded);
+    reports.summary["writes_changed"] = json!(writes_changed);
     Ok(reports)
 }
 

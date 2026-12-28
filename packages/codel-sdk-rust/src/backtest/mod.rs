@@ -30,6 +30,14 @@ fn same_policy(baseline: &Policy, candidate: &Policy, record: &Record) -> bool {
     baseline.revision() == candidate.revision()
         && baseline.0.catalog_revision == candidate.0.catalog_revision
         && baseline.0.resources.get("action") == candidate.0.resources.get("action")
+        && baseline.0.runtime_declarations == candidate.0.runtime_declarations
+        && baseline.0.types == candidate.0.types
+        && baseline.0.feature_types == candidate.0.feature_types
+        && baseline.0.feature_inputs == candidate.0.feature_inputs
+        && baseline.0.source_timestamps == candidate.0.source_timestamps
+        && baseline.0.source_publications == candidate.0.source_publications
+        && baseline.0.row_types == candidate.0.row_types
+        && baseline.0.access_predicates == candidate.0.access_predicates
         // A plain baseline may have recovered additional types from the tape.
         && record.action_types.iter().all(|(id, fields)| {
             candidate.0.get("action", id).is_ok_and(|decl| {

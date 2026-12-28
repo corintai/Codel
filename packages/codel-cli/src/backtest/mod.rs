@@ -1,5 +1,8 @@
 //! Record and Event file adapter. Only the private staging tree is mutable before publication.
 mod input;
+mod output;
+mod saved;
+mod sqlite;
 
 use codel::{
     backtest::{self, Comparison, Plan, Row, SCHEMA_VERSION},
@@ -14,7 +17,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone)]
 pub struct Options {
     /// Candidate policy directory.
     #[arg(short = 'p', long, value_name = "DIR")]
@@ -22,15 +25,21 @@ pub struct Options {
     /// Reference policy directory. Required for Records, optional for Events.
     #[arg(long, value_name = "DIR")]
     baseline: Option<PathBuf>,
-    /// Registry path under each policy root.
+    /// Registry path under the policy root. Defaults to the saved entry on replay.
     #[arg(long)]
     entry: Option<String>,
-    /// Input contract under each policy root.
-    #[arg(long, default_value = "input-schema.yaml")]
-    input: String,
+    /// Input contract under the policy root. Defaults to the saved path on replay, otherwise input-schema.yaml.
+    #[arg(long)]
+    input: Option<String>,
     /// Version 1 Record or Event envelopes, one per line.
-    #[arg(long, value_name = "FILE")]
-    dataset: PathBuf,
+    #[arg(long, value_name = "FILE", required_unless_present = "baseline_run")]
+    dataset: Option<PathBuf>,
+    /// Save the policy and exact inputs with a single-policy Event run for later comparison.
+    #[arg(long, conflicts_with_all = ["baseline", "baseline_run", "supplement"])]
+    save_baseline: bool,
+    /// Replay a saved Event run and compare the new policy on its frozen samples.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["baseline", "dataset", "supplement", "initial_state", "mode", "project_facts"])]
+    baseline_run: Option<PathBuf>,
     /// Frozen candidate-only observations, keyed by Record ID.
     #[arg(long, value_name = "FILE")]
     supplement: Option<PathBuf>,
@@ -43,6 +52,9 @@ pub struct Options {
     /// Maximum concurrent Event or supplemented Record rows (1 to 64).
     #[arg(long,value_parser=clap::value_parser!(u8).range(1..=64))]
     workers: Option<u8>,
+    /// Store results in the existing JSON files or a read-only SQLite report.
+    #[arg(long, value_enum, default_value = "jsonl")]
+    output_format: output::Format,
     /// New directory for the completed result.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
@@ -127,6 +139,18 @@ fn run(
     cancelled: &(dyn Fn() -> bool + Sync),
     emit: &dyn Fn(Value),
 ) -> Result<Value> {
+    let start = std::time::Instant::now();
+    let executed_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(output_error)?
+        .as_millis();
+    let mut resolved = options.clone();
+    let mut saved = options
+        .baseline_run
+        .as_deref()
+        .map(|root| saved::Run::load(root, &mut resolved, cancelled))
+        .transpose()?;
+    let options = &resolved;
     let continuous = options.mode == "continuous";
     if continuous != options.initial_state.is_some()
         || continuous && (options.workers.unwrap_or(1) != 1 || options.supplement.is_some())
@@ -165,32 +189,63 @@ fn run(
     ctx.progress("validate", 0, None);
     ctx.check("validate")?;
     // Read each snapshot once for both compilation checks and offline evaluation.
+    let result = staging.path().join("results");
+    fs::create_dir(&result).map_err(output_error)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&result, fs::Permissions::from_mode(0o700)).map_err(output_error)?;
+    }
+    let archive = options.save_baseline.then(|| result.join("inputs"));
+    if let Some(dir) = &archive {
+        fs::create_dir(dir).map_err(output_error)?;
+    }
     let catalog = options.catalog.as_deref().map(input::catalog).transpose()?;
+    let catalog = catalog
+        .as_ref()
+        .or_else(|| saved.as_ref()?.sources.catalog.as_ref());
     let baseline_catalog = options
         .baseline_catalog
         .as_deref()
         .map(input::catalog)
         .transpose()?;
-    let baseline = options
-        .baseline
+    // Only inherit names. Candidate files are always read under --policy.
+    let archived = saved.as_ref().map(|run| &run.sources);
+    let entry = options
+        .entry
         .as_deref()
-        .map(|root| {
-            input::compile(
-                root,
-                options.entry.as_deref(),
-                &options.input,
-                baseline_catalog.as_ref().or(catalog.as_ref()),
-            )
-        })
-        .transpose()?;
+        .or_else(|| archived.map(|s| s.entry.as_str()));
+    let input_path = options
+        .input
+        .as_deref()
+        .or_else(|| archived.map(|s| s.input.as_str()))
+        .unwrap_or("input-schema.yaml");
+    let baseline = if let Some(run) = &saved {
+        Some(run.compile()?)
+    } else {
+        options
+            .baseline
+            .as_deref()
+            .map(|root| {
+                input::compile(
+                    root,
+                    entry,
+                    input_path,
+                    baseline_catalog.as_ref().or(catalog),
+                    None,
+                )
+            })
+            .transpose()?
+    };
     let base_id = baseline.as_ref().map(|(_, id)| id);
     let baseline = baseline.as_ref().map(|(policy, _)| policy);
     ctx.check("validate")?;
     let (candidate, candidate_id) = input::compile(
         &options.policy,
-        options.entry.as_deref(),
-        &options.input,
-        catalog.as_ref(),
+        entry,
+        input_path,
+        catalog,
+        archive.as_deref(),
     )?;
     let event_plan = backtest::EventPlan {
         baseline,
@@ -212,21 +267,20 @@ fn run(
     let snapshot = options
         .initial_state
         .as_deref()
-        .map(input::snapshot)
+        .map(|p| input::snapshot(p, archive.as_deref()))
         .transpose()?;
     if let Some((initial, _)) = &snapshot {
         initial.validate(&event_plan)?;
     }
     let total = dataset.count;
-    let result = staging.path().join("results");
-    fs::create_dir(&result).map_err(output_error)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&result, fs::Permissions::from_mode(0o700)).map_err(output_error)?;
+    if let Some(run) = &saved {
+        run.verify_inputs(
+            &dataset,
+            &event_plan,
+            snapshot.as_ref().map(|(_, meta)| meta),
+        )?;
     }
-    let mut decisions = File::create_new(result.join("decisions.jsonl")).map_err(output_error)?;
-    let mut errors = File::create_new(result.join("errors.jsonl")).map_err(output_error)?;
+    let mut output = output::Output::create(&result, options.output_format)?;
     ctx.progress("evaluate", 0, Some(total));
     let evaluation_error = |_| err("E_OUTPUT", "cannot read frozen input").stage("evaluate");
     let mut written = 0;
@@ -241,23 +295,33 @@ fn run(
         .map_err(evaluation_error)?;
     let progress = |done| ctx.progress("evaluate", done, Some(total));
     let write_error = |_| err("E_OUTPUT", "cannot write comparison").stage("evaluate");
+    let mut samples = archive
+        .as_ref()
+        .map(|dir| File::create_new(dir.join("events.jsonl")).map(io::BufWriter::new))
+        .transpose()
+        .map_err(output_error)?;
     let reports = if dataset.events {
         let rows = rows.map(|bytes| {
             let (raw, _) = bytes.map_err(evaluation_error)?;
+            if let Some(file) = &mut samples {
+                file.write_all(&raw).map_err(output_error)?;
+            }
             let event = input::decode_event(input::row_value(&raw)?)?;
             Ok(backtest::CheckedRow::from_event(event, &raw, &event_plan))
         });
         let sink = |row: &backtest::EventResult| {
-            write_row(
-                &mut decisions,
-                &mut errors,
-                row,
-                row.index,
-                &row.id,
-                row.baseline.as_ref().map(|s| &s.result),
-                &row.candidate.result,
-            )
-            .map_err(write_error)?;
+            if let Some(run) = &mut saved {
+                run.verify_row(row)?;
+            }
+            output
+                .append(
+                    row,
+                    row.index,
+                    &row.id,
+                    row.baseline.as_ref().map(|s| &s.result),
+                    &row.candidate.result,
+                )
+                .map_err(write_error)?;
             written += 1;
             Ok(())
         };
@@ -296,16 +360,9 @@ fn run(
             ))
         });
         let sink = |row: &Comparison| {
-            write_row(
-                &mut decisions,
-                &mut errors,
-                row,
-                row.index,
-                &row.id,
-                Some(&row.baseline),
-                &row.candidate,
-            )
-            .map_err(write_error)?;
+            output
+                .append(row, row.index, &row.id, Some(&row.baseline), &row.candidate)
+                .map_err(write_error)?;
             written += 1;
             Ok(())
         };
@@ -335,39 +392,18 @@ fn run(
     if written != total || reports.summary["total"] != total {
         return Err(output_error(()));
     }
-    drop((decisions, errors));
+    if let Some(mut file) = samples {
+        file.flush().map_err(output_error)?;
+    }
+    let baseline_run = saved.map(saved::Run::finish).transpose()?;
     ctx.progress("publish", written, Some(total));
     ctx.check("publish")?;
-    for (name, report) in [
-        ("summary.json", reports.summary),
-        ("coverage.json", reports.coverage),
-        ("transitions.json", reports.transitions),
-    ] {
-        write_json(&result.join(name), &report).map_err(output_error)?;
-    }
-    let mut hashes = json!({});
-    for name in [
-        "summary.json",
-        "coverage.json",
-        "transitions.json",
-        "decisions.jsonl",
-        "errors.jsonl",
-    ] {
-        ctx.check("publish")?;
-        let mut hash = Sha256::new();
-        io::copy(
-            &mut File::open(result.join(name)).map_err(output_error)?,
-            &mut hash,
-        )
-        .map_err(output_error)?;
-        hashes[name] = json!(format!("{:x}", hash.finalize()));
-    }
     let release: Value = serde_json::from_str(codel::VERSION_JSON).expect("version.json");
     let mut manifest = json!({"schema_version":SCHEMA_VERSION,"status":"completed","run_id":id,
         "mode":options.mode,"dataset_kind":"record","row_count":total,"dataset_sha256":dataset.digest,
         "baseline":base_id,"candidate":candidate_id,"limits":"embedded","evidence_tier":"strict_record",
         "cli_version":env!("CARGO_PKG_VERSION"),"cli_build":release["build"],
-        "engine_version":release["version"],"engine_build":release["build"],"files":hashes});
+        "engine_version":release["version"],"engine_build":release["build"],"executed_at":executed_at});
     if dataset.events {
         manifest["dataset_kind"] = json!("event");
         manifest["limits"] = json!(event_plan.limits);
@@ -401,6 +437,22 @@ fn run(
             "supplemented_record"
         });
     }
+    if let Some(dir) = archive {
+        manifest["saved_baseline"] = json!({"schema_version":1,
+            "policy_sha256":file_hash(&dir.join("policy.json")).map_err(output_error)?});
+    }
+    if let Some(run) = baseline_run {
+        manifest["baseline_run"] = run;
+    }
+    output.finish(
+        &ctx,
+        &result,
+        &reports,
+        written,
+        baseline.is_some(),
+        &mut manifest,
+    )?;
+    manifest["duration_ms"] = json!(start.elapsed().as_millis());
     write_json(&result.join("manifest.json"), &manifest).map_err(output_error)?;
     ctx.check("publish")?;
     publish(&result, &options.output).map_err(output_error)?;
@@ -410,38 +462,26 @@ fn run(
     )
 }
 
-fn write_json(path: &Path, value: &Value) -> io::Result<()> {
+const REPORTS: [&str; 5] = [
+    "summary.json",
+    "coverage.json",
+    "transitions.json",
+    "decisions.jsonl",
+    "errors.jsonl",
+];
+
+fn file_hash(path: &Path) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn write_json(path: &Path, value: &impl serde::Serialize) -> io::Result<()> {
     let mut file = io::BufWriter::new(File::create_new(path)?);
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
-    file.flush()
-}
-
-fn write_row(
-    decisions: &mut impl Write,
-    errors: &mut impl Write,
-    row: &impl serde::Serialize,
-    index: usize,
-    id: &str,
-    baseline: Option<&backtest::Side>,
-    candidate: &backtest::Side,
-) -> io::Result<()> {
-    let mut line = serde_json::to_vec(row)?;
-    line.push(b'\n');
-    decisions.write_all(&line)?;
-    for (name, side) in [("baseline", baseline), ("candidate", Some(candidate))] {
-        let Some(side) = side else { continue };
-        if let Some(problem) = &side.diagnostic {
-            let mut diagnostic = json!({"schema_version":SCHEMA_VERSION,"index":index,
-                "id":id,"side":name,"status":side.status});
-            diagnostic
-                .as_object_mut()
-                .unwrap()
-                .append(json!(problem).as_object_mut().unwrap());
-            writeln!(errors, "{diagnostic}")?;
-        }
-    }
-    Ok(())
+    file.flush()?;
+    file.get_ref().sync_all()
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
