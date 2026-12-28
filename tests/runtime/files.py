@@ -1,4 +1,4 @@
-"""Exercise file bindings using the debug FFI built with remote-files."""
+"""Exercise file bindings and verify omitted drivers fail before contacting storage."""
 import hashlib
 import json
 import os
@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from corint_codel import Policy, CodelError
+from corint_codel import Policy, CodelError, capabilities
 from object_store import object_store
 
 
@@ -38,9 +38,19 @@ pipeline:
         bindings.write_text(json.dumps({"provider": [dict(provider, lists={"nums": dict(contracts["nums"], reload_interval=60)})]}))
         return Policy(root, bindings=bindings)
 
+    disabled = capabilities()["connectors"]["disabled"]
+    auth = {"file-s3": "AWS4-HMAC-SHA256", "file-gcs": "Bearer", "file-oss": "OSS"}
     with object_store(path.parent) as requests:
         for uri in [path.as_uri(), "bucket/data.json", "s3://bucket/data.json",
                     "gs://bucket/data.json", "oss://bucket/data.json"]:
+            backend = {"s3":"file-s3","gs":"file-gcs","oss":"file-oss"}.get(uri.split(":")[0])
+            if backend in disabled:
+                try:
+                    with load(uri, sha256=pin):
+                        raise AssertionError("disabled driver accepted")
+                except CodelError as error:
+                    assert error.diagnostic["code"] == "E_BINDING" and backend in str(error)
+                continue
             path.write_bytes(source)
             with load(uri, sha256=pin) as policy:
                 assert policy.execute({"n": 1}, 0)["outcome"] == "DECLINE"
@@ -54,8 +64,9 @@ pipeline:
                     raise AssertionError("invalid snapshot accepted")
                 except CodelError as error:
                     assert error.diagnostic["code"] in ("E_BINDING", "E_LIST_UNAVAILABLE"), error
-        assert {scheme for _, scheme in requests} == {"AWS4-HMAC-SHA256", "Bearer", "OSS"}, requests
-        assert len(requests) == 9, requests
+        expected = {v for k, v in auth.items() if k not in disabled}
+        assert {scheme for _, scheme in requests} == expected, requests
+        assert len(requests) == 3 * len(expected), requests
         try:
             with load("s3://bucket/missing.json") as policy:
                 policy.execute({"n": 1}, 0)
@@ -70,7 +81,7 @@ pipeline:
                     raise AssertionError("unsafe endpoint accepted")
             except CodelError as error:
                 assert error.diagnostic["code"] == "E_BINDING" and invalid not in str(error)
-    print("Local, S3, GCS and OSS snapshots, caching and integrity passed")
+    print("File snapshot, integrity and connector availability checks passed")
     for backend in ("SFTP", "HDFS"):
         uri = os.getenv(f"CODEL_TEST_{backend}_URI")
         if uri:

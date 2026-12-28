@@ -1,6 +1,7 @@
 use super::*;
 use project::{Project, Set};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Run {
     pub domain: String,
     pub case: String,

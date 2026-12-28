@@ -55,6 +55,8 @@ pub struct Options {
     /// Permit explicit action delivery for a trusted live project.
     #[arg(long, requires = "live", conflicts_with = "examples")]
     allow_delivery: bool,
+    #[arg(long, hide = true, requires = "examples", conflicts_with_all = ["offline", "port", "export_examples"])]
+    resume_listener: Option<i32>,
     /// Bind 127.0.0.1 on this port (0 for an ephemeral port).
     #[arg(long)]
     port: Option<u16>,

@@ -116,11 +116,17 @@ async function main() {
           const count = Number(await row.locator("small").innerText())
           await row.click()
           const docker = await row.locator(".docker-required").count() > 0
-          await page.getByRole("button", { name: docker ? /^Run with Docker/ : /^Run locally/ }).waitFor()
+          await page.getByRole("button", { name: docker ? /^(Run with Docker|Upgrade to run)/ : /^Run locally/ }).waitFor()
           assert.ok(!page.url().includes("mode="))
           if (docker) {
             const runDocker = page.getByRole("button", { name: /^Run with Docker/ })
-            if (!recorded) {
+            const upgrade = page.getByRole("button", { name: /^Upgrade to run/ })
+            if (await upgrade.count()) {
+              await page.getByText(/Live simulation requires Codel Full/).waitFor()
+              await upgrade.click()
+              await page.getByRole("alertdialog").waitFor()
+              await button("Cancel").click()
+            } else if (!recorded) {
               assert.equal(await button("End session").count(), 0)
               const request = page.waitForRequest(req => req.url().endsWith("/api/v1/run"))
               await runDocker.click()

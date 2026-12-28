@@ -75,6 +75,12 @@ codel --version
 Keep the checkout for the [terminal examples](#try-codel-in-your-terminal).
 The native CLI and [Playground](#try-codel-playground) run without Python or Node.js.
 
+Standard is the default and includes SQLite and HTTP/HTTPS. Add
+`--features all-connectors` to the Cargo install command for Full with all
+15 optional connectors, or `--features postgres,redis` for a custom build.
+Use `codel capabilities` to check the edition and
+[compiled connectors](docs/runtime/connectors.md#build-selection).
+
 ### Install a prebuilt binary
 
 The [installer](scripts/install.sh) supports macOS and Linux (glibc) on
@@ -93,6 +99,40 @@ You can also use `brew install corintai/tap/codel` or
 `npm install -g @corint/codel-cli` (Node.js 18+). See the
 [installation guide](docs/cli/README.md#installation) to inspect the script,
 pin a version, change the install directory or install an archive manually.
+
+### Choose Standard or Full
+
+[GitHub Release v0.1.6](https://github.com/corintai/Codel/releases/tag/v0.1.6)
+ships both editions. Use the pinned installer below to get **Standard**
+even when the default installer or a package manager offers an older release.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/corintai/Codel/v0.1.6/scripts/install.sh | bash -s -- --version 0.1.6
+export PATH="$HOME/.corint/bin:$PATH"
+codel capabilities
+codel playground --examples
+```
+
+| Edition | Live Playground cases | Archive suffix |
+| --- | --- | --- |
+| Standard | 80 local cases, including SQLite and HTTP/HTTPS | `-arm64.tar.gz` or `-x64.tar.gz` |
+| Full | All 118 cases, including 38 that require Docker | `-arm64-full.tar.gz` or `-x64-full.tar.gz` |
+
+Both editions can replay all 118 cases without Docker. To install Full
+directly, append `--full` to the installer command. To switch an existing
+standalone installation, stop Playground and choose one command below.
+
+```sh
+codel upgrade --full       # Add all 15 optional connectors
+codel upgrade --standard   # Return to the smaller CLI
+codel upgrade --rollback   # Restore the previous binary offline
+```
+
+Switching editions keeps the version number. Normal upgrades keep the
+edition. For a separate installation alongside Homebrew or npm, append
+`--prefix "$HOME/.codel-full" --full` to the pinned installer command and
+run `"$HOME/.codel-full/bin/codel" playground --examples`.
+See [upgrade options](docs/cli/README.md#upgrade) for details.
 
 ### Verify your installation
 
@@ -192,7 +232,7 @@ the full scenario. If the installed CLI is older than the examples, omit
 
 Quickstart uses synthetic data and displays actions without sending them.
 Run `./quickstart.sh --cli codel --all` for 80 local cases without Docker or
-`./quickstart.sh --cli codel --all --docker` for all 118 with Docker and `psql`.
+`./quickstart.sh --cli codel --all --docker` for all 118 with Full, Docker and `psql`.
 The [database guide](docs/guides/quickstart.md#test-database-bindings)
 covers setup and automatic cleanup.
 
@@ -236,8 +276,14 @@ before connecting a trusted project to test services.
 
 Built-in examples use fresh synthetic data by default. Playground selects
 the environment for each scenario. **Run locally** covers 80 cases without
-a checkout, Python, Node.js or Docker. The other 38 show **Run with Docker**.
-Selecting a case alone never starts containers.
+a checkout, Python, Node.js or Docker. The other 38 need external connectors
+and Docker for fresh results. Selecting a case alone never downloads software
+or starts containers.
+
+On Standard, select **Upgrade to run** and review the installation path.
+**Upgrade and run** installs Full, reconnects the tab and continues with
+your edited request. Cancel to stay on Standard and replay the case.
+The prompt applies only to built-in examples. All 118 recordings work in both editions.
 
 Choose **Replay case** to use recorded time and responses without starting
 services. After editing the request or policy, choose **Use recorded data**
@@ -281,7 +327,7 @@ temporary copy. **Check all** tests every case in the current scenario.
 
 ### Try Docker services
 
-Select a Docker case and choose **Run with Docker**. Selecting a case alone
+In Full, select a Docker case and choose **Run with Docker**. Selecting a case alone
 does not start containers. **Replay all** checks a whole Docker scenario from recordings.
 Install the Docker CLI and start the local Docker engine. On macOS,
 Playground can also start Colima on demand. The CLI initializes each

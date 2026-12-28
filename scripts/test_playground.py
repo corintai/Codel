@@ -29,8 +29,14 @@ def local_socket():
 class SimulatorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run(["cargo", "build", "--locked", "-p", "codel-cli"], check=True)
-        cls.cli = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug/codel"
+        if cli := os.getenv("CODEL_PLAYGROUND_TEST_CLI"):
+            cls.cli = Path(cli).resolve()
+        else:
+            args = ["cargo", "build", "--locked", "-p", "codel-cli"]
+            if os.getenv("CODEL_WEB_DOCKER_TEST") == "1":
+                args += ["--features", "all-connectors"]
+            subprocess.run(args, check=True)
+            cls.cli = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug/codel"
         tmp = TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         server = serve(cls.cli, Path(tmp.name), "--examples", simulator=True)
@@ -92,6 +98,25 @@ class SimulatorTests(unittest.TestCase):
                     result = api("run", dict(payload, deliver=True))
                     receipt, = result["receipts"]
                     self.assertEqual(TestReceiver.received[receipt["delivery_id"]]["status"], 202)
+
+    def test_recordings_and_missing_connectors(self):
+        disabled = set(json.loads(subprocess.check_output([self.cli, "capabilities"]))["connectors"]["disabled"])
+        for domain in self.data["domains"]:
+            for group in domain["groups"]:
+                missing = disabled.intersection(group["containers"])
+                self.assertEqual(set(group["missingConnectors"]), missing)
+                for case in group["examples"]:
+                    with self.subTest(case=case["id"]):
+                        args = dict(domain=domain["id"], pipeline=group["pipeline"],
+                                    case=case["id"], source=case["source"])
+                        replay = self.api("run", dict(args, mode="replay", preview=True))
+                        self.assertEqual(replay["evidence"], "replay")
+                        self.assertTrue(replay["checks"][-1]["passed"])
+                        if missing:
+                            events = self.api("run", dict(args, mode="docker"))
+                            self.assertEqual(len(events), 1)
+                            self.assertIn("E_BINDING", events[0]["result"]["error"])
+                            self.assertIn(group["missingConnectors"][0], events[0]["result"]["error"])
 
     def test_modes(self):
         count = 0
@@ -378,6 +403,16 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual(events, [{"phase": "evaluating"}])
         self.assertEqual(result["deliveries"], [])
         self.assertTrue(result["checks"][-1]["passed"])
+        group = next(g for d in self.data["domains"] for g in d["groups"] if g["pipeline"] == key[1])
+        if group["kafkaDisabled"]:
+            changed = dict(self.cases[key]["request"], transfer_id="other")
+            local = self.evaluate(*key, transfer_id="other")
+            self.assertTrue(local["plan"])
+            events, blocked = self.docker_job(*key, json.dumps(changed))
+            self.assertEqual(events, [{"phase": "evaluating"}])
+            self.assertEqual(blocked["record"]["result"], local["record"]["result"])
+            self.assertEqual(blocked["plan"], local["plan"])
+            self.assertIn("E_BINDING: missing connector kafka", blocked["error"])
 
     @unittest.skipUnless(os.getenv("CODEL_WEB_DOCKER_TEST") == "1", "Requires local Docker")
     def test_docker_inventory(self):

@@ -7,6 +7,28 @@ Publish a stable CLI and Rust, Python and TypeScript SDKs from a green
 dispatch of [Codel Release](../../.github/workflows/release.yml) can
 publish. A tag push alone does not start it.
 
+## GitHub-only CLI release
+
+For an approved version already merged into green main, tag that commit
+and dispatch the workflow from the tag with `github_only=true`. Supply the
+version and build from the tagged `version.json` and the full commit SHA.
+
+```sh
+gh workflow run release.yml --ref "v$version" -f github_only=true \
+  -f version="$version" -f build="$build" -f commit="$sha"
+```
+
+This stages a verified draft with eight CLI archives, release notes, version,
+manifest and SHA256SUMS. The registry and finalization jobs are skipped.
+Check the downloaded assets in a clean tagged checkout with
+`GITHUB_ONLY=true python3 scripts/release/artifacts.py verify` after
+downloading into an empty `dist/`. To publish without advancing the
+Homebrew tap or the default installer, run
+`gh release edit "v$version" --draft=false --latest=false` and check
+`gh api repos/corintai/Codel/releases/latest --jq .tag_name`.
+Use `--version` with the tagged installer. A subsequent registry release
+must use a new version and build.
+
 ## Prerequisites
 
 - Use a clean `main` checkout of `corintai/Codel`, Git, stable Rust, Python
@@ -168,7 +190,16 @@ uses the legacy description with the requested version substituted for
 
 ### Release artifacts
 
-A draft contains four CLI archives, seven crates, four wheels, ten npm
+Build Full first. The Standard executable embeds the digest of its matching
+Full archive for same-version upgrades. Keep both files from the same build.
+Only GitHub Releases carries the prebuilt Full CLI. The Homebrew formula
+selects the four archives without a `-full` suffix. npm CLI packages,
+npm runtime packages and PyPI wheels carry Standard. Rust crates publish
+source with optional connector features. The upgrade test runs
+against both local archives in an isolated prefix and checks rollback,
+a damaged download and recovery of Playground history.
+
+A draft contains eight CLI archives (Standard and Full on four platforms), seven crates, four wheels, ten npm
 archives, the notes, version, manifest and SHA256SUMS. Rust publishes
 `codel-lang`, `codel-compiler`, `codel-engine`, `codel-connectors`,
 `codel-inference`, `codel-runtime` and `codel` in that order.
@@ -189,7 +220,8 @@ and Python with pip and venv.
 
 ```sh
 export CODEL_DIST="$(mktemp -d)"
-./scripts/package.sh --npm
+./scripts/release/package-cli.sh
+python3 -B scripts/release/check_upgrade.py
 ./scripts/package-bindings.sh
 ./scripts/release/check-install.sh
 ./scripts/release/check-cli.sh
@@ -211,7 +243,7 @@ with `codel version --json`. Main may contain a pending release.
   from GitHub Raw after the script reaches `main`. Check the [default and custom installation paths](../cli/README.md#installation) when changing the installer.
 - The [Homebrew tap](https://github.com/corintai/homebrew-tap) tracks
   the latest public release every six hours. Run **Update Codel** in the tap
-  to sync immediately. It verifies all four archives and needs write access
+  to sync immediately. It verifies the four Standard archives and needs write access
   only to its own repository.
 - The release workflow installs the packed CLI locally on each runner and
   checks the public npm command again before exposing the GitHub release.

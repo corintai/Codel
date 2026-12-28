@@ -121,6 +121,29 @@ cp "$FIXTURE/${3##*/}" "$2"
         self.assertTrue(requests[-2].endswith("/download/v1.2.3/SHA256SUMS"))
         self.assertIn("/download/v1.2.3/codel-cli-1.2.3-darwin-arm64", requests[-1])
 
+    def test_only_explicit_full_uses_the_second_github_archive(self):
+        with self.sums.open("a") as sums:
+            for platform in PLATFORMS:
+                name = f"codel-cli-1.2.3-{platform}-full"
+                file = self.base / (name + ".tar.gz")
+                data = f"#!/bin/sh\n# {platform}-full\necho codel-cli 1.2.3\n".encode()
+                with tarfile.open(file, "w:gz") as archive:
+                    entry = tarfile.TarInfo(name + "/codel")
+                    entry.size = len(data)
+                    archive.addfile(entry, io.BytesIO(data))
+                print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=sums)
+        for platform in PLATFORMS:
+            system, cpu = platform.split("-")
+            machine = dict(system=system.title(), cpu="x86_64" if cpu == "x64" else cpu)
+            for args, expected in [([], platform), (["--full"], platform + "-full")]:
+                result = self.install(*args, **machine)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"# {expected}\n", self.target.read_text())
+        with patch.object(cli_npm, "pack") as pack:
+            cli_npm.build(self.base, self.base / "out", "1.2.3", PLATFORMS, self.sums)
+            self.assertEqual([call.args[0].name for call in pack.call_args_list],
+                             [f"codel-cli-1.2.3-{p}.tar.gz" for p in PLATFORMS])
+
     def test_failures_preserve_existing_binary(self):
         self.assertNotEqual(self.install("--version", "../latest").returncode, 0)
         self.assertNotEqual(self.install(cpu="riscv64").returncode, 0)

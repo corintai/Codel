@@ -31,6 +31,28 @@ use std::{
 /// Decoding never opens connectors. Activation and live SQL checks are explicit.
 pub use RuntimeConfig as Bindings;
 
+pub const CONNECTORS: &[(&str, bool)] = &[
+    ("kafka", cfg!(feature = "kafka")),
+    ("rabbitmq", cfg!(feature = "rabbitmq")),
+];
+
+pub fn connector_capabilities() -> V {
+    let mut enabled = vec![];
+    let mut disabled = vec![];
+    for &(name, active) in codel_connectors::CONNECTORS
+        .iter()
+        .chain(CONNECTORS)
+        .chain(codel_inference::CONNECTORS)
+    {
+        if active {
+            enabled.push(name);
+        } else {
+            disabled.push(name);
+        }
+    }
+    json!({"builtin":["sqlite","http","file-https","model-http","action-http"],"enabled":enabled,"disabled":disabled})
+}
+
 type Map<T> = BTreeMap<String, T>;
 fn check_state_value(contract: &V, value: &V) -> Result<()> {
     if !codel_lang::items(&contract["value_types"])
@@ -101,6 +123,7 @@ pub struct Runtime {
     config: RuntimeConfig,
     sources: Map<Source>,
     models: Map<codel_inference::Model>,
+    unavailable_models: Map<Error>,
     // Keep immutable remote snapshots available for a worker restart.
     _snapshots: Vec<tempfile::NamedTempFile>,
     remote: Map<codel_inference::HttpModel>,
@@ -404,12 +427,20 @@ impl Runtime {
         }
         let mut remote = Map::new();
         let mut models = Map::new();
+        let mut unavailable_models = Map::new();
         let mut snapshots = Vec::new();
         for (name, mut cfg) in std::mem::take(&mut config.remote) {
             cfg.endpoint = resolve_config_value(&cfg.endpoint)?;
             remote.insert(name, cfg.open(base, &config.headers)?);
         }
         for (name, mut model) in std::mem::take(&mut config.models) {
+            if let Err(e) = model
+                .check_connector()
+                .and_then(|_| files::check_connector(&model.artifact))
+            {
+                unavailable_models.insert(name, e);
+                continue;
+            }
             let path = files::Location::resolve(base, &model.artifact)?;
             model.artifact = match path {
                 files::Location::Local(path) => path,
@@ -427,6 +458,7 @@ impl Runtime {
         Ok(Self {
             config,
             models,
+            unavailable_models,
             _snapshots: snapshots,
             remote,
             sources,
@@ -459,7 +491,34 @@ impl Runtime {
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
+    fn local_model(&self, asset: &str) -> Result<&codel_inference::Model> {
+        if let Some(e) = self.unavailable_models.get(asset) {
+            return Err(e.clone());
+        }
+        self.models.get(asset).ok_or_else(invalid)
+    }
+
     pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
+        // A registry shared across pipelines has no selected request yet.
+        // Keep checking its full contract. Missing transports are checked on
+        // the actual call, or at preflight when a specific pipeline is known.
+        self.check_routes(p, required, p.all("pipeline").nth(1).is_some())
+    }
+
+    pub fn check_selected(
+        &self,
+        p: &Program,
+        required: &BTreeMap<(String, String), bool>,
+    ) -> Result<()> {
+        self.check_routes(p, required, false)
+    }
+
+    fn check_routes(
+        &self,
+        p: &Program,
+        required: &BTreeMap<(String, String), bool>,
+        defer_missing: bool,
+    ) -> Result<()> {
         let cfg = &self.config;
         if !cfg.contracts.is_empty() {
             cfg.catalog().validate_for(p, required, Some(cfg))?;
@@ -490,13 +549,19 @@ impl Runtime {
             match route {
                 Route::Custom => continue,
                 Route::Delivery => return Err(invalid()),
-                Route::Sql | Route::Redis => self.sources.get(name).ok_or_else(invalid)?.prepare(
-                    op,
-                    id,
-                    d,
-                    op != "list" && cfg.freshness.contains_key(asset),
-                    p.queries.get(id),
-                )?,
+                Route::Sql | Route::Redis => {
+                    let source = self.sources.get(name).ok_or_else(invalid)?;
+                    if !defer_missing {
+                        source.check_connector()?;
+                    }
+                    source.prepare(
+                        op,
+                        id,
+                        d,
+                        op != "list" && cfg.freshness.contains_key(asset),
+                        p.queries.get(id),
+                    )?;
+                }
                 Route::StaticList => {
                     if d["reload_interval"].as_u64().unwrap_or(0) > 0 {
                         return Err(err("E_BINDING", "static list cannot refresh"));
@@ -504,6 +569,9 @@ impl Runtime {
                     cfg.lists[name].validate_mode(local::mode(d))?;
                 }
                 Route::File => {
+                    if defer_missing && cfg.list_files[name].check_connector().is_err() {
+                        continue;
+                    }
                     cfg.list_files[name].lookup(
                         asset,
                         d,
@@ -512,17 +580,21 @@ impl Runtime {
                     )?;
                 }
                 Route::Graph => cfg.graphs[name].check(&cfg.contracts[asset])?,
-                Route::Neo4j => {}
+                Route::Neo4j | Route::State if defer_missing => continue,
+                Route::LocalModel
+                    if defer_missing && self.unavailable_models.contains_key(asset) =>
+                {
+                    continue
+                }
+                Route::Neo4j => codel_connectors::require("neo4j")?,
                 Route::LocalModel => self
-                    .models
-                    .get(asset)
-                    .ok_or_else(invalid)?
+                    .local_model(asset)?
                     .check(&cfg.model_signature(asset)?)?,
                 Route::RemoteModel => {
                     self.remote[name].check(&cfg.model_signature(asset)?)?;
                     activate.insert(name);
                 }
-                Route::State => {}
+                Route::State => cfg.states[name].check_connector()?,
                 Route::Service | Route::Http => {
                     let endpoints = &cfg.providers;
                     let endpoint = endpoints.get(name).ok_or_else(|| {
@@ -871,9 +943,7 @@ impl Runtime {
             Route::LocalModel => {
                 return wait(
                     until,
-                    self.models
-                        .get(logical(c))
-                        .ok_or_else(invalid)?
+                    self.local_model(logical(c))?
                         .predict(&c.declaration, &c.args),
                 )
             }

@@ -36,7 +36,8 @@ export function Changes({ before, after }: { before: Execution; after: Execution
 
 class PreviewError extends Error {}
 
-export default function WhatIf({ run, apply, session }: {
+export default function WhatIf({ run, apply, session, replayOnly }: {
+  replayOnly: boolean
   run: Run; apply: (value: string) => void; session: Session
 }) {
   const { t, label } = useLabels()
@@ -83,7 +84,7 @@ export default function WhatIf({ run, apply, session }: {
       try { diagnostic = JSON.parse(data.error) } catch { /* Plain stderr or a Docker failure. */ }
       if (offline) throw new PreviewError(diagnostic?.message ?? data.error)
       if (diagnostic?.code === "E_INCOMPARABLE")
-        throw new PreviewError(t("The recording cannot answer this request. Switch to fresh test data.", "原执行记录无法覆盖此次请求，请切换到重新读取测试数据。"))
+        throw new PreviewError(replayOnly ? t("This request needs new data. Upgrade to Full from the scenario.", "该请求需要新的数据，请从场景页升级到完整版。") : t("The recording cannot answer this request. Switch to fresh test data.", "原执行记录无法覆盖此次请求，请切换到重新读取测试数据。"))
       if (diagnostic?.code === "E_INPUT_SCHEMA") {
         const field = typeof diagnostic.field === "string" ? " · " + diagnostic.field : ""
         throw new PreviewError(t("Check the value against the input schema.", "请根据输入结构检查字段值。") + field)
@@ -156,7 +157,8 @@ export default function WhatIf({ run, apply, session }: {
     }
   }
   return <div className="what-if">
-    {(!offline || run.domain.hasFixture) && <DesignSelect value={frozen ? "frozen" : "fresh"} disabled={running || scanning}
+    {replayOnly && <small>{t("Using recorded data. Upgrade to Full from the scenario to try fresh data.", "正在使用记录的数据。请从场景页升级到完整版以使用新数据。")}</small>}
+    {!replayOnly && (!offline || run.domain.hasFixture) && <DesignSelect value={frozen ? "frozen" : "fresh"} disabled={running || scanning}
       label={t("Preview data", "预览数据")} onChange={v => { freeze(v === "frozen"); setSample(undefined); plot([]) }}
       options={[["frozen", t("Recorded time and responses", "原执行时间与资源响应")], ["fresh", t("Fresh test data", "重新读取测试数据")]]}/>}
     <small>{t("Previews never deliver actions.", "预览不会投递动作。")}</small>

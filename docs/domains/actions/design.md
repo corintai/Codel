@@ -473,7 +473,7 @@ Run `cargo test --workspace --locked --all-features` and
 `bash tests/bindings/run.sh` from the repository root. The latter includes
 a [process interruption test](../../../tests/runtime/actions.py) with a local
 HTTP receiver. For an additional [broker integration test](../../../tests/runtime/action_brokers.py),
-run `cargo build --locked -p codel-cli` and `python3 tests/runtime/action_brokers.py`
+run `cargo build --locked -p codel-cli --features kafka,rabbitmq` and `python3 tests/runtime/action_brokers.py`
 with Docker available. It starts disposable Kafka and RabbitMQ instances,
 dispatches one decision twice, runs recovery and checks the key and payload
 of each delivered message.

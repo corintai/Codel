@@ -36,8 +36,10 @@ else
   fi
   test "$(cat "$sdk/README.md")" = local
   dest=$(cd "${CODEL_DIST:-dist}" && pwd)
-  tar -xzf "$dest"/codel-cli-"$version"-*.tar.gz -C "$work"
-  cli=("$work"/codel-cli-*/codel)
+  for archive in "$dest"/codel-cli-"$version"-*.tar.gz; do
+    tar -xzf "$archive" -C "$work"
+  done
+  cli=("$work"/codel-cli-*[0-9]/codel)
   cmp docs/packages/cli/README.md "$(dirname "${cli[0]}")/README.md"
   python3 scripts/release/check_bundle.py --cli "$(dirname "${cli[0]}")"
   python3 scripts/check_playground.py --cli "${cli[0]}"
@@ -47,6 +49,13 @@ from pathlib import Path
 import subprocess
 import sys
 
+caps = json.loads(subprocess.check_output([sys.argv[1], "capabilities"]))["connectors"]
+if caps["enabled"] or caps != json.loads(Path(sys.argv[1]).with_name("connectors.json").read_text()):
+    raise SystemExit("Release CLI must contain only built-in connectors")
+full = Path(sys.argv[1]).parent.with_name(Path(sys.argv[1]).parent.name + "-full")
+other = json.loads(subprocess.check_output([full / "codel", "capabilities"]))["connectors"]
+if other["disabled"] or other["enabled"] != caps["disabled"] or other != json.loads((full / "connectors.json").read_text()):
+    raise SystemExit("Full CLI is missing connectors")
 for path in sorted(Path("packages/codel-cli/schema").glob("*.json")):
     actual = json.loads(subprocess.check_output([sys.argv[1], "schema", path.stem]))
     if actual != json.loads(path.read_text()):
@@ -69,6 +78,8 @@ fi
 cmp docs/packages/typescript/README.md "$work/app/node_modules/@corint/codel/README.md"
 "$py" -I scripts/release/check_bundle.py --python "$work/app/node_modules/@corint/codel" \
   "$("$py" -I -c 'from importlib.resources import files; print(files("corint_codel"))')"
+"$py" -I -c 'import corint_codel; assert corint_codel.capabilities()["connectors"]["enabled"] == []'
+(cd "$work/app" && node -e 'require("node:assert/strict").deepEqual(require("@corint/codel").capabilities().connectors.enabled, [])')
 "$py" -I tests/bindings/contract.py > "$work/python"
 CODEL_TEST_INSTALLED=1 node "$work/app/contract.js" > "$work/node"
 cmp "$work/python" "$work/node"

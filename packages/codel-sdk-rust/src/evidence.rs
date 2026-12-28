@@ -79,6 +79,7 @@ pub fn capabilities() -> Value {
             .as_array_mut()
             .unwrap()
             .push(json!("check_catalog"));
+        info["connectors"] = codel_runtime::connector_capabilities();
         info["catalog_version"] = json!(ResourceCatalog::SCHEMA_VERSION);
     }
     info["schemas"] = json!(crate::spec::FILES

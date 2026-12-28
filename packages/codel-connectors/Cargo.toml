@@ -10,6 +10,14 @@ description = "Bound SQL, Redis, Neo4j, file and HTTP connectors for Codel"
 exclude = ["tests/"]
 
 [features]
+sql-network = ["sqlx/chrono", "sqlx/bigdecimal", "sqlx/json", "sqlx/tls-rustls-ring-webpki", "dep:num-traits"]
+pg-wire = ["sql-network", "sqlx/postgres"]
+postgres = ["pg-wire"]
+risingwave = ["pg-wire"]
+mysql = ["sql-network", "sqlx/mysql"]
+clickhouse = []
+neo4j = ["dep:neo4rs"]
+redis = ["dep:redis"]
 opendal = ["dep:opendal"]
 remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
 file-s3 = ["opendal", "dep:rustls", "opendal/http-transport-reqwest-rustls-no-provider", "opendal/reqsign-rustcrypto", "opendal/services-s3"]
@@ -19,18 +27,18 @@ file-sftp = ["opendal", "opendal/services-sftp"]
 file-hdfs = ["opendal", "opendal/services-hdfs-native"]
 
 [dependencies]
-neo4rs = "0.8"
+neo4rs = { version = "0.8", optional = true }
 futures-util = { version = "0.3", default-features = false }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring"] }
 opendal = { version = "0.60", optional = true, default-features = false, features = ["executors-tokio"] }
 tempfile = "3"
-num-traits = "0.2"
+num-traits = { version = "0.2", optional = true }
 codel-lang.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 codel-engine.workspace = true
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "sqlite", "mysql", "json", "bigdecimal", "chrono"] }
-redis = { version = "1", default-features = false, features = ["tokio-comp"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+redis = { optional = true, version = "1", default-features = false, features = ["tokio-comp"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
 sha2.workspace = true

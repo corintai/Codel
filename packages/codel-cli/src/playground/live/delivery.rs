@@ -27,6 +27,10 @@ impl Request<'_> {
         let broker = if batches.is_empty() {
             None
         } else {
+            ensure!(
+                cfg!(feature = "kafka"),
+                "E_BINDING: missing connector kafka. Rebuild with --connectors kafka"
+            );
             let i = run.provision("kafka", json!({}), &V::Null)?;
             for topic in batches.keys() {
                 if !run.pool.services[i].offsets.contains_key(*topic) {

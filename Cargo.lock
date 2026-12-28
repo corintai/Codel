@@ -606,7 +606,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "codel"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "codel-compiler",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "codel-adapter-contract"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "serde",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "codel-cli"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "codel-compiler"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "codel-lang",
  "jsonschema",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "codel-connectors"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "codel-engine",
  "codel-lang",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "codel-engine"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "codel-lang",
@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "codel-ffi"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "codel",
  "serde_json",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "codel-inference"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "codel-lang",
  "reqwest 0.12.28",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "codel-lang"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "regex",
  "serde",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "codel-plugin-host"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "clap",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "codel-runtime"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "codel-compiler",

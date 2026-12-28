@@ -151,10 +151,21 @@ codel upgrade --check             # Compare builds without installing
 codel upgrade                     # Show the version change and ask for confirmation
 codel upgrade --check --changelog # Include full release notes in the check
 codel upgrade --version X.Y.Z     # Select an exact stable release, even an older one
+codel upgrade --full              # Switch to Full at the installed version
+codel upgrade --standard          # Switch back to Standard
 codel upgrade --rollback          # Restore the previous standalone binary offline
 ```
 
-The CLI uses `curl` to fetch `version.json` from GitHub Releases. By default
+Standard includes SQLite, local storage and HTTP/HTTPS. Full adds every
+[optional connector](../runtime/connectors.md#build-selection). Inspect
+`edition` and `connectors` with `codel capabilities`. The standalone installer
+also accepts `--full`. With no edition flag, upgrades keep the current edition.
+An edition switch uses the same build unless you explicitly supply `--version`.
+Homebrew and npm publish Standard only. Install Full in a separate prefix
+to keep those installations intact. Rebuild custom connector selections
+from source. These builds support `upgrade --check` only.
+
+For version changes, the CLI uses `curl` to fetch `version.json` from GitHub Releases. By default
 it installs only a newer integer build. Use `--version` with a product version
 such as `0.1.0`, optionally prefixed with `v`. Press Enter to cancel a change.
 
@@ -457,6 +468,16 @@ responses for unrecorded cases and fresh previews.
 
 The default library contains 80 local cases and 38 requiring Docker for
 fresh results. **Run with Docker** starts the required services on demand.
+If a built-in example needs an unavailable connector, **Upgrade to run**
+opens a confirmation. The same prompt covers batch checks and local Kafka
+delivery. Standard installations managed by the standalone installer or
+Cargo can switch in place. The standalone CLI checks the Full archive
+against the release checksum and the digest embedded in the packaged
+Standard CLI, then verifies its version, build and connector set.
+The backend restarts on the same loopback socket and restores saved runs.
+The tab keeps edits and resumes the pending operation. Cancel to replay
+without installing Full. Offline sessions and custom projects never
+initiate an installation.
 **Replay case** and **Replay all** use the recordings without Docker.
 After edits, **Use recorded data** reuses the case's observations.
 **Run history → Replay** uses the saved request, draft, time and resource

@@ -6,7 +6,7 @@
 
 以下保留最初的设计目标和实施前的验证结果。当前命令见 [CLI 指南](cli/README.md#offline-playground)。内置包已录制 118 条用例。内置场景默认实时模拟，按用例选择本地执行或 Docker。点击**回放用例**使用录制数据，点击**运行历史**中的**回放**复现当时的决策。启动时指定 `--offline` 可禁用实时模拟。
 
-维护示例时先更新公开 Catalog，运行 `python3 scripts/bundle_playground.py` 和 `cargo build -p codel-cli` 将当前示例嵌入 CLI。再运行 `python3 -m scripts.record_playground --docker`，使用本地测试依赖重新录制并逐条检查回放。审查合成数据后执行 `npm --prefix web ci`、`npm --prefix web run build` 和 `python3 scripts/bundle_playground.py`。提交源文件、公开 Catalog、记录和 CLI 资源包。使用 `python3 scripts/bundle_playground.py --check` 检查一致性，使用 `python3 scripts/check_playground.py --cli target/debug/codel` 验证独立命令。
+维护示例时先更新公开 Catalog，运行 `python3 scripts/bundle_playground.py` 和 `cargo build -p codel-cli --features all-connectors` 将当前示例嵌入 CLI。再运行 `python3 -m scripts.record_playground --docker`，使用本地测试依赖重新录制并逐条检查回放。审查合成数据后执行 `npm --prefix web ci`、`npm --prefix web run build` 和 `python3 scripts/bundle_playground.py`。提交源文件、公开 Catalog、记录和 CLI 资源包。使用 `python3 scripts/bundle_playground.py --check` 检查一致性，使用 `python3 scripts/check_playground.py --cli target/debug/codel` 验证独立命令。
 
 ## 1. 用户体验
 

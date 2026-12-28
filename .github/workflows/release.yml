@@ -2,6 +2,10 @@ name: Codel Release
 on:
   workflow_dispatch:
     inputs:
+      github_only:
+        description: Stage only Standard and Full CLI archives in a verified GitHub draft
+        type: boolean
+        default: false
       version:
         description: Stable product version
         required: true
@@ -22,6 +26,7 @@ concurrency:
   group: codel-release
   cancel-in-progress: false
 env:
+  GITHUB_ONLY: ${{ inputs.github_only }}
   EXPECTED_VERSION: ${{ inputs.version }}
   EXPECTED_BUILD: ${{ inputs.build }}
   EXPECTED_SHA: ${{ inputs.commit }}
@@ -65,25 +70,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && !inputs.github_only
         run: python3 -m pip install auditwheel patchelf
-      - name: Build CLI and embedded SDKs
+      - name: Build and test the paired CLI archives
         run: |
-          ./scripts/package.sh --npm
+          ./scripts/release/package-cli.sh
+          python3 -B scripts/release/check_upgrade.py
+          mkdir dist/upload
+          cp dist/codel-cli-*.tar.gz dist/upload/
+      - name: Package Standard for registries
+        if: "${{ !inputs.github_only }}"
+        run: |
           ./scripts/package-bindings.sh
           ./scripts/release/check-install.sh
           ./scripts/release/check-cli.sh
-          mkdir dist/upload
-          cp dist/*.tar.gz dist/*.whl dist/upload/
+          cp dist/*.whl dist/upload/
           cp dist/corint-codel-*-*-"$EXPECTED_VERSION.tgz" dist/upload/
       - name: Open the packaged offline Playground in Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.56.1
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install chromium --only-shell
           mkdir "$RUNNER_TEMP/installed-cli"
-          tar -xzf dist/codel-cli-*.tar.gz -C "$RUNNER_TEMP/installed-cli"
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/check_playground_browser.cjs "$RUNNER_TEMP"/installed-cli/codel-cli-*/codel
-      - if: matrix.os == 'ubuntu-22.04'
+          for archive in dist/codel-cli-*.tar.gz; do
+            tar -xzf "$archive" -C "$RUNNER_TEMP/installed-cli"
+            NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/check_playground_browser.cjs "$RUNNER_TEMP/installed-cli/$(basename "$archive" .tar.gz)/codel"
+          done
+      - if: matrix.os == 'ubuntu-22.04' && !inputs.github_only
         name: Package shared npm entry point and all Rust crates once
         run: |
           cp dist/corint-codel-{,cli-}"$EXPECTED_VERSION.tgz" dist/upload/
@@ -140,7 +152,7 @@ jobs:
 
   publish:
     needs: draft
-    if: "!cancelled() && needs.draft.result == 'success'"
+    if: "!inputs.github_only && !cancelled() && needs.draft.result == 'success'"
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -198,7 +210,7 @@ jobs:
 
   finalize:
     needs: publish
-    if: "!cancelled() && needs.publish.result == 'success'"
+    if: "!inputs.github_only && !cancelled() && needs.publish.result == 'success'"
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -18,6 +18,7 @@ pub struct Simulator {
     root: tempfile::TempDir,
     config: V,
     bindings: BTreeMap<String, V>,
+    disabled: Vec<String>,
     pub sessions: Sessions,
 }
 
@@ -72,6 +73,9 @@ impl Simulator {
             root,
             bindings,
             config: serde_json::from_str(include_str!("../../../assets/simulator.json"))?,
+            disabled: serde_json::from_value(
+                codel::capabilities()["connectors"]["disabled"].clone(),
+            )?,
             sessions: Sessions::default(),
         })
     }
@@ -96,6 +100,8 @@ impl Simulator {
                     .iter()
                     .map(|k| &self.config["drivers"][k])
                     .collect::<Vec<_>>());
+                group["missingConnectors"] = json!(self.missing(group));
+                group["kafkaDisabled"] = json!(self.disabled.iter().any(|id| id == "kafka"));
                 group["stateful"] = json!(has_writes(group));
                 let node = project.sets[&id].policy.inspect(Some(&format!(
                     "pipeline.{}",
@@ -108,6 +114,52 @@ impl Simulator {
             }
         }
         Ok(info)
+    }
+    fn missing<'a>(&'a self, group: &V) -> Vec<&'a str> {
+        required(group)
+            .into_iter()
+            .filter_map(|key| self.config["drivers"][key].as_str())
+            .filter(|driver| self.disabled.iter().any(|name| name == driver))
+            .collect()
+    }
+
+    // Check all prerequisites together, before creating even the first container.
+    // An edited pipeline can reference assets outside its original fixture set.
+    fn preflight(&self, group: &V, doc: &V, policy: &Policy, edited: bool) -> Result<()> {
+        if let Some(driver) = self.missing(group).first() {
+            anyhow::bail!(
+                "E_BINDING: missing connector {driver}. Rebuild with --connectors {driver}"
+            );
+        }
+        if edited && !self.disabled.is_empty() {
+            let usage = policy.usage_index();
+            let root = format!(
+                "pipeline.{}",
+                group["pipeline"].as_str().context("pipeline")?
+            );
+            for provider in codel_lang::items(&doc["provider"]) {
+                let Some(driver) = provider["driver"].as_str() else {
+                    continue;
+                };
+                if !self.disabled.iter().any(|name| name == driver) {
+                    continue;
+                }
+                for section in [
+                    "feature_sources",
+                    "graphs",
+                    "lists",
+                    "state_stores",
+                    "models",
+                ] {
+                    for (asset, _) in codel_lang::pairs(&provider[section]) {
+                        if usage.impact(&format!("asset.{asset}")).contains(&root) {
+                            anyhow::bail!("E_BINDING: missing connector {driver}. Rebuild with --connectors {driver}");
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
     pub fn preview(&self, id: &str) -> Result<String> {
         let doc = &self.bindings[id];
@@ -279,6 +331,7 @@ pub fn execute(
         validate(body, group, &sim.config)?;
         let doc = &sim.bindings[domain];
         sim.sessions.execute(body, progress, |run| {
+            sim.preflight(group, doc, &request.policy, body.get("draft").is_some())?;
             let scratch = tempfile::tempdir()?;
             let mut local = Local::start(sim, scratch.path(), group, body)?;
             let settings = run.prepare(sim, domain, group, local.changes())?;
@@ -370,7 +423,7 @@ impl Request<'_> {
     }
     fn evaluate(&self, rt: &codel::Runtime, binding: &V, local: Option<&Local<'_>>) -> Result<V> {
         let policy = &self.policy;
-        policy.check_runtime(rt)?;
+        policy.check_pipeline_runtime(rt, self.body["pipeline"].as_str().context("pipeline")?)?;
         let mut checks = vec![];
         let mut used = json!([]);
         for (i, case) in self.steps.iter().enumerate() {

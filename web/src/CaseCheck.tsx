@@ -16,7 +16,8 @@ function diagnostic(text: string) {
   } catch { return text }
 }
 
-export default function CaseCheck({ selected, mode, fixtures, session, busy, draft }: {
+export default function CaseCheck({ selected, mode, fixtures, session, busy, draft, missing, upgrade }: {
+  missing?: string; upgrade: (drivers: string, resume: () => void) => void
   selected: Selection; mode: string; fixtures: Overrides; session: Session; busy: boolean; draft?: Record<string,string>
 }) {
   const { t, name } = useLabels()
@@ -54,7 +55,7 @@ export default function CaseCheck({ selected, mode, fixtures, session, busy, dra
     if (docker && session.reuse) void session.sync()
   }
   return <>
-    <DesignButton variant="ghost" disabled={busy} onClick={() => void verify()}>{t("Check all", "验证全部")}</DesignButton>
+    <DesignButton variant="ghost" disabled={busy} onClick={() => missing ? upgrade(missing, () => void verify()) : void verify()}>{t("Check all", "验证全部")}</DesignButton>
     {mode === "docker" && cases.every(c => c.evidence === "record") && <DesignButton variant="ghost" disabled={busy} onClick={() => void verify(true)}>{t("Replay all", "全部回放")}</DesignButton>}
     {checks && <DesignDialog className="debug-dialog" title={t("Scenario checks", "场景验证")}
       close={() => { controller.current?.abort(); controller.current = null; update(undefined) }}>

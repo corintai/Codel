@@ -424,6 +424,7 @@ impl Container {
                     Some(run),
                 )?;
             }
+            #[cfg(any(feature = "postgres", feature = "risingwave"))]
             "postgres" | "risingwave" => {
                 use sqlx::{
                     postgres::{PgConnectOptions, PgSslMode},
@@ -494,12 +495,14 @@ impl Container {
             // Identifiers and keys come from the bundled config. Overrides are bounded integers.
             match d {
                 "postgres" => {
+                    // The host fixes as_of before the SQL query. Keep synthetic
+                    // events well inside the open upper bound, even across a tick.
                     let union = rows
                         .iter()
                         .map(|(k, n)| {
                             format!(
                                 "SELECT '{k}'::text AS subject, 'declined'::text AS status, \
-                         floor(extract(epoch FROM now()))::bigint - i AS occurred_at \
+                         floor(extract(epoch FROM now()))::bigint - 60 - i AS occurred_at \
                          FROM generate_series(1,{n}) AS i"
                             )
                         })

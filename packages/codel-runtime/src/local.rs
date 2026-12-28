@@ -70,7 +70,7 @@ pub(super) struct FileList {
     pub path: PathBuf,
     sha256: Option<String>,
     #[serde(skip)]
-    location: Option<files::Location>,
+    location: Option<Result<files::Location>>,
     #[serde(skip)]
     pub directory: bool,
     #[serde(skip)]
@@ -81,14 +81,24 @@ pub(super) fn mode(d: &V) -> &str {
 }
 impl FileList {
     pub fn prepare(&mut self, base: &Path) -> Result<()> {
+        if let Err(e) = files::check_connector(&self.path) {
+            self.location = Some(Err(e));
+            return Ok(());
+        }
         let location = files::Location::resolve(base, &self.path)?;
         if self.directory
             && (self.sha256.is_some() || !matches!(location, files::Location::Local(_)))
         {
             return Err(invalid());
         }
-        self.location = Some(location);
+        self.location = Some(Ok(location));
         Ok(())
+    }
+    pub fn check_connector(&self) -> Result<()> {
+        match &self.location {
+            Some(Err(e)) => Err(e.clone()),
+            _ => Ok(()),
+        }
     }
     pub fn lookup(&self, id: &str, d: &V, key: Option<&V>, until: Instant) -> Result<bool> {
         let error = || err("E_LIST_UNAVAILABLE", "cannot load list snapshot");
@@ -98,7 +108,12 @@ impl FileList {
             .get(id)
             .is_none_or(|(time, _)| !ttl.is_zero() && time.elapsed() >= ttl);
         if refresh {
-            let location = self.location.as_ref().ok_or_else(invalid)?;
+            let location = self
+                .location
+                .as_ref()
+                .ok_or_else(invalid)?
+                .as_ref()
+                .map_err(Clone::clone)?;
             let data = if self.directory {
                 if id.is_empty()
                     || !id

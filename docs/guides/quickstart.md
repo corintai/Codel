@@ -15,6 +15,10 @@ The English menus show what each scenario checks and which Pipeline runs.
 ## Codel Playground
 
 Start with `codel playground --examples` to browse all 118 cases.
+Standard runs 80 cases locally and replays all 118. For a live Docker case,
+choose **Upgrade to run** and confirm **Upgrade and run** on a supported
+[installation](../cli/README.md#upgrade). Full reconnects automatically
+and runs the request. You can cancel and select **Replay case**.
 Edit the request and select **Run locally** or **Run with Docker** as shown for that scenario. To try a temporary change,
 choose **View policy** beside the scenario, then **Edit**. Open **Compare** for regression
 tests and patches. **Get code** downloads a replayable project. Treat downloads

@@ -25,12 +25,17 @@ export type Scenario = {
   examples: Example[]
   stateful: boolean
   containers: string[]
+  missingConnectors?: string[]
+  kafkaDisabled?: boolean
   kafka: boolean
 }
 export type Domain = { hasFixture?: boolean; translations?: boolean; entry?: string; input?: string; revision?: string; catalogRevision?: string; id: string; title: string; groups: Scenario[] }
 export type Overrides = Record<string, number>
 export type FixtureField = { driver: string; metric: string; key: string; value: number; max: number }
-export type Catalog = { capabilities?: { live: boolean; simulator?: boolean; canSimulate?: boolean; delivery: boolean }; origin?: string; snapshot?: string; fields: Record<string, FixtureField>; version: string; domains: Domain[] }
+export type Catalog = {
+  edition?: string
+  upgrade?: { method: string; path: string; edition: string; available: boolean; bytes?: number }
+  capabilities?: { live: boolean; simulator?: boolean; canSimulate?: boolean; delivery: boolean }; origin?: string; snapshot?: string; fields: Record<string, FixtureField>; version: string; domains: Domain[] }
 export type Selection = { domain: Domain; scenario: Scenario; example: Example }
 export type Decision = {
   outcome: string

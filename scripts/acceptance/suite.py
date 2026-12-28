@@ -91,7 +91,9 @@ def plan(args, out):
         log = ["--cargo-log", out / "workspace.log"] if full else []
         yield Check("matrix", py + ["tests/semantics/matrix.py", *log, "--json", out / "matrix.json"])
     if full or integration or mode in ("agent", "stress", "scenario"):
-        native = ["-p", "codel-ffi", "--features", "remote-files"] if integration else []
+        native = ["-p", "codel-ffi"] if integration else []
+        if integration or mode == "scenario":
+            native += ["--features", "all-connectors"]
         yield Check("build", ["cargo", "build", "--locked", "-p", "codel-cli", *native])
     if full:
         yield Check("quickstart", py + ["tests/runtime/quickstart.py", cli], ("build",))

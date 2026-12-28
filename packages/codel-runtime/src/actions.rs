@@ -126,6 +126,7 @@ impl DeliveryProvider {
     // Resolve only explicitly authorized providers. Recovery pins the destination
     // without consulting the latest policy or requiring already completed targets.
     fn live(&self) -> Result<&Target> {
+        self.target.check_connector()?;
         if self.resolved.get().is_none() {
             let mut target = self.target.clone();
             match &mut target {
@@ -309,10 +310,25 @@ impl Target {
         Ok(())
     }
 
+    fn check_connector(&self) -> Result<()> {
+        match self {
+            Self::Kafka { .. } if !cfg!(feature = "kafka") => {
+                Err(codel_connectors::disabled("kafka"))
+            }
+            Self::Rabbitmq { .. } if !cfg!(feature = "rabbitmq") => {
+                Err(codel_connectors::disabled("rabbitmq"))
+            }
+            _ => Ok(()),
+        }
+    }
     async fn send(&self, key: &str, body: &V) -> Result<()> {
+        self.check_connector()?;
         let unknown = || err("E_DELIVERY_UNKNOWN", "delivery not confirmed");
         let rejected = || err("E_DELIVERY_REJECTED", "receiver rejected delivery");
         match self {
+            #[cfg(not(feature = "kafka"))]
+            Self::Kafka { .. } => return Err(codel_connectors::disabled("kafka")),
+            #[cfg(feature = "kafka")]
             Self::Kafka {
                 brokers,
                 topic,
@@ -372,7 +388,9 @@ impl Target {
                 if let Some(auth) = authorization {
                     request = request.header("Authorization", resolve_config_value(auth)?);
                 }
-                let rabbit = matches!(self, Self::Rabbitmq { .. });
+                #[cfg(not(feature = "rabbitmq"))]
+                let request = request.json(body);
+                #[cfg(feature = "rabbitmq")]
                 if let Self::Rabbitmq { routing_key, .. } = self {
                     request=request.json(&json!({"properties":{"message_id":key,"delivery_mode":2,"content_type":"application/json"},
                     "routing_key":routing_key,"payload":body.to_string(),"payload_encoding":"string"}));
@@ -387,7 +405,8 @@ impl Target {
                         unknown()
                     });
                 }
-                if rabbit {
+                #[cfg(feature = "rabbitmq")]
+                if matches!(self, Self::Rabbitmq { .. }) {
                     let routed = response.json::<V>().await.map_err(|_| unknown())?;
                     if routed["routed"] != true {
                         return Err(rejected());

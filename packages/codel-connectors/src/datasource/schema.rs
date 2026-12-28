@@ -3,6 +3,7 @@ use super::*;
 use codel_lang::items;
 use dialect::Dialect;
 use sql::Type;
+#[cfg(any(feature = "pg-wire", feature = "mysql"))]
 use sqlx::{Executor, Statement};
 
 type Columns = BTreeMap<String, String>;
@@ -18,6 +19,7 @@ impl Config {
 
     /// Return fields whose types are only available at execution time.
     pub async fn check_schema(&self, contracts: &BTreeMap<String, V>) -> Result<Vec<String>> {
+        require(&self.driver)?;
         let source = Source::open(self.clone())?;
         let cfg = &source.config;
         let dialect = Dialect::new(&cfg.driver)?;
@@ -79,7 +81,9 @@ impl Source {
         // The same checked and quoted identifiers are used in execution.
         let missing = || err("E_BINDING", "table or view missing or inaccessible");
         let failed = || err("E_PROVIDER", "cannot read SQL metadata");
+        #[cfg(any(feature = "pg-wire", feature = "mysql"))]
         let select = format!("SELECT * FROM {table} LIMIT 0");
+        #[cfg(any(feature = "pg-wire", feature = "mysql"))]
         macro_rules! describe {
             ($pool:expr) => {{
                 let statement = $pool.prepare(select.as_str()).await.map_err(|e| {
@@ -97,7 +101,9 @@ impl Source {
             }};
         }
         let columns: Columns = match self.database().await? {
+            #[cfg(feature = "pg-wire")]
             Database::Pg(pool) => describe!(pool),
+            #[cfg(feature = "mysql")]
             Database::MySql(pool) => describe!(pool),
             Database::Sqlite(pool) => {
                 // SQLite statement metadata can lose declared types and report
@@ -117,6 +123,7 @@ impl Source {
                     })
                     .collect::<Result<_>>()?
             }
+            #[cfg(feature = "clickhouse")]
             Database::ClickHouse(..) => {
                 let rows = self
                     .query(&format!("DESCRIBE TABLE {table}"), vec![])
@@ -129,6 +136,7 @@ impl Source {
                     })
                     .collect::<Result<_>>()?
             }
+            #[cfg(feature = "redis")]
             _ => return Err(invalid()),
         };
         if columns.is_empty() {

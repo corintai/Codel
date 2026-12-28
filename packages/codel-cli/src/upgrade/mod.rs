@@ -24,6 +24,12 @@ pub struct Options {
     /// Select a specific stable release (X.Y.Z or vX.Y.Z).
     #[arg(long, value_name = "X.Y.Z", value_parser = version, conflicts_with = "rollback")]
     version: Option<String>,
+    /// Switch to the Full CLI with all connectors at this version.
+    #[arg(long, conflicts_with_all = ["standard","rollback"])]
+    full: bool,
+    /// Switch to the Standard CLI with built-in connectors at this version.
+    #[arg(long, conflicts_with = "rollback")]
+    standard: bool,
     /// Restore the last standalone backup without contacting GitHub.
     #[arg(long)]
     rollback: bool,
@@ -144,7 +150,62 @@ fn confirm(options: &Options) -> Result<bool> {
     ))
 }
 
+pub(crate) fn edition() -> &'static str {
+    let info = codel::capabilities();
+    let connectors = &info["connectors"];
+    if connectors["enabled"] == json!([]) {
+        "standard"
+    } else if connectors["disabled"] == json!([]) {
+        "full"
+    } else {
+        "custom"
+    }
+}
+
+const CUSTOM: &str =
+    "Custom connector build. Rebuild with your --connectors selection to upgrade, or use --check.";
+const MANAGED: &str = "This package manager distributes Standard only. Install the standalone CLI with scripts/install.sh --full in a separate prefix.";
+
+pub(crate) fn playground_offer() -> Option<serde_json::Value> {
+    let exe = env::current_exe().ok()?.canonicalize().ok()?;
+    let method = install::Method::detect(&exe);
+    let edition = edition();
+    if edition == "full" {
+        return None;
+    }
+    let available = edition == "standard"
+        && matches!(method, install::Method::Standalone | install::Method::Cargo);
+    let bytes = option_env!("CODEL_FULL_ARCHIVE_BYTES").and_then(|n| n.parse::<u64>().ok());
+    Some(
+        json!({"method": method.name(), "path": exe, "edition": edition,
+                "available": available, "bytes": bytes}),
+    )
+}
+
+// Playground never accepts a URL, version, executable path or command from the browser.
+pub(crate) fn playground_full() -> Result<std::path::PathBuf> {
+    let exe = env::current_exe()?.canonicalize()?;
+    let method = install::Method::detect(&exe);
+    if edition() != "standard"
+        || !matches!(method, install::Method::Standalone | install::Method::Cargo)
+    {
+        return Err("This installation cannot switch editions automatically.".into());
+    }
+    let _guard = install::lock(&exe)?;
+    let current = Release::current();
+    install::verify_current(&exe, &current)?;
+    method.install(&exe, &current, &current, true)?;
+    Ok(exe)
+}
+
 pub fn run(options: &Options) -> Result<()> {
+    let edition = edition();
+    if !options.check && edition == "custom" {
+        return Err(CUSTOM.into());
+    }
+    let selecting = options.full || options.standard;
+    let full = options.full || (!options.standard && edition == "full");
+    let requested = if full { "full" } else { "standard" };
     let exe = env::current_exe()?.canonicalize()?;
     let method = install::Method::detect(&exe);
     let current = Release::current();
@@ -159,20 +220,34 @@ pub fn run(options: &Options) -> Result<()> {
     };
     let target = if options.rollback {
         install::backup(&exe, method)?.release
+    } else if selecting && pin.is_none() {
+        Release::current()
     } else {
         fetch(pin)?
     };
     let newer = target.build > current.build;
     let platform = format!("{}-{}", env::consts::OS, env::consts::ARCH);
-    let change = options.rollback || newer || (pin.is_some() && !target.same(&current));
+    let change = options.rollback
+        || (selecting && requested != edition)
+        || newer
+        || (pin.is_some() && !target.same(&current));
     if !options.json {
         if change {
-            println!(
-                "Codel CLI {} → {} ({})",
-                current.version,
-                target.version,
-                method.name()
-            );
+            if selecting {
+                println!(
+                    "Codel CLI {} {edition} → {} {requested} ({})",
+                    current.version,
+                    target.version,
+                    method.name()
+                );
+            } else {
+                println!(
+                    "Codel CLI {} → {} ({})",
+                    current.version,
+                    target.version,
+                    method.name()
+                );
+            }
         }
         if options.changelog {
             for line in &target.changelog {
@@ -183,10 +258,18 @@ pub fn run(options: &Options) -> Result<()> {
             }
         }
     }
-    let restriction = method.restriction(pin);
+    let restriction = if edition == "custom" {
+        Some(CUSTOM)
+    } else if full && matches!(method, install::Method::Npm | install::Method::Brew) {
+        Some(MANAGED)
+    } else {
+        method.restriction(pin)
+    };
     let status = if options.check {
         if newer {
             "update_available"
+        } else if change && current.same(&target) {
+            "different_edition"
         } else if change {
             "different_version"
         } else {
@@ -201,7 +284,7 @@ pub fn run(options: &Options) -> Result<()> {
         if !options.json && !options.yes {
             if options.rollback {
                 println!("Restore the previous executable and consume its backup.");
-            } else if !newer {
+            } else if !newer && !current.same(&target) {
                 println!("The requested build predates the installed build.");
             }
         }
@@ -217,7 +300,7 @@ pub fn run(options: &Options) -> Result<()> {
                     target.version
                 );
             }
-            method.install(&exe, &current, &target)?;
+            method.install(&exe, &current, &target, full)?;
             "installed"
         }
     };
@@ -225,6 +308,7 @@ pub fn run(options: &Options) -> Result<()> {
         println!(
             "{}",
             json!({
+                "edition":edition, "requested_edition":if options.rollback {None} else {Some(requested)},
                 "status":status, "install_method":method.name(), "path":exe, "platform":platform,
                 "current":{"version":current.version,"build":current.build},
                 "target":target, "update_available":newer, "restriction":restriction
@@ -243,7 +327,14 @@ pub fn run(options: &Options) -> Result<()> {
             _ => match restriction {
                 Some(message) => println!("{message}"),
                 None => println!(
-                    "Release available. Run codel upgrade{} to install.",
+                    "Release available. Run codel upgrade{}{} to install.",
+                    if options.full {
+                        " --full"
+                    } else if options.standard {
+                        " --standard"
+                    } else {
+                        ""
+                    },
                     pin.map(|v| format!(" --version {v}")).unwrap_or_default()
                 ),
             },

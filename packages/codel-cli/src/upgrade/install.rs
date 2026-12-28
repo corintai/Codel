@@ -138,9 +138,15 @@ impl Method {
         }
     }
 
-    pub fn install(self, exe: &Path, current: &Release, target: &Release) -> Result<()> {
+    pub fn install(
+        self,
+        exe: &Path,
+        current: &Release,
+        target: &Release,
+        full: bool,
+    ) -> Result<()> {
         match self {
-            Self::Standalone => standalone(exe, current, target),
+            Self::Standalone => standalone(exe, current, target, full),
             Self::Brew => {
                 let prefix = command_path("brew", &["--prefix", FORMULA])?;
                 if prefix.join("bin/codel").canonicalize()? != exe {
@@ -200,9 +206,15 @@ impl Method {
                             "--root",
                         ])
                         .arg(root)
+                        .args(if full {
+                            &["--features", "all-connectors"][..]
+                        } else {
+                            &[]
+                        })
                         .arg("codel-cli"),
                 )?;
-                verify(Command::new(exe), target)
+                verify(Command::new(exe), target)?;
+                verify_edition(exe, if full { "full" } else { "standard" })
             }
             Self::Source => Err(SOURCE_GUIDANCE.into()),
         }
@@ -239,6 +251,25 @@ fn verify(mut cmd: Command, target: &Release) -> Result<()> {
     let bytes = invoke(cmd.args(["version", "--json"]))?;
     if !Release::parse(&bytes)?.same(target) {
         return Err("installed CLI version or build differs from the selected release".into());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_current(exe: &Path, current: &Release) -> Result<()> {
+    verify(Command::new(exe), current)?;
+    verify_edition(exe, "standard")
+}
+
+fn verify_edition(exe: &Path, edition: &str) -> Result<()> {
+    let bytes = invoke(Command::new(exe).arg("capabilities"))?;
+    let info: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let empty = if edition == "full" {
+        "disabled"
+    } else {
+        "enabled"
+    };
+    if info["edition"] != edition || info["connectors"][empty] != serde_json::json!([]) {
+        return Err("CLI connector set differs from the requested edition".into());
     }
     Ok(())
 }
@@ -293,7 +324,7 @@ pub(super) fn lock(exe: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
+fn standalone(exe: &Path, current: &Release, target: &Release, full: bool) -> Result<()> {
     let work = tempfile::Builder::new()
         .prefix(".codel-upgrade-")
         .tempdir_in(exe.parent().unwrap())?;
@@ -309,12 +340,22 @@ fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
                 "--version",
                 &target.version,
             ])
+            .args(full.then_some("--full"))
+            .env(
+                "CODEL_EXPECT_FULL_SHA256",
+                if current.same(target) && full {
+                    option_env!("CODEL_FULL_ARCHIVE_SHA256").unwrap_or("")
+                } else {
+                    ""
+                },
+            )
             .env_remove("BASH_ENV")
             .env_remove("CORINT_INSTALL_PREFIX")
             .env("CODEL_INSTALL_DIR", work.path()),
     )?;
     let staged = work.path().join("codel");
     verify(Command::new(&staged), target)?;
+    verify_edition(&staged, if full { "full" } else { "standard" })?;
 
     let dir = backup_dir(exe);
     let old = work.path().join("previous");

@@ -28,7 +28,7 @@ function launch(command, args) {
 // Use Cargo's executable path even with a custom target directory or platform.
 async function build() {
   const cargo = launch("cargo", ["build", "--locked", "-p", "codel-cli", "--bin", "codel",
-    "--message-format=json-render-diagnostics"])
+    "--features", "all-connectors", "--message-format=json-render-diagnostics"])
   const done = once(cargo, "close")
   let executable
   createInterface({ input: cargo.stdout }).on("line", line => {
