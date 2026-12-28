@@ -102,13 +102,11 @@ pin a version, change the install directory or install an archive manually.
 
 ### Choose Standard or Full
 
-[GitHub Release v0.1.6](https://github.com/corintai/Codel/releases/tag/v0.1.6)
-ships both editions. Use the pinned installer below to get **Standard**
-even when the default installer or a package manager offers an older release.
+The standalone installer defaults to **Standard**. To install **Full**
+directly, use the Full command on the [GitHub Releases](https://github.com/corintai/Codel/releases)
+page for your release. Check which connectors are available and try the built-in examples.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/corintai/Codel/v0.1.6/scripts/install.sh | bash -s -- --version 0.1.6
-export PATH="$HOME/.corint/bin:$PATH"
 codel capabilities
 codel playground --examples
 ```
@@ -118,8 +116,7 @@ codel playground --examples
 | Standard | 80 local cases, including SQLite and HTTP/HTTPS | `-arm64.tar.gz` or `-x64.tar.gz` |
 | Full | All 118 cases, including 38 that require Docker | `-arm64-full.tar.gz` or `-x64-full.tar.gz` |
 
-Both editions can replay all 118 cases without Docker. To install Full
-directly, append `--full` to the installer command. To switch an existing
+Both editions can replay all 118 cases without Docker. To switch an existing
 standalone installation, stop Playground and choose one command below.
 
 ```sh
@@ -130,7 +127,7 @@ codel upgrade --rollback   # Restore the previous binary offline
 
 Switching editions keeps the version number. Normal upgrades keep the
 edition. For a separate installation alongside Homebrew or npm, append
-`--prefix "$HOME/.codel-full" --full` to the pinned installer command and
+`--prefix "$HOME/.codel-full"` to the Full installer command and
 run `"$HOME/.codel-full/bin/codel" playground --examples`.
 See [upgrade options](docs/cli/README.md#upgrade) for details.
 

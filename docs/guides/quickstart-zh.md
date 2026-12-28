@@ -61,11 +61,9 @@ codel --version
 
 ### 选择标准版或完整版
 
-[GitHub Release v0.1.6](https://github.com/corintai/Codel/releases/tag/v0.1.6) 提供两种安装包。如果默认安装脚本或包管理器仍提供较早版本，可以用以下命令指定安装 v0.1.6 **标准版**。
+独立安装脚本默认安装**标准版**。如需直接安装**完整版**，请在 [GitHub Releases](https://github.com/corintai/Codel/releases) 中选择所需版本，使用发布说明里的完整版安装命令。安装后，运行以下命令查看可用连接器并体验内置示例。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/corintai/Codel/v0.1.6/scripts/install.sh | bash -s -- --version 0.1.6
-export PATH="$HOME/.corint/bin:$PATH"
 codel capabilities
 codel playground --examples
 ```
@@ -75,7 +73,7 @@ codel playground --examples
 | 标准版 | 80 个本地用例，支持 SQLite 和 HTTP/HTTPS | `-arm64.tar.gz` 或 `-x64.tar.gz` |
 | 完整版 | 全部 118 个用例，其中 38 个需要 Docker | `-arm64-full.tar.gz` 或 `-x64-full.tar.gz` |
 
-两个版本均可在没有 Docker 的情况下回放全部 118 个用例。如需直接安装完整版，在安装命令末尾加上 `--full`。如果已经用独立安装包安装，先停止 Playground，再按需选择一条命令。
+两个版本均可在没有 Docker 的情况下回放全部 118 个用例。如果已经用独立安装包安装，先停止 Playground，再按需选择一条命令。
 
 ```sh
 codel upgrade --full       # 启用全部 15 个可选连接器
@@ -83,7 +81,7 @@ codel upgrade --standard   # 切回体积较小的标准版
 codel upgrade --rollback   # 离线恢复上一个可执行文件
 ```
 
-切换时版本号不变，常规升级会保留当前类型。如需与 Homebrew 或 npm 安装的 CLI 并存，在上述指定版本的安装命令末尾加上 `--prefix "$HOME/.codel-full" --full`，然后运行 `"$HOME/.codel-full/bin/codel" playground --examples`。详见[升级选项](../cli/README.md#upgrade)。
+切换时版本号不变，常规升级会保留当前类型。如需与 Homebrew 或 npm 安装的 CLI 并存，在完整版安装命令末尾加上 `--prefix "$HOME/.codel-full"`，然后运行 `"$HOME/.codel-full/bin/codel" playground --examples`。详见[升级选项](../cli/README.md#upgrade)。
 
 ### 验证安装
 
