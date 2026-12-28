@@ -92,6 +92,7 @@ pub(super) struct Stats {
     candidate: Distribution,
     pairs: BTreeMap<(String, String), usize>,
     changed: usize,
+    numeric_type_only: usize,
     destinations_changed: usize,
     path_changed: usize,
     hits_changed: usize,
@@ -143,6 +144,18 @@ impl Stats {
         self.candidate.add(candidate);
         if let Some(diff) = diff {
             self.changed += usize::from(diff.changed);
+            // Preserve the structural comparison and the original stored values.
+            // Classify its numeric-only subset separately for the summary.
+            if diff.changed
+                && !diff.outcome_changed
+                && baseline
+                    .decision
+                    .as_ref()
+                    .zip(candidate.decision.as_ref())
+                    .is_some_and(|(a, b)| crate::same_value(a, b))
+            {
+                self.numeric_type_only += 1;
+            }
             self.destinations_changed += usize::from(diff.destinations_changed);
             self.path_changed += usize::from(diff.path_changed);
             self.hits_changed += usize::from(diff.hits_changed);
@@ -214,6 +227,10 @@ impl Stats {
             coverage: json!({"schema_version":SCHEMA_VERSION, "baseline":self.baseline.coverage(plan.baseline),
                 "candidate":self.candidate.coverage(plan.candidate)}),
         };
+        if self.numeric_type_only != 0 {
+            reports.summary["numeric_type_only"] = json!(self.numeric_type_only);
+            reports.summary["value_changed"] = json!(self.changed - self.numeric_type_only);
+        }
         if let Some([none, historical, mock]) = self.usage {
             reports.summary["source_substituted"] = json!(self.source_substituted);
             reports.summary["supplement_usage"] =

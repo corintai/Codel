@@ -11,7 +11,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::Path,
 };
 
@@ -33,7 +33,9 @@ pub(super) fn snapshot(path: &Path, archive: Option<&Path>) -> Result<(InitialSt
     let bytes = std::fs::read(path).map_err(|_| invalid())?;
     let snapshot = InitialState::from_json(&bytes).map_err(|_| invalid())?;
     if let Some(dir) = archive {
-        std::fs::write(dir.join("initial.json"), &bytes).map_err(super::output_error)?;
+        let mut file = File::create_new(dir.join("initial.json")).map_err(super::output_error)?;
+        file.write_all(&bytes).map_err(super::output_error)?;
+        file.sync_all().map_err(super::output_error)?;
     }
     Ok((
         snapshot,
@@ -135,6 +137,7 @@ pub(super) struct ExtraInfo {
 
 pub(super) struct Dataset {
     pub events: bool,
+    pub csv: bool,
     pub event_mock: bool,
     pub db: Connection,
     pub count: usize,
@@ -240,6 +243,7 @@ pub(super) fn validate(
     options: &super::Options,
     plan: &EventPlan<'_>,
     spool: &Path,
+    archive: Option<&Path>,
 ) -> Result<Dataset> {
     let mut db = Connection::open(spool).map_err(spool_error)?;
     let tx = db.transaction().map_err(spool_error)?;
@@ -249,15 +253,19 @@ pub(super) fn validate(
     let mut events = None;
     let mut event_mock = false;
     let mut previous = None;
+    let csv = options
+        .dataset
+        .as_deref()
+        .is_some_and(super::wide::detected);
     let (count, digest) = {
         let mut insert = tx
-            .prepare("INSERT INTO rows(id,line,as_of) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")
+            .prepare("INSERT INTO rows(id,line,as_of,extra) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
             .map_err(spool_error)?;
         let path = options
             .dataset
             .as_deref()
             .ok_or_else(|| err("E_USAGE", "missing dataset").stage("arguments"))?;
-        scan(ctx, path, 0, |buf| {
+        let mut accept = |buf: &[u8], replies: Option<&[u8]>| {
             let raw = row_value(buf)?;
             let is_event = match raw["kind"].as_str() {
                 Some("event") => true,
@@ -308,11 +316,20 @@ pub(super) fn validate(
                 }
                 (row.id, row.record.as_of)
             };
-            if insert.execute((&id, buf, as_of)).map_err(spool_error)? != 1 {
+            if insert
+                .execute((&id, buf, as_of, replies))
+                .map_err(spool_error)?
+                != 1
+            {
                 return Err(invalid());
             }
             Ok(())
-        })?
+        };
+        if csv {
+            super::wide::scan(ctx, path, archive, plan, accept)?
+        } else {
+            scan(ctx, path, 0, |buf| accept(buf, None))?
+        }
     };
     let extra = if let Some(path) = &options.supplement {
         // UPDATE only a known, previously unmatched ID. Preserve original rowid.
@@ -376,6 +393,7 @@ pub(super) fn validate(
     ctx.progress("validate", validated, Some(validated));
     Ok(Dataset {
         events: events.unwrap_or_default(),
+        csv,
         event_mock,
         db,
         count,

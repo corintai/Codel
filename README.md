@@ -11,7 +11,7 @@ to apply and what action to request. Run the same policy in the CLI and
 your application to decide whether to approve a loan, challenge a login
 or let an agent spend a budget.
 
-[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [CLI test cases](#try-codel-in-your-terminal) · [Web Playground](#try-codel-playground) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
+[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [CLI test cases](#try-codel-in-your-terminal) · [Backtesting](docs/cli/backtesting.md#backtest-a-policy-change) · [Web Playground](#try-codel-playground) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
 
 <a id="why-codel"></a>
 
@@ -397,7 +397,7 @@ The result identifies the `repayment_risk` ruleset and the `credit_scoring`
 pipeline. The rule adds 35 points at 80% utilization. With two late payments,
 the [sample applicant](examples/test/risk/credit-scoring/request.json) scores
 80 and receives `DECLINE`. At 79.99% the score drops to 45 and the decision
-changes to `REVIEW`. Use [backtesting](docs/cli/backtesting.md) to compare a
+changes to `REVIEW`. Use backtesting to compare a
 proposed threshold against recorded requests.
 
 ## Edit Drools rules with Codel

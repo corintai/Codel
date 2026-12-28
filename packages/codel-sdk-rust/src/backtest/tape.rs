@@ -66,6 +66,7 @@ pub(super) fn compare(
                         source: match entry.source {
                             Source::Historical => "historical",
                             Source::Mock => "mock",
+                            Source::Sample => "sample",
                         },
                         index: i,
                         source_id: Some(entry.source_id.clone()),

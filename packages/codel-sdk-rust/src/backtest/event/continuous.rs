@@ -82,18 +82,15 @@ impl InitialState {
             {
                 return Err(invalid());
             }
-            let address = (
-                entry.provider.clone(),
-                entry.state.clone(),
-                entry.key.clone(),
-            );
-            // Namespace local revisions separately from caller-supplied tokens.
             let record = Cell {
                 value: entry.value.clone(),
-                revision: json!(["initial", entry.revision]),
-                writer: None,
+                revision: Revision::Initial(Box::new(entry.revision.clone())),
             };
-            if store.cells.insert(address, record).is_some() {
+            let table = store
+                .cells
+                .entry((entry.provider.clone(), entry.state.clone()))
+                .or_default();
+            if table.insert(entry.key.clone(), record).is_some() {
                 return Err(invalid());
             }
         }
@@ -148,13 +145,29 @@ type Address = (String, String, Value);
 #[derive(Clone)]
 struct Cell {
     value: Value,
-    revision: Value,
-    writer: Option<usize>,
+    revision: Revision,
+}
+
+// Most cells were written by a simulated row. Retain just its index and
+// materialize the wire token on reads, not a JSON array and string per key.
+#[derive(Clone)]
+enum Revision {
+    Initial(Box<Value>),
+    Row(usize),
+}
+
+impl Revision {
+    fn token(&self) -> Value {
+        match self {
+            Self::Initial(token) => json!(["initial", token]),
+            Self::Row(index) => json!(["row", index]),
+        }
+    }
 }
 
 #[derive(Default, Clone)]
 pub(super) struct Store {
-    cells: HashMap<Address, Cell>,
+    cells: HashMap<(String, String), HashMap<Value, Cell>>,
     pub(super) blocked: Option<String>,
 }
 
@@ -178,15 +191,19 @@ impl Store {
         call: &Call,
     ) -> Result<Result<Value>> {
         if call.kind == "state" {
-            let current =
-                self.cells
-                    .get(&(call.binding.clone(), call.id.clone(), call.args.clone()));
+            let current = self
+                .cells
+                .get(&(call.binding.clone(), call.id.clone()))
+                .and_then(|table| table.get(&call.args));
             tx.report.reads.push(StateRead {
                 state: call.id.clone(),
-                writer_index: current.and_then(|c| c.writer),
+                writer_index: current.and_then(|c| match c.revision {
+                    Revision::Row(i) => Some(i),
+                    Revision::Initial(_) => None,
+                }),
             });
             return Ok(Ok(match current {
-                Some(c) => json!({"found":true,"revision":c.revision,"value":c.value}),
+                Some(c) => json!({"found":true,"revision":c.revision.token(),"value":c.value}),
                 None => json!({"found":false}),
             }));
         }
@@ -210,8 +227,14 @@ impl Store {
                 write["key"].clone(),
             );
             let baseline = &write["baseline"];
-            let matches = match self.cells.get(&address) {
-                Some(cell) => baseline["found"] == true && cell.revision == baseline["revision"],
+            let matches = match self
+                .cells
+                .get(&(address.0.clone(), address.1.clone()))
+                .and_then(|table| table.get(&address.2))
+            {
+                Some(cell) => {
+                    baseline["found"] == true && cell.revision.token() == baseline["revision"]
+                }
                 None => baseline["found"] == false,
             };
             if !matches {
@@ -224,15 +247,30 @@ impl Store {
         // Validate the complete batch before updating any key. No callbacks
         // or fallible operations are permitted during publication.
         self.cells.try_reserve(pending.len()).map_err(|_| fault())?;
-        for (address, value) in &pending {
-            self.cells.insert(
-                address.clone(),
-                Cell {
-                    value: value.clone(),
-                    revision: json!(["row", index]),
-                    writer: Some(index),
-                },
-            );
+        // Reserve before mutating any visible value, including batches with
+        // several keys in a single State namespace.
+        let mut needed = BTreeMap::new();
+        for (provider, state, _) in pending.keys() {
+            *needed.entry((provider.clone(), state.clone())).or_insert(0) += 1;
+        }
+        for (namespace, count) in needed {
+            self.cells
+                .entry(namespace)
+                .or_default()
+                .try_reserve(count)
+                .map_err(|_| fault())?;
+        }
+        for ((provider, state, key), value) in &pending {
+            self.cells
+                .get_mut(&(provider.clone(), state.clone()))
+                .unwrap()
+                .insert(
+                    key.clone(),
+                    Cell {
+                        value: value.clone(),
+                        revision: Revision::Row(index),
+                    },
+                );
         }
         tx.writes = pending;
         tx.report.commit = Commit::Committed;
@@ -322,10 +360,10 @@ mod tests {
         assert_eq!(tx.report.commit, Commit::Rejected);
         assert!(tx.writes.is_empty());
         for (id, value) in [("a", 1), ("b", 2)] {
-            let current = &store.cells[&("db".into(), id.into(), json!("k"))];
+            let current = &store.cells[&("db".into(), id.into())][&json!("k")];
             assert_eq!(current.value, value);
-            assert_eq!(current.writer, Some(0));
-            assert_eq!(current.revision, json!(["row", 0]));
+            assert!(matches!(current.revision, Revision::Row(0)));
+            assert_eq!(current.revision.token(), json!(["row", 0]));
         }
     }
 

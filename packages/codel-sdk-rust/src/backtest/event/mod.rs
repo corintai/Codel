@@ -6,6 +6,7 @@ use continuous::{Store, Transaction};
 mod evidence;
 mod matcher;
 mod prepare;
+pub(super) mod sample;
 pub use prepare::{prepare_event_observations, EventReply};
 
 use super::{
@@ -161,16 +162,16 @@ fn input(policy: &Policy, raw: &Value, mode: InputMode) -> (Value, Vec<String>) 
 
 fn evaluate_side(
     plan: &EventPlan<'_>,
-    side: (&Policy, bool),
+    side: (&Policy, bool, &Value),
     row: &EventRow,
-    positions: &evidence::Positions<'_>,
+    evidence: (&evidence::Positions<'_>, Option<&mut sample::Sample>),
     cancelled: &impl Fn() -> bool,
     index: usize,
     mut store: Option<&mut Store>,
 ) -> Result<(EventSide, Transaction)> {
     check(cancelled)?;
-    let (policy, invalid) = side;
-    let (facts, input_fields) = input(policy, &row.facts, plan.input_mode);
+    let (policy, invalid, raw_facts) = side;
+    let (facts, input_fields) = input(policy, raw_facts, plan.input_mode);
     let mut tx = Transaction::default();
     if let Some(blocker) = store.as_deref().and_then(|s| s.blocked.as_ref()) {
         let result = Side {
@@ -208,6 +209,7 @@ fn evaluate_side(
             tx,
         ));
     }
+    let (positions, mut sample) = evidence;
     let mut cursor = matcher::Cursor::default();
     let mut gap = None;
     let run = codel_engine::evaluate_event(
@@ -225,19 +227,23 @@ fn evaluate_side(
                     }
                 }
             }
-            cursor
-                .resolve(&row.observations, positions, calls)
-                .map_err(|d| {
-                    gap = Some(*d);
-                    err("E_INCOMPARABLE", "unresolved event observation")
-                })
+            match sample.as_deref_mut() {
+                Some(s) => s.resolve(plan, policy, calls, &mut cursor.used),
+                None => cursor.resolve(&row.observations, positions, calls),
+            }
+            .map_err(|d| {
+                gap = Some(*d);
+                err("E_INCOMPARABLE", "unresolved event observation")
+            })
         },
     );
     let evidence_used = cursor
         .used
         .iter()
         .map(|&index| {
-            let item = &row.observations[index];
+            let item = &sample
+                .as_ref()
+                .map_or(&row.observations, |s| &s.observations)[index];
             EventEvidence {
                 index,
                 source: item.source,
@@ -288,6 +294,10 @@ fn evaluate_row(
     cancelled: &impl Fn() -> bool,
 ) -> Result<EventResult> {
     let row = checked.row;
+    let mut sample = checked.sample;
+    if sample.is_some() && !row.observations.is_empty() {
+        return Err(evidence::invalid());
+    }
     let [baseline_positions, candidate_positions] = row.index(plan)?;
     let (left, right) = match stores {
         Some((b, c)) => (b.as_mut(), Some(c)),
@@ -298,20 +308,25 @@ fn evaluate_row(
         .map(|p| {
             evaluate_side(
                 plan,
-                (p, checked.baseline_invalid),
+                (p, checked.baseline_invalid, &row.facts),
                 &row,
-                &baseline_positions,
+                (&baseline_positions, sample.as_deref_mut()),
                 cancelled,
                 index,
                 left,
             )
         })
         .transpose()?;
+    let candidate_facts = sample.as_mut().and_then(|s| s.candidate_facts.take());
     let (candidate, tx) = evaluate_side(
         plan,
-        (plan.candidate, checked.candidate_invalid),
+        (
+            plan.candidate,
+            checked.candidate_invalid,
+            candidate_facts.as_ref().unwrap_or(&row.facts),
+        ),
         &row,
-        &candidate_positions,
+        (&candidate_positions, sample.as_deref_mut()),
         cancelled,
         index,
         right,
@@ -329,7 +344,9 @@ fn evaluate_row(
             status,
             diff.map(|decision| EventDiff {
                 source_substituted: evidence::substituted(
-                    &row.observations,
+                    sample
+                        .as_ref()
+                        .map_or(&row.observations, |s| &s.observations),
                     &base.result.observations_used,
                     &candidate.result.observations_used,
                 ),

@@ -16,7 +16,7 @@
 - [Install the CLI](cli/README.md#installation), [reuse the daemon](cli/README.md#reuse-a-policy-across-shell-calls) or [embed an SDK](sdk/README.md).
 - [Bind providers](runtime/bindings.md), [choose a connector](runtime/connectors.md) and [publish a Catalog](runtime/catalog.md).
 - [Deliver Actions and recover pending requests](domains/actions/design.md).
-- [Backtest Records or Events](cli/backtesting.md) and [interpret the results](domains/backtesting/design.md#result-files).
+- [Backtest policies](cli/backtesting.md) · [中文回测示例](cli/backtesting-zh.md) · [Interpret the results](domains/backtesting/design.md#result-files).
 
 ## Maintain Codel
 

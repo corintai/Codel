@@ -107,6 +107,7 @@ impl EventObservation {
     ) -> Result<[Option<Cow<'_, Call>>; 2]> {
         let permitted = match self.source {
             Source::Historical => self.available_at.is_some_and(|t| t <= as_of),
+            Source::Sample => false,
             Source::Mock => {
                 plan.allow_mock && self.available_at.is_none() && self.matching == Matching::Ordered
             }

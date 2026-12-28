@@ -27,12 +27,15 @@ fn fixture(root: &Path) -> Options {
         project_facts: false,
         workers: None,
         output: root.join("result"),
+        overwrite: false,
         output_format: output::Format::Jsonl,
         mode: "independent".into(),
         initial_state: None,
         catalog: None,
         baseline_catalog: None,
         progress: Some("jsonl".into()),
+        summary: false,
+        json: true,
     }
 }
 
@@ -56,7 +59,10 @@ fn c5_cancel_in_each_phase_and_respect_completed_publication() {
         // Publication is the linearization point. Even if cancellation becomes
         // visible immediately afterward, the command must return completion.
         let result = run(&opts, &|| opts.output.exists(), &|_| {}).unwrap();
-        assert_eq!(result["status"], "completed");
+        assert_eq!(
+            serde_json::from_str::<Value>(&result).unwrap()["status"],
+            "completed"
+        );
         let manifest = opts.output.join("manifest.json");
         let bytes = fs::read(&manifest).unwrap();
         assert_eq!(run(&opts, &|| false, &|_| {}).unwrap_err().code, "E_OUTPUT");
@@ -192,4 +198,65 @@ fn sqlite_publish_failure_discards_staged_database() {
     .unwrap_err();
     assert_eq!(e.code, "E_OUTPUT");
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn overwrite_preserves_prior_report_on_cancel_write_failure_and_destination_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut opts = fixture(temp.path());
+    run(&opts, &|| false, &|_| {}).unwrap();
+    let old = || {
+        REPORTS
+            .iter()
+            .chain([&"manifest.json"])
+            .map(|f| file_hash(&opts.output.join(f)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let expected = old();
+    opts.overwrite = true;
+    for action in ["cancel", "failure", "changed"] {
+        let stop = AtomicBool::new(false);
+        let error = run(&opts, &|| stop.load(Ordering::Relaxed), &|event| {
+            if event["phase"] == "publish" {
+                match action {
+                    "cancel" => stop.store(true, Ordering::Relaxed),
+                    "failure" => {
+                        let staging = temp.path().join(event["run_id"].as_str().unwrap());
+                        fs::create_dir(staging.join("results/manifest.json")).unwrap();
+                    }
+                    _ => fs::write(opts.output.join("notes.txt"), "keep").unwrap(),
+                }
+            }
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.code,
+            if action == "cancel" {
+                "E_CANCELLED"
+            } else {
+                "E_OUTPUT"
+            }
+        );
+        assert_eq!(expected, old());
+    }
+    assert_eq!(fs::read(opts.output.join("notes.txt")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn overwrite_rejects_concurrent_writers_and_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut opts = fixture(temp.path());
+    opts.overwrite = true;
+    fs::create_dir(&opts.output).unwrap();
+    let guard = destination::Target::prepare(&opts).unwrap();
+    assert!(destination::Target::prepare(&opts).is_err());
+    drop(guard);
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&opts.output, &link).unwrap();
+    opts.output = link.join("");
+    assert_eq!(run(&opts, &|| false, &|_| {}).unwrap_err().code, "E_OUTPUT");
+    assert!(link.is_symlink());
+    assert_eq!(fs::read_dir(link).unwrap().count(), 0);
 }

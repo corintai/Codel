@@ -57,6 +57,7 @@ impl Run {
             || m["status"] != "completed"
             || m["dataset_kind"] != "event"
             || m.get("baseline").is_some()
+            || !m["decisions_sha256"].is_string()
             || m["run_id"].as_str().is_none_or(str::is_empty)
         {
             return Err(invalid());
@@ -67,7 +68,11 @@ impl Run {
             _ => return Err(invalid()),
         };
         let dir = root.join("inputs");
-        options.dataset = Some(dir.join("events.jsonl"));
+        options.dataset = Some(dir.join(match m.get("dataset_format") {
+            Some(v) if v == "csv" => super::wide::NAME,
+            None => "events.jsonl",
+            _ => return Err(invalid()),
+        }));
         options.initial_state = match (m["mode"].as_str(), m["initial_state"]["kind"].as_str()) {
             (Some("independent"), None) if m.get("initial_state").is_none() => None,
             (Some("continuous"), Some("empty")) => Some("empty".into()),
@@ -80,11 +85,7 @@ impl Run {
             return Err(invalid());
         }
         let sources = codel::strict_json(&policy).map_err(|_| invalid())?;
-        // v1 archives written before SQLite did not specify a format.
-        let format = match m.get("output_format") {
-            None => "jsonl",
-            Some(v) => v.as_str().ok_or_else(invalid)?,
-        };
+        let format = m["output_format"].as_str().ok_or_else(invalid)?;
         if cancelled() {
             return Err(err("E_CANCELLED", "cancelled").stage("validate"));
         }
@@ -139,7 +140,9 @@ impl Run {
         initial: Option<&Value>,
     ) -> Result<()> {
         let m = &self.manifest;
-        let tier = if data.event_mock {
+        let tier = if data.csv {
+            "csv_scenario"
+        } else if data.event_mock {
             "synthetic_mixed"
         } else if initial.is_some() {
             "continuous_scenario"
@@ -193,10 +196,7 @@ impl Run {
                 return Err(invalid());
             }
         }
-        if (self.manifest["output_format"] == "sqlite"
-            || self.manifest.get("decisions_sha256").is_some())
-            && self.manifest["decisions_sha256"] != format!("{:x}", self.digest.finalize())
-        {
+        if self.manifest["decisions_sha256"] != format!("{:x}", self.digest.finalize()) {
             return Err(invalid());
         }
         Ok(json!({"run_id":self.manifest["run_id"],"manifest_sha256":self.manifest_sha256}))

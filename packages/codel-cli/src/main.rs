@@ -523,6 +523,23 @@ fn edition_label() -> &'static str {
     }
 }
 
+// On a parse error clap cannot return the selected subcommand. Skip only
+// recognized global options and their values, never another command's arguments.
+fn is_backtest_invocation() -> bool {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--home") => {
+                args.next();
+            }
+            Some("--offline" | "--no-daemon" | "--evidence" | "--with-revision") => {}
+            _ if arg.as_encoded_bytes().starts_with(b"--home=") => {}
+            _ => return arg == "backtest",
+        }
+    }
+    false
+}
+
 fn main() -> std::io::Result<()> {
     if std::env::args_os().len() == 1 {
         Cli::command().print_help()?;
@@ -537,9 +554,12 @@ fn main() -> std::io::Result<()> {
         with_revision,
         evidence,
     } = Cli::try_parse().unwrap_or_else(|e| {
-        if std::env::args_os().nth(1).is_some_and(|a| a == "backtest") {
+        if is_backtest_invocation() {
             if e.use_stderr() {
-                backtest::fail(codel::err("E_USAGE", "invalid arguments").stage("arguments"));
+                backtest::fail(
+                    codel::err("E_USAGE", "invalid arguments").stage("arguments"),
+                    None,
+                );
             }
             e.exit()
         }
@@ -730,9 +750,9 @@ fn main() -> std::io::Result<()> {
         return protocol::serve(options, true);
     }
     if let Command::Backtest(options) = command {
-        match backtest::execute(options) {
+        match backtest::execute(&options) {
             Ok(report) => println!("{report}"),
-            Err(error) => backtest::fail(error),
+            Err(error) => backtest::fail(error, Some(&options)),
         }
         return Ok(());
     }

@@ -102,6 +102,8 @@ impl Output {
         manifest["decisions_sha256"] = json!(format!("{:x}", self.digest.finalize()));
         manifest["files"] = match self.sink {
             Sink::Jsonl { decisions, errors } => {
+                decisions.sync_all().map_err(output_error)?;
+                errors.sync_all().map_err(output_error)?;
                 drop((decisions, errors));
                 manifest["output_format"] = json!("jsonl");
                 for (name, report) in [

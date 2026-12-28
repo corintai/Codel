@@ -12,8 +12,10 @@ See the [host integration proposals](roadmap.md#future-acceptance-criteria) for 
 
 ## Common checks
 
-File counts below refer to the default JSONL mode without a private input
-archive. Repeat with [SQLite](design.md#sqlite-results) and compare every
+Without a format flag, expect `manifest.json` and `results.sqlite` plus a private
+`inputs/` directory only for saved baselines. File counts below refer to
+`--output-format jsonl` without a private input archive. Compare every
+[SQLite](design.md#sqlite-results) result against JSONL, including each
 reconstructed row, diagnostic, report and logical digest. For saved Event
 baselines test both replay directions, a modified decision with an updated
 file hash, and equal event times in continuous mode. Verify cancellation
@@ -33,6 +35,7 @@ preparation and the initial State snapshot.
 | C3 | Place valid bindings and Actions with output providers beside the policy. Instrument connector creation, network access, dispatch, recovery and production writes on success, failure and cancellation. | Zero attempts. No facts, raw State keys, observation values or secrets in progress or diagnostics. |
 | C4 | Try invalid mode combinations, duplicate IDs or JSON keys, malformed final lines and unsupported dataset versions. | Usage errors return 2 and `E_USAGE`. Dataset errors return 1 and `E_DATASET` with line numbers where applicable. No policy evaluation starts. |
 | C5 | Enable progress. Cancel before rename during each phase and separately after rename. Inject a write failure and try replacing an existing directory. | Progress counts fully written rows monotonically during evaluation. Early cancellation returns 130 and `E_CANCELLED`. Late cancellation preserves completion. Publication errors return 1 and `E_OUTPUT`. Existing bytes remain intact. |
+| C5a | Repeat a completed run with and without `--overwrite`. Switch formats, cancel, inject a write failure, add an unrelated file or target the active baseline. | Default collision diagnostics name the path and suggest `--overwrite`. Successful replacement removes stale report files. Failed runs preserve prior files. Reject links, unrelated contents and input directories. |
 | C6 | Run the existing SDK replay, CLI history and coverage regression suites. | All pass, including legacy command direction, exit codes and the 100-sample limit of `diff --records`. |
 
 ## P1 independent records

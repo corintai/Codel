@@ -283,6 +283,8 @@ fn comparison_checks_original_tokens_against_each_contract() {
         root,
         &[
             "backtest",
+            "--output-format",
+            "jsonl",
             "--offline",
             "--baseline",
             "base",
@@ -328,6 +330,8 @@ fn event_input_errors_affect_one_side_and_one_row_only() {
     ] {
         let mut args = vec![
             "backtest",
+            "--output-format",
+            "jsonl",
             "--offline",
             "--baseline",
             base,
@@ -370,6 +374,8 @@ fn event_overflow_does_not_relax_envelope_or_projected_fields() {
     let event = r#"{"schema_version":1,"kind":"event","id":"a","as_of":1,"facts":{"n":123,"extra":1e400},"observations":[]}"#;
     let args = [
         "backtest",
+        "--output-format",
+        "jsonl",
         "--offline",
         "-p",
         "next",
@@ -459,6 +465,8 @@ fn rejected_numbers_replay_and_compare_without_trusting_the_error_label() {
     assert_eq!(report["unchanged"], 1);
     let backtest = [
         "backtest",
+        "--output-format",
+        "jsonl",
         "--offline",
         "-p",
         "base",
@@ -546,6 +554,8 @@ fn projected_overflow_preserves_nested_siblings_on_each_side() {
     ] {
         let mut args = vec![
             "backtest",
+            "--output-format",
+            "jsonl",
             "--offline",
             "--baseline",
             base,
@@ -634,6 +644,8 @@ fn rejected_fixture_keeps_sibling_tokens_for_stricter_candidate() {
         root,
         &[
             "backtest",
+            "--output-format",
+            "jsonl",
             "--offline",
             "--baseline",
             "base",
@@ -724,6 +736,8 @@ fn inherited_and_accepted_numbers_survive_record_replay_and_candidate_checks() {
         root,
         &[
             "backtest",
+            "--output-format",
+            "jsonl",
             "--offline",
             "--baseline",
             "base",
@@ -883,6 +897,8 @@ fn backtest_preserves_wide_integer_rejections_after_string_validation() {
         root,
         &[
             "backtest",
+            "--output-format",
+            "jsonl",
             "--offline",
             "--mode",
             "independent",

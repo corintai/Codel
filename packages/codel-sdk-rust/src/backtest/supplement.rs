@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum Source {
     Historical,
     Mock,
+    /// Unverified scenario response, never allowed in an evidence file.
+    Sample,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -208,6 +210,16 @@ pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
     }
 }
 
+pub(super) fn valid_model(d: &Value, v: &Value) -> bool {
+    v.as_object().is_some_and(|obj| {
+        !obj.is_empty()
+            && obj
+                .values()
+                .all(|x| !x.is_null() && !x.is_object() && !x.is_array())
+    }) && codel_lang::pairs(&d["fields"])
+        .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t)))
+}
+
 pub(super) fn valid_reply(policy: &Policy, call: &Call, observation: &Observation) -> bool {
     let d = policy
         .runtime_declaration(call)
@@ -237,15 +249,7 @@ pub(super) fn valid_reply(policy: &Policy, call: &Call, observation: &Observatio
         "service" => v["status"]
             .as_u64()
             .is_some_and(|n| (100..=599).contains(&n)),
-        "model" => {
-            v.as_object().is_some_and(|obj| {
-                !obj.is_empty()
-                    && obj
-                        .values()
-                        .all(|x| !x.is_null() && !x.is_object() && !x.is_array())
-            }) && codel_lang::pairs(&d["fields"])
-                .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t)))
-        }
+        "model" => valid_model(d, v),
         "list" => {
             v.is_boolean()
                 || v.as_array()
@@ -304,6 +308,7 @@ impl Supplement {
         let call = candidate.resolve_observation(&self.observation, false);
         let permitted = match self.source {
             Source::Historical => self.available_at.is_some_and(|t| t <= as_of),
+            Source::Sample => false,
             Source::Mock => allow_mock && self.available_at.is_none(),
         };
         if !permitted

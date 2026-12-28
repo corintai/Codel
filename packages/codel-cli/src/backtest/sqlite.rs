@@ -241,3 +241,30 @@ impl Reader {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evicting_payloads_does_not_invalidate_prior_ids() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("results.sql")).unwrap();
+        let mut dict = Dictionary::default();
+        let first = dict.intern(&db, &json!({"v":0})).unwrap();
+        for i in 1..=8192 {
+            dict.intern(&db, &json!({"v":i})).unwrap();
+        }
+        let second = dict.intern(&db, &json!({"v":0})).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(dict.intern(&db, &json!({"v":0})).unwrap(), second);
+        for id in [first, second] {
+            let body: String = db
+                .query_row("SELECT body FROM payloads WHERE payload_id=?", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(body, json!({"v":0}).to_string());
+        }
+    }
+}

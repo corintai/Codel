@@ -119,7 +119,7 @@ fn write(root: &Path, file: &str, rows: &[Value]) {
 fn decisions(root: &Path, out: &str) -> Vec<Value> {
     lines(&fs::read(root.join(out).join("decisions.jsonl")).unwrap())
 }
-const ARGS: &[&str] = &["--supplement", "extra"];
+const ARGS: &[&str] = &["--supplement", "extra", "--output-format", "jsonl"];
 
 #[test]
 fn p2a_1_4_engine_calls_visibility_and_strict_baseline() {
@@ -156,12 +156,7 @@ fn p2a_1_4_engine_calls_visibility_and_strict_baseline() {
         ],
     );
     invoke(root, "run", ARGS, 0);
-    invoke(
-        root,
-        "db",
-        &["--supplement", "extra", "--output-format", "sqlite"],
-        0,
-    );
+    invoke(root, "db", &["--supplement", "extra"], 0);
     sqlite::equivalent(&root.join("run"), &root.join("db"));
     let pairs = decisions(root, "run");
     for row in &pairs[..2] {
@@ -181,7 +176,7 @@ fn p2a_1_4_engine_calls_visibility_and_strict_baseline() {
         read(&root.join("run/manifest.json"))["evidence_tier"],
         "supplemented_record"
     );
-    invoke(root, "strict", &[], 0);
+    invoke(root, "strict", JSONL, 0);
     let strict = decisions(root, "strict");
     assert_eq!(strict[0]["candidate"]["code"], "E_INCOMPARABLE");
     assert!(strict[0]["candidate"].get("supplement_used").is_none());
@@ -239,6 +234,8 @@ fn p2a_2_5_9_cohort_mock_tiers_and_worker_reproducibility() {
                 "--allow-mock",
                 "--workers",
                 workers,
+                "--output-format",
+                "jsonl",
             ],
             0,
         );

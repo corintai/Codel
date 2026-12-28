@@ -5,7 +5,7 @@ verify the original decision. P2-A also lets the candidate use supplemental
 historical evidence. [Independent Events](../../cli/backtesting.md#backtest-independent-events)
 simulate one or two policies from frozen requests. [Continuous Events](../../cli/backtesting.md#backtest-continuous-events)
 carry each policy's committed State forward. All four workflows support the
-default six files or a [SQLite report](#sqlite-results).
+default [SQLite report](#sqlite-results) or an optional six-file JSONL report.
 
 [Recording](#production-recording) · [Architecture](#execution-architecture) · [CLI](#agent-invocation) ·
 [Inputs](#dataset-contract) · [Repeated calls](#repeated-calls) · [Outputs](#result-files) ·
@@ -146,7 +146,7 @@ backtest::run(plan, rows, sink, progress, cancel) -> codel::Result<RunSummary>
 
 | Component | Responsibility |
 |---|---|
-| CLI input adapter | Resolve policy directories, stream JSONL into private storage, validate and hash the exact inputs, then supply a rewindable sequence of typed rows. |
+| CLI input adapter | Resolve policy directories, stream CSV or JSONL into private storage, validate and hash the exact inputs, then supply a rewindable sequence of typed rows. |
 | SDK plan | Pin a compiled candidate and optional baseline, their [compatibility findings](../../../packages/codel-sdk-rust/src/catalog.rs), limits, target inventories, mode and any starting State. Reject incompatible mode or snapshot inputs before evaluation. |
 | SDK runner | Schedule rows, maintain one session per side and pair results by input index. Check cancellation between rows and at offline call boundaries. |
 | SDK offline provider | Match frozen observations in order, except for explicit [Event snapshots](#matching-event-observations). Only a P2-A candidate can read a supplement. Accept no live provider from the caller. |
@@ -191,7 +191,9 @@ codel backtest --policy ./candidate --baseline ./baseline \
 reference. This differs from `diff --policy BASE --against CANDIDATE`.
 Use the existing CLI policy-directory and input-contract conventions.
 Resolve dataset, output and `--supplement` paths from the working
-directory. Require a new output directory. Default to `independent` and
+directory. Require a new output directory unless the user requests
+[`--overwrite`](../../cli/backtesting.md#repeat-a-run-in-the-same-directory).
+Default to `independent` and
 no progress stream.
 
 | Phase | Inputs | Mode | Baseline | Question |
@@ -203,7 +205,7 @@ no progress stream.
 
 Require `--policy`, `--output` and either `--dataset` or a
 [saved Event baseline](#saved-event-baselines) via `--baseline-run`.
-Accept `--output-format jsonl` (default) or `--output-format sqlite` for
+Accept `--output-format sqlite` (default) or `--output-format jsonl` for
 either input. Reject unsupported combinations. Never infer a baseline
 from the first record, a deployed version or the working directory.
 The CLI never resolves live bindings. Supply a frozen `--catalog FILE`
@@ -228,7 +230,26 @@ and exit 1, even if no policy reaches it. Neither failure publishes output.
 
 ### Dataset contract
 
-Read a nonempty UTF-8 JSONL file with one object per line. Use a single
+A [wide CSV](../../cli/backtesting.md#backtest-a-wide-csv) supplies scenario
+Events. Resolve each resource column against both policies' declared IDs
+and known fields. Reject multiple valid splits of a dotted name.
+Decode each row into facts and a separate map of local responses.
+Bind each response to the first effective call for that resource. The two
+policies can share it only for identical calls, once per side. For CSV
+scenarios, complete missing query metadata or a Model/List projection
+from the other side's Catalog only for matching source declarations.
+Preserve both sides' known contracts and validate responses against both.
+Decode changed or new fact types separately from the archived input.
+When a declaration or the resource's pinned contract changes, require a
+valid response for at least one side. Recheck the supplied value on each
+side, even if the first call already bound it. Service identity includes
+only the invoked operation's declaration and the actual call arguments.
+For scalar and object aggregates, fill missing response metadata from
+the first consuming call. Preserve explicit metadata and the original
+numeric representation of an archived unbound baseline.
+Mark these responses with `source=sample` and reject this source in JSONL.
+
+For JSONL, read a nonempty UTF-8 file with one object per line. Use a single
 `schema_version` and `kind` per file. Require a unique, nonblank string
 `id` per request. Preserve it verbatim and assign a zero-based `index` in file
 order. Keep labels, segment membership and future outcomes in a separate
@@ -705,15 +726,17 @@ to reuse its samples after the policy directory changes. Only an explicit
 report files. Publish them together. The manifest adds `saved_baseline` with
 `schema_version=1` and `policy_sha256` for `inputs/policy.json`. This
 file holds the entry and input names, input schema text, imported sources
-including the registry, and optional offline Catalog. The existing
-`dataset_sha256` covers `inputs/events.jsonl` byte for byte.
+including the registry, and optional offline Catalog. For [wide CSV scenarios](../../cli/backtesting.md#backtest-a-wide-csv)
+the archive contains `inputs/samples.csv` and the manifest declares
+`dataset_format=csv`, `evidence_tier=csv_scenario`. The digest
+`dataset_sha256` covers that file or `inputs/events.jsonl` byte for byte.
 `initial_state.sha256` covers `inputs/initial.json` for a warm start.
 
 With `--baseline-run DIR`, verify all report file hashes before evaluation.
 Reject a mismatch with `E_DATASET`. Compile the old policy from the saved
 sources. The candidate inherits the saved entry and input paths relative
 to its own root, unless independently overridden. Validate the recorded
-inputs and recompute the old side. Recheck the JSONL bytes consumed by
+inputs and recompute the old side. Recheck the dataset bytes consumed by
 replay and finish all baseline checks before reporting the publish phase.
 For every sample require the saved index, ID, clock, status
 and full side result to match. A row mismatch fails with `E_REPLAY` and a
@@ -788,7 +811,9 @@ Use the engine decision verbatim. Share structural equality with
 order is immaterial. Array order, missing versus null and integer versus
 floating-point values matter. For example, `set.v` changing from `1` to
 `1.0` counts as a change even though the SDK test fixture comparator
-accepts both. Compare `outcome`, `reasons`, `actions` and `set` in that
+accepts both. When any decision changes only in numeric representation,
+the summary reports that subset as `numeric_type_only` and the remaining
+changes as `value_changed`, preserving the structural total. Compare `outcome`, `reasons`, `actions` and `set` in that
 order, including ordered Action IDs and every parameter. List changed
 top-level keys of `set` in sorted order. Set `observations_changed` when
 the ordered lists of consumed indices differ, including the [source of
@@ -956,7 +981,7 @@ distribution and coverage even when there is no baseline.
 
 ### SQLite results
 
-The [SQLite output option](../../cli/backtesting.md#query-a-sqlite-result)
+The [default SQLite report](../../cli/backtesting.md#query-a-sqlite-result)
 publishes one immutable run per directory with `manifest.json` and
 `results.sqlite`. The original input spool stays private. A single writer
 inserts rows in order into a transaction in staging, builds partial
@@ -964,8 +989,7 @@ indexes for changed samples, changed outcomes and errors, checks counts and data
 integrity, and closes the database before hashing and publishing.
 A completed report requires no SQLite sidecar files.
 
-Check `output_format` in the manifest. Older manifests without this key
-use JSONL. SQLite format requires `sqlite_schema_version=1` and a matching
+Require `output_format` in the manifest. SQLite format requires `sqlite_schema_version=1` and a matching
 `PRAGMA user_version`. Verify `files["results.sqlite"]` against the bytes
 before opening the database read-only. Use SQLite with STRICT tables and
 JSON functions. Reject unknown formats and schema versions.
@@ -990,9 +1014,8 @@ recursively sorting object keys and preserving array order. This is
 separate from checksums of the actual files. Preserve numeric types and
 distinguish a missing field from an explicit JSON null. On replay, validate
 the saved file hashes, reconstruct one prior decision at a time, check it
-against the recomputed side and verify the logical digest when present.
-Require that digest for SQLite baselines. The new output format is
-independent of the saved format.
+against the recomputed side and verify the logical digest for both formats.
+The new output defaults to SQLite regardless of the saved format.
 
 Only the manifest carries `executed_at` (UTC Unix milliseconds at run
 start) and `duration_ms` (elapsed whole milliseconds on a monotonic clock
@@ -1032,7 +1055,12 @@ logical decision digest across both output formats.
 
 Write privately to a fresh staging directory alongside the destination.
 Flush results, write a `completed` manifest and atomically rename without
-replacement. Before accepting a result, the caller checks exit status,
+replacement by default. For an explicit overwrite, check the target layout
+and manifest before evaluation and again before publication. On macOS and
+Linux, exchange directories atomically and clean up the previous report
+in staging. On Windows, move the previous report aside and restore it if
+the final rename fails. Report the recovery path if restoration also fails.
+Before accepting a result, the caller checks exit status,
 manifest version, input identities, file hashes and row counts. Restrict
 access to inputs, staging files and results. Decisions may include internal
 reasons or sensitive outputs. Exclude raw facts, observation values,
@@ -1045,9 +1073,15 @@ With `--progress jsonl`, emit versioned events on stderr, for example
 ```
 
 Use phases `validate`, `evaluate` and `publish`. Allow a null total during
-validation. Count fully written rows during evaluation. Emit one final
-JSON object on stdout with `schema_version`, `run_id`, `status` and the
-manifest path on success. Return structured failure diagnostics on stderr
+validation. Report fully written rows at 0, every 1,024 rows and completion. After publication,
+print the [summary](../../cli/backtesting.md#read-the-terminal-summary) on
+terminal stdout or with `--summary`. Use the transition counts for both
+columns so the denominator excludes failed pairs. With `--json` or redirected
+stdout by default, emit one final JSON object with `schema_version`, `run_id`,
+`status` and the manifest path. Show destination errors with the path and
+remedy on interactive stderr. With `--json`, `--progress jsonl` or redirected
+stderr, include `output` and `message` in the JSON diagnostic for those errors.
+Return other structured failure diagnostics on stderr
 with `type: "error"`, `stage` and `code`. Preserve original engine codes.
 
 | Exit | Meaning | Example code |

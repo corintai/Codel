@@ -12,7 +12,10 @@ pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
 pub use external::StaticList;
 mod feature;
-pub use feature::{feature_rows, integer_average, validate_aggregate_response, NumericAggregate};
+pub use feature::{
+    feature_rows, integer_average, typed_aggregate_response, validate_aggregate_response,
+    NumericAggregate,
+};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Call {
     pub kind: String,

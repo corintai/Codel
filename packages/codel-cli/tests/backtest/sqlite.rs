@@ -1,11 +1,10 @@
 use super::*;
 use rusqlite::{Connection, OpenFlags};
 
-pub(super) const SQL: &[&str] = &["--output-format", "sqlite"];
-
 pub(super) fn equivalent(json_dir: &Path, sql_dir: &Path) {
     let expected = read(&json_dir.join("manifest.json"));
     let m = read(&sql_dir.join("manifest.json"));
+    assert_eq!(expected["output_format"], "jsonl");
     assert_eq!(m["output_format"], "sqlite");
     assert_eq!(m["sqlite_schema_version"], 1);
     assert!(m["executed_at"].as_u64().unwrap() > 1_000_000_000_000);
@@ -98,8 +97,11 @@ fn strict_record_both_sides_and_sqlite_indexes() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path();
     dataset(root, &fixture(), 3);
-    check(cmd(root, example(), "json").output().unwrap(), 0);
-    check(cmd(root, example(), "db").args(SQL).output().unwrap(), 0);
+    check(
+        cmd(root, example(), "json").args(JSONL).output().unwrap(),
+        0,
+    );
+    check(cmd(root, example(), "db").output().unwrap(), 0);
     equivalent(&root.join("json"), &root.join("db"));
     let db = Connection::open(root.join("db/results.sqlite")).unwrap();
     for (query, index) in [

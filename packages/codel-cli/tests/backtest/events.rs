@@ -1,6 +1,10 @@
 use super::*;
 use codel::{backtest::*, err, Result};
 
+fn invoke_jsonl(root: &Path, out: &str, args: &[&str]) -> Value {
+    invoke(root, out, &[args, JSONL].concat(), 0)
+}
+
 fn invoke(root: &Path, out: &str, args: &[&str], status: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_codel"))
         .current_dir(root)
@@ -100,7 +104,7 @@ fn run_events_both(root: &Path, out: &str, rows: &[EventRow], args: &[&str]) -> 
         || false,
     )
     .unwrap();
-    invoke(root, out, args, 0);
+    invoke_jsonl(root, out, args);
     let dir = root.join(out);
     let result = Run {
         pairs: lines(&fs::read(dir.join("decisions.jsonl")).unwrap()),
@@ -310,8 +314,14 @@ fn e3_e6_validate_skipped_observations_and_options_before_execution() {
         assert_eq!(d["line"], 2);
         assert_eq!(d["file"], "input");
     }
-    skipped.observations[0].source = Source::Mock;
+    skipped.observations[0].source = Source::Sample;
     skipped.observations[0].available_at = None;
+    save(root, std::slice::from_ref(&skipped));
+    assert_eq!(
+        invoke(root, "spoof", &["--allow-mock"], 1)["code"],
+        "E_DATASET"
+    );
+    skipped.observations[0].source = Source::Mock;
     save(root, std::slice::from_ref(&skipped));
     assert_eq!(invoke(root, "no", &[], 1)["code"], "E_DATASET");
     for args in [
@@ -879,7 +889,7 @@ fn continuous_isolated_histories_match_sdk_and_report_effects() {
         ("double", COUNT.replace("value: 1", "value: 2"), true),
     ] {
         let candidate = write_policy(root, "new", &doc, COUNT_SCHEMA);
-        invoke(root, dir, CONTINUOUS, 0);
+        invoke_jsonl(root, dir, CONTINUOUS);
         let out = root.join(dir);
         let pairs = lines(&fs::read(out.join("decisions.jsonl")).unwrap());
         let mut plan = EventPlan::new(&candidate);
@@ -973,10 +983,10 @@ fn continuous_missing_or_ambiguous_read_blocks_only_affected_side() {
                 .to_vec();
         }
         save(root, &rows);
-        invoke(root, dir, CONTINUOUS, 0);
+        invoke_jsonl(root, dir, CONTINUOUS);
         let out = root.join(dir);
         let other = format!("{dir}-db");
-        invoke(root, &other, &[CONTINUOUS, sqlite::SQL].concat(), 0);
+        invoke(root, &other, CONTINUOUS, 0);
         sqlite::equivalent(&out, &root.join(other));
         let summary = read(&out.join("summary.json"));
         assert_eq!(summary["baseline"]["ok"], 4);
@@ -1057,7 +1067,7 @@ fn continuous_snapshot_validation_and_event_order_are_preflighted() {
         json!({"schema_version":1,"entries":[entry]}).to_string(),
     )
     .unwrap();
-    invoke(root, "warm", &args, 0);
+    invoke_jsonl(root, "warm", &args);
     let warm = lines(&fs::read(root.join("warm/decisions.jsonl")).unwrap());
     assert_eq!(warm[0]["candidate"]["decision"]["outcome"], "DECLINE");
     assert_eq!(
@@ -1137,7 +1147,7 @@ fn continuous_confirmed_error_discards_staged_writes_and_peer_still_commits() {
         row.facts["divisor"] = json!(if i == 0 { 0 } else { 1 });
     }
     save(root, &rows);
-    invoke(root, "run", CONTINUOUS, 0);
+    invoke_jsonl(root, "run", CONTINUOUS);
     let pairs = lines(&fs::read(root.join("run/decisions.jsonl")).unwrap());
     assert_eq!(pairs[0]["candidate"]["code"], "E_DIVISION_BY_ZERO");
     assert_eq!(pairs[0]["candidate"]["state"]["staged"], json!(["strikes"]));
@@ -1150,7 +1160,7 @@ fn continuous_confirmed_error_discards_staged_writes_and_peer_still_commits() {
     assert_eq!(pairs[3]["baseline"]["decision"]["outcome"], "DECLINE");
     assert_eq!(pairs[3]["candidate"]["decision"]["outcome"], "REVIEW");
     save(root, &rows[..3]);
-    invoke(root, "prefix", CONTINUOUS, 0);
+    invoke_jsonl(root, "prefix", CONTINUOUS);
     assert_eq!(
         lines(&fs::read(root.join("prefix/decisions.jsonl")).unwrap()),
         pairs[..3]
@@ -1180,7 +1190,7 @@ fn independent_records_require_exact_commit_arguments() {
         ("double", COUNT.replace("value: 1", "value: 2"), 0),
     ] {
         write_policy(root, "new", &doc, COUNT_SCHEMA);
-        invoke(root, dir, &["--baseline", "old"], 0);
+        invoke_jsonl(root, dir, &["--baseline", "old"]);
         let summary = read(&root.join(dir).join("summary.json"));
         assert_eq!(summary["comparable"], expected);
         assert_eq!(summary["missing"], 4 - expected);
@@ -1216,7 +1226,7 @@ fn continuous_frozen_catalog_supplies_state_types() {
         "--catalog",
         catalog,
     ];
-    invoke(root, "result", &args, 0);
+    invoke_jsonl(root, "result", &args);
     assert_eq!(
         read(&root.join("result/manifest.json"))["candidate"]["catalog_revision"],
         read(Path::new(catalog))["revision"]
@@ -1456,7 +1466,7 @@ fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
     }
     let both = event("both", facts.clone(), live);
     save(root, &[both]);
-    invoke(root, "both", &cli_args, 0);
+    invoke_jsonl(root, "both", &cli_args);
     let pair = read(&root.join("both/decisions.jsonl"));
     assert_eq!(pair["baseline"]["observations_used"], json!([0]));
     assert_eq!(pair["candidate"]["observations_used"], json!([1]));
@@ -1485,7 +1495,7 @@ fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
     };
     let args = [cli_args.as_slice(), &["--supplement", "extra"]].concat();
     save_extra(&extra);
-    invoke(root, "supplement", &args, 0);
+    invoke_jsonl(root, "supplement", &args);
     let pair = read(&root.join("supplement/decisions.jsonl"));
     assert_eq!(pair["candidate"]["decision"]["outcome"], "APPROVE");
     extra[0].observation.call = bare.observations[0].observation.call.clone();
@@ -1639,7 +1649,7 @@ fn saved_jsonl_rejects_corruption_before_evaluating_any_row() {
     let root = tmp.path();
     write_policy(root, "new", SIMPLE, SCHEMA);
     save(root, &[event("one", json!({"amount":1}), vec![])]);
-    invoke(root, "saved", &["--save-baseline"], 0);
+    invoke_jsonl(root, "saved", &["--save-baseline"]);
     let file = root.join("saved/decisions.jsonl");
     let original = fs::read_to_string(&file).unwrap();
     assert!(original.contains("APPROVE"));
@@ -1711,7 +1721,7 @@ fn saved_policy_paths_are_inherited_and_independently_overridable() {
             SIMPLE.replace("APPROVE", "DECLINE"),
         )
         .unwrap();
-        reuse(root, "custom", &[], 0);
+        reuse(root, "custom", JSONL, 0);
         assert_eq!(read(&root.join("custom/summary.json"))["changed"], 1);
         write_policy(root, "new", SIMPLE, SCHEMA);
         for (out, flags, entry, input) in [
@@ -1729,7 +1739,7 @@ fn saved_policy_paths_are_inherited_and_independently_overridable() {
                 "input-schema.yaml",
             ),
         ] {
-            reuse(root, out, flags, 0);
+            reuse(root, out, &[flags, JSONL].concat(), 0);
             let m = read(&root.join(out).join("manifest.json"));
             assert_eq!(m["baseline"]["entry"], "custom.yaml");
             assert_eq!(m["baseline"]["input"], "fields.yaml");
@@ -1758,7 +1768,7 @@ fn saved_event_run_replays_imports_after_in_place_edits_and_checks_every_sample(
         )
     });
     save(root, &rows);
-    let receipt = invoke(root, "saved", &["--save-baseline", "--project-facts"], 0);
+    let receipt = invoke_jsonl(root, "saved", &["--save-baseline", "--project-facts"]);
     let saved = root.join("saved");
     let manifest = read(&saved.join("manifest.json"));
     assert_eq!(
@@ -1779,7 +1789,7 @@ fn saved_event_run_replays_imports_after_in_place_edits_and_checks_every_sample(
         fs::read_to_string(&path).unwrap().replace("+ 100", "+ 125"),
     )
     .unwrap();
-    reuse(root, "comparison", &[], 0);
+    reuse(root, "comparison", JSONL, 0);
     let out = root.join("comparison");
     let m = read(&out.join("manifest.json"));
     assert_eq!(m["baseline_run"]["run_id"], receipt["run_id"]);
@@ -1876,7 +1886,7 @@ fn saved_continuous_run_pins_catalog_and_initial_state() {
         &doc.replace("value: 1", "value: 2"),
         COUNT_SCHEMA,
     );
-    reuse(root, "comparison", &[], 0);
+    reuse(root, "comparison", JSONL, 0);
     let rows = lines(&fs::read(root.join("comparison/decisions.jsonl")).unwrap());
     assert_eq!(rows[0]["baseline"]["decision"]["outcome"], "REVIEW");
     assert_eq!(rows[0]["candidate"]["decision"]["outcome"], "DECLINE");
@@ -1904,7 +1914,7 @@ fn saved_run_preserves_errors_and_excludes_pairs_without_evidence() {
             event("invalid", json!({}), vec![]),
         ],
     );
-    invoke(root, "saved", &["--save-baseline"], 0);
+    invoke_jsonl(root, "saved", &["--save-baseline"]);
     let single = read(&root.join("saved/summary.json"));
     assert_eq!(single["denominator"], 1);
     assert_eq!(single["excluded"], 1);
@@ -1915,7 +1925,7 @@ fn saved_run_preserves_errors_and_excludes_pairs_without_evidence() {
         &condition("facts.amount in list.denied"),
         SCHEMA,
     );
-    reuse(root, "comparison", &[], 0);
+    reuse(root, "comparison", JSONL, 0);
     let s = read(&root.join("comparison/summary.json"));
     assert_eq!(s["excluded"], 2);
     assert_eq!(s["missing"], 1);
@@ -1972,26 +1982,22 @@ fn sqlite_saved_baselines_roundtrip_both_formats_and_reject_forged_results() {
         } else {
             ("other", "saved")
         };
-        invoke(root, lines, &["--save-baseline"], 0);
-        invoke(
-            root,
-            sql,
-            &["--save-baseline", "--output-format", "sqlite"],
-            0,
-        );
+        invoke_jsonl(root, lines, &["--save-baseline"]);
+        invoke(root, sql, &["--save-baseline"], 0);
         sqlite::equivalent(&root.join(lines), &root.join(sql));
         let path = root.join("saved/manifest.json");
-        let mut m = read(&path);
-        if !save_sql {
-            // Pre-SQLite v1 archives have neither of these optional keys.
-            m.as_object_mut().unwrap().remove("output_format");
-            m.as_object_mut().unwrap().remove("decisions_sha256");
-            fs::write(&path, m.to_string()).unwrap();
+        let m = read(&path);
+        for field in ["output_format", "decisions_sha256"] {
+            let mut incomplete = m.clone();
+            incomplete.as_object_mut().unwrap().remove(field);
+            fs::write(&path, incomplete.to_string()).unwrap();
+            assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
         }
+        fs::write(&path, m.to_string()).unwrap();
         fs::remove_file(root.join("input")).unwrap();
         write_policy(root, "new", &condition("facts.amount > 10"), SCHEMA);
-        reuse(root, "db", sqlite::SQL, 0);
-        reuse(root, "json", &[], 0);
+        reuse(root, "db", &[], 0);
+        reuse(root, "json", JSONL, 0);
         sqlite::equivalent(&root.join("json"), &root.join("db"));
         assert_eq!(
             read(&root.join("db/manifest.json"))["baseline_run"]["run_id"],
@@ -2005,7 +2011,7 @@ fn sqlite_saved_baselines_roundtrip_both_formats_and_reject_forged_results() {
         let mut bad = m.clone();
         bad["sqlite_schema_version"] = json!(99);
         fs::write(&path, bad.to_string()).unwrap();
-        assert_eq!(reuse(root, "bad", sqlite::SQL, 1)["code"], "E_DATASET");
+        assert_eq!(reuse(root, "bad", &[], 1)["code"], "E_DATASET");
         fs::write(&path, m.to_string()).unwrap();
         for (stmt,code) in [
             ("UPDATE payloads SET body=json_set(body,'$.set','fake') WHERE payload_id=(SELECT decision_id FROM side_results WHERE sample_index=0)","E_REPLAY"),
@@ -2017,11 +2023,11 @@ fn sqlite_saved_baselines_roundtrip_both_formats_and_reject_forged_results() {
             let conn=rusqlite::Connection::open(&db).unwrap();
             conn.execute_batch(stmt).unwrap();
             drop(conn);
-            assert_eq!(reuse(root,"bad",sqlite::SQL,1)["code"],"E_DATASET");
+            assert_eq!(reuse(root,"bad",&[],1)["code"],"E_DATASET");
             let mut forged=m.clone();
             forged["files"]["results.sqlite"]=json!(digest(&db));
             fs::write(&path,forged.to_string()).unwrap();
-            let error=reuse(root,"bad",sqlite::SQL,1);
+            let error=reuse(root,"bad",&[],1);
             assert_eq!(error["code"],code);
             if code=="E_REPLAY" {assert_eq!(error["line"],1);}
         }
@@ -2054,8 +2060,8 @@ fn sqlite_continuous_baseline_preserves_file_order_with_equal_clocks() {
         &COUNT.replace("value: 1", "value: 2"),
         COUNT_SCHEMA,
     );
-    reuse(root, "db", sqlite::SQL, 0);
-    reuse(root, "json", &[], 0);
+    reuse(root, "db", &[], 0);
+    reuse(root, "json", JSONL, 0);
     sqlite::equivalent(&root.join("json"), &root.join("db"));
     assert_eq!(read(&root.join("json/summary.json"))["writes_changed"], 4);
 }
@@ -2156,3 +2162,6 @@ fn supplements_classify_effective_list_contracts_even_when_baseline_skipped() {
         }
     }
 }
+
+#[path = "wide.rs"]
+mod wide;

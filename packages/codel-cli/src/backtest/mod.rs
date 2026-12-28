@@ -1,8 +1,11 @@
 //! Record and Event file adapter. Only the private staging tree is mutable before publication.
+mod destination;
 mod input;
 mod output;
 mod saved;
 mod sqlite;
+mod terminal;
+mod wide;
 
 use codel::{
     backtest::{self, Comparison, Plan, Row, SCHEMA_VERSION},
@@ -12,7 +15,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -31,7 +34,7 @@ pub struct Options {
     /// Input contract under the policy root. Defaults to the saved path on replay, otherwise input-schema.yaml.
     #[arg(long)]
     input: Option<String>,
-    /// Version 1 Record or Event envelopes, one per line.
+    /// Wide .csv samples (id, as_of, facts and resource columns) or JSONL Records/Events.
     #[arg(long, value_name = "FILE", required_unless_present = "baseline_run")]
     dataset: Option<PathBuf>,
     /// Save the policy and exact inputs with a single-policy Event run for later comparison.
@@ -52,19 +55,22 @@ pub struct Options {
     /// Maximum concurrent Event or supplemented Record rows (1 to 64).
     #[arg(long,value_parser=clap::value_parser!(u8).range(1..=64))]
     workers: Option<u8>,
-    /// Store results in the existing JSON files or a read-only SQLite report.
-    #[arg(long, value_enum, default_value = "jsonl")]
+    /// Write a SQLite report or separate JSON and JSONL files.
+    #[arg(long, value_enum, default_value = "sqlite")]
     output_format: output::Format,
-    /// New directory for the completed result.
+    /// Directory for the completed result. Must be new unless --overwrite is set.
     #[arg(long, value_name = "DIR")]
     output: PathBuf,
+    /// Replace an existing backtest report only after the new run succeeds.
+    #[arg(long)]
+    overwrite: bool,
     /// Independent rows (default) or sequential simulation with private State.
     #[arg(long,default_value="independent",value_parser=["independent","continuous"])]
     mode: String,
     /// Complete snapshot immediately before the first Event, or 'empty' for a cold start.
     #[arg(long, value_name = "FILE|empty")]
     initial_state: Option<PathBuf>,
-    /// Offline candidate Catalog snapshot, also used for the baseline unless overridden.
+    /// Optional offline resource contracts. On replay the candidate inherits the saved Catalog.
     #[arg(long, value_name = "FILE")]
     catalog: Option<PathBuf>,
     /// Separate offline Catalog snapshot for the baseline.
@@ -73,14 +79,34 @@ pub struct Options {
     /// Emit JSONL progress on stderr.
     #[arg(long,value_parser=["jsonl"])]
     progress: Option<String>,
+    /// Print the terminal summary even when stdout is redirected.
+    #[arg(long, conflicts_with = "json")]
+    summary: bool,
+    /// Print only the JSON receipt (default when stdout is redirected).
+    #[arg(long)]
+    json: bool,
 }
 
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 
-pub fn fail(error: Error) -> ! {
+pub fn fail(error: Error, options: Option<&Options>) -> ! {
     let mut diagnostic = json!({"schema_version":SCHEMA_VERSION,"type":"error","stage":error.operation,"code":error.code});
+    if error.code == "E_OUTPUT" && !error.source.is_empty() {
+        if options.is_some_and(|o| !o.json && o.progress.is_none()) && io::stderr().is_terminal() {
+            eprintln!("error[E_OUTPUT] {}", error.message);
+            std::process::exit(1);
+        }
+        diagnostic["output"] = json!(error.source);
+        diagnostic["message"] = json!(error.message);
+    }
     if error.code == "E_DATASET" && !error.source.is_empty() {
         diagnostic["file"] = json!(error.source);
+        if let Some(span) = error.span {
+            if span.column > 0 {
+                diagnostic["column"] = json!(span.column);
+            }
+            diagnostic["message"] = json!(error.message);
+        }
     }
     if let Ok(line) = error.field.parse::<usize>() {
         if line > 0 {
@@ -121,7 +147,7 @@ impl Context<'_> {
     }
 }
 
-pub fn execute(options: Options) -> Result<Value> {
+pub fn execute(options: &Options) -> Result<String> {
     for signal in [libc::SIGINT, libc::SIGTERM] {
         // SAFETY: the handler only stores into a process-lifetime atomic.
         unsafe {
@@ -129,7 +155,7 @@ pub fn execute(options: Options) -> Result<Value> {
         }
         .map_err(|_| err("E_SIGNAL", "cannot install cancellation handler").stage("validate"))?;
     }
-    run(&options, &|| CANCELLED.load(Ordering::Relaxed), &|event| {
+    run(options, &|| CANCELLED.load(Ordering::Relaxed), &|event| {
         eprintln!("{event}")
     })
 }
@@ -138,7 +164,7 @@ fn run(
     options: &Options,
     cancelled: &(dyn Fn() -> bool + Sync),
     emit: &dyn Fn(Value),
-) -> Result<Value> {
+) -> Result<String> {
     let start = std::time::Instant::now();
     let executed_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -169,9 +195,7 @@ fn run(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    if options.output.try_exists().map_err(output_error)? {
-        return Err(output_error(()));
-    }
+    let destination = destination::Target::prepare(options)?;
     let mut builder = tempfile::Builder::new();
     builder.prefix(".codel-backtest-").rand_bytes(20);
     #[cfg(unix)]
@@ -179,7 +203,12 @@ fn run(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
-    let staging = builder.tempdir_in(parent).map_err(output_error)?;
+    let staging = builder.tempdir_in(parent).map_err(|_| {
+        destination::problem(
+            &options.output,
+            "cannot be created. Check that its parent exists and is writable.",
+        )
+    })?;
     let id = staging.path().file_name().unwrap().to_string_lossy();
     let ctx = Context {
         id: &id,
@@ -263,6 +292,7 @@ fn run(
         options,
         &event_plan,
         &staging.path().join("rows.sqlite"),
+        archive.as_deref(),
     )?;
     let snapshot = options
         .initial_state
@@ -293,21 +323,41 @@ fn run(
             Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
         })
         .map_err(evaluation_error)?;
-    let progress = |done| ctx.progress("evaluate", done, Some(total));
+    let progress = |done: usize| {
+        if done == total || done.is_multiple_of(1024) {
+            ctx.progress("evaluate", done, Some(total));
+        }
+    };
     let write_error = |_| err("E_OUTPUT", "cannot write comparison").stage("evaluate");
     let mut samples = archive
         .as_ref()
+        .filter(|_| !dataset.csv)
         .map(|dir| File::create_new(dir.join("events.jsonl")).map(io::BufWriter::new))
         .transpose()
         .map_err(output_error)?;
     let reports = if dataset.events {
         let rows = rows.map(|bytes| {
-            let (raw, _) = bytes.map_err(evaluation_error)?;
+            let (raw, replies) = bytes.map_err(evaluation_error)?;
             if let Some(file) = &mut samples {
                 file.write_all(&raw).map_err(output_error)?;
             }
             let event = input::decode_event(input::row_value(&raw)?)?;
-            Ok(backtest::CheckedRow::from_event(event, &raw, &event_plan))
+            let row = backtest::CheckedRow::from_event(event, &raw, &event_plan);
+            match replies {
+                None => Ok(row),
+                Some(bytes) => {
+                    let frozen: wide::Frozen = serde_json::from_slice(&bytes).map_err(|_| {
+                        err("E_OUTPUT", "invalid frozen responses").stage("evaluate")
+                    })?;
+                    let row = row.with_sample_responses(frozen.responses)?;
+                    match frozen.candidate_facts {
+                        Some(facts) => {
+                            row.with_candidate_sample_facts(&facts, event_plan.candidate)
+                        }
+                        None => Ok(row),
+                    }
+                }
+            }
         });
         let sink = |row: &backtest::EventResult| {
             if let Some(run) = &mut saved {
@@ -394,6 +444,7 @@ fn run(
     }
     if let Some(mut file) = samples {
         file.flush().map_err(output_error)?;
+        file.get_ref().sync_all().map_err(output_error)?;
     }
     let baseline_run = saved.map(saved::Run::finish).transpose()?;
     ctx.progress("publish", written, Some(total));
@@ -426,6 +477,10 @@ fn run(
             manifest["evidence_tier"] = json!("continuous_scenario");
         }
     }
+    if dataset.csv {
+        manifest["dataset_format"] = json!("csv");
+        manifest["evidence_tier"] = json!("csv_scenario");
+    }
     if let Some(info) = dataset.extra {
         manifest["supplement_sha256"] = json!(info.digest);
         manifest["supplement_rows"] = json!(info.rows);
@@ -455,10 +510,14 @@ fn run(
     manifest["duration_ms"] = json!(start.elapsed().as_millis());
     write_json(&result.join("manifest.json"), &manifest).map_err(output_error)?;
     ctx.check("publish")?;
-    publish(&result, &options.output).map_err(output_error)?;
+    destination.publish(&result, &ctx)?;
+    if options.summary || (!options.json && io::stdout().is_terminal()) {
+        return Ok(terminal::render(&reports, options, start.elapsed()));
+    }
     Ok(
         json!({"schema_version":SCHEMA_VERSION,"status":"completed","run_id":id,
-        "manifest":options.output.join("manifest.json")}),
+        "manifest":options.output.join("manifest.json")})
+        .to_string(),
     )
 }
 
