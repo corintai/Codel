@@ -11,7 +11,7 @@ to apply and what action to request. Run the same policy in the CLI and
 your application to decide whether to approve a loan, challenge a login
 or let an agent spend a budget.
 
-[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [CLI test cases](#try-codel-in-your-terminal) · [Backtesting](docs/cli/backtesting.md#backtest-a-policy-change) · [Web Playground](#try-codel-playground) · [Plugins](#edit-drools-rules-with-codel) · [Documentation](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
+[Install](#install-the-cli) · [First decision](#run-your-first-decision) · [CLI Examples](#try-codel-in-your-terminal) · [Backtesting](docs/cli/backtesting.md#backtest-a-policy-change) · [Playground](#try-codel-playground) · [Plugins](#edit-drools-rules-with-codel) · [Docs](docs/README.md) · [Specification](spec/README.md) · [简体中文](docs/guides/quickstart-zh.md)
 
 <a id="why-codel"></a>
 

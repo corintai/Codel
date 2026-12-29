@@ -2,7 +2,7 @@
   "api": 1,
   "examples": {
     "policies/agent-governance/actions/inference.yaml": "82c6da1e5e2f2d25daf43af9a28af937fcb88a3fdab00ecc3024ed1e5f62d2ff",
-    "policies/agent-governance/features/inference.yaml": "f3f3c0716e5d72e36ec68e17c10e7d50c4bb7931fba9f83369a7a576c0f2ccbe",
+    "policies/agent-governance/features/inference.yaml": "953ba01659da9dd2203dc2b1e1fe1afe6d6530ef9a1b43387ba232e73385dc43",
     "policies/agent-governance/features/purchase-balance.yaml": "be345086e80c9ded656ce5dec77663a419cc2b6b56e86511ab83c7e8280098a1",
     "policies/agent-governance/input-schema.yaml": "1f74844ee223d3b55ec27cd9ca9a010326c72ee7576939d342530e30ce6a6ffa",
     "policies/agent-governance/pipelines/agent.yaml": "b48c3730e189a6697d143352cbd1517ecb42ece9b83ac4e84524fe7e040e8088",

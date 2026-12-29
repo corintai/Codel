@@ -7,7 +7,7 @@
 
 Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你和 AI 智能体都可以用 YAML 编写策略，指定要获取哪些数据、应用哪些规则，以及请求执行哪些动作。同一份策略可以在命令行和应用中运行，用来判断是否批准贷款、登录时是否需要额外验证，或是否允许智能体动用预算。
 
-[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 测试用例](#在终端体验-codel) · [策略回测](../cli/backtesting-zh.md) · [Web 体验](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
+[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 示例](#在终端体验-codel) · [策略回测](../cli/backtesting-zh.md) · [体验区](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
 
 <a id="为什么选择-codel"></a>
 
