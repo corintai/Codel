@@ -6,7 +6,7 @@ fn program(method: &str, field: &str, condition: &str) -> Program {
     named_program("metric", method, field, condition)
 }
 fn named_program(name: &str, method: &str, field: &str, condition: &str) -> Program {
-    aggregate_program(name, method, field, condition, "window: 1m")
+    aggregate_program(name, method, field, condition, "window: 1min")
 }
 
 fn aggregate_program(
@@ -366,7 +366,7 @@ registry: [{when: "true", pipeline: p}]
 feature:
   - id: metric
     from: attempts
-    aggregate: {method: METHOD, field: FIELD, where: uid == facts.uid, window: 1m}
+    aggregate: {method: METHOD, field: FIELD, where: uid == facts.uid, window: 1min}
 pipeline:
   id: p
   decision:
@@ -826,7 +826,7 @@ fn prepared_sql_resolves_on_first_read_and_reuses_the_pool() {
     assert_eq!(run().unwrap()["set"]["value"], 0);
 }
 
-fn grouped(rt: &Runtime, window: &str) -> Program {
+fn grouped(rt: &Runtime, total: &str, window: &str) -> Program {
     let doc = r#"codel: "0.1"
 registry: [{when: "true", pipeline: p}]
 feature_group:
@@ -836,7 +836,7 @@ feature_group:
       where: {all: [uid == facts.uid, status == facts.status]}
     feature:
       - id: total
-        aggregate: {method: SUM, field: amount, window: 1m}
+        aggregate: {method: SUM, field: amount, window: TOTAL}
       - id: average
         aggregate: {method: AVG, field: amount, window: WINDOW}
 pipeline:
@@ -849,6 +849,7 @@ pipeline:
     - default: true
       results: {outcome: PASS, set: {a: "${feature.total}", b: "${feature.average}"}}
 "#
+    .replace("TOTAL", total)
     .replace("WINDOW", window);
     let input = "name: demo\nfields: {uid: {type: STRING, required: true}, status: {type: STRING, required: true}}";
     let p = codel_compiler::compile(&["registry.yaml"], input, |_| Ok(doc.clone())).unwrap();
@@ -871,7 +872,7 @@ fn sqlite_lazy_scans_are_bounded_and_request_local() {
     db.execute_batch(DDL).unwrap();
     std::env::set_var("CODEL_SQLITE_LAZY", format!("sqlite://{}", path.display()));
     let rt = runtime("sqlite", "main", "CODEL_SQLITE_LAZY", false);
-    let p = grouped(&rt, "1m");
+    let p = grouped(&rt, "1min", "1min");
     let trace = QueryTrace::default();
     let provider = rt.evaluation_with_trace(
         std::time::UNIX_EPOCH + Duration::from_secs(120),
@@ -908,7 +909,7 @@ fn sqlite_lazy_scans_are_bounded_and_request_local() {
     assert_eq!(trace.physical_queries(), 3);
     assert_eq!(trace.reused_scans(), 2);
     assert_eq!(
-        run(&grouped(&rt, "2m"), "x", 2),
+        run(&grouped(&rt, "1min", "2min"), "x", 2),
         json!({"a":12,"b":111.0/4.0})
     );
     assert_eq!(trace.physical_queries(), 5);
@@ -920,6 +921,28 @@ fn sqlite_lazy_scans_are_bounded_and_request_local() {
     assert_eq!(run(&p, "many", 2), json!({"a":4097,"b":1.0}));
     assert_eq!(trace.physical_queries(), 7);
     assert_eq!(trace.reused_scans(), 2);
+    let current = "{calendar: 3mo}";
+    let equivalent = "{type: CALENDAR, size: 3, unit: MONTH}";
+    let completed = "{calendar: 3mo, include_current: false}";
+    let totals = run(&grouped(&rt, current, equivalent), "x", 2);
+    assert_eq!(totals["a"], 111);
+    assert_eq!(trace.physical_queries(), 8);
+    assert_eq!(trace.reused_scans(), 3);
+    // A value in the earliest completed month belongs only to the second scan.
+    let mixed = grouped(&rt, current, completed);
+    let start = codel_engine::WindowBounds::resolve(mixed.queries["average"].window.unwrap(), 120)
+        .unwrap()
+        .start;
+    db.execute(
+        "INSERT INTO attempts VALUES ('a', 'x', ?1, 'failed', 17, NULL, NULL)",
+        [start],
+    )
+    .unwrap();
+    let distinct = run(&mixed, "x", 2);
+    assert_eq!(distinct["a"], 111);
+    assert_eq!(distinct["b"], 17.0);
+    assert_eq!(trace.physical_queries(), 10);
+    assert_eq!(trace.reused_scans(), 3);
 }
 
 #[test]
@@ -940,7 +963,7 @@ fn sqlite_snapshot_shared_without_merging_logical_filters() {
             "fields":{"uid":"STRING","occurred":"INTEGER","status":"STRING","amount":"INTEGER"},
             "aggregate":{"dimensions":["uid"],"methods":["SUM","AVG"]}}}}]}),
     );
-    let p = grouped(&rt, "2m");
+    let p = grouped(&rt, "1min", "2min");
     let trace = QueryTrace::default();
     let provider = rt.evaluation_with_trace(
         std::time::UNIX_EPOCH + Duration::from_secs(120),
@@ -1015,7 +1038,7 @@ fn sqlite_reductions_validate_hidden_values_and_prioritize_time_across_rows() {
             method,
             "amount",
             "status == facts.status",
-            "window: 1m\n      available_at: published",
+            "window: 1min\n      available_at: published",
         );
         check(&rt, &doc).unwrap();
         for (samples, code) in [
@@ -1623,4 +1646,42 @@ fn check_integer_boundaries(driver: &str, schema: &str, url: &str) {
             }
         }
     }
+}
+
+#[test]
+fn sqlite_calendar_period_cutoff_is_separate_from_publication() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("calendar.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT, status TEXT, amount INTEGER, occurred INTEGER, published INTEGER);").unwrap();
+    let rt = configured(
+        dir.path(),
+        json!({"provider":[{"id":"db","type":"sql","driver":"sqlite",
+        "default_schema":"main","url":format!("sqlite://{}",path.display()),
+        "feature_sources":{"attempts":{"append_only":true,"available_at":"published","timestamp":"occurred",
+        "fields":{"uid":"STRING","status":"STRING","amount":"INTEGER","occurred":"INTEGER","published":"INTEGER"},
+        "aggregate":{"dimensions":["uid"],"methods":["SUM"]}}}}]}),
+    );
+    let doc=aggregate_program("metric","SUM","amount","status == facts.status",
+        "window: {type: CALENDAR, size: 3, unit: MONTH, include_current: false}\n      available_at: published");
+    check(&rt, &doc).unwrap();
+    let at = 1778846400;
+    let bounds =
+        codel_engine::WindowBounds::resolve(doc.queries["metric"].window.unwrap(), at).unwrap();
+    for (when, published, n) in [
+        (bounds.start - 1, at, 1),
+        (bounds.start, at, 2),
+        (bounds.end - 1, at, 4),
+        (bounds.end, at, 8),
+        (bounds.start, at + 1, 16),
+    ] {
+        db.execute(
+            "INSERT INTO attempts VALUES ('x','ok',?1,?2,?3)",
+            [n, when, published],
+        )
+        .unwrap();
+    }
+    let record = codel_engine::execute(&doc, &rt, json!({"uid":"x","status":"ok"}), at, true);
+    assert_eq!(record.result.as_ref().unwrap()["set"]["value"], 6);
+    assert_eq!(codel_engine::replay(&doc, &record).unwrap(), record);
 }

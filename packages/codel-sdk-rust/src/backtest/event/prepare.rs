@@ -39,6 +39,7 @@ pub fn prepare_event_observations(
             request,
             as_of,
             plan.limits.clone(),
+            [],
             false,
             |calls| {
                 let mut responses = Vec::new();

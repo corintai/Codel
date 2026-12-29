@@ -134,10 +134,21 @@ fn regex_limit_counts_utf8_bytes() {
 
 #[test]
 fn time_windows_distinguish_months_and_minutes_and_check_overflow() {
-    assert_eq!(window_seconds("last_2m").unwrap(), 120);
-    assert_eq!(window_seconds("2mo").unwrap(), 60 * 86400);
+    assert_eq!(window_seconds("2min").unwrap(), 120);
+    assert!(window_seconds("2mo").is_err());
     assert_eq!(window_seconds("1w").unwrap(), 7 * 86400);
-    for window in ["0s", "-1d", "1.5h", "60", "2ms", "9223372036854775807w"] {
+    for window in [
+        "0s",
+        "01min",
+        "1m",
+        "1M",
+        "last_2min",
+        "-1d",
+        "1.5h",
+        "60",
+        "2ms",
+        "9223372036854775807w",
+    ] {
         assert_eq!(
             window_seconds(window).unwrap_err().code,
             "E_INVALID_STRUCTURE"

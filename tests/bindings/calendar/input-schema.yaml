@@ -1,0 +1,4 @@
+name: sample
+
+fields:
+  user_id: {type: STRING, required: true}

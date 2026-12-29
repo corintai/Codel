@@ -4,6 +4,12 @@
 use super::*;
 use std::borrow::Cow;
 
+/// Query identity contains dimension, filters and window_seconds, plus
+/// resolved boundaries only when the duration depends on the local calendar.
+pub(crate) fn query_arity(args: &serde_json::Map<String, Value>) -> usize {
+    3 + usize::from(args.contains_key("window_bounds"))
+}
+
 fn scalar_type(value: &Value) -> bool {
     matches!(
         value.as_str(),
@@ -122,7 +128,7 @@ impl Policy {
             }
         }
         if c.kind != "feature"
-            || c.args.as_object().is_none_or(|v| v.len() != 3)
+            || c.args.as_object().is_none_or(|v| v.len() != query_arity(v))
             || c.args.get("timestamp").is_some()
             || c.args.get("input_type").is_some()
         {

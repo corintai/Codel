@@ -175,13 +175,18 @@ impl StepPlan {
 pub struct FeatureQuery {
     pub entity: String,
     pub dimension: String,
-    pub window_seconds: Option<i64>,
+    pub window: Option<Window>,
     pub method: String,
     pub field: Option<String>,
     pub predicates: Vec<RowPredicate>,
 }
 
 impl FeatureQuery {
+    /// Fixed durations only. Calendar boundaries are resolved at evaluation time.
+    pub fn window_seconds(&self) -> Option<i64> {
+        self.window.and_then(Window::seconds)
+    }
+
     /// Resolve an alternate access key without changing the observation's
     /// declared dimension or its positional predicate operands.
     pub fn access_predicate(&self, allowed: impl Fn(&str) -> bool) -> Option<usize> {
@@ -479,24 +484,8 @@ pub fn filters(v: &V) -> &[V] {
         items(&w["all"])
     }
 }
-pub fn window_seconds(s: &str) -> Result<i64> {
-    let s = s.strip_prefix("last_").unwrap_or(s);
-    let (n, u) = s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()));
-    let mult = match u {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86400,
-        "w" => 604800,
-        "mo" => 2592000,
-        _ => 0,
-    };
-    n.parse::<i64>()
-        .ok()
-        .and_then(|i| i.checked_mul(mult))
-        .filter(|x| *x > 0)
-        .ok_or_else(|| err("E_INVALID_STRUCTURE", "invalid time window"))
-}
+mod window;
+pub use window::{window_seconds, Window, WindowUnit};
 
 mod strict_json;
 pub use strict_json::{check_unique_json, strict_json, strict_json_rows};

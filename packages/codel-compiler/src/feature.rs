@@ -125,12 +125,9 @@ fn event(out: &mut Object, op: &V, group: Option<&V>) -> Result<()> {
     }
     put(out, "percentile", op.get("percentile"));
 
-    let window = &op["window"];
-    put(
-        out,
-        "window",
-        window.get("size").or_else(|| op.get("window")),
-    );
+    if let Some(value) = op.get("window") {
+        out.insert("window".into(), Window::parse(value)?.normalized());
+    }
 
     let mut filters = predicates(&source["where"]).to_vec();
     let mut dimension = None;

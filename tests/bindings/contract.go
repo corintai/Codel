@@ -92,6 +92,20 @@ func incomparable(err error, reason string) bool {
 
 func main() {
 	{
+		windows, err := codel.Compile("examples/policies/fraud", nil)
+		check(err)
+		minute, err := windows.Inspect("feature.declines_10m")
+		check(err)
+		month, err := windows.Inspect("feature.payment_amount_previous_month")
+		check(err)
+		check(windows.Close())
+		if !strings.Contains(string(minute), "\"window_seconds\":600") ||
+			!strings.Contains(string(month), "\"calendar\":\"1mo\"") ||
+			!strings.Contains(string(month), "\"include_current\":false") {
+			panic("aggregate windows")
+		}
+	}
+	{
 		root := "packages/codel-sdk-python/examples/runtime-home/policy"
 		data, err := os.ReadFile("tests/bindings/devices.json")
 		check(err)
@@ -392,6 +406,19 @@ func main() {
 	}
 	fmt.Println(p.Revision)
 	if folder := os.Getenv("CODEL_TAPES"); folder != "" {
+		calendar, e := codel.Compile("tests/bindings/calendar", nil)
+		check(e)
+		raw, e := os.ReadFile(folder + "/calendar.json")
+		check(e)
+		var tape struct{ Result struct{ Ok json.RawMessage } }
+		check(json.Unmarshal(raw, &tape))
+		replayed, e := calendar.Replay(raw)
+		check(e)
+		assertDecision(replayed, tape.Result.Ok)
+		simulatedCalendar, e := calendar.Simulate(raw)
+		check(e)
+		assertDecision(simulatedCalendar, tape.Result.Ok)
+		check(calendar.Close())
 		q, e := codel.Compile("tests/bindings/numeric", nil)
 		check(e)
 		defer q.Close()

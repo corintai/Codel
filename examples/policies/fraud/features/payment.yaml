@@ -21,6 +21,22 @@ feature_group:
           field: amount_cents
           window: 1h
 
+      - id: payment_amount_3_calendar_months
+        aggregate:
+          method: SUM
+          field: amount_cents
+          window: {calendar: 3mo}
+
+      - id: payment_amount_previous_month
+        aggregate:
+          method: SUM
+          field: amount_cents
+          window:
+            type: CALENDAR
+            size: 1
+            unit: MONTH
+            include_current: false
+
 feature:
   - id: average_payment_1h
     expression: feature.payment_amount_1h / max(feature.payment_count_1h, 1)

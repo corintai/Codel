@@ -149,7 +149,7 @@ fn full_predicate_precedes_publication_and_event_time() {
         "'tag == facts.tags[0]', subject == facts.id",
     ] {
         for op in [
-            "aggregate: {method: COUNT, window: 1m",
+            "aggregate: {method: COUNT, window: 1min",
             "temporal: {method: TIME_SINCE, unit: MINUTES",
         ] {
             let body = r#"

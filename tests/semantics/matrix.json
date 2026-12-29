@@ -132,9 +132,9 @@
       "boundary": ["Exact integer limits", "tests/language.rs", "language::integer_arithmetic_matches_wide_oracle_and_replay"]
     },
     "feature.md#time-windows": {
-      "positive": ["Visible history", "tests/payments.rs", "payments::sqlite_history_to_final_payment_and_replay"],
-      "negative": ["Zero duration", "packages/codel-sdk-rust/tests/feature_groups.rs", "reject_ambiguous_overrides_duplicate_members_and_invalid_operators"],
-      "boundary": ["Cutoff and late arrival", "tests/payments.rs", "payments::late_arrival_does_not_change_the_recorded_cutoff"]
+      "positive": ["Calendar intervals and replay", "packages/codel-sdk-rust/tests/feature_groups.rs", "calendars_are_one_query_and_replay_the_recorded_interval"],
+      "negative": ["Ambiguous window syntax", "packages/codel-sdk-rust/tests/feature_groups.rs", "reject_obsolete_or_ambiguous_window_syntax"],
+      "boundary": ["Calendar cutoff and late publication", "packages/codel-runtime/src/tests/queries.rs", "tests::queries::sqlite_calendar_period_cutoff_is_separate_from_publication"]
     },
     "feature.md#aggregate-result-types": {
       "positive": ["Integer vs number", "packages/codel-sdk-rust/tests/conformance.rs", "aggregate_return_types_follow_the_input_even_for_whole_numbers"],

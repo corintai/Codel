@@ -217,6 +217,7 @@ fn evaluate_side(
         facts,
         row.as_of,
         plan.limits.clone(),
+        row.observations.iter().map(|item| &item.observation),
         true,
         |calls| {
             check(cancelled)?;

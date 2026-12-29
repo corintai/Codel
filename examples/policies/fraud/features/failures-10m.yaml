@@ -7,4 +7,4 @@ feature:
         all:
           - user_id == facts.user_id
           - status == "failed"
-      window: 10m
+      window: 10min

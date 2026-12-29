@@ -10,6 +10,7 @@ description = "Runtime and replay for Codel decision policies"
 exclude = ["tests/"]
 
 [dependencies]
+jiff = "1"
 codel-lang.workspace = true
 getrandom = "0.3"
 serde_json.workspace = true

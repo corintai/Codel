@@ -34,8 +34,11 @@ pub use codel_compiler::{
 pub use codel_engine::{
     generate_id, BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, IdKind,
     Metrics, Observation, OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
+    WindowBounds,
 };
-pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
+pub use codel_lang::{
+    err, strict_json, Error, FeatureQuery, Result, Window, WindowUnit, V as Value,
+};
 use codel_lang::{items, json, service_target};
 pub use engine::{
     CompilationCache, Engine, EngineBuilder, ReloadConfig, ReloadError, ReloadMode, ReloadStatus,
@@ -620,7 +623,19 @@ impl Policy {
                     .clone()),
             }
         };
-        let result = evaluate(&OrderedProvider(provider));
+        struct Tape<'a, F>(&'a [Observation], F);
+        impl<F: Fn(&Call) -> Result<Value> + Send + Sync> Provider for Tape<'_, F> {
+            fn recorded_observations(&self) -> &[Observation] {
+                self.0
+            }
+            fn call(&self, call: &Call) -> Result<Value> {
+                (self.1)(call)
+            }
+            fn parallel(&self, calls: &[Call]) -> Vec<Result<Value>> {
+                calls.iter().map(&self.1).collect()
+            }
+        }
+        let result = evaluate(&Tape(observations, provider));
         missing.into_inner().map_or(Ok(result), Err)
     }
     /// Verify the baseline before evaluating a different revision without live I/O.

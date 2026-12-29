@@ -38,7 +38,7 @@ const GROUP: &str = r#"feature_group:
         tags: [velocity]
         aggregate:
           method: COUNT
-          window: 10m
+          window: 10min
           where: status == "declined"
       - id: age_minutes
         temporal: {method: TIME_SINCE, unit: MINUTES}
@@ -84,7 +84,7 @@ fn group_only_import_has_independent_lazy_members_and_flat_provider_calls() {
     );
     assert_eq!(catalog.as_object().unwrap().len(), 1);
     let query = p.feature_query("declines_10m").unwrap();
-    assert_eq!(query.window_seconds, Some(600));
+    assert_eq!(query.window_seconds(), Some(600));
     assert!(trace.observations[0]
         .call
         .declaration
@@ -155,7 +155,7 @@ fn inline_and_block_predicates_produce_identical_observations() {
       method: COUNT
       available_at: published
       where: {all: [subject == facts.subject, tenant == facts.tenant, status == "declined"]}
-      window: {size: 10m}
+      window: {type: ROLLING, size: 10, unit: MINUTE}
 "#;
     let flat = r#"feature:
   - id: declines_10m
@@ -163,7 +163,7 @@ fn inline_and_block_predicates_produce_identical_observations() {
     aggregate:
       method: COUNT
       available_at: published
-      window: 10m
+      window: 10min
       where:
         all:
           - subject == facts.subject
@@ -243,8 +243,8 @@ fn operators_support_typed_lookups_empty_history_and_group_dependencies() {
 fn reject_ambiguous_overrides_duplicate_members_and_invalid_operators() {
     for invalid in [
         GROUP.replace("source:", "source:\n      timestamp: occurred_at"),
-        GROUP.replace("window: 10m", "window: {size: 10m, on: occurred_at}"),
-        GROUP.replace("window: 10m", "window: 0m"),
+        GROUP.replace("window: 10min", "window: {size: 10min, on: occurred_at}"),
+        GROUP.replace("window: 10min", "window: 0min"),
         GROUP.replace("method: COUNT", "method: UNKNOWN"),
         GROUP.replace("method: COUNT", "method: COUNT, from: other"),
         GROUP.replace("where:", "by:"),
@@ -289,4 +289,66 @@ fn reject_ambiguous_overrides_duplicate_members_and_invalid_operators() {
     assert_eq!(error.code, "E_INVALID_GRAPH");
     assert_eq!(error.source, "history.yaml");
     assert_eq!(error.field, "/feature_group/0/feature/1");
+}
+
+#[test]
+fn calendars_are_one_query_and_replay_the_recorded_interval() {
+    let facts = json!({"subject":"a","tenant":"t"});
+    let at = 1778846400;
+    for spelling in [
+        "{calendar: 3mo, include_current: false}",
+        "{type: CALENDAR, size: 3, unit: MONTH, include_current: false}",
+    ] {
+        let p = compile(&GROUP.replace("window: 10min", &format!("window: {spelling}"))).unwrap();
+        let mut record = p.record(facts.clone(), at, &|c: &Call| {
+            let bounds = &c.args["window_bounds"];
+            let start = bounds["start"].as_i64().unwrap();
+            let end = bounds["end"].as_i64().unwrap();
+            assert!(start < end && end < at);
+            assert_eq!(
+                c.declaration["window"],
+                json!({"calendar": "3mo", "include_current": false})
+            );
+            let rows = [
+                (start - 1, at),
+                (start, at),
+                (end - 1, at),
+                (end, at),
+                (start, at + 1),
+            ]
+            .map(|(event, pub_at)| {
+                json!({
+                    "subject": "a", "tenant": "t", "status": "declined",
+                    "occurred": event, "published": pub_at
+                })
+            });
+            Ok(json!({"timestamp": "occurred", "rows": rows}))
+        });
+        assert_eq!(record.result.as_ref().unwrap()["outcome"], "REVIEW");
+        assert_eq!(p.replay(&record).unwrap(), record);
+        record.observations[0].call.args["window_bounds"]["end"] = json!(at);
+        assert_eq!(p.replay(&record).unwrap_err().code, "E_REPLAY");
+    }
+}
+#[test]
+fn reject_obsolete_or_ambiguous_window_syntax() {
+    for w in [
+        "1m",
+        "1M",
+        "last_10min",
+        "01min",
+        "{size: 1h}",
+        "{calendar: 1h}",
+        "{type: ROLLING, size: 1, unit: DAY, include_current: true}",
+        "{type: CALENDAR, size: 1, unit: HOUR}",
+        "{calendar: 1d, timezone: UTC}",
+        "{calendar: 1d, size: 2, unit: MONTH}",
+        "{size: 0, unit: MINUTE}",
+        "{size: 1, unit: MINUTES}",
+    ] {
+        assert!(
+            compile(&GROUP.replace("window: 10min", &format!("window: {w}"))).is_err(),
+            "{w}"
+        );
+    }
 }

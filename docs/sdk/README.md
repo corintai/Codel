@@ -21,6 +21,26 @@ Java and Go bindings are available as source. Run these examples from the
 two requests. The second argument is the evaluation timestamp in Unix
 seconds. Expect approval for 99 and review for 100.
 
+## Aggregate windows
+
+All SDKs load the same [window syntax](../../spec/0.1/feature.md#time-windows)
+from YAML. Pass the evaluation instant as usual. For example, compare
+`window: 3mo` with `window: {calendar: 3mo}` in a policy evaluated on May 15.
+The former starts February 15 and the latter March 1. Calendar calculations
+use the engine host's local zone. Rebuild the native library with the SDK.
+
+Rust providers can inspect `FeatureQuery.window` as `Option<Window>`.
+`window_seconds()` returns seconds only for fixed rolling windows. For
+calendar periods and rolling months, quarters and years use the resolved
+`args.window_bounds.start` (inclusive) and `end` (exclusive) in Unix seconds.
+Here `args.window_seconds` is null. Preserve the complete bounds object in
+recordings, including offsets at evaluation, start and end. Replay checks
+those bounds using the recorded offsets even on a host in a different zone.
+Simulation and backtesting also use recorded boundaries for the same feature,
+source, window and evaluation instant. Other call arguments still need to
+match before an observation can supply a result. A changed window requires
+matching evidence of its own. Recording a fresh request uses the local zone.
+
 ## Resource configuration
 
 For policies that use external providers, supply a trusted `resources.yaml`

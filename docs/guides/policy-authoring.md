@@ -327,6 +327,19 @@ reads the amount from `facts` and looks up the available balance by
 `budget_id`. The host handles `SUBMIT_PURCHASE` and rechecks the
 balance in the transaction that reserves funds.
 
+### Choosing a history window
+
+Ask whether the business rule resets at a boundary. Use `window: 7d` for
+the last 168 hours and `window: {calendar: 1w}` for this week so far.
+For monthly reporting, compare the [payment features](../../examples/policies/fraud/features/payment.yaml).
+The three-month total includes this month. The previous-month total excludes it.
+Keep the server time zone consistent across replicas.
+
+When migrating, change `10m` to `10min` and remove `last_`. Replace
+`{size: 1h}` with `1h` or `{size: 1, unit: HOUR}`. To preserve a historical
+fixed 30-day month, change `3mo` to `90d`. Revalidate and record new
+fixtures under the new policy version.
+
 ### Changing a threshold or a window
 
 The [login rules](../../examples/policies/fraud/rules/account-takeover.yaml)
@@ -342,7 +355,7 @@ unblocked device, five failures should now produce `APPROVE`. Six should
 still trigger `REVIEW` and `CHALLENGE_LOGIN`.
 
 **Extend the window from ten minutes to 30.** Check that the provider
-can supply 30 minutes of history. Define `failures_30m` with a `30m` window
+can supply 30 minutes of history. Define `failures_30m` with a `30min` window
 and update both the Rule and the [Pipeline](../../examples/policies/fraud/pipelines/account-takeover.yaml)
 that returns the count. Keep the original Feature if other callers need
 it. In the [offline cases](../../examples/test/fraud/account-takeover/fixtures.json),

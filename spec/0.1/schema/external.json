@@ -55,7 +55,18 @@
           "enum": ["COUNT", "SUM", "AVG", "MIN", "MAX", "DISTINCT", "STDDEV", "MEDIAN", "PERCENTILE"]
         },
         "field": {"$ref": "common.json#/definitions/text"},
-        "window": {"type": "string", "pattern": "^(last_)?[1-9][0-9]*(s|m|h|d|w|mo)(?![\\s\\S])"},
+        "window": {
+          "oneOf": [
+            {"type": "string", "pattern": "^[1-9][0-9]*(s|min|h|d|w|mo|q|y)(?![\\s\\S])"},
+            {
+              "type": "object", "additionalProperties": false, "required": ["calendar"],
+              "properties": {
+                "calendar": {"type": "string", "pattern": "^[1-9][0-9]*(d|w|mo|q|y)(?![\\s\\S])"},
+                "include_current": {"type": "boolean"}
+              }
+            }
+          ]
+        },
         "percentile": {"type": "integer", "minimum": 0, "maximum": 100}
       },
       "required": ["id", "type", "method", "from", "dimension", "dimension_value"],

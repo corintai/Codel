@@ -230,7 +230,7 @@ feature:
         all:
           - subject == facts.subject
           - status == "declined"
-      window: 10m
+      window: 10min
 ```
 
 Check `feature_sources.card_attempts.timestamp` in the Catalog to see
@@ -255,7 +255,7 @@ feature_group:
         aggregate:
           method: COUNT
           where: status == "declined"
-          window: 10m
+          window: 10min
 
       - id: attempts_1h
         aggregate:
