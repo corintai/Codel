@@ -10,6 +10,17 @@ description = "Configurable resource bindings for the Codel SDK"
 exclude = ["tests/"]
 
 [features]
+all-connectors = ["postgres", "mysql", "risingwave", "clickhouse", "redis", "neo4j", "kafka", "rabbitmq", "remote-files", "model-xgboost", "model-lightgbm"]
+postgres = ["codel-connectors/postgres"]
+mysql = ["codel-connectors/mysql"]
+risingwave = ["codel-connectors/risingwave"]
+clickhouse = ["codel-connectors/clickhouse"]
+redis = ["codel-connectors/redis"]
+neo4j = ["codel-connectors/neo4j"]
+kafka = ["dep:rskafka", "dep:chrono"]
+rabbitmq = []
+model-xgboost = ["codel-inference/model-xgboost"]
+model-lightgbm = ["codel-inference/model-lightgbm"]
 remote-files = ["file-s3", "file-gcs", "file-oss", "file-sftp", "file-hdfs"]
 file-s3 = ["codel-connectors/file-s3"]
 file-gcs = ["codel-connectors/file-gcs"]
@@ -33,6 +44,6 @@ regex.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rskafka = { version = "0.6", default-features = false }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rskafka = { optional = true, version = "0.6", default-features = false }
+chrono = { optional = true, version = "0.4", default-features = false, features = ["clock"] }
 tempfile = "3"

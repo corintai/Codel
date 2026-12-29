@@ -1,5 +1,5 @@
 state:
   - id: strikes
-    description: "按作者累计连续命中的完整检测，检测通过清零，覆盖不足时不变。"
+    description: "Count consecutive flagged submissions per author. Reset on a clean scan and keep the count if coverage is incomplete."
     from: agent_counters
     key: facts.author_id

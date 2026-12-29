@@ -1,6 +1,6 @@
 //! Synchronous JSON ABI. Handles are process-local and never reused.
 use codel::{err, Call, Engine, Record, Result, Snapshot, Value};
-use serde_json::json;
+use serde_json::{json, value::RawValue};
 use std::{
     collections::BTreeMap,
     ffi::{c_char, c_void, CStr, CString},
@@ -68,6 +68,7 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
         Some("E_STATE_ROUTE") if commit => {
             Err(err("E_STATE_ROUTE", "State writes span multiple providers"))
         }
+        Some("E_PROVIDER_BUSY") => Err(err("E_PROVIDER_BUSY", "provider busy")),
         Some("E_FEATURE_FRESHNESS") => Err(err(
             "E_FEATURE_FRESHNESS",
             "cannot verify feature freshness",
@@ -81,7 +82,6 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
         )),
         Some("E_EXECUTION_LIMIT") => Err(err("E_EXECUTION_LIMIT", "provider budget exhausted")),
         Some("E_LIST_UNAVAILABLE") => Err(err("E_LIST_UNAVAILABLE", "List unavailable")),
-        Some("E_PROVIDER_BUSY") => Err(err("E_PROVIDER_BUSY", "provider busy")),
         _ => Err(err("E_PROVIDER", "provider failed")),
     }
 }
@@ -112,7 +112,13 @@ fn emit(id: u32, step: codel::Progress) -> Result<Value> {
         }
     }
 }
-fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Value> {
+fn dispatch(
+    mut req: Value,
+    raw: &[u8],
+    input: Option<&RawValue>,
+    cb: Option<Callback>,
+    context: usize,
+) -> Result<Value> {
     let op = req["op"].as_str().ok_or_else(bad)?.to_owned();
     if op == "spec" {
         return Ok(codel::spec::FILES
@@ -339,37 +345,75 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             return Err(bad());
         }
         let journal = std::path::Path::new(req["journal"].as_str().ok_or_else(bad)?);
-        let request_id = match req.get("request_id") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(value.as_str().ok_or_else(bad)?),
+        let identity = |field: &str| {
+            req.get(field)
+                .filter(|v| !v.is_null())
+                .map(|v| v.as_str().ok_or_else(bad))
+                .transpose()
         };
-        if op == "action_status" {
-            return codel::Runtime::action_status(journal, request_id);
+        let request_id = identity("request_id")?;
+        let execution_id = identity("execution_id")?;
+        if execution_id.is_some() && (request_id.is_some() || op == "dispatch") {
+            return Err(bad());
         }
-        let request_id = request_id.ok_or_else(bad)?;
+        let key = request_id.or(execution_id);
         if op == "abandon_action" {
-            return codel::Runtime::abandon_action(journal, request_id);
+            return codel::Runtime::abandon_action(journal, key.ok_or_else(bad)?);
+        }
+        if op == "action_status" {
+            return codel::Runtime::action_status(journal, key);
         }
         let rt = runtime
             .as_ref()
             .ok_or_else(|| err("E_BINDING", "Action delivery requires managed bindings"))?;
         if op == "recover_actions" {
-            return rt.recover_actions(journal, request_id);
+            return rt.recover_actions(journal, key.ok_or_else(bad)?);
         }
+        let as_of = req["as_of"].as_i64().ok_or_else(bad)?;
         return policy.dispatch(
-            req["facts"].clone(),
-            req["as_of"].as_i64().ok_or_else(bad)?,
+            policy.parse_facts(input.ok_or_else(bad)?.get().as_bytes())?,
+            as_of,
             rt,
             request_id,
             journal,
         );
     }
-    if op == "replay" {
-        let tape: Record = match req["record"].take() {
-            Value::String(raw) => codel::strict_json(raw.as_bytes()).map_err(|_| bad())?,
-            value => serde_json::from_value(value).map_err(|_| bad())?,
+    if op == "check_catalog" {
+        let catalog = codel::ResourceCatalog::try_from(req["catalog"].take())?;
+        policy.check_catalog(&catalog)?;
+        return Ok(json!(catalog.revision()));
+    }
+    if matches!(op.as_str(), "replay" | "simulate") {
+        let bound;
+        let policy = if let Some(catalog) = req.get_mut("catalog").filter(|c| !c.is_null()) {
+            bound = policy.with_catalog(&codel::ResourceCatalog::try_from(catalog.take())?)?;
+            &bound
+        } else {
+            policy
         };
-        return policy.replay(&tape)?.result;
+        let record = req["record"].take();
+        let (tape, bytes, path): (Record, &[u8], &[&str]) = match &record {
+            Value::String(text) => (
+                codel::strict_json(text.as_bytes()).map_err(|_| bad())?,
+                text.as_bytes(),
+                &["facts"],
+            ),
+            _ => (
+                serde_json::from_value(record).map_err(|_| bad())?,
+                raw,
+                &["record", "facts"],
+            ),
+        };
+        if op == "replay" {
+            policy.check_record_numbers(bytes, path, &tape)?;
+        } else {
+            policy.check_request_numbers(bytes, path)?;
+        }
+        return if op == "simulate" {
+            policy.simulate_record(&tape)?.result
+        } else {
+            policy.replay(&tape)?.result
+        };
     }
     let as_of = req["as_of"].as_i64().ok_or_else(bad)?;
     let provider = |call: &Call| {
@@ -390,7 +434,39 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
         Some(runtime) => runtime,
         None => &callback,
     };
-    let facts = req["facts"].take();
+    let input = input.ok_or_else(bad)?.get();
+    if op == "execute_batch" {
+        let rows: Vec<&RawValue> = serde_json::from_str(input).map_err(|_| bad())?;
+        let mut batch = Vec::with_capacity(rows.len());
+        for (index, row) in rows.into_iter().enumerate() {
+            match policy.parse_facts(row.get().as_bytes()) {
+                Ok(value) => batch.push(value),
+                Err(mut error) => {
+                    // A lexical rejection is a row error. Preserve earlier commits
+                    // and give any earlier evaluation failure precedence.
+                    if !batch.is_empty() {
+                        policy.execute_batch(batch, as_of, provider)?;
+                    }
+                    error.message = format!("batch[{index}] {}", error.message);
+                    return Err(error);
+                }
+            }
+        }
+        return policy
+            .execute_batch(batch, as_of, provider)
+            .map(Value::Array);
+    }
+    let input = input.as_bytes();
+    let facts = match policy.parse_facts(input) {
+        Ok(value) => value,
+        Err(_) if matches!(op.as_str(), "record" | "record_json" | "record_detailed") => {
+            let tape = policy
+                .rejected_input_with_trace(input, as_of, op != "record_detailed")?
+                .into();
+            return record_response(&op, &req, tape, codel::ExecutionDetails::empty());
+        }
+        Err(e) => return Err(e),
+    };
     match op.as_str() {
         "start" if runtime.is_some() => {
             struct Guarded<'a, P: codel::Provider> {
@@ -410,8 +486,8 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
                 fn prepare_call(&self, c: &Call) -> Result<()> {
                     self.inner.prepare_call(c)
                 }
-                fn check_action(&self, name: &str, to: Option<&str>, params: &Value) -> Result<()> {
-                    self.inner.check_action(name, to, params)
+                fn validate_action(&self, to: &str, intent: &Value) -> Result<()> {
+                    self.inner.validate_action(to, intent)
                 }
             }
             let rt = runtime.as_ref().ok_or_else(bad)?;
@@ -425,42 +501,114 @@ fn dispatch(mut req: Value, cb: Option<Callback>, context: usize) -> Result<Valu
             Ok(json!({"result":policy.execute(facts,as_of,&guarded)?}))
         }
         "start" => emit(id, policy.start(facts, as_of, Default::default(), false)),
-        "execute_batch" => {
-            let Value::Array(batch) = facts else {
-                return Err(bad());
-            };
-            policy
-                .execute_batch(batch, as_of, provider)
-                .map(Value::Array)
-        }
         "execute" => policy.execute(facts, as_of, provider),
+        "execute_response" if req["trace"] != true => {
+            if req.get("trace").is_some_and(|v| !v.is_boolean()) {
+                return Err(bad());
+            }
+            policy.execute_response(facts, as_of, provider)
+        }
+        "record_detailed" | "execute_response" => {
+            let execution = (op == "execute_response")
+                .then(codel::Execution::new)
+                .transpose()?;
+            let (mut record, details) = match runtime.as_ref() {
+                Some(rt) => {
+                    let proofs = codel::Proofs::default();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    let (record, details) = policy.record_detailed(
+                        facts,
+                        as_of,
+                        &rt.evaluation(std::time::SystemTime::now(), deadline, Some(&proofs)),
+                    );
+                    (
+                        rt.attach_evidence(record, proofs.into_inner().map_err(|_| bad())?),
+                        details,
+                    )
+                }
+                None => {
+                    let (record, details) = policy.record_detailed(facts, as_of, provider);
+                    (record.into(), details)
+                }
+            };
+            policy.retain_record_numbers(&mut record.record, input)?;
+            if let Some(execution) = execution {
+                return policy.decision_response(execution, &record.record, details);
+            }
+            record_response(&op, &req, record, details)
+        }
         "record" | "record_json" => {
-            let tape = match runtime.as_ref() {
+            let mut tape = match runtime.as_ref() {
                 Some(rt) => policy.record_runtime(facts, as_of, rt),
                 None => policy.record(facts, as_of, provider).into(),
             };
-            if op == "record_json" {
-                serde_json::to_string(&tape)
-                    .map(Value::String)
-                    .map_err(|_| bad())
-            } else {
-                Ok(json!(tape))
-            }
+            policy.retain_record_numbers(&mut tape.record, input)?;
+            record_response(&op, &req, tape, Default::default())
         }
         _ => Err(bad()),
     }
+}
+
+fn record_response(
+    op: &str,
+    req: &Value,
+    record: codel::RuntimeRecord,
+    details: codel::ExecutionDetails,
+) -> Result<Value> {
+    let tape = if op == "record_json" || (op == "record_detailed" && req["raw"] == true) {
+        Value::String(serde_json::to_string(&record).map_err(|_| bad())?)
+    } else {
+        json!(record)
+    };
+    if op != "record_detailed" {
+        return Ok(tape);
+    }
+    Ok(json!({"record": tape, "details": {
+        "pipeline": details.pipeline, "features": details.features,
+        "summary": details.summary, "truncated": details.truncated
+    }}))
 }
 /// # Safety
 /// Use the supplied sink only within its callback. Response must be valid NUL-terminated UTF-8 JSON.
 #[no_mangle]
 pub unsafe extern "C" fn codel_reply(sink: *mut c_void, response: *const c_char) {
-    let _ = std::panic::catch_unwind(|| {
-        if !sink.is_null() && !response.is_null() {
-            *sink.cast::<Option<Value>>() =
-                codel::strict_json(CStr::from_ptr(response).to_bytes()).ok();
-        }
-    });
+    if !sink.is_null() && !response.is_null() {
+        *sink.cast::<Option<Value>>() =
+            codel::strict_json(CStr::from_ptr(response).to_bytes()).ok();
+    }
 }
+
+// Validate the whole wire format, including duplicate keys, before
+// dispatch. Delay only request numbers until the handle and operation
+// have been checked and the correct input contract is known.
+fn decode_request(raw: &[u8]) -> Result<(Value, Option<Box<RawValue>>)> {
+    let mut fields: BTreeMap<String, Box<RawValue>> = codel::strict_json(raw).map_err(|_| bad())?;
+    let op: String =
+        serde_json::from_str(fields.get("op").ok_or_else(bad)?.get()).map_err(|_| bad())?;
+    let facts = if matches!(
+        op.as_str(),
+        "execute_batch"
+            | "execute"
+            | "execute_response"
+            | "record"
+            | "record_json"
+            | "record_detailed"
+            | "dispatch"
+            | "start"
+    ) {
+        let input = fields.remove("facts").ok_or_else(bad)?;
+        // Validate the envelope before decoding any request numbers.
+        let start = if op == "execute_batch" { '[' } else { '{' };
+        if !input.get().starts_with(start) {
+            return Err(bad());
+        }
+        Some(input)
+    } else {
+        None
+    };
+    Ok((serde_json::to_value(fields).map_err(|_| bad())?, facts))
+}
+
 /// # Safety
 /// Request must be NUL-terminated and callback must obey codel.h. Release the returned pointer once.
 #[no_mangle]
@@ -473,8 +621,9 @@ pub unsafe extern "C" fn codel_invoke(
         if request.is_null() {
             return Err(bad());
         }
-        let req = codel::strict_json(CStr::from_ptr(request).to_bytes()).map_err(|_| bad())?;
-        dispatch(req, cb, context)
+        let raw = CStr::from_ptr(request).to_bytes();
+        let (req, input) = decode_request(raw)?;
+        dispatch(req, raw, input.as_deref(), cb, context)
     })
     .unwrap_or_else(|_| Err(err("E_SDK", "SDK failure")));
     let wire = match response {
@@ -489,11 +638,9 @@ pub unsafe extern "C" fn codel_invoke(
 /// Only free a live pointer returned by codel_invoke, at most once.
 #[no_mangle]
 pub unsafe extern "C" fn codel_free(ptr: *mut c_char) {
-    let _ = std::panic::catch_unwind(|| {
-        if !ptr.is_null() {
-            drop(CString::from_raw(ptr))
-        }
-    });
+    if !ptr.is_null() {
+        drop(CString::from_raw(ptr))
+    }
 }
 
 #[cfg(test)]
@@ -501,7 +648,11 @@ mod tests {
     use super::*;
     #[test]
     fn pending_tokens_are_owned_single_use_and_released_by_close() {
-        let invoke = |v| dispatch(v, None, 0);
+        let invoke = |v: Value| {
+            let raw = serde_json::to_vec(&v).unwrap();
+            let (req, input) = decode_request(&raw)?;
+            dispatch(req, &raw, input.as_deref(), None, 0)
+        };
         let root = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/policies/case-review"

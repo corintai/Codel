@@ -30,12 +30,6 @@ fn projection(call: &Call) -> Option<&'static str> {
         {
             Some("fields")
         }
-        "graph"
-            if d["relation"].as_str().is_some_and(|s| !s.trim().is_empty())
-                && d["target"].as_str().is_some_and(|s| !s.trim().is_empty()) =>
-        {
-            Some("relation")
-        }
         _ => None,
     }
 }
@@ -48,47 +42,92 @@ impl Policy {
     ) -> Cow<'a, Call> {
         let c = &observation.call;
         let mut key = Cow::Borrowed(c);
+        if c.kind == "graph" {
+            let Ok(bound) = self.0.get("graph", &c.id) else {
+                return key;
+            };
+            let d = &c.declaration;
+            if d["from"] != bound["from"] || !d.is_object() {
+                return key;
+            }
+            // Old calls carry only the source and step-specific hops. A
+            // partial or conflicting projection must never be repaired.
+            let fields = ["relation", "target"];
+            if fields.iter().all(|k| d.get(*k).is_none()) && bound.get("relation").is_some() {
+                for k in fields {
+                    key.to_mut().declaration[k] = bound[k].clone();
+                }
+            } else if !pinned
+                && bound.get("relation").is_none()
+                && fields
+                    .iter()
+                    .all(|k| d[*k].as_str().is_some_and(|v| !v.trim().is_empty()))
+            {
+                for k in fields {
+                    key.to_mut().declaration.as_object_mut().unwrap().remove(k);
+                }
+            }
+            return key;
+        }
         if !pinned && self.0.catalog_revision.is_none() {
             if let Some(field) = projection(c) {
                 if let Ok(raw) = self.0.get(&c.kind, &c.id) {
-                    if raw.get(field).is_none() {
-                        let decl = key.to_mut().declaration.as_object_mut().unwrap();
-                        if c.kind == "graph" {
-                            decl.remove("relation");
-                            decl.remove("target");
-                        } else {
-                            decl.remove(field);
-                        }
+                    if raw.get(field).is_none()
+                        && self
+                            .runtime_declaration(c)
+                            .is_none_or(|expected| expected == &c.declaration)
+                    {
+                        key.to_mut()
+                            .declaration
+                            .as_object_mut()
+                            .unwrap()
+                            .remove(field);
                     }
                 }
             }
         }
         #[cfg(feature = "runtime")]
-        if !pinned && matches!(c.kind.as_str(), "list" | "model" | "state" | "graph") {
+        if !pinned && matches!(c.kind.as_str(), "list" | "model" | "state") {
             if let Some(original) = &self.1 {
                 if let (Ok(raw), Ok(bound)) =
                     (original.get(&c.kind, &c.id), self.0.get(&c.kind, &c.id))
                 {
-                    if c.kind == "graph" {
-                        let mut stripped = c.declaration.clone();
-                        if let Some(obj) = stripped.as_object_mut() {
-                            obj.remove("hops");
-                        }
-                        if raw != bound && &stripped == raw {
-                            let decl = key.to_mut().declaration.as_object_mut().unwrap();
-                            for k in ["relation", "target"] {
-                                if let Some(v) = bound.get(k) {
-                                    decl.insert(k.to_owned(), v.clone());
-                                }
-                            }
-                        }
-                    } else if raw != bound && raw == &c.declaration {
+                    if raw != bound && raw == &c.declaration {
                         key.to_mut().declaration = bound.clone();
                     }
                 }
             }
         }
         if c.kind == "feature" && !pinned && self.0.catalog_revision.is_none() {
+            // Live calls use the raw query. Check both wire locations before
+            // stripping metadata so a different source never matches it.
+            if let Some(ts) = self.0.source_timestamps.get(&c.binding) {
+                let input = self.0.feature_inputs.get(&c.id);
+                if let Ok(reply) = &observation.response {
+                    for (name, expected) in [("timestamp", Some(ts)), ("input_type", input)] {
+                        if let Some(actual) = reply.get(name) {
+                            if expected.is_some_and(|ty| actual != ty) && c.args.is_object() {
+                                // Retain the conflict in the key, including for
+                                // legacy records with a raw three-field call.
+                                key.to_mut().args[name] = actual.clone();
+                                return key;
+                            }
+                        }
+                    }
+                }
+                if c.args["timestamp"] == *ts
+                    && match input {
+                        Some(ty) => c.args["input_type"] == *ty,
+                        None => c.args.get("input_type").is_none(),
+                    }
+                {
+                    if let Some(args) = key.to_mut().args.as_object_mut() {
+                        args.remove("timestamp");
+                        args.remove("input_type");
+                    }
+                }
+                return key;
+            }
             let has_contract = match &observation.response {
                 Ok(reply) => {
                     codel_engine::feature_rows(reply).is_ok()
@@ -118,7 +157,7 @@ impl Policy {
         }
         // A pinned legacy Record may omit the query contract. For unpinned
         // observations use only a timestamp actually recorded by the provider.
-        if self.0.source_timestamps.contains_key(&c.binding) {
+        if self.0.catalog_revision.is_some() && self.0.source_timestamps.contains_key(&c.binding) {
             let reply = observation.response.as_ref().ok();
             if let Some(ts) = reply.and_then(|v| v.get("timestamp")) {
                 key.to_mut().args["timestamp"] = ts.clone();
@@ -139,6 +178,95 @@ impl Policy {
             }
         }
         key
+    }
+
+    pub(crate) fn runtime_declaration(&self, call: &Call) -> Option<&Value> {
+        self.0.runtime_declarations.get(&call.kind)?.get(&call.id)
+    }
+
+    // The engine matches raw runtime calls. Offline evidence and its validator
+    // need the same binding-specific declaration as a recorded invocation.
+    pub(crate) fn frozen_call(&self, call: &Call) -> Call {
+        let mut frozen = call.clone();
+        self.project_frozen_call(&mut frozen);
+        frozen
+    }
+
+    pub(crate) fn project_frozen_call(&self, call: &mut Call) {
+        if let Some(decl) = self.runtime_declaration(call) {
+            call.declaration.clone_from(decl);
+        } else if call.kind == "feature" && self.0.catalog_revision.is_none() {
+            self.0
+                .bind_query_args(&call.id, &call.binding, &mut call.args);
+        }
+    }
+
+    pub(crate) fn state_contract<'a>(&'a self, id: &str, raw: &'a Value) -> &'a Value {
+        self.0
+            .runtime_declarations
+            .get("state")
+            .and_then(|defs| defs.get(id))
+            .unwrap_or(raw)
+    }
+
+    // Baseline replay can strip a journal projection to satisfy a raw call.
+    // For comparison keep that identity, including the baseline's known
+    // projection for older raw recordings. Never infer it from the candidate.
+    pub(crate) fn comparison_record<'a>(
+        &self,
+        candidate: &Policy,
+        wire: &Record,
+        mut verified: Cow<'a, Record>,
+    ) -> Cow<'a, Record> {
+        if wire.catalog_revision.is_some() {
+            return verified;
+        }
+        for (i, obs) in wire.observations.iter().enumerate() {
+            let call = &obs.call;
+            if call.kind == "graph" {
+                // Preserve a recorded traversal even if the raw baseline
+                // stripped it for positional replay. Only the baseline may
+                // supply missing metadata for an older recording.
+                if call.declaration.get("relation").is_some()
+                    && candidate
+                        .0
+                        .get("graph", &call.id)
+                        .is_ok_and(|d| d.get("relation").is_some())
+                {
+                    verified.to_mut().observations[i].call.clone_from(call);
+                }
+                continue;
+            }
+            if !matches!(call.kind.as_str(), "list" | "model" | "state" | "feature") {
+                continue;
+            }
+            // Catalog replay has already reconstructed the effective contract.
+            // Live replay uses raw keys, so restore its binding before asking
+            // the candidate to resolve the observation for its own engine.
+            let mut entry = if self.0.catalog_revision.is_some() {
+                Cow::Borrowed(&verified.observations[i])
+            } else {
+                Cow::Borrowed(obs)
+            };
+            if self.runtime_declaration(call).is_some()
+                || (call.kind == "feature"
+                    && self.0.catalog_revision.is_none()
+                    && self.0.source_timestamps.contains_key(&call.binding))
+            {
+                self.project_frozen_call(&mut entry.to_mut().call);
+            } else if self.0.catalog_revision.is_none()
+                && verified.observations[i].call == *call
+                && call.kind != "feature"
+            {
+                continue;
+            }
+            let key = candidate.resolve_observation(&entry, false);
+            if verified.observations[i].call != *key {
+                let key = key.into_owned();
+                verified.to_mut().observations[i].call = key;
+            }
+        }
+        verified
     }
 
     pub(crate) fn resolved_record<'a>(&self, record: &'a Record) -> Cow<'a, Record> {

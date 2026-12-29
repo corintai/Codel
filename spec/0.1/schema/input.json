@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Codel 0.1 request input schema",
-  "description": "Closed request contract. Only declared fields are allowed.",
+  "description": "Closed request contract. Only declared fields are allowed. For each request and each applicable contract, check integer tokens for exact range and INTEGER fields for integrality before binary64 conversion, including nested fields and array elements. Check JSON structure before field replacement and numeric types on the effective fields. Keep accepted, inherited and replacement tokens through intermediate evaluations including nonnumeric type rejections until all applicable contracts have checked them. A valid token outside the finite numeric range is an input error for the affected request.",
   "type": "object",
   "additionalProperties": false,
   "required": ["name", "fields"],

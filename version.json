@@ -1,14 +1,21 @@
 {
-  "version": "0.1.2",
-  "build": 202612152251,
-  "date": "2026-12-15",
+  "version": "0.1.7",
+  "build": 202612282242,
+  "date": "2026-12-28",
   "changelog": [
-    "# Codel v0.1.2",
+    "# Codel v0.1.7",
     "",
-    "## Embedded resource execution",
-    "- Load trusted bindings in the CLI and SDKs for Feature, Model, List, Graph, Content, State and Service.",
-    "- Query SQL and Redis, verify snapshot freshness, and retain evidence for offline replay.",
-    "- Validate local model artifacts and enforce request budgets and atomic State updates.",
-    "- Rust applications can enable the runtime Cargo feature. The language remains Codel Spec 0.1."
+    "## Compare policies on the same samples",
+    "",
+    "- Run `codel backtest` with a wide CSV containing request fields and simulated resource responses. No live service access is required.",
+    "- Save the original run with `--save-baseline`, then use `--baseline-run` to replay the archived samples against a new policy. The terminal shows outcome counts, rate changes and excluded samples.",
+    "- Detailed results now default to `results.sqlite`. Scripts that read JSONL files need `--output-format jsonl`. Use `--overwrite` to replace an existing report.",
+    "- CSV replay checks resource names and Catalog contracts on each side. It preserves aggregate types and keeps unchanged Service calls comparable when another operation is added.",
+    "- Try the [backtesting guide](https://github.com/corintai/Codel/blob/v0.1.7/docs/cli/backtesting.md) or the [中文指南](https://github.com/corintai/Codel/blob/v0.1.7/docs/cli/backtesting-zh.md).",
+    "",
+    "## Check your CLI edition",
+    "",
+    "- Run `codel --version` or `codel version` to see Standard, Full or Custom. The JSON output of `codel version --json` includes `edition`.",
+    "- This release ships Standard and Full CLI archives through GitHub Releases only."
   ]
 }

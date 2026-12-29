@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "drools-policy",
+  "type": "policy-adapter",
+  "host": "codel",
+  "runtime": {
+    "type": "executable",
+    "binary": "codel-adapter-drools",
+    "transport": "stdio",
+    "encoding": "jsonl",
+    "supported_modes": ["oneshot"]
+  },
+  "protocol": {
+    "name": "codel-policy-adapter",
+    "version": 1,
+    "adapter_id": "drools"
+  },
+  "capabilities": {
+    "operations": ["import", "export"],
+    "source_formats": ["drools-drl/purchase-v1"]
+  },
+  "configuration": {"template": "template.yaml"}
+}

@@ -14,10 +14,10 @@ def equal(actual, expected):
 def matches(result, expected):
     if not expected.get("outcome"):
         raise ValueError("expected.outcome is required")
-    for key, value in {"actions": [], "reasons": [], **expected}.items():
+    for key, value in {"actions": [], "reasons": [], "set": {}, **expected}.items():
         if key == "set":
             fields = result.get("set", {})
-            if not isinstance(fields, dict) or any(k not in fields or not equal(fields[k], v) for k, v in value.items()):
+            if not equal(fields, value):
                 return False
         elif key in ("actions", "reasons"):
             if not equal(result.get(key, []), value):

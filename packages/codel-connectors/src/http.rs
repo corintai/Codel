@@ -12,7 +12,6 @@ use tokio::sync::Semaphore;
 
 pub(crate) fn client() -> Result<Client> {
     Client::builder()
-        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| invalid())

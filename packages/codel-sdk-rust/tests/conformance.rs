@@ -1041,7 +1041,21 @@ rule:
     assert_eq!(parent["decision"]["conditions"][0]["operator"], "all");
     assert!(record.trace.is_empty());
 
+    let (detailed, events, tree) =
+        p.profile_detailed(facts.clone(), 0, &Unbound, &codel::Metrics::default());
+    assert_eq!(tree.registry["row"], 1);
+    assert_eq!(tree.registry["conditions"][0]["row"], 0);
+    assert_eq!(tree.registry["conditions"][1]["row"], 1);
+    let nested = &tree.pipeline["steps"][0]["pipeline"];
+    assert_eq!(nested["decision"]["conditions"][0]["row"], 0);
+    let group = &nested["steps"][0]["rule"]["conditions"][0];
+    assert_eq!(group["conditions"].as_array().unwrap().len(), 1);
+    let skip = group["skips"][0].as_u64().unwrap() as usize;
+    assert_eq!(events[skip]["condition"], "facts.n == 3");
+    assert_eq!(events[skip]["reason"], "short_circuit");
+
     let (profile, log) = p.profile(facts, 0, &Unbound, &codel::Metrics::default());
+    assert_eq!(detailed, profile);
     assert_eq!(profile.result, record.result);
     assert_eq!(
         profile.trace[0],

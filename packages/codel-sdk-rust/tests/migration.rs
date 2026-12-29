@@ -87,6 +87,39 @@ fn chain() {
     for k in ["step", "rule", "condition", "decision"] {
         assert!(log.iter().any(|v| v["kind"] == k))
     }
+    let (profiled, events, details) =
+        p.profile_detailed(json!({"amount":3}), 100, &provider, &Metrics::default());
+    assert_eq!(profiled, r);
+    assert!(!details.truncated);
+    assert_eq!(details.pipeline["decision"]["outcome"], "REVIEW");
+    let index = details.pipeline["steps"][0]["events"][0].as_u64().unwrap() as usize;
+    assert_eq!(r.trace[index]["event"], "step");
+    assert_eq!(r.trace[index]["data"], details.pipeline["steps"][0]["id"]);
+    assert_eq!(events.len(), log.len());
+    let body = p
+        .decision_response(codel::Execution::new().unwrap(), &profiled, details)
+        .unwrap();
+    assert_eq!(body["trace"]["features"]["count"]["value"], 2);
+    assert_eq!(body["trace"]["models"][0]["id"], "first");
+    assert_eq!(body["trace"]["summary"]["rules"]["matched"], 1);
+    let (plain, details) = p.record_detailed(json!({"amount":3}), 100, &provider);
+    let other = p
+        .decision_response(codel::Execution::new().unwrap(), &plain, details)
+        .unwrap();
+    assert_ne!(body["execution_id"], other["execution_id"]);
+    let stable = |mut body: Value| {
+        body.as_object_mut().unwrap().remove("execution_id");
+        for model in body["trace"]["models"].as_array_mut().unwrap() {
+            assert!(model
+                .as_object_mut()
+                .unwrap()
+                .remove("duration_us")
+                .unwrap()
+                .is_u64());
+        }
+        body
+    };
+    assert_eq!(stable(other), stable(body));
     let bad = p.record(json!({"amount":3}), 100, &|_: &Call| {
         Ok(json!({"found":true,"value":null}))
     });

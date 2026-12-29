@@ -61,7 +61,7 @@ def cargo_targets():
         ["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version=1"], cwd=ROOT))
     return {Path(t["src_path"]).resolve(): (pkg["name"], t["name"])
             for pkg in data["packages"] for t in pkg["targets"]
-            if t["test"] and set(t["kind"]) & {"test", "lib"}}
+            if t["test"] and set(t["kind"]) & {"test", "lib", "rlib"}}
 
 
 def target_for(path, name):

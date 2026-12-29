@@ -7,6 +7,28 @@ Publish a stable CLI and Rust, Python and TypeScript SDKs from a green
 dispatch of [Codel Release](../../.github/workflows/release.yml) can
 publish. A tag push alone does not start it.
 
+## GitHub-only CLI release
+
+For an approved version already merged into green main, tag that commit
+and dispatch the workflow from the tag with `github_only=true`. Supply the
+version and build from the tagged `version.json` and the full commit SHA.
+
+```sh
+gh workflow run release.yml --ref "v$version" -f github_only=true \
+  -f version="$version" -f build="$build" -f commit="$sha"
+```
+
+This stages a verified draft with eight CLI archives, release notes, version,
+manifest and SHA256SUMS. The registry and finalization jobs are skipped.
+Check the downloaded assets in a clean tagged checkout with
+`GITHUB_ONLY=true python3 scripts/release/artifacts.py verify` after
+downloading into an empty `dist/`. To publish without advancing the
+Homebrew tap or the default installer, run
+`gh release edit "v$version" --draft=false --latest=false` and check
+`gh api repos/corintai/Codel/releases/latest --jq .tag_name`.
+Use `--version` with the tagged installer. A subsequent registry release
+must use a new version and build.
+
 ## Prerequisites
 
 - Use a clean `main` checkout of `corintai/Codel`, Git, stable Rust, Python
@@ -27,6 +49,42 @@ publish. A tag push alone does not start it.
   with publish access. Remove them once trusted publishing is configured
   for every package, including the SDK and CLI platform packages. Keep
   credentials out of the checkout and release notes.
+
+## Recover a prepared version with no tag
+
+If main already contains a newer version and build than the latest stable
+release, run `./scripts/release.sh --preflight` from a clean checkout with
+the previous stable tag available. It prints the commit, version and build
+on `origin/main` without fetching into the checkout. If HEAD differs, the
+check still examines the local candidate. Repeat it on synchronized main
+before tagging.
+
+Authenticate `gh` with repository write access so GitHub includes draft
+releases. Before each scan, the script checks that GitHub reports
+`permissions.push` as true for the identity used by `gh`. Missing or
+insufficient permissions stop the scan even if Git can push.
+The check stops on a matching release tag, including a draft or
+prerelease, or an existing package in a public registry. Inspect the
+existing artifacts and recover the original release before proceeding.
+GitHub and registry query failures stop the check. Preflight publishes
+nothing.
+
+After verifying the committed notes and source, use
+`./scripts/release.sh --tag-prepared` to repeat the checks on green main
+and confirm the exact tag. This reuses the existing version and build.
+After confirmation the script repeats the release scan, then checks
+local and remote main against the approved commit before tagging.
+If remote main changes during the push, the tag stays on origin and
+the script stops before triggering the workflow. Inspect both commits
+and the tag before deciding whether to resume.
+
+If the tag push was interrupted, run `--preflight` again. A local-only
+annotated tag pointing at the prepared commit can be reused by
+`--tag-prepared` after the usual checks and confirmation. The script pushes
+the same tag object without forcing an update. If origin already has the
+matching tag, use `--resume`. A fresh checkout can fetch it during sync.
+Conflicting tag objects, including different annotations for the same
+commit, require manual inspection. Never dispatch from a local-only tag.
 
 ## Steps
 
@@ -76,7 +134,7 @@ manifest still identifies the intended supported versions.
 The workflow tests the unpacked CLI, Python wheels and npm packages on
 Linux x64 and ARM64 (glibc), and macOS Intel and Apple Silicon. Python
 and Node use bundled libraries. Rust packages are tested with a standalone
-consumer. Java and Go stay in source contract tests.
+consumer. Java and Go stay in source contract tests. The Java Maven project version is local to those tests and is outside the published package version checks.
 
 ### Package READMEs
 
@@ -132,7 +190,16 @@ uses the legacy description with the requested version substituted for
 
 ### Release artifacts
 
-A draft contains four CLI archives, seven crates, four wheels, ten npm
+Build Full first. The Standard executable embeds the digest of its matching
+Full archive for same-version upgrades. Keep both files from the same build.
+Only GitHub Releases carries the prebuilt Full CLI. The Homebrew formula
+selects the four archives without a `-full` suffix. npm CLI packages,
+npm runtime packages and PyPI wheels carry Standard. Rust crates publish
+source with optional connector features. The upgrade test runs
+against both local archives in an isolated prefix and checks rollback,
+a damaged download and recovery of Playground history.
+
+A draft contains eight CLI archives (Standard and Full on four platforms), seven crates, four wheels, ten npm
 archives, the notes, version, manifest and SHA256SUMS. Rust publishes
 `codel-lang`, `codel-compiler`, `codel-engine`, `codel-connectors`,
 `codel-inference`, `codel-runtime` and `codel` in that order.
@@ -153,7 +220,8 @@ and Python with pip and venv.
 
 ```sh
 export CODEL_DIST="$(mktemp -d)"
-./scripts/package.sh --npm
+./scripts/release/package-cli.sh
+python3 -B scripts/release/check_upgrade.py
 ./scripts/package-bindings.sh
 ./scripts/release/check-install.sh
 ./scripts/release/check-cli.sh
@@ -172,10 +240,10 @@ with `codel version --json`. Main may contain a pending release.
 
 - The [Bash installer](../../scripts/install.sh) reads the latest public
   `SHA256SUMS` and downloads the matching versioned archive. It is available
-  from GitHub Raw after the script reaches `main`.
+  from GitHub Raw after the script reaches `main`. Check the [default and custom installation paths](../cli/README.md#installation) when changing the installer.
 - The [Homebrew tap](https://github.com/corintai/homebrew-tap) tracks
   the latest public release every six hours. Run **Update Codel** in the tap
-  to sync immediately. It verifies all four archives and needs write access
+  to sync immediately. It verifies the four Standard archives and needs write access
   only to its own repository.
 - The release workflow installs the packed CLI locally on each runner and
   checks the public npm command again before exposing the GitHub release.
@@ -235,6 +303,11 @@ checksum file and the complete draft are verified.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Link to the shared installation prefix and overrides. |
+| 2026-12-22 | Verify draft visibility and recheck main around prepared tag pushes. |
+| 2026-12-22 | Check for GitHub drafts and display the remote main version during preflight. |
+| 2026-12-22 | Explain how to retry an interrupted prepared tag push. |
+| 2026-12-22 | Check for existing packages before tagging an already prepared version. |
 | 2026-12-21 | Map package descriptions and verify installed README content. |
 | 2026-12-16 | Verify the offline language specification and opt-in CLI toolkit in release packages. |
 | 2026-12-16 | Separate language version status changes from product releases. |

@@ -8,6 +8,8 @@ import:
     - pipelines/login.yaml
     - pipelines/card_velocity.yaml
     - pipelines/city_payment.yaml
+    - pipelines/device_score.yaml
+    - pipelines/refund_velocity.yaml
     - pipelines/account-takeover.yaml
     - pipelines/fraud-ring.yaml
     - pipelines/identity-fraud.yaml
@@ -56,15 +58,45 @@ registry:
     when:
       all:
         - facts.operation == "card.velocity"
-        - exists(facts.subject)
-        - trim(facts.subject) != ""
+        - exists(facts.request_id)
+        - trim(facts.request_id) != ""
+        - exists(facts.card_token)
+        - trim(facts.card_token) != ""
+        - exists(facts.amount_cents)
+        - facts.amount_cents > 0
+        - exists(facts.currency)
+        - trim(facts.currency) != ""
 
   - pipeline: city_payment
     when:
       all:
         - facts.operation == "payment.city"
-        - exists(facts.subject)
-        - trim(facts.subject) != ""
+        - exists(facts.payment_id)
+        - trim(facts.payment_id) != ""
+        - exists(facts.city_code)
+        - trim(facts.city_code) != ""
+
+  - pipeline: device_score
+    when:
+      all:
+        - facts.operation == "device.score"
+        - exists(facts.user_id)
+        - trim(facts.user_id) != ""
+        - exists(facts.device_id)
+        - trim(facts.device_id) != ""
+
+  - pipeline: refund_velocity
+    when:
+      all:
+        - facts.operation == "refund.velocity"
+        - exists(facts.request_id)
+        - trim(facts.request_id) != ""
+        - exists(facts.customer_id)
+        - trim(facts.customer_id) != ""
+        - exists(facts.amount_cents)
+        - facts.amount_cents > 0
+        - exists(facts.currency)
+        - trim(facts.currency) != ""
 
   - pipeline: account_takeover
     when:

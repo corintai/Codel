@@ -3,7 +3,7 @@ import:
 
 rule:
   id: renewal_income
-  name: "工资流水与核实收入均可用时，按较低值计算月供上限"
+  name: "Use the lower of payroll deposits and verified income to cap monthly payments when both are available"
   when:
     all:
       - exists(vars.payroll)

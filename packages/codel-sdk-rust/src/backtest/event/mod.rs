@@ -6,11 +6,12 @@ use continuous::{Store, Transaction};
 mod evidence;
 mod matcher;
 mod prepare;
+pub(super) mod sample;
 pub use prepare::{prepare_event_observations, EventReply};
 
 use super::{
-    check, compare_sides, stats::Stats, workers, Diff, Plan, RunSummary, Side, Source, Status,
-    SCHEMA_VERSION,
+    check, compare_sides, stats::Stats, workers, CheckedRow, Diff, Plan, RunSummary, Side, Source,
+    Status, SCHEMA_VERSION,
 };
 use crate::{err, ExecutionLimits, Observation, Policy, Result, Value};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,7 @@ pub struct EventPlan<'a> {
     pub input_mode: InputMode,
     pub allow_mock: bool,
     pub workers: usize,
+    /// Optional logical State store names mapped to opaque transaction groups.
     pub state_groups: Option<std::collections::BTreeMap<String, String>>,
 }
 
@@ -66,7 +68,11 @@ impl<'a> EventPlan<'a> {
 pub struct EventObservation {
     pub source: Source,
     pub source_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "super::supplement::timestamp",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub available_at: Option<i64>,
     #[serde(default)]
     pub matching: Matching,
@@ -159,15 +165,16 @@ fn input(policy: &Policy, raw: &Value, mode: InputMode) -> (Value, Vec<String>) 
 
 fn evaluate_side(
     plan: &EventPlan<'_>,
-    policy: &Policy,
+    side: (&Policy, bool, &Value),
     row: &EventRow,
-    positions: &evidence::Positions<'_>,
+    evidence: (&evidence::Positions<'_>, Option<&mut sample::Sample>),
     cancelled: &impl Fn() -> bool,
     index: usize,
     mut store: Option<&mut Store>,
 ) -> Result<(EventSide, Transaction)> {
     check(cancelled)?;
-    let (facts, input_fields) = input(policy, &row.facts, plan.input_mode);
+    let (policy, invalid, raw_facts) = side;
+    let (facts, input_fields) = input(policy, raw_facts, plan.input_mode);
     let mut tx = Transaction::default();
     if let Some(blocker) = store.as_deref().and_then(|s| s.blocked.as_ref()) {
         let result = Side {
@@ -194,6 +201,18 @@ fn evaluate_side(
             tx,
         ));
     }
+    if invalid {
+        return Ok((
+            EventSide {
+                result: Side::invalid_input(),
+                input_fields,
+                evidence_used: vec![],
+                state: store.is_some().then(StateReport::default),
+            },
+            tx,
+        ));
+    }
+    let (positions, mut sample) = evidence;
     let mut cursor = matcher::Cursor::default();
     let mut gap = None;
     let run = codel_engine::evaluate_event(
@@ -211,19 +230,23 @@ fn evaluate_side(
                     }
                 }
             }
-            cursor
-                .resolve(&row.observations, positions, calls)
-                .map_err(|d| {
-                    gap = Some(*d);
-                    err("E_INCOMPARABLE", "unresolved event observation")
-                })
+            match sample.as_deref_mut() {
+                Some(s) => s.resolve(plan, policy, calls, &mut cursor.used),
+                None => cursor.resolve(&row.observations, positions, calls),
+            }
+            .map_err(|d| {
+                gap = Some(*d);
+                err("E_INCOMPARABLE", "unresolved event observation")
+            })
         },
     );
     let evidence_used = cursor
         .used
         .iter()
         .map(|&index| {
-            let item = &row.observations[index];
+            let item = &sample
+                .as_ref()
+                .map_or(&row.observations, |s| &s.observations)[index];
             EventEvidence {
                 index,
                 source: item.source,
@@ -269,35 +292,64 @@ fn evaluate_side(
 fn evaluate_row(
     plan: &EventPlan<'_>,
     index: usize,
-    row: EventRow,
+    checked: CheckedRow<EventRow>,
     stores: Option<&mut (Option<Store>, Store)>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<EventResult> {
-    let positions = row.index(plan)?;
+    let row = checked.row;
+    let mut sample = checked.sample;
+    if sample.is_some() && !row.observations.is_empty() {
+        return Err(evidence::invalid());
+    }
+    let [baseline_positions, candidate_positions] = row.index(plan)?;
     let (left, right) = match stores {
         Some((b, c)) => (b.as_mut(), Some(c)),
         None => (None, None),
     };
     let baseline = plan
         .baseline
-        .map(|p| evaluate_side(plan, p, &row, &positions, cancelled, index, left))
+        .map(|p| {
+            evaluate_side(
+                plan,
+                (p, checked.baseline_invalid, &row.facts),
+                &row,
+                (&baseline_positions, sample.as_deref_mut()),
+                cancelled,
+                index,
+                left,
+            )
+        })
         .transpose()?;
+    let candidate_facts = sample.as_mut().and_then(|s| s.candidate_facts.take());
     let (candidate, tx) = evaluate_side(
         plan,
-        plan.candidate,
+        (
+            plan.candidate,
+            checked.candidate_invalid,
+            candidate_facts.as_ref().unwrap_or(&row.facts),
+        ),
         &row,
-        &positions,
+        (&candidate_positions, sample.as_deref_mut()),
         cancelled,
         index,
         right,
     )?;
     let (status, diff) = if let Some((base, other)) = &baseline {
-        let (status, diff) = compare_sides(&base.result, &candidate.result);
+        let (status, diff) = compare_sides(
+            Plan {
+                baseline: plan.baseline.expect("paired event"),
+                candidate: plan.candidate,
+            },
+            &base.result,
+            &candidate.result,
+        );
         (
             status,
             diff.map(|decision| EventDiff {
                 source_substituted: evidence::substituted(
-                    &row.observations,
+                    sample
+                        .as_ref()
+                        .map_or(&row.observations, |s| &s.observations),
                     &base.result.observations_used,
                     &candidate.result.observations_used,
                 ),
@@ -330,6 +382,10 @@ fn evaluate_row(
 
 impl Stats {
     fn add_event(&mut self, result: &EventResult) {
+        if let Some(diff) = &result.diff {
+            self.writes_changed += usize::from(diff.writes_changed == Some(true));
+            self.source_substituted += usize::from(diff.source_substituted);
+        }
         if let Some(base) = &result.baseline {
             self.add_pair(
                 &base.result,
@@ -343,13 +399,18 @@ impl Stats {
     }
     fn finish_events(self, plan: &EventPlan<'_>, count: usize) -> RunSummary {
         match plan.baseline {
-            Some(baseline) => self.finish(
-                Plan {
-                    baseline,
-                    candidate: plan.candidate,
-                },
-                count,
-            ),
+            Some(baseline) => {
+                let substituted = self.source_substituted;
+                let mut reports = self.finish(
+                    Plan {
+                        baseline,
+                        candidate: plan.candidate,
+                    },
+                    count,
+                );
+                reports.summary["source_substituted"] = serde_json::json!(substituted);
+                reports
+            }
             None => self.finish_single(plan.candidate, count),
         }
     }
@@ -359,7 +420,7 @@ impl Stats {
 /// must discard any private sink prefix on failure or cancellation.
 pub fn run_events(
     plan: EventPlan<'_>,
-    rows: impl IntoIterator<Item = Result<EventRow>>,
+    rows: impl IntoIterator<Item = Result<impl Into<CheckedRow<EventRow>>>>,
     mut sink: impl FnMut(&EventResult) -> Result<()>,
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool + Sync,
@@ -367,7 +428,7 @@ pub fn run_events(
     let mut stats = Stats::default();
     let count = workers::ordered(
         plan.workers,
-        rows,
+        rows.into_iter().map(|r| r.map(Into::into)),
         |index, row| evaluate_row(&plan, index, row, None, &cancelled),
         |result| {
             sink(result)?;

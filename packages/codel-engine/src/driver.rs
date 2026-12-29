@@ -18,18 +18,6 @@ pub(super) enum Driver<'a> {
     Deferred(&'a Mutex<Exchange>),
 }
 impl Driver<'_> {
-    pub(super) fn prepare_call(&self, call: &Call) -> Result<()> {
-        match self {
-            Self::Inline(provider) => provider.prepare_call(call),
-            Self::Deferred(_) => Ok(()),
-        }
-    }
-    pub(super) fn check_action(&self, action: &str, to: Option<&str>, params: &V) -> Result<()> {
-        match self {
-            Self::Inline(provider) => provider.check_action(action, to, params),
-            Self::Deferred(_) => Ok(()),
-        }
-    }
     pub(super) async fn invoke(&self, call: &Call) -> Result<V> {
         match self {
             Self::Inline(provider) => provider.call(call),
@@ -166,6 +154,12 @@ pub fn evaluate_tape(
     trace: bool,
     answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
+    if let Some(record) = input
+        .number_rejection(p, trace)
+        .map_err(|e| (Box::new(e), vec![]))?
+    {
+        return Ok(record);
+    }
     evaluate_event(
         p,
         input.facts.clone(),
@@ -174,6 +168,10 @@ pub fn evaluate_tape(
         trace,
         answer,
     )
+    .map(|mut record| {
+        record.inherit_input_numbers(input);
+        record
+    })
 }
 
 /// Evaluate one independent request with a frozen clock and budget. The
@@ -184,6 +182,18 @@ pub fn evaluate_event(
     as_of: i64,
     limits: ExecutionLimits,
     trace: bool,
+    answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
+) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
+    evaluate_frozen(p, facts, as_of, limits, trace, None, answer)
+}
+
+pub(super) fn evaluate_frozen(
+    p: &Program,
+    facts: V,
+    as_of: i64,
+    limits: ExecutionLimits,
+    trace: bool,
+    replay_types: Option<&ActionTypes>,
     mut answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
     let slot = Mutex::new(Exchange::default());
@@ -197,6 +207,7 @@ pub fn evaluate_event(
         trace,
         None,
     );
+    run.replay_types = replay_types;
     let result = {
         let mut task = std::pin::pin!(run.decision(None));
         let mut cx = Context::from_waker(Waker::noop());

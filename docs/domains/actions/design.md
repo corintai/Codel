@@ -33,7 +33,7 @@ case request does not certify that an investigator approved it.
 |---|---|
 | `RETURN_ONLY` | Default. Normal evaluation including State commits. Return the decision without invoking Action providers. |
 | `SIMULATE` | Evaluate offline with supplied observations or no providers. Validate the provider references and show the intended destinations. No Action I/O or real State writes. |
-| `DISPATCH` | Require a stable caller-supplied request ID, explicit trusted bindings and a journal. Prepare the decision once, establish the State outcome, then attempt each destination. |
+| `DISPATCH` | Require explicit trusted bindings and a journal. Hosts may supply a stable request ID. Prepare the decision once, establish the State outcome, then attempt each destination. |
 
 Keep transport responses separate from the engine replay record. Tests, replay,
 diff and [offline backtesting](../backtesting/design.md) never dispatch. Compare
@@ -147,8 +147,8 @@ the whole decision implicitly. The receiver gets an envelope like
 
 ```json
 {
-  "request_id": "transfer-17",
-  "delivery_id": "<sha256>",
+  "execution_id": "ex_Nuf7B5_0TBe7qYcOpM",
+  "delivery_id": "dl_jGMVZB_0TBakHBmja5",
   "action": "OPEN_MANUAL_REVIEW",
   "params": {"operation": "transfer.submit"}
 }
@@ -173,7 +173,8 @@ to follow two intents to three providers. The [policy](../../../examples/policie
 evaluates the disclosure model once. At a score of 0.91 the selected row
 requests a review and a notification. The [bindings file](../../../examples/config/agent-governance/bindings.yaml)
 uses separate field lists so no destination receives the original text.
-Each envelope has the same `request_id` and its own stable `delivery_id`.
+Each envelope has the same `execution_id` and its own stable `delivery_id`.
+The host in this example also supplies a `request_id`.
 
 1. The Kafka consumer reads a review event from partition 0 of
    `agent.disclosure.review`. The record key is the delivery ID. The consumer
@@ -187,7 +188,8 @@ Each envelope has the same `request_id` and its own stable `delivery_id`.
 ```json
 {
   "request_id": "agent-review-17",
-  "delivery_id": "<sha256>",
+  "execution_id": "ex_Nuf7B5_0TBe7qYcOpM",
+  "delivery_id": "dl_jGMVZB_0TBakHBmja6",
   "action": "NOTIFY_REVIEWER",
   "params": {
     "recipient_group": "disclosure_on_call",
@@ -255,24 +257,38 @@ codel execute --policy "$p" --facts "$data/request.json" --as-of 1767225600 --ac
 codel action-status --journal "$db"
 codel action-status --journal "$db" --request-id transfer-17
 codel recover-actions --bindings "$bindings" --journal "$db" --request-id transfer-17
-codel abandon-action --journal "$db" --request-id transfer-17
 ```
 
 ### Request identity
 
-The host assigns a case-sensitive `request_id` once per logical request.
+Standalone Codel and Playground send `execution_id` and `delivery_id`.
+They omit `request_id`. A standalone `execute --action-mode DISPATCH` starts
+a new execution on each invocation. Use `action-status --journal FILE` to
+find pending keys and `recover-actions --execution-id ID --journal FILE
+--bindings FILE` to retry an existing execution without evaluating it again.
+Keep the same identity and journal when resending a committed record.
+Outstanding entries from older journals retain the original message format
+on retry, including any previously supplied request ID.
+
+A host can assign a case-sensitive `request_id` once per logical request.
 Pass it as `--request-id` for CLI dispatch. Use a nonblank string of at most
 256 UTF-8 bytes with no control characters. Keep it unique across deployments
 that share a receiver. Reuse it for every attempt, status lookup and recovery.
 The report, journal and outgoing messages carry the same value. The policy
 does not generate or read it.
 
+Codel assigns an `execution_id` (for example `ex_Nuf7B5_0TBe7qYcOpM`)
+before evaluating a new journaled request. Dispatch, status and recovery
+reports share this ID. Older journal entries without it replay unchanged.
+Each provider delivery has a separate [delivery ID](#delivery-and-recovery).
+
 For an HTTP host such as Corint Decision, persist the first execution's
 `request_id` with the caller's `Idempotency-Key` before releasing a result.
 A retry can have its own trace header. Use the saved response body's
 `request_id` for correlation and delivery, never a retry's new header.
 A transport request alone cannot deduplicate a second submission. Decision
-currently returns intents and leaves delivery to the host.
+returns intents by default. Its isolated test delivery includes both the
+original request ID and execution ID.
 
 Repeating dispatch checks
 the policy revision, original facts, evaluation time and State namespace.
@@ -284,17 +300,26 @@ the per-target receipts. A committed decision with no writes reports
 
 The Rust SDK with the `runtime` feature exposes `Policy::dispatch(facts,
 as_of, runtime, request_id, journal)`, `Runtime::recover_actions(journal,
-request_id)`, `Runtime::action_status(journal, optional_request_id)`,
-`Runtime::abandon_action(journal, request_id)` and
+key)`, `Runtime::action_status(journal, optional_key)` and
 `Policy::simulate_actions(bindings, decision)`. The latter plans deliveries
 for an already evaluated offline result. Keep the original decision and
-the delivery report separate. The managed bindings expose these operations.
+the delivery report separate. Pass `None` as the Rust request ID for standalone
+execution. The lookup key is the execution ID in standalone mode and the
+request ID when supplied by a host. The managed bindings expose these operations.
 
-| SDK | Dispatch | Resume | Inspect | Abandon |
-|---|---|---|---|---|
-| Python | `dispatch(facts, as_of, request_id, journal)` | `recover_actions(request_id, journal)` | `action_status(journal, request_id)` | `abandon_action(journal, request_id)` |
-| TypeScript and Java | `dispatch(facts, asOf, requestId, journal)` | `recoverActions(requestId, journal)` | `actionStatus(journal, requestId)` | `abandonAction(journal, requestId)` |
-| Go | `Dispatch(facts, asOf, requestID, journal)` | `RecoverActions(requestID, journal)` | `ActionStatus(journal, requestID)` | `AbandonAction(journal, requestID)` |
+| SDK | Dispatch | Resume | Inspect |
+|---|---|---|---|
+| Python | `dispatch(facts, as_of, request_id, journal)` | `recover_actions(request_id, journal)` | `action_status(journal, request_id)` |
+| TypeScript and Java | `dispatch(facts, asOf, requestId, journal)` | `recoverActions(requestId, journal)` | `actionStatus(journal, requestId)` |
+| Go | `Dispatch(facts, asOf, requestID, journal)` | `RecoverActions(requestID, journal)` | `ActionStatus(journal, requestID)` |
+
+After reconciling an interrupted evaluation, call `Runtime::abandon_action(journal, key)`
+in Rust, `abandon_action(journal, key)` in Python, `abandonAction(journal, key)`
+in TypeScript or Java, or `AbandonAction(journal, key)` in Go.
+
+For standalone Python dispatch, use `dispatch(facts, as_of, journal=path)`.
+Pass `journal=path, execution_id=report["execution_id"]` to `action_status`
+or `recover_actions` for that execution.
 
 ### Commit protocol
 
@@ -322,9 +347,27 @@ protocol breaks its guarantees.
 
 ### Delivery and recovery
 
-Each receipt names its `action`, logical destination `to` and `provider`. Compute `delivery_id` as the
-lowercase SHA-256 hex digest of the compact JSON array
-`[request_id, action_id, provider_id]` in UTF-8. Never use the array index. Preserve the original request
+Each receipt names its `action`, logical destination `to` and `provider`.
+Codel allocates one case-sensitive `delivery_id` per provider when it prepares
+the plan. A new ID has 21 characters, for example `dl_jGMVZB_0TBakHBmja5`.
+The six-character Base62 segment identifies the generating process. The last
+11 Base62 characters encode 41 bits of wall-clock milliseconds since
+2024-01-01 UTC, 10 random node bits and 12 sequence bits. The policy's
+`as_of` has no effect on this clock. Cross-process uniqueness is probabilistic.
+
+Read the ID from the receipt or message. Keep the exact value, including
+case, as the HTTP idempotency key, Kafka record key or RabbitMQ message ID.
+Recovery reuses the saved key, including the original SHA-256 key in older
+journals. Receivers must accept both formats while old receipts remain.
+
+Rust hosts sending an already committed decision can call
+`Policy::plan_committed_actions(runtime, decision, execution_id, request_id)`
+with the original execution ID and an optional host request ID once and retry `send()` on the same plan.
+It skips acknowledged providers. Each call to the one-shot
+`deliver_committed_actions` creates a fresh plan with fresh IDs.
+Use journaled dispatch for recovery across restarts.
+
+Preserve the original request
 identity and destination identity across retries. Reject reuse for a different
 request, revision or destination. Persist individual success immediately.
 If Kafka accepts a case and the audit webhook fails, retry only the webhook.
@@ -353,13 +396,22 @@ cover the full retry and audit horizon. There is no automatic purge.
 1. Poll `action-status` without an ID for outstanding work. Inspect each
    ID separately. `EVALUATING` means no State commit has been submitted.
    If the original process is gone, reconcile earlier Service calls.
-   Recovery refuses to repeat them with `E_ACTION_INTERRUPTED`. Use a
-   fresh ID only after reconciliation.
+   Recovery refuses to repeat them with `E_ACTION_INTERRUPTED`. After
+   reconciliation, use `codel abandon-action --journal FILE --execution-id ID`
+   (or `--request-id ID` for a host request) to mark the entry `REJECTED`.
+   Only interrupted `EVALUATING` entries can be abandoned. The key remains
+   reserved. Use a fresh ID for any subsequent evaluation.
 2. For `PREPARED`, restore the original State binding and retry recovery.
+   Before checking or submitting a State commit, recovery validates each
+   unfinished Action against the current destination parameter signature.
+   If the signature rejects the frozen intent, restore a compatible binding
+   and retry with the same request ID. Completed receipts stay complete.
    Dispatch with State writes supports SQLite, PostgreSQL and Redis stores
    with durable receipts. Use persistent storage and retain the receipts.
    Keep the original namespace and State destination. SQLite uses the
-   canonical database path. Remote State checks the resolved connection URL
+   canonical database path and a persisted database instance ID. Older entries
+   that recorded only the path still require the original database at that path.
+   Remote State checks the resolved connection URL
    and store namespace, so a credential change in that URL also affects
    recovery of prepared transactions.
    A custom commit callback or ordinary remote HTTP endpoint cannot
@@ -430,7 +482,7 @@ Run `cargo test --workspace --locked --all-features` and
 `bash tests/bindings/run.sh` from the repository root. The latter includes
 a [process interruption test](../../../tests/runtime/actions.py) with a local
 HTTP receiver. For an additional [broker integration test](../../../tests/runtime/action_brokers.py),
-run `cargo build --locked -p codel-cli` and `python3 tests/runtime/action_brokers.py`
+run `cargo build --locked -p codel-cli --features kafka,rabbitmq` and `python3 tests/runtime/action_brokers.py`
 with Docker available. It starts disposable Kafka and RabbitMQ instances,
 dispatches one decision twice, runs recovery and checks the key and payload
 of each delivered message.
@@ -439,6 +491,8 @@ of each delivered message.
 
 | Date | Changes |
 |---|---|
+| 2026-12-26 | Allocate Base62 delivery IDs once per provider and retain existing keys on recovery. |
+| 2026-12-22 | Explain pending Action validation during recovery. |
 | 2026-12-18 | Move destination selection to each intent and use the Catalog parameter signature. |
 | 2026-12-18 | Distinguish transfer IDs from operation names and document fixed signals. |
 | 2026-12-18 | Share one inline destination signature across subscribers. |

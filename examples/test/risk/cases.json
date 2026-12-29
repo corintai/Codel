@@ -1,16 +1,19 @@
 {
-  "note": "所有请求均为合成数据。金额按字段单位填写，_cents 表示分，利率以基点计。需要外部数据库的用例仅限测试环境。输出动作只用于展示。",
+  "display": {"title": "Credit Risk", "order": 0, "translations": true},
+  "note": "All requests use synthetic data. Use the units specified for each field. Fields ending in _cents use cents, and interest rates use basis points. Run external database cases only in a test environment. Actions are shown for illustration only.",
   "groups": [
     {
-      "category": "信贷风控",
-      "title": "贷前审批",
-      "title_en": "Loan underwriting",
+      "category": "Credit Risk",
+      "legacy_title": "Loan underwriting",
+      "title": "Loan affordability check",
+      "title_en": "Loan affordability check",
       "pipeline": "underwrite",
-      "hint_en": "CNY per month. (Existing debt + installment) / income gives the debt ratio. Compare 40% and 60%.",
-      "hint": "月还款总额 = 已有月还款额 + 新增月供。调整月供，对比偿债比恰好 40%、超过 40% 和达到 60% 的结果。",
+      "hint_en": "Add existing repayments to the proposed installment. Compare monthly payments at 40% of income, one yuan above it and at 60%.",
+      "hint": "Add existing repayments to the proposed installment. Compare monthly payments at 40% of income, one yuan above it and at 60%.",
       "examples": [
         {
-          "name": "低负担",
+          "id": "low-debt-burden",
+          "name": "Low debt burden",
           "name_en": "Low debt burden",
           "request": {
             "operation": "credit.apply",
@@ -33,7 +36,8 @@
           }
         },
         {
-          "name": "恰好 40%",
+          "id": "exactly-40-percent",
+          "name": "Exactly 40%",
           "name_en": "Exactly 40%",
           "request": {
             "operation": "credit.apply",
@@ -56,8 +60,9 @@
           }
         },
         {
-          "name": "超过 40%",
-          "name_en": "Above 40%",
+          "id": "above-40-percent",
+          "name": "One yuan above 40%",
+          "name_en": "One yuan above 40%",
           "request": {
             "operation": "credit.apply",
             "subject": "gold",
@@ -75,10 +80,12 @@
                 "action": "VERIFY_INCOME"
               }
             ]
-          }
+          },
+          "coverage_name": "Above 40%"
         },
         {
-          "name": "达到 60%",
+          "id": "at-60-percent",
+          "name": "At 60%",
           "name_en": "At 60%",
           "request": {
             "operation": "credit.apply",
@@ -102,7 +109,8 @@
           }
         },
         {
-          "name": "近期逾期",
+          "id": "recent-delinquency",
+          "name": "Recent delinquency",
           "name_en": "Recent delinquency",
           "request": {
             "operation": "credit.apply",
@@ -127,7 +135,8 @@
           }
         },
         {
-          "name": "征信缺失",
+          "id": "missing-credit-report",
+          "name": "Missing credit report",
           "name_en": "Missing credit report",
           "request": {
             "operation": "credit.apply",
@@ -146,7 +155,8 @@
           }
         },
         {
-          "name": "低评分审批",
+          "id": "review-low-credit-score",
+          "name": "Review low credit score",
           "name_en": "Review low credit score",
           "testOnly": true,
           "request": {
@@ -171,15 +181,17 @@
       ]
     },
     {
-      "category": "信贷风控",
-      "title": "授信试算",
-      "title_en": "Credit estimate",
+      "category": "Credit Risk",
+      "legacy_title": "Credit estimate",
+      "title": "Preliminary credit estimate",
+      "title_en": "Preliminary credit estimate",
       "pipeline": "credit",
-      "hint_en": "See how income and a missing credit profile affect the credit estimate.",
-      "hint": "按账户查询征信分，结合月收入匹配额度表。缺少征信档案时跳过决策表。",
+      "hint_en": "Compare applicants with the same monthly income but different credit scores. Then try an applicant with no profile.",
+      "hint": "Compare applicants with the same monthly income but different credit scores. Then try an applicant with no profile.",
       "examples": [
         {
-          "name": "高额度",
+          "id": "high-limit",
+          "name": "High limit",
           "name_en": "High limit",
           "request": {
             "operation": "credit.quote",
@@ -200,7 +212,8 @@
           }
         },
         {
-          "name": "标准额度",
+          "id": "standard-limit",
+          "name": "Standard limit",
           "name_en": "Standard limit",
           "request": {
             "operation": "credit.quote",
@@ -221,7 +234,8 @@
           }
         },
         {
-          "name": "低评分",
+          "id": "low-score",
+          "name": "Low score",
           "name_en": "Low score",
           "request": {
             "operation": "credit.quote",
@@ -238,7 +252,8 @@
           }
         },
         {
-          "name": "缺少档案",
+          "id": "missing-profile",
+          "name": "Missing profile",
           "name_en": "Missing profile",
           "request": {
             "operation": "credit.quote",
@@ -263,15 +278,17 @@
       ]
     },
     {
-      "category": "信贷风控",
-      "title": "风险定价",
-      "title_en": "Risk-based pricing",
+      "category": "Credit Risk",
+      "legacy_title": "Risk-based pricing",
+      "title": "Loan term and autopay pricing",
+      "title_en": "Loan term and autopay pricing",
       "pipeline": "pricing",
-      "hint_en": "Compare the base rate, the term surcharge and the autopay discount in basis points.",
-      "hint": "决策表先确定基础年利率，再依次计算期限加价和自动还款优惠。100 个基点等于 1 个百分点。",
+      "hint_en": "Compare the same 24-month loan with and without automatic payments. Rates and discounts are in basis points.",
+      "hint": "Compare the same 24-month loan with and without automatic payments. Rates and discounts are in basis points.",
       "examples": [
         {
-          "name": "短期优享",
+          "id": "preferred-short-term-rate",
+          "name": "Preferred short-term rate",
           "name_en": "Preferred short-term rate",
           "request": {
             "operation": "credit.price",
@@ -293,8 +310,9 @@
           }
         },
         {
-          "name": "期限加价",
-          "name_en": "Term premium",
+          "id": "term-premium",
+          "name": "24 months without autopay",
+          "name_en": "24 months without autopay",
           "request": {
             "operation": "credit.price",
             "subject": "silver",
@@ -312,11 +330,13 @@
                 "action": "PRESENT_QUOTE"
               }
             ]
-          }
+          },
+          "coverage_name": "Term premium"
         },
         {
-          "name": "叠加优惠",
-          "name_en": "Combined discounts",
+          "id": "combined-discounts",
+          "name": "24 months with autopay",
+          "name_en": "24 months with autopay",
           "request": {
             "operation": "credit.price",
             "subject": "silver",
@@ -334,10 +354,12 @@
                 "action": "PRESENT_QUOTE"
               }
             ]
-          }
+          },
+          "coverage_name": "Combined discounts"
         },
         {
-          "name": "人工定价",
+          "id": "manual-pricing",
+          "name": "Manual pricing",
           "name_en": "Manual pricing",
           "request": {
             "operation": "credit.price",
@@ -355,7 +377,8 @@
           }
         },
         {
-          "name": "暂停报价",
+          "id": "quotes-suspended",
+          "name": "Quotes suspended",
           "name_en": "Quotes suspended",
           "request": {
             "operation": "credit.price",
@@ -375,15 +398,17 @@
       ]
     },
     {
-      "category": "信贷风控",
-      "title": "贷后预警",
-      "title_en": "Loan monitoring",
+      "category": "Credit Risk",
+      "legacy_title": "Loan monitoring",
+      "title": "Late repayment follow-up",
+      "title_en": "Late repayment follow-up",
       "pipeline": "monitor",
-      "hint_en": "Look for repeated late payments in the past 90 days.",
-      "hint": "查询近 90 天最长逾期天数和逾期次数。反复逾期时，用最短天数和中位数区分持续拖欠与偶发延迟。按时还款样本含一笔 97 天前的逾期，可核对窗口过滤。",
+      "hint_en": "Compare a single late payment with repeated delays and a payment 30 days overdue. Check the separate outcome for missing repayment history.",
+      "hint": "Compare a single late payment with repeated delays and a payment 30 days overdue. Check the separate outcome for missing repayment history.",
       "examples": [
         {
-          "name": "按时还款",
+          "id": "on-time-payments",
+          "name": "On-time payments",
           "name_en": "On-time payments",
           "request": {
             "operation": "loan.monitor",
@@ -403,7 +428,8 @@
           }
         },
         {
-          "name": "偶发逾期",
+          "id": "occasional-late-payment",
+          "name": "Occasional late payment",
           "name_en": "Occasional late payment",
           "request": {
             "operation": "loan.monitor",
@@ -423,7 +449,8 @@
           }
         },
         {
-          "name": "反复逾期",
+          "id": "repeated-late-payments",
+          "name": "Repeated late payments",
           "name_en": "Repeated late payments",
           "request": {
             "operation": "loan.monitor",
@@ -444,7 +471,8 @@
           }
         },
         {
-          "name": "逾期30天",
+          "id": "30-days-overdue",
+          "name": "30 days overdue",
           "name_en": "30 days overdue",
           "request": {
             "operation": "loan.monitor",
@@ -466,7 +494,8 @@
           }
         },
         {
-          "name": "无记录",
+          "id": "no-payment-history",
+          "name": "No payment history",
           "name_en": "No payment history",
           "request": {
             "operation": "loan.monitor",
@@ -484,80 +513,110 @@
       ]
     },
     {
-      "category": "信贷风控",
-      "title": "MySQL · 征信查询",
-      "title_en": "Credit bureau lookup on MySQL",
+      "category": "Credit Risk",
+      "legacy_title": "Credit bureau lookup on MySQL",
+      "title": "Credit inquiry screening",
+      "title_en": "Credit inquiry screening",
       "pipeline": "bureau_check",
-      "hint_en": "Compare a missing report with five or more recent credit inquiries.",
+      "hint_en": "Compare two applications for the same amount and term. The credit bureau reports show four and five inquiries in the past three months. Then try the branch application with no matching report.",
       "requires_env": "CORINT_SCENARIO_MYSQL_URL",
-      "hint": "按申请编号读取近三个月查询次数，达到 5 次转人工复核。查无报告时暂停审批。",
+      "hint": "Compare two applications for the same amount and term. The credit bureau reports show four and five inquiries in the past three months. Then try the branch application with no matching report.",
       "examples": [
         {
-          "name": "常规查询",
-          "name_en": "Routine inquiry",
+          "id": "routine-inquiry",
+          "name": "4 inquiries in 3 months",
+          "name_en": "4 inquiries in 3 months",
           "request": {
             "operation": "bureau.check",
-            "subject": "demo-applicant",
-            "application_id": 1
+            "application_id": 2603180427,
+            "applicant_id": "CUST-814206",
+            "channel": "mobile_app",
+            "requested_cents": 3000000,
+            "term_months": 12
           },
           "expected": {
             "outcome": "PASS",
             "actions": [],
             "set": {
-              "inquiries_3m": 2
+              "inquiries_3m": 4
             }
-          }
+          },
+          "coverage_name": "Routine inquiry"
         },
         {
-          "name": "查询密集",
-          "name_en": "Frequent inquiries",
+          "id": "frequent-inquiries",
+          "name": "5 inquiries in 3 months",
+          "name_en": "5 inquiries in 3 months",
           "request": {
             "operation": "bureau.check",
-            "subject": "demo-applicant",
-            "application_id": 6
+            "application_id": 2603180513,
+            "applicant_id": "CUST-327519",
+            "channel": "mobile_app",
+            "requested_cents": 3000000,
+            "term_months": 12
           },
           "expected": {
             "outcome": "REVIEW",
             "actions": [
               {
-                "action": "REVIEW_APPLICATION"
+                "action": "REVIEW_APPLICATION",
+                "params": {
+                  "application_id": 2603180513,
+                  "requested_cents": 3000000,
+                  "term_months": 12,
+                  "inquiries_3m": 5
+                }
               }
             ],
             "set": {
               "inquiries_3m": 5
             }
-          }
+          },
+          "coverage_name": "Frequent inquiries"
         },
         {
-          "name": "查无报告",
-          "name_en": "No report found",
+          "id": "no-report-found",
+          "name": "No matching report",
+          "name_en": "No matching report",
           "request": {
             "operation": "bureau.check",
-            "subject": "demo-applicant",
-            "application_id": 99999999
+            "application_id": 2603180638,
+            "applicant_id": "CUST-905173",
+            "channel": "branch",
+            "requested_cents": 8000000,
+            "term_months": 24
           },
           "expected": {
             "outcome": "HOLD",
             "actions": [
               {
-                "action": "REQUEST_DATA"
+                "action": "REQUEST_DATA",
+                "params": {
+                  "application_id": 2603180638,
+                  "applicant_id": "CUST-905173",
+                  "channel": "branch",
+                  "document": "CREDIT_BUREAU_REPORT"
+                }
               }
             ]
-          }
+          },
+          "coverage_name": "No report found"
         }
       ]
     },
     {
-      "title": "授信准入",
-      "title_en": "Credit eligibility",
+      "legacy_title": "Credit eligibility",
+      "title": "Loan eligibility and model review",
+      "title_en": "Loan eligibility and model review",
       "pipeline": "credit_admission",
-      "hint_en": "Loan screening in cents. Above 40% debt skips inference. Above 50% declines.",
-      "hint": "负债收入比为 40% 时继续预测，升到 45% 时直接转人工。比较两次模型调用记录和复核参数。",
-      "category": "信贷风控",
+      "hint_en": "Compare 40% and 45% debt ratios. Check which request calls the model, then raise debt above 50% of income. Amounts are in cents.",
+      "hint": "Compare 40% and 45% debt ratios. Check which request calls the model, then raise debt above 50% of income. Amounts are in cents.",
+      "category": "Credit Risk",
       "examples": [
         {
-          "name": "授信准入 · APPROVE",
-          "name_en": "Approve credit application",
+          "id": "approve-credit-application",
+          "name": "Debt payments at 40% of income",
+          "name_en": "Debt payments at 40% of income",
           "request": {
             "operation": "loan.apply",
             "applicant_id": "borrower_7",
@@ -585,10 +644,12 @@
                 "probability": 0.12
               }
             }
-          ]
+          ],
+          "coverage_name": "Approve credit application"
         },
         {
-          "name": "负债收入比 45% · 人工复核",
+          "id": "review-at-45-percent",
+          "name": "Manual review at a 45% debt-to-income ratio",
           "name_en": "Manual review at a 45% debt-to-income ratio",
           "request": {
             "operation": "loan.apply",
@@ -618,16 +679,18 @@
       ]
     },
     {
-      "title": "信用额度",
-      "title_en": "Credit limit",
+      "legacy_title": "Credit limit",
+      "title": "Verified credit line approval",
+      "title_en": "Verified credit line approval",
       "pipeline": "credit_limit",
-      "hint_en": "Check the amount the applicant can borrow.",
-      "category": "信贷风控",
-      "hint": "并行查询信用和工资报告。金额以分计，资料不全时先补件。",
+      "hint_en": "Compare the requested credit line with the cap returned after income verification. Amounts are in cents.",
+      "category": "Credit Risk",
+      "hint": "Compare the requested credit line with the cap returned after income verification. Amounts are in cents.",
       "examples": [
         {
-          "name": "信用额度 · APPROVE",
-          "name_en": "Approve credit limit",
+          "id": "approve-credit-limit",
+          "name": "Request an 8,000 yuan limit",
+          "name_en": "Request an 8,000 yuan limit",
           "request": {
             "operation": "credit_limit_request",
             "customer_id": "app/42",
@@ -649,7 +712,8 @@
             "set": {
               "limit_cents": 800000
             }
-          }
+          },
+          "coverage_name": "Approve credit limit"
         }
       ],
       "comparison": {
@@ -658,16 +722,18 @@
       }
     },
     {
-      "title": "信用评分",
-      "title_en": "Credit scoring",
+      "legacy_title": "Credit scoring",
+      "title": "Borrower repayment risk",
+      "title_en": "Borrower repayment risk",
       "pipeline": "credit_scoring",
-      "hint_en": "See how late payments and high utilization affect the score.",
-      "category": "信贷风控",
-      "hint": "对比逾期、额度使用率（基点）和信用历史（月）对评分的影响。",
+      "hint_en": "Check how two late payments and 80% credit utilization contribute to the score. Lower utilization_bps to 7000 and compare.",
+      "category": "Credit Risk",
+      "hint": "Check how two late payments and 80% credit utilization contribute to the score. Lower utilization_bps to 7000 and compare.",
       "examples": [
         {
-          "name": "信用评分 · DECLINE",
-          "name_en": "Decline based on credit score",
+          "id": "decline-based-on-credit-score",
+          "name": "Two late payments and 80% utilization",
+          "name_en": "Two late payments and 80% utilization",
           "request": {
             "operation": "credit.score",
             "late_payments_12m": 2,
@@ -683,7 +749,8 @@
               }
             ],
             "actions": []
-          }
+          },
+          "coverage_name": "Decline based on credit score"
         }
       ],
       "comparison": {
@@ -692,16 +759,18 @@
       }
     },
     {
-      "title": "敞口控制",
-      "title_en": "Exposure limits",
+      "legacy_title": "Exposure limits",
+      "title": "Credit line reservation",
+      "title_en": "Credit line reservation",
       "pipeline": "exposure_control",
-      "hint_en": "Check the proposed loan against existing exposure.",
-      "category": "信贷风控",
-      "hint": "核对已有敞口、待处理金额和本次申请之和，金额均为分。",
+      "hint_en": "Add the pending reservation to the outstanding balance and the new request. Try one cent above the credit limit.",
+      "category": "Credit Risk",
+      "hint": "Add the pending reservation to the outstanding balance and the new request. Try one cent above the credit limit.",
       "examples": [
         {
-          "name": "敞口控制 · REVIEW",
-          "name_en": "Review exposure",
+          "id": "review-exposure",
+          "name": "Pending holds push the total to the limit",
+          "name_en": "Pending holds push the total to the limit",
           "request": {
             "operation": "exposure.reserve",
             "account_id": "acct_4",
@@ -721,7 +790,8 @@
                 "action": "REVIEW_CONCENTRATION"
               }
             ]
-          }
+          },
+          "coverage_name": "Review exposure"
         }
       ],
       "comparison": {
@@ -730,16 +800,18 @@
       }
     },
     {
-      "title": "逾期管理",
-      "title_en": "Delinquency management",
+      "legacy_title": "Delinquency management",
+      "title": "Routing overdue loans",
+      "title_en": "Routing overdue loans",
       "pipeline": "overdue_management",
-      "hint_en": "See when an overdue account needs review.",
-      "category": "信贷风控",
-      "hint": "根据逾期天数、争议和联系限制选择处置方式。",
+      "hint_en": "Try a loan 30 days past due. Mark the balance as disputed or contact as restricted and compare follow-up actions.",
+      "category": "Credit Risk",
+      "hint": "Try a loan 30 days past due. Mark the balance as disputed or contact as restricted and compare follow-up actions.",
       "examples": [
         {
-          "name": "逾期管理 · REVIEW",
-          "name_en": "Review overdue account",
+          "id": "review-overdue-account",
+          "name": "30 days past due, no dispute",
+          "name_en": "30 days past due, no dispute",
           "request": {
             "operation": "arrears.route",
             "days_past_due": 30,
@@ -759,7 +831,8 @@
                 "action": "OPEN_SERVICING_REVIEW"
               }
             ]
-          }
+          },
+          "coverage_name": "Review overdue account"
         }
       ],
       "comparison": {
@@ -768,16 +841,18 @@
       }
     },
     {
-      "title": "按评级报价",
-      "title_en": "Rating-based quotes",
+      "legacy_title": "Rating-based quotes",
+      "title": "Loan quote by credit grade",
+      "title_en": "Loan quote by credit grade",
       "pipeline": "risk_pricing",
-      "hint_en": "Change the credit grade or loan term and compare annual rates.",
-      "category": "信贷风控",
-      "hint": "调整信用等级或贷款月数，比较以基点表示的年利率。",
+      "hint_en": "Start with grade B and a 24-month term. Change the term to 12 months to isolate the term premium.",
+      "category": "Credit Risk",
+      "hint": "Start with grade B and a 24-month term. Change the term to 12 months to isolate the term premium.",
       "examples": [
         {
-          "name": "按评级报价 · APPROVE",
-          "name_en": "Approve quote based on rating",
+          "id": "approve-quote-based-on-rating",
+          "name": "Grade B, 24-month term",
+          "name_en": "Grade B, 24-month term",
           "request": {
             "operation": "credit.rate",
             "grade": "B",
@@ -799,7 +874,8 @@
             "set": {
               "rate_bps": 650
             }
-          }
+          },
+          "coverage_name": "Approve quote based on rating"
         }
       ],
       "comparison": {
@@ -808,19 +884,21 @@
       }
     },
     {
-      "category": "信贷风控",
-      "title": "续贷评估",
-      "title_en": "Loan renewal",
+      "category": "Credit Risk",
+      "legacy_title": "Loan renewal",
+      "title": "Loan renewal eligibility",
+      "title_en": "Loan renewal eligibility",
       "pipeline": "renewal",
       "requires_env": "CORINT_SCENARIO_NEO4J_URL",
       "fixtures": {
         "neo4j": "guarantor_links"
       },
-      "hint_en": "Follow the eligibility checks before renewing a loan.",
-      "hint": "月供超过核实上限或担保关系触发风险时转复核。同一借款人连续两次转复核提示升级，通过清零；未完成评估不计数。",
+      "hint_en": "Start with a monthly payment at 40% of income. Compare a one-yuan increase, a guarantor in default and missing consent.",
+      "hint": "Start with a monthly payment at 40% of income. Compare a one-yuan increase, a guarantor in default and missing consent.",
       "examples": [
         {
-          "name": "月供恰好四成",
+          "id": "monthly-payment-at-exactly-40-percent",
+          "name": "Monthly payment at exactly 40%",
           "name_en": "Monthly payment at exactly 40%",
           "request": {
             "operation": "loan.renew",
@@ -856,7 +934,8 @@
           ]
         },
         {
-          "name": "月供超出一元",
+          "id": "monthly-payment-one-yuan-over-the-limit",
+          "name": "Monthly payment one yuan over the limit",
           "name_en": "Monthly payment one yuan over the limit",
           "request": {
             "operation": "loan.renew",
@@ -892,7 +971,8 @@
           ]
         },
         {
-          "name": "关联违约担保人",
+          "id": "linked-guarantor-in-default",
+          "name": "Linked guarantor in default",
           "name_en": "Linked guarantor in default",
           "request": {
             "operation": "loan.renew",
@@ -928,7 +1008,8 @@
           ]
         },
         {
-          "name": "渠道暂停受理",
+          "id": "channel-temporarily-closed",
+          "name": "Channel temporarily closed",
           "name_en": "Channel temporarily closed",
           "request": {
             "operation": "loan.renew",
@@ -955,7 +1036,7 @@
           }
         },
         {
-          "name": "缺少担保查询授权",
+          "name": "Missing authorization to check guarantor",
           "name_en": "Missing authorization to check guarantor",
           "request": {
             "operation": "loan.renew",
@@ -979,10 +1060,11 @@
             ],
             "actions": []
           },
-          "id": "missing-guarantor-consent"
+          "id": "missing-guarantor-consent",
+          "coverage_name": "missing-guarantor-consent"
         },
         {
-          "name": "暂无工资记录",
+          "name": "Missing payroll records",
           "name_en": "Missing payroll records",
           "request": {
             "operation": "loan.renew",
@@ -1014,7 +1096,8 @@
               }
             ]
           },
-          "id": "missing-payroll"
+          "id": "missing-payroll",
+          "coverage_name": "missing-payroll"
         }
       ]
     }

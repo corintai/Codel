@@ -1,5 +1,5 @@
 name: security
-description: 安全。subject 是主体或交易编号。
+description: Data security. The subject field identifies the principal or transaction.
 
 fields:
   operation:
@@ -8,6 +8,10 @@ fields:
   subject:
     type: STRING
     required: false
+  device_id:
+    type: STRING
+    required: false
+    description: Managed endpoint identifier supplied by the export session
   export_permitted:
     type: BOOLEAN
     required: false

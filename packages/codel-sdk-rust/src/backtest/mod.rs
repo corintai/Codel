@@ -26,9 +26,117 @@ pub struct Plan<'a> {
 }
 
 // Identical source may resolve to different calls under different snapshots.
-fn same_policy(baseline: &Policy, candidate: &Policy) -> bool {
+fn same_policy(baseline: &Policy, candidate: &Policy, record: &Record) -> bool {
     baseline.revision() == candidate.revision()
         && baseline.0.catalog_revision == candidate.0.catalog_revision
+        && baseline.0.resources.get("graph") == candidate.0.resources.get("graph")
+        && baseline.0.resources.get("action") == candidate.0.resources.get("action")
+        && baseline.0.runtime_declarations == candidate.0.runtime_declarations
+        && baseline.0.types == candidate.0.types
+        && baseline.0.feature_types == candidate.0.feature_types
+        && baseline.0.feature_inputs == candidate.0.feature_inputs
+        && baseline.0.source_timestamps == candidate.0.source_timestamps
+        && baseline.0.source_publications == candidate.0.source_publications
+        && baseline.0.row_types == candidate.0.row_types
+        && baseline.0.access_predicates == candidate.0.access_predicates
+        // A plain baseline may have recovered additional types from the tape.
+        && record.action_types.iter().all(|(id, fields)| {
+            candidate.0.get("action", id).is_ok_and(|decl| {
+                fields.iter().all(|(key, ty)| decl["params"][key] == *ty)
+            })
+        })
+}
+
+impl Plan<'_> {
+    /// Verify one baseline and compare against frozen observations, without
+    /// cloning the tape or constructing aggregate coverage and distributions.
+    pub fn compare_record(
+        &self,
+        record: &Record,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Comparison> {
+        self.compare_at(0, String::new(), record, false, &cancelled)
+    }
+
+    fn compare_at(
+        &self,
+        index: usize,
+        id: String,
+        record: &Record,
+        candidate_invalid: bool,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Comparison> {
+        check(cancelled)?;
+        let (before, after) = tape::compare(
+            self.baseline,
+            self.candidate,
+            record,
+            None,
+            candidate_invalid,
+            cancelled,
+        )?;
+        check(cancelled)?;
+        Ok(Comparison::new(
+            *self,
+            index,
+            id,
+            record.as_of,
+            before,
+            after,
+        ))
+    }
+}
+
+/// Keep per-policy numeric checks alongside a decoded row. The input
+/// adapter still has the original JSON tokens, which a Value may have lost.
+pub struct CheckedRow<T> {
+    row: T,
+    baseline_invalid: bool,
+    candidate_invalid: bool,
+    sample: Option<Box<event::sample::Sample>>,
+}
+
+impl<T> From<T> for CheckedRow<T> {
+    fn from(row: T) -> Self {
+        Self {
+            row,
+            sample: None,
+            baseline_invalid: false,
+            candidate_invalid: false,
+        }
+    }
+}
+
+impl<T> CheckedRow<T> {
+    pub fn from_event(row: T, bytes: &[u8], plan: &EventPlan<'_>) -> Self {
+        let invalid = |p: &Policy| p.check_request_numbers(bytes, &["facts"]).is_err();
+        Self {
+            row,
+            sample: None,
+            baseline_invalid: plan.baseline.is_some_and(invalid),
+            candidate_invalid: invalid(plan.candidate),
+        }
+    }
+
+    pub fn from_record(row: T, bytes: &[u8], candidate: &Policy) -> Self {
+        Self {
+            row,
+            sample: None,
+            baseline_invalid: false,
+            candidate_invalid: candidate
+                .check_request_numbers(bytes, &["record", "facts"])
+                .is_err(),
+        }
+    }
+
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> CheckedRow<U> {
+        CheckedRow {
+            row: f(self.row),
+            sample: self.sample,
+            baseline_invalid: self.baseline_invalid,
+            candidate_invalid: self.candidate_invalid,
+        }
+    }
 }
 
 pub struct Row {
@@ -141,6 +249,23 @@ impl Side {
         }
     }
 
+    fn invalid_input() -> Self {
+        Self::failure(
+            vec![],
+            vec![],
+            Diagnostic {
+                code: "E_INPUT_SCHEMA".into(),
+                stage: "execute",
+                reason: None,
+                kind: String::new(),
+                resource_id: String::new(),
+                candidate_indices: vec![],
+                blocked_by: None,
+                index_source: None,
+            },
+        )
+    }
+
     fn complete(record: Record, used: Vec<usize>) -> Self {
         match record.result {
             Ok(decision) => Self {
@@ -202,6 +327,7 @@ pub fn changed_fields(old: &Value, new: &Value) -> (Vec<&'static str>, Vec<Strin
 pub struct Diff {
     pub changed: bool,
     pub outcome_changed: bool,
+    pub destinations_changed: bool,
     pub fields: Vec<&'static str>,
     pub output_fields: Vec<String>,
     pub path_changed: bool,
@@ -223,8 +349,15 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    fn new(index: usize, id: String, as_of: i64, baseline: Side, candidate: Side) -> Self {
-        let (status, diff) = compare_sides(&baseline, &candidate);
+    fn new(
+        plan: Plan<'_>,
+        index: usize,
+        id: String,
+        as_of: i64,
+        baseline: Side,
+        candidate: Side,
+    ) -> Self {
+        let (status, diff) = compare_sides(plan, &baseline, &candidate);
         Self {
             schema_version: SCHEMA_VERSION,
             index,
@@ -238,7 +371,11 @@ impl Comparison {
     }
 }
 
-fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Diff>) {
+fn compare_sides(
+    plan: Plan<'_>,
+    baseline: &Side,
+    candidate: &Side,
+) -> (&'static str, Option<Diff>) {
     match (&baseline.decision, &candidate.decision) {
         (Some(old), Some(new)) => {
             let (fields, output_fields) = changed_fields(old, new);
@@ -246,6 +383,8 @@ fn compare_sides(baseline: &Side, candidate: &Side) -> (&'static str, Option<Dif
                 "comparable",
                 Some(Diff {
                     changed: old != new,
+                    destinations_changed: plan.baseline.destinations(old)
+                        != plan.candidate.destinations(new),
                     outcome_changed: old["outcome"] != new["outcome"],
                     fields,
                     output_fields,
@@ -287,7 +426,7 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<()> {
 /// flight, including while the sink blocks. Progress follows sink acceptance.
 pub fn run(
     plan: Plan<'_>,
-    rows: impl IntoIterator<Item = Result<Row>>,
+    rows: impl IntoIterator<Item = Result<impl Into<CheckedRow<Row>>>>,
     mut sink: impl FnMut(&Comparison) -> Result<()>,
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool,
@@ -298,11 +437,9 @@ pub fn run(
     loop {
         check(&cancelled)?;
         let Some(row) = rows.next() else { break };
-        let Row { id, record } = row?;
-        let (base, candidate) =
-            tape::compare(plan.baseline, plan.candidate, &record, None, &cancelled)?;
-        check(&cancelled)?;
-        let row = Comparison::new(count, id, record.as_of, base, candidate);
+        let input = row?.into();
+        let Row { id, record } = input.row;
+        let row = plan.compare_at(count, id, &record, input.candidate_invalid, &cancelled)?;
         sink(&row)?;
         stats.add(&row);
         count += 1;

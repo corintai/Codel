@@ -1,6 +1,6 @@
 action:
   - id: REQUEST_SECURITY_APPROVAL
-    description: "由调用方向指定角色发起限时审批，不附带导出内容。"
+    description: "The caller requests time-limited approval from the specified role without attaching the exported data."
 
     params:
       approver_role: STRING

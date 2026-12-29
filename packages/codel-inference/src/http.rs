@@ -344,7 +344,7 @@ impl HttpModel {
         let mut requests = Vec::new();
         let mut indices = Vec::new();
         // Reserve exact outer JSON framing bytes: {"requests":[...],"timeout_ms":<max u64>}
-        const FRAME_BYTES: usize = 49;
+        const FRAME_BYTES: usize = r#"{"requests":[],"timeout_ms":18446744073709551615}"#.len();
         let mut size = FRAME_BYTES;
         for (i, args) in rows.iter().enumerate() {
             match self.request(args, end) {

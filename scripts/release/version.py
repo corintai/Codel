@@ -85,7 +85,7 @@ def replacements(data):
             )
         changed[path] = text
     lock = Path("Cargo.lock")
-    modules = (*CRATES, "codel-ffi", "codel-cli")
+    modules = (*CRATES, "codel-ffi", "codel-cli", "codel-adapter-contract", "codel-plugin-host")
     text = lock.read_text()
     for name in modules:
         key = f'name = "{name}"\nversion = '

@@ -61,8 +61,9 @@ class ScenarioControls(unittest.TestCase):
             actual = json.loads(json.dumps(expected).replace("1", "true"))
             self.assertFalse(run.matches(actual, expected))
             self.assertFalse(run.matches(expected, actual))
-        self.assertTrue(run.matches({"outcome": "OK", "set": {"n": 30.0, "extra": 2}},
-                                    {"outcome": "OK", "set": {"n": 30}}))
+        expected = {"outcome": "OK", "set": {"n": 30}}
+        self.assertTrue(run.matches({"outcome": "OK", "set": {"n": 30.0}}, expected))
+        self.assertFalse(run.matches({"outcome": "OK", "set": {"n": 30.0, "extra": 2}}, expected))
 
     def test_mismatch_survives_quit_eof_and_back(self):
         results = [{"result": {"Ok": {"outcome": "WRONG"}}}] * len(run.groups("risk")[0]["examples"])

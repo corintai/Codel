@@ -47,8 +47,11 @@ public class Policy implements AutoCloseable {
         if (failure instanceof FeatureFreshness) return "E_FEATURE_FRESHNESS";
         if (failure instanceof AsOfUnavailable) return "E_AS_OF_UNAVAILABLE";
         if (failure instanceof StateConflict) return "E_STATE_CONFLICT";
-        if (failure instanceof Diagnostic d && d.error != null && d.error.has("code") && d.error.get("code").isJsonPrimitive()) {
-            String c = d.error.get("code").getAsString();
+        if (failure instanceof Diagnostic) {
+            JsonObject error = ((Diagnostic) failure).error;
+            JsonElement value = error == null ? null : error.get("code");
+            if (value == null || !value.isJsonPrimitive()) return "E_PROVIDER";
+            String c = value.getAsString();
             if (java.util.Set.of("E_FEATURE_FRESHNESS", "E_AS_OF_UNAVAILABLE", "E_BINDING",
                     "E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE", "E_TIMEOUT", "E_TRANSPORT",
                     "E_STATE_CONFLICT", "E_STATE_ROUTE", "E_PROVIDER_BUSY").contains(c)) {
@@ -255,6 +258,30 @@ public class Policy implements AutoCloseable {
     public JsonObject record(JsonObject facts, long asOf) {
         return request(Map.of("op", "record", "handle", handle, "facts", facts, "as_of", asOf),
             provider).getAsJsonObject();
+    }
+    /** Return the execution ID, public decision and optional trusted diagnostics. */
+    public JsonObject executeResponse(JsonObject facts, long asOf, boolean trace) {
+        return request(Map.of("op", "execute_response", "handle", handle, "facts", facts, "as_of", asOf,
+            "trace", trace), provider).getAsJsonObject();
+    }
+    public JsonObject executeResponse(JsonObject facts, long asOf) {
+        return executeResponse(facts, asOf, false);
+    }
+    public JsonObject recordDetailed(JsonObject facts, long asOf) {
+        return request(Map.of("op", "record_detailed", "handle", handle, "facts", facts, "as_of", asOf),
+            provider).getAsJsonObject();
+    }
+    public String checkCatalog(JsonObject catalog) {
+        return request(Map.of("op", "check_catalog", "handle", handle, "catalog", catalog), null).getAsString();
+    }
+    public JsonObject simulate(JsonObject record) {
+        return request(Map.of("op", "simulate", "handle", handle, "record", record), null).getAsJsonObject();
+    }
+    public JsonObject simulate(JsonObject record, JsonObject catalog) {
+        return request(Map.of("op", "simulate", "handle", handle, "record", record, "catalog", catalog), null).getAsJsonObject();
+    }
+    public JsonObject replay(JsonObject record, JsonObject catalog) {
+        return request(Map.of("op", "replay", "handle", handle, "record", record, "catalog", catalog), null).getAsJsonObject();
     }
     public JsonObject replay(JsonObject record) {
         return request(Map.of("op", "replay", "handle", handle, "record", record), null).getAsJsonObject();

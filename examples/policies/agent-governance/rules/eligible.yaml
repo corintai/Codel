@@ -1,6 +1,6 @@
 rule:
   id: eligible
-  name: "先核对委托权限、金额和供应商资格"
+  name: "Check delegated permissions, purchase amount and vendor eligibility first"
   when:
     all:
       - facts.scope_valid

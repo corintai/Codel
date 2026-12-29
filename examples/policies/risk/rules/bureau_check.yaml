@@ -3,6 +3,6 @@ import:
 
 rule:
   - id: frequent_inquiries
-    name: "近三个月征信查询至少五次"
+    name: "At least five credit inquiries in the past three months"
     when: feature.inquiries_3m >= 5
     score: 1

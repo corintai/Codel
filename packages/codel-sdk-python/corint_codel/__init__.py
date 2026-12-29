@@ -101,6 +101,10 @@ class Policy:
     def revision(self):
         return self._revision
 
+    def execute_response(self, facts, as_of, *, trace=False):
+        """Return execution_id and public decision. Trace operands are for trusted diagnostics only."""
+        return _invoke("execute_response", self.provider, handle=self._handle, facts=facts, as_of=as_of, trace=trace)
+
     def execute(self, facts, as_of):
         return _invoke("execute", self.provider, handle=self._handle, facts=facts, as_of=as_of)
 
@@ -112,21 +116,22 @@ class Policy:
         """Return logical metadata for the active managed runtime."""
         return _invoke("catalog", handle=self._handle)
 
-    def dispatch(self, facts, as_of, request_id, journal):
+    def dispatch(self, facts, as_of, request_id=None, journal=None):
+        """Without a host request ID, each dispatch starts a new execution."""
         return _invoke("dispatch", self.provider, handle=self._handle, facts=facts, as_of=as_of,
                        request_id=request_id, journal=os.fspath(journal))
 
-    def recover_actions(self, request_id, journal):
+    def recover_actions(self, request_id=None, journal=None, *, execution_id=None):
         return _invoke("recover_actions", self.provider, handle=self._handle,
-                       request_id=request_id, journal=os.fspath(journal))
+                       request_id=request_id, execution_id=execution_id, journal=os.fspath(journal))
 
-    def action_status(self, journal, request_id=None):
+    def action_status(self, journal, request_id=None, *, execution_id=None):
         return _invoke("action_status", handle=self._handle, request_id=request_id,
-                       journal=os.fspath(journal))
+                       execution_id=execution_id, journal=os.fspath(journal))
 
-    def abandon_action(self, journal, request_id):
+    def abandon_action(self, journal, request_id=None, *, execution_id=None):
         return _invoke("abandon_action", handle=self._handle, request_id=request_id,
-                       journal=os.fspath(journal))
+                       execution_id=execution_id, journal=os.fspath(journal))
 
     def execute_batch(self, requests, as_of):
         return _invoke("execute_batch", self.provider, handle=self._handle, facts=requests, as_of=as_of)
@@ -197,8 +202,21 @@ class Policy:
     def record(self, facts, as_of):
         return _invoke("record", self.provider, handle=self._handle, facts=facts, as_of=as_of)
 
-    def replay(self, record):
-        return _invoke("replay", handle=self._handle, record=record)
+    def record_detailed(self, facts, as_of):
+        """Evaluate once and return a replayable record and separate trace details."""
+        return _invoke("record_detailed", self.provider, handle=self._handle, facts=facts, as_of=as_of)
+
+    def check_catalog(self, catalog):
+        """Return the compatible Catalog revision without opening providers."""
+        return _invoke("check_catalog", handle=self._handle, catalog=catalog)
+
+    def simulate(self, record, *, catalog=None):
+        """Simulate the current policy using only unambiguous frozen observations."""
+        return _invoke("simulate", handle=self._handle, record=record, catalog=catalog)
+
+    def replay(self, record, *, catalog=None):
+        """Verify a recorded decision with its original offline Catalog, when pinned."""
+        return _invoke("replay", handle=self._handle, record=record, catalog=catalog)
 
     def close(self):
         _invoke("close", handle=self._handle)

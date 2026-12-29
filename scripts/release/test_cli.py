@@ -42,31 +42,73 @@ cp "$FIXTURE/${3##*/}" "$2"
             tool.chmod(0o755)
         with self.sums.open("w") as checksums:
             for platform in PLATFORMS:
-                name = f"codel-cli-1.2.3-{platform}"
-                file = self.base / (name + ".tar.gz")
-                data = f"#!/bin/sh\n# {platform}\necho codel-cli 1.2.3\n".encode()
-                with tarfile.open(file, "w:gz") as archive:
-                    entry = tarfile.TarInfo(name + "/codel")
-                    entry.size = len(data)
-                    archive.addfile(entry, io.BytesIO(data))
-                print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=checksums)
+                self.archive(checksums, platform, "codel-cli 1.2.3")
 
-    def install(self, *args, system="Darwin", cpu="arm64"):
+    def archive(self, checksums, platform, printed):
+        name = f"codel-cli-1.2.3-{platform}"
+        file = self.base / (name + ".tar.gz")
+        data = f"#!/bin/sh\n# {platform}\necho '{printed}'\n".encode()
+        with tarfile.open(file, "w:gz") as archive:
+            entry = tarfile.TarInfo(name + "/codel")
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+        print(hashlib.sha256(file.read_bytes()).hexdigest(), file.name, file=checksums)
+
+    def install(self, *args, system="Darwin", cpu="arm64", **overrides):
         return subprocess.run(
             ["bash", "-s", "--", *args],
             env={
                 **os.environ,
                 "PATH": f"{self.base}:{os.environ['PATH']}",
                 "FIXTURE": str(self.base),
+                "HOME": str(self.base),
+                "CORINT_INSTALL_PREFIX": "",
                 "CODEL_INSTALL_DIR": str(self.target.parent),
                 "OS_NAME": system,
                 "CPU": cpu,
+                **overrides,
             },
             check=False,
             input=INSTALL,
             capture_output=True,
             text=True,
         )
+
+    def test_default_prefix_and_custom_paths(self):
+        default = self.base / ".corint/bin"
+        custom = self.base / "custom prefix"
+        explicit = self.base / "explicit prefix"
+        for args, env, directory in [
+            ([], {"CODEL_INSTALL_DIR": ""}, default),
+            ([], {"CODEL_INSTALL_DIR": "", "CORINT_INSTALL_PREFIX": str(custom)}, custom / "bin"),
+            ([], {"CORINT_INSTALL_PREFIX": str(custom)}, self.target.parent),
+            (["--prefix", str(explicit)], {"CORINT_INSTALL_PREFIX": str(custom)}, explicit / "bin"),
+        ]:
+            result = self.install(*args, **env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(os.access(directory / "codel", os.X_OK))
+            self.assertEqual((directory / ".codel-standalone.sha256").read_text().strip(),
+                             hashlib.sha256((directory / "codel").read_bytes()).hexdigest())
+            self.assertIn(str(directory / "codel"), result.stdout)
+        self.assertFalse((self.base / ".local").exists())
+
+    def test_explicit_prefix_does_not_require_home(self):
+        prefix = self.base / "standalone"
+        result = self.install("--prefix", str(prefix), HOME="", CODEL_INSTALL_DIR="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(self.install(HOME="", CODEL_INSTALL_DIR="").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="/").returncode, 0)
+        env = {"PATH": f"{self.base}:{os.environ['PATH']}", "FIXTURE": str(self.base),
+               "OS_NAME": "Darwin", "CPU": "arm64"}
+        subprocess.run(["bash", "-s", "--", "--prefix", str(prefix)], env=env,
+                       check=True, input=INSTALL, text=True, capture_output=True)
+
+    def test_invalid_prefix_stops_before_download(self):
+        self.assertNotEqual(self.install("--prefix").returncode, 0)
+        self.assertNotEqual(self.install("--prefix", "relative").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="relative").returncode, 0)
+        self.assertNotEqual(self.install(CODEL_INSTALL_DIR="", CORINT_INSTALL_PREFIX="relative").returncode, 0)
+        self.assertFalse((self.base / "requests").exists())
 
     def test_platforms_and_version(self):
         for platform in PLATFORMS:
@@ -81,6 +123,40 @@ cp "$FIXTURE/${3##*/}" "$2"
         self.assertTrue(requests[0].endswith("/latest/download/SHA256SUMS"))
         self.assertTrue(requests[-2].endswith("/download/v1.2.3/SHA256SUMS"))
         self.assertIn("/download/v1.2.3/codel-cli-1.2.3-darwin-arm64", requests[-1])
+
+    def test_only_explicit_full_uses_the_second_github_archive(self):
+        with self.sums.open("w") as sums:
+            for platform in PLATFORMS:
+                self.archive(sums, platform, "codel-cli 1.2.3 (Standard)")
+                self.archive(sums, platform + "-full", "codel-cli 1.2.3 (Full)")
+        for platform in PLATFORMS:
+            system, cpu = platform.split("-")
+            machine = dict(system=system.title(), cpu="x86_64" if cpu == "x64" else cpu)
+            for args, expected in [([], platform), (["--full"], platform + "-full")]:
+                result = self.install(*args, **machine)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"# {expected}\n", self.target.read_text())
+        with patch.object(cli_npm, "pack") as pack:
+            cli_npm.build(self.base, self.base / "out", "1.2.3", PLATFORMS, self.sums)
+            self.assertEqual([call.args[0].name for call in pack.call_args_list],
+                             [f"codel-cli-1.2.3-{p}.tar.gz" for p in PLATFORMS])
+
+    def test_version_and_edition_must_match_before_replacement(self):
+        for args, suffix, printed in [
+            ([], "", "codel-cli 1.2.3 (Full)"),
+            (["--full"], "-full", "codel-cli 1.2.3 (Standard)"),
+            ([], "", "codel-cli 1.2.3 (Custom)"),
+            ([], "", "codel-cli 1.2.30 (Standard)"),
+            ([], "", "codel-cli 1.2.3 (Standard) extra"),
+        ]:
+            with self.subTest(printed=printed):
+                with self.sums.open("w") as sums:
+                    self.archive(sums, "darwin-arm64" + suffix, printed)
+                result = self.install(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("version or edition check failed", result.stderr)
+                self.assertEqual(self.target.read_text(), "previous")
+                self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
     def test_failures_preserve_existing_binary(self):
         self.assertNotEqual(self.install("--version", "../latest").returncode, 0)

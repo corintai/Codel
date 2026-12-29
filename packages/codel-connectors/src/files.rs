@@ -26,9 +26,26 @@ fn unavailable() -> Error {
     )
 }
 
+/// Identify the backend before opening an operator or downloading a snapshot.
+pub fn check_connector(path: &Path) -> Result<()> {
+    let input = resolve_config_value(path.to_str().ok_or_else(invalid)?)?;
+    check_scheme(&input)
+}
+
+fn check_scheme(input: &str) -> Result<()> {
+    match input.split_once("://").map(|(scheme, _)| scheme) {
+        Some("gs") => super::require("file-gcs"),
+        Some(scheme @ ("s3" | "oss" | "hdfs" | "sftp")) => {
+            super::require(&format!("file-{scheme}"))
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Location {
     pub fn resolve(base: &Path, path: &Path) -> Result<Self> {
         let input = resolve_config_value(path.to_str().ok_or_else(invalid)?)?;
+        check_scheme(&input)?;
         if input.is_empty() || input.chars().any(char::is_control) {
             return Err(invalid());
         }
@@ -39,8 +56,10 @@ impl Location {
         if address.contains(['\\', '?', '#'])
             || lower.contains("%2f")
             || lower.contains("%5c")
-            || lower.contains("%2e")
-            || address.split('/').any(|part| matches!(part, "." | ".."))
+            || lower
+                .replace("%2e", ".")
+                .split('/')
+                .any(|part| matches!(part, "." | ".."))
         {
             return Err(invalid());
         }
@@ -292,5 +311,27 @@ fn file_locations_separate_transport_from_format() {
         "oss://bucket/a?secret",
     ] {
         assert!(path(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn disabled_uri_reports_the_exact_feature_without_credentials() {
+    for (scheme, name) in [
+        ("s3", "file-s3"),
+        ("gs", "file-gcs"),
+        ("sftp", "file-sftp"),
+        ("oss", "file-oss"),
+        ("hdfs", "file-hdfs"),
+    ] {
+        if super::require(name).is_ok() {
+            continue;
+        }
+        let path = format!("{scheme}://private/example");
+        let e = Location::resolve(Path::new("."), Path::new(&path))
+            .err()
+            .unwrap();
+        assert_eq!(e.code, "E_BINDING");
+        assert!(e.message.contains(name));
+        assert!(!e.message.contains("private"));
     }
 }

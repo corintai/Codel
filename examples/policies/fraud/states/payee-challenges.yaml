@@ -1,5 +1,5 @@
 state:
   - id: payee_challenges
-    description: "按付款人累计连续触发核验的转账，正常转账清零，未分类时不变。"
+    description: "Count consecutive transfers requiring verification per payer. Reset after a normal transfer and keep the count for unclassified transfers."
     from: fraud_counters
     key: facts.subject

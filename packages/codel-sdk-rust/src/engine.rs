@@ -52,6 +52,9 @@ impl CompilationCache<'_> {
         load: impl Fn(&str) -> Result<String>,
     ) -> Result<Arc<Compiled>> {
         let digest = source_digest(input);
+        // A cache miss used to reopen files read while comparing the old
+        // graph. Keep this attempt's sources private and consume them once.
+        let mut probed = BTreeMap::new();
         let found = self
             .next
             .iter()
@@ -60,14 +63,23 @@ impl CompilationCache<'_> {
                 c.entry == entry
                     && c.input == digest
                     && c.files.iter().all(|(name, hash)| {
-                        load(name).is_ok_and(|text| source_digest(&text) == *hash)
+                        let probe = probed
+                            .entry(name.clone())
+                            .or_insert_with(|| load(name).map(|text| (source_digest(&text), text)));
+                        probe.as_ref().is_ok_and(|(digest, _)| digest == hash)
                     })
             })
             .cloned();
         let compiled = match found {
             Some(c) => c,
             None => {
-                let (program, files) = compile_with_dependencies(&[entry], input, load)?;
+                let probed = std::cell::RefCell::new(probed);
+                let (program, files) = compile_with_dependencies(&[entry], input, |name| {
+                    match probed.borrow_mut().remove(name) {
+                        Some(source) => source.map(|(_, text)| text),
+                        None => load(name),
+                    }
+                })?;
                 Arc::new(Compiled {
                     entry: entry.into(),
                     input: digest,
@@ -150,13 +162,7 @@ impl CompilationCache<'_> {
     ) -> Result<Repository> {
         let entry = self.entry(root, "registry.yaml", "input-schema.yaml")?;
         let policy = self.load(root, entry, "input-schema.yaml")?;
-        let bindings_path = root.join("bindings.yaml");
-        self.track_file(&bindings_path);
-        if let Ok(cfg) = crate::Bindings::from_file(&bindings_path) {
-            for file in cfg.local_resource_paths(root) {
-                self.track_file(&file);
-            }
-        }
+        self.track_file(&root.join("bindings.yaml"));
         let document = Repository::bindings(root)?;
         Repository::prepare(root, policy, document.as_deref(), validate)
     }
@@ -203,6 +209,10 @@ impl Snapshot {
     ) -> Result<Self> {
         let policy = Policy::load(root, Policy::entry_for_files(root, entry, input)?, input)?;
         let runtime = bindings.map(|path| policy.runtime(path)).transpose()?;
+        let policy = match &runtime {
+            Some(rt) => policy.with_runtime_types(rt)?,
+            None => policy,
+        };
         Ok(Self { policy, runtime })
     }
 
@@ -349,6 +359,11 @@ impl<T, E: 'static> Core<T, E> {
                 // Also remember missing imports discovered while preparing a
                 // rejected candidate, so creating them can repair it.
                 let mut inputs = (*self.active.read().unwrap().published_inputs).clone();
+                // The monitor already checked these stamps. A manual reload
+                // must not acknowledge an edit it did not read.
+                if let Some(pending) = expected {
+                    inputs.extend(pending.clone());
+                }
                 inputs.extend(cache.inputs);
                 let code = (&error as &dyn std::any::Any)
                     .downcast_ref::<Error>()
@@ -483,6 +498,8 @@ impl Engine {
                     runtime
                 }
             };
+            #[cfg(feature = "runtime")]
+            let policy = policy.with_runtime_types(&runtime)?;
             Ok(Snapshot {
                 policy,
                 #[cfg(feature = "runtime")]
@@ -519,7 +536,7 @@ impl Engine {
             let runtime = Runtime::from_bindings(bindings, &base)?;
             policy.check_runtime(&runtime)?;
             Ok(Snapshot {
-                policy,
+                policy: policy.with_runtime_types(&runtime)?,
                 runtime: Some(runtime),
             })
         })
@@ -539,13 +556,6 @@ impl Engine {
             let name = cache.entry(&root, &entry, &input)?;
             if let Some(path) = binding_source.as_deref() {
                 cache.track_file(path);
-                #[cfg(feature = "runtime")]
-                if let Ok(cfg) = crate::Bindings::from_file(path) {
-                    let base = path.parent().unwrap_or(Path::new("."));
-                    for file in cfg.local_resource_paths(base) {
-                        cache.track_file(&file);
-                    }
-                }
             }
             prepare(&root, cache.load(&root, name, &input)?)
         })

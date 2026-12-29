@@ -20,6 +20,11 @@ fn price() -> codel::Result<codel::Value> {
 }
 ```
 
+For raw request JSON, call `policy.parse_facts(bytes)?` before execution.
+It checks duplicate keys and number tokens against the [input contract](../../spec/0.1/context.md#facts-and-results).
+If another parser supplies an already rounded JSON value, the SDK cannot
+recover the original digits. Check those tokens in the host decoder.
+
 `validate` checks one source. `resolve` reads the Registry closure. `check_sources`
 can check editor files in memory and compile a Registry with an input contract.
 Check the returned `linked` flag and `policy` separately. `Policy::from_sources`
@@ -73,6 +78,9 @@ repository behavior.
 ## Providing data
 
 Enable the `runtime` feature to use the [standard bindings](../runtime/README.md).
+This includes SQLite and HTTP/HTTPS. Select individual
+[connectors](../runtime/connectors.md#build-selection) or `all-connectors`
+to add optional drivers. Every connector feature enables `runtime`.
 For remote storage, select `file-s3`, `file-gcs`, `file-oss`, `file-sftp` or
 `file-hdfs`. Each enables the runtime. `remote-files` selects all five.
 See [file locations](../runtime/connectors.md#file-locations) for credentials
@@ -152,6 +160,8 @@ For [synthetic provider suites](../examples.md#run-the-examples-locally),
 use `Fixtures::parse(bytes)` and `suite.verify(&policy, &facts, &expected, None)`
 to check the baseline and named cases. Use `suite.record(&policy, facts,
 None, Some("manual review"))` to inspect one case in the transfer example.
+All three fixture recording methods return a replayable rejection for
+invalid effective fields. Only verification checks the case expectations.
 The offline provider resolves replies by resource and operation. It never
 loads live bindings.
 
@@ -160,6 +170,27 @@ the execution trace and the decision or error. Protect the entire record as
 sensitive data. `Policy::replay` requires the same revision, uses recorded responses
 and never invokes a live provider. An inconsistent replay yields `E_REPLAY`.
 Authenticate stored records separately if tamper resistance is required.
+
+### Reusing input across simulations
+
+For numeric input rejections, `rejected_facts` maps numeric fields to
+their original JSON text, including enclosing objects and arrays.
+Use `Fixtures::record_json` to apply case overrides to raw JSON before
+decoding numbers. Case overrides replace entire fields. If the request
+was already decoded, `Fixtures::record_with_source` checks inherited
+fields against the supplied JSON.
+Decoded `facts` may contain rounded values or null on overflow.
+`numeric_facts` preserves fractional digits that round to an integer and
+integer tokens wider than the decoder's integer types. This allows the
+next candidate to validate the original digits even after an intervening
+STRING rejection. JSON callers recording decoded values can supply the original
+request through `Policy::retain_record_numbers`. Replay checks these
+optional maps against `facts`. Preserve and protect them like the request.
+Records produced by `simulate_record`, `compare_record` and
+`compare_record_strict` retain the evidence for the next comparison.
+For example, a fractional input rounded to 100 by two NUMBER policies
+still fails a subsequent INTEGER contract.
+Older Records cannot recover digits already lost during decoding.
 
 When recording with `Policy::with_catalog`, keep the snapshot identified by
 `record.catalog_revision`. Use `with_catalog` with that snapshot before
@@ -171,6 +202,19 @@ matching Catalog. Live recordings include the List match mode, Model
 output fields and State value type when uniquely determined. Only a
 Catalog can validate these fields against the provider contract. Keep
 the original snapshot for older calls that only carry source declarations.
+
+Live Records can include `action_types`, keyed by Action ID and parameter
+name. This contains only scalar types checked while evaluating routed
+intents. Baseline replay can reconstruct a dynamic type error from those
+types without contacting a destination. A bound signature takes precedence.
+A conflicting signature or inconsistent result fails replay. Older Records
+without these fields still deserialize. Preserve the original contract for
+historical failures that lack type evidence.
+
+When comparing versions, bind the candidate's own contract. The candidate
+never inherits a type from the baseline Record. Identical source and Catalog
+revisions allow reuse of a baseline result only when the effective Action
+declarations also agree with each other and the recorded signatures.
 
 Frozen query calls include `args.timestamp` and, where known,
 `args.input_type`. Live providers should return the same fields on rows
@@ -196,6 +240,13 @@ on the current Tokio blocking pool. Bound concurrent calls in the host.
 indicates a State writer.
 
 ## Host-driven execution
+
+When a callback wraps a Runtime, first call
+`let bound = policy.with_runtime(&runtime)?;`. Use `bound` for the wrapped
+provider, `start`, and async calls. A closure exposes only the calls it
+forwards. Binding the policy preserves the checked Action parameter types
+before a State commit even when the callback has no validation hook.
+The policy returned by `Repository` already carries these types.
 
 Use `execute_with_async_provider(facts, as_of, |call| async move { ... })`
 for asynchronous I/O on any executor. With Tokio time enabled, `execute_until`
@@ -227,6 +278,19 @@ order. Within a request, only explicit parallel groups allow overlapping calls.
 `compare_record` verifies the baseline and simulates the candidate offline.
 `simulate` accepts trusted recorded observations. Missing calls return
 `E_INCOMPARABLE`. Neither API accepts a live binding.
+
+Use `Policy::simulate_strict` for an observation array or
+`Policy::simulate_record` for a Record when conflicting repeated replies
+must stop simulation. Neither verifies the original result.
+`baseline.compare_record_strict(&candidate, &record)` first verifies the
+baseline, requires the same Catalog revision and can reuse a verified
+positional replay for an identical candidate.
+
+For a single row with diagnostics, call
+`plan.compare_record(&record, || false)`. The closure may return true to
+cancel the comparison. This returns the same comparison as a Record row
+in a batch, including consumed observation indices, without building a
+dataset report.
 
 For independent Record batches use `codel::backtest::run`. Supply an
 iterator of `codel::Result<backtest::Row>` with unique IDs, in input order.
@@ -282,7 +346,14 @@ let line = serde_json::json!({
 Write one such line per supplemented ID for the CLI. For embedded runs,
 preflight the whole dataset, check unique IDs and validate each entry with
 `Supplement::validate_for_plan`. Paired Events and supplements reject a bare
-List, Model or State declaration when the two Catalogs resolve it differently.
+List, Model or State declaration when the policies resolve it differently.
+For policies bound with `with_runtime`, preparation exposes each binding's
+List match mode, Model output fields and State value type to the resolver.
+Feature queries also carry the source timestamp field and, when applicable,
+the input type. Preserve these details in frozen evidence. Validation and
+continuous State initialization use the same types as `with_catalog`. The
+resolver can share one position for equivalent reads across policies.
+Use distinct positions when the resolved contracts differ.
 Pair each Record with its ordered entries in a
 `SupplementedRow`. Pass an empty vector for an omitted ID. Use
 `backtest::run_supplemented(plan, options, rows, sink, progress, cancelled)`
@@ -396,4 +467,6 @@ For an explicit bindings path or a custom provider, use `open_files` or
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Describe runtime binding and replay of Action parameter checks. |
+| 2026-12-22 | Explain strict simulation and single-row comparison. |
 | 2026-12-19 | Centralize the Codel Rust SDK reference. |

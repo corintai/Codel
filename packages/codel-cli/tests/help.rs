@@ -95,18 +95,29 @@ fn usage_errors_are_reported_before_loading_files() {
 }
 
 #[test]
-fn version_output_stays_compatible_with_installers() {
+fn version_matches_capabilities_and_preserves_release_metadata() {
     let version = env!("CARGO_PKG_VERSION");
-    assert_eq!(stdout(&["--version"]), format!("codel-cli {version}\n"));
-    assert_eq!(stdout(&["-V"]), stdout(&["--version"]));
+    let capabilities: serde_json::Value = serde_json::from_str(&stdout(&["capabilities"])).unwrap();
+    let label = match capabilities["edition"].as_str().unwrap() {
+        "standard" => "Standard",
+        "full" => "Full",
+        "custom" => "Custom",
+        other => panic!("unexpected edition {other}"),
+    };
+    for flag in ["--version", "-V"] {
+        assert_eq!(stdout(&[flag]), format!("codel-cli {version} ({label})\n"));
+    }
     let metadata: serde_json::Value =
         serde_json::from_str(&stdout(&["version", "--json"])).unwrap();
-    assert_eq!(
-        metadata,
-        serde_json::from_str::<serde_json::Value>(codel::VERSION_JSON).unwrap()
-    );
+    let mut expected: serde_json::Value = serde_json::from_str(codel::VERSION_JSON).unwrap();
+    assert!(expected.get("edition").is_none());
+    expected["edition"] = capabilities["edition"].clone();
+    assert_eq!(metadata, expected);
     assert_eq!(
         stdout(&["version"]),
-        format!("Codel CLI {version} (build {})\n", metadata["build"])
+        format!(
+            "Codel CLI {version} ({label}, build {})\n",
+            metadata["build"]
+        )
     );
 }

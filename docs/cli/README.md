@@ -1,6 +1,6 @@
 # Codel CLI
 
-[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Agent tools](agent-tools.md)
+[Install](#installation) · [First policy](#start-a-policy) · [Daemon](#reuse-a-policy-across-shell-calls) · [Catalog](#runtime-home-and-resource-catalog) · [Review changes](#review-policy-changes) · [Backtest](backtesting.md) · [Plugins](plugins.md) · [Agent tools](agent-tools.md)
 
 ## Installation
 
@@ -22,13 +22,13 @@ place of `shasum -a 256 -c -`.
 archive=codel-cli-0.1.0-darwin-arm64.tar.gz
 grep -F "  $archive" SHA256SUMS | shasum -a 256 -c - &&
   tar -xzf "$archive" &&
-  mkdir -p "$HOME/.local/bin" &&
-  install -m 755 "${archive%.tar.gz}/codel" "$HOME/.local/bin/codel"
-export PATH="$HOME/.local/bin:$PATH"
+  mkdir -p "$HOME/.corint/bin" &&
+  install -m 755 "${archive%.tar.gz}/codel" "$HOME/.corint/bin/codel"
+export PATH="$HOME/.corint/bin:$PATH"
 codel --version
 ```
 
-Add `~/.local/bin` to your shell profile to keep `codel` on your PATH.
+Add `~/.corint/bin` to your shell profile to keep `codel` on your PATH.
 
 ### One-line installers
 
@@ -42,7 +42,7 @@ You can also run
 | Homebrew | `brew install corintai/tap/codel` |
 | npm (Node.js 18+) | `npm install -g @corint/codel-cli` |
 
-The Bash installer checks SHA-256 and defaults to `~/.local/bin`. Keep npm
+The Bash installer checks SHA-256 and defaults to `~/.corint/bin`. Keep npm
 optional dependencies enabled to install the correct executable.
 
 For a specific release, pass its product version to the installer or npm.
@@ -59,21 +59,50 @@ download it first.
 ```sh
 curl -fsSL https://corint.ai/codel/install -o install.sh
 less install.sh
-CODEL_INSTALL_DIR="$HOME/bin" bash install.sh
+bash install.sh --prefix "$HOME/tools/corint"
+export PATH="$HOME/tools/corint/bin:$PATH"
 ```
+
+The Bash installer uses the first applicable setting in this table.
+Supply absolute paths. Use [`codel plugin`](plugins.md) to manage plugins and run policy import, export, verification and publication independently of the CLI location.
+
+| Setting | Executable |
+| --- | --- |
+| `--prefix DIR` | `DIR/bin/codel` |
+| `CODEL_INSTALL_DIR=DIR` | `DIR/codel` |
+| `CORINT_INSTALL_PREFIX=DIR` | `DIR/bin/codel` |
+| Default | `~/.corint/bin/codel` |
+
+The standalone installer records the executable digest in
+`bin/.codel-standalone.sha256`. Upgrade and rollback refresh that record.
+Unrelated Cargo installations in the same prefix can coexist with Codel.
+Use an absolute `--prefix` on hosts without a home directory. If both
+environment overrides are set, the installer warns and uses `CODEL_INSTALL_DIR`.
+
+To move an existing installation, rerun the installer for the new prefix,
+put its `bin` first in PATH and check `command -v codel`. Existing binaries
+and plugins elsewhere stay in place. Set `CORINT_INSTALL_PREFIX` to select the plugin registry.
+It defaults to `~/.corint`.
+`codel upgrade` keeps the active installation in its original location.
+Homebrew and npm manage their own directories. The [runtime home](#runtime-home-and-resource-catalog)
+still defaults to `~/.corint/codel/` and can be set with `CODEL_HOME` or `--home`.
 
 Use these manual upgrade commands if your CLI predates `codel upgrade`
 (including the original 0.1.0 release).
 
 | Method | Manual upgrade | Remove |
 |---|---|---|
-| curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.local/bin`) |
+| curl | Run the installer again without `--version` | Remove `codel` from the chosen directory (default `~/.corint/bin`) |
 | Homebrew | `brew update && brew upgrade corintai/tap/codel` | `brew uninstall corintai/tap/codel` |
 | npm | `npm install -g @corint/codel-cli@latest` | `npm uninstall -g @corint/codel-cli` |
-| Cargo (from an updated checkout) | `cargo install --locked --path packages/codel-cli --force` | `cargo uninstall codel-cli` |
+| Cargo (from an updated checkout) | `cargo install --locked --path packages/codel-cli --root "${CORINT_INSTALL_PREFIX:-$HOME/.corint}" --force` | `cargo uninstall --root "${CORINT_INSTALL_PREFIX:-$HOME/.corint}" codel-cli` |
 
 Run `command -v codel` to check which installation your shell uses.
 The Bash installer leaves your shell profiles unchanged.
+
+If a saved copy of the Bash installer reports `CLI version check failed`
+when installing a release that displays its edition, download the current
+installer and use the same prefix. Include `--full` to keep Full.
 
 ## Offline specification and agent skill
 
@@ -126,10 +155,21 @@ codel upgrade --check             # Compare builds without installing
 codel upgrade                     # Show the version change and ask for confirmation
 codel upgrade --check --changelog # Include full release notes in the check
 codel upgrade --version X.Y.Z     # Select an exact stable release, even an older one
+codel upgrade --full              # Switch to Full at the installed version
+codel upgrade --standard          # Switch back to Standard
 codel upgrade --rollback          # Restore the previous standalone binary offline
 ```
 
-The CLI uses `curl` to fetch `version.json` from GitHub Releases. By default
+Standard includes SQLite, local storage and HTTP/HTTPS. Full adds every
+[optional connector](../runtime/connectors.md#build-selection). Inspect
+`edition` and `connectors` with `codel capabilities`. The standalone installer
+also accepts `--full`. With no edition flag, upgrades keep the current edition.
+An edition switch uses the same build unless you explicitly supply `--version`.
+Homebrew and npm publish Standard only. Install Full in a separate prefix
+to keep those installations intact. Rebuild custom connector selections
+from source. These builds support `upgrade --check` only.
+
+For version changes, the CLI uses `curl` to fetch `version.json` from GitHub Releases. By default
 it installs only a newer integer build. Use `--version` with a product version
 such as `0.1.0`, optionally prefixed with `v`. Press Enter to cancel a change.
 
@@ -221,6 +261,7 @@ On Unix, `compile`, `execute` (default action mode), `test`, `explain`,
 `replay` and `lint` start a local daemon on demand. It checks for edits
 before each request and returns compilation errors if the edited policy
 is invalid. Add `--with-revision` to identify the exact policy used.
+Run these commands from the parent of the [generated starter policy](../../README.md#run-your-first-decision).
 
 ```sh
 codel execute -p demo --with-revision
@@ -245,7 +286,7 @@ cache keys, runtime reuse, limits and automatic shutdown.
 
 ## Check SQL schemas on demand
 
-To inspect SQL and HTTP endpoint declarations locally, run
+To inspect SQL, Redis, graph and HTTP endpoint declarations locally, run
 
 ```sh
 codel catalog check --plan --bindings examples/config/fraud/bindings.yaml
@@ -295,8 +336,8 @@ An invalid or missing selected file fails the request. The CLI no longer
 discovers a policy's sibling `bindings.yaml`. To migrate, pass its path with
 `--bindings` or move it and any relative assets to a trusted runtime home.
 Use only policies authorized to use that home's providers.
-SQL Feature and List queries resolve each provider's URL on first use.
-An unused SQL query source needs no connection credentials. Facts-only
+SQL queries and Redis lookups resolve URL variables on first use.
+Unused query sources need no connection credentials. Facts-only
 execution skips ambient bindings. Action simulation, dispatch and recovery
 still require explicit binding paths. Fixtures, compilation and replay
 never open live connections.
@@ -365,10 +406,129 @@ codel test --policy ./my-policy
 ```
 
 The target directory must be new or empty. In an empty directory, run `codel init`. The generated Registry declares the language
-version. `codel --version` prints the implementation version. Use `codel version`
-for the build ID and `codel version --json` for metadata including the changelog.
+version. `codel --version` (or `codel -V`) prints the CLI version and edition,
+such as `codel-cli 0.1.6 (Standard)`. The edition reflects the compiled connectors
+and matches `codel capabilities`. `codel version` adds the build ID, for example
+`Codel CLI 0.1.6 (Standard, build 202612281200)`.
+
+Scripts can read `codel version --json` for the release fields (`version`,
+`build`, `date` and `changelog`) and a top-level `edition` of `standard`, `full`
+or `custom`. The shared release file `version.json` is the same for all editions.
+
 Build the standalone
 CLI archive and checksum with `bash scripts/package.sh` from the repository root.
+
+## Offline Playground
+
+For bundled examples, `codel playground` starts with fresh local simulation.
+Choose **Replay case** to use the recording, or pass `--offline` to disable
+live simulation for the entire process. Local projects open offline by
+default. Stop the local server with Ctrl+C.
+
+```sh
+codel playground
+codel playground --examples --offline
+codel playground -p demo
+codel playground --repo examples
+codel playground --port 0 --no-open
+codel playground --export-examples my-lab
+```
+
+Without a source option, the CLI checks only the working directory. A single
+Registry opens a policy. A repository needs both `policies/` and `config/`.
+Ambiguous or incomplete projects produce errors. Otherwise the CLI loads the
+bundled examples. Export requires a new or empty directory and
+exits without starting a server. Use `--repo my-lab` to explore your copy.
+
+The four source options are mutually exclusive. For a single policy,
+`--entry` and `--input` name files under the policy root. Explicit `--catalog`
+and `--fixture` paths resolve from the calling directory. A policy uses the
+same Registry, imports and input schema as the CLI. A repository looks for
+`config/<id>/catalog.json` or projects a public Catalog from bindings.
+A conflicting snapshot blocks loading. The browser never receives bindings.
+
+Put these optional files beside the Registry or under `test/<id>/` in a
+repository.
+
+- `cases.json` follows the [repository contract](#validate-a-repository).
+  Give each example a unique ID of letters, digits, underscores or hyphens
+  to associate `records/<id>.json`. Missing IDs get display positions.
+  A record must replay against the exact policy, Catalog and request.
+- Without a case inventory, use `request.json` and optional `expected.json`
+  as objects or matching arrays. Add `fixtures.json` for offline replies and
+  named variants. Without a request you can enter one in a blank editor.
+  An absent expectation is never counted as a pass.
+
+The server listens on 127.0.0.1. Port 3200 falls back to a free port when
+busy. An explicit busy port fails. Use the private launch URL printed by
+the CLI. Session credentials expire when the process exits. For local projects,
+open **View policy** beside the scenario, then choose **Reload project**.
+The server replaces the snapshot only after it validates the files.
+Download drafts before reloading. The last 20 runs are available for up to
+30 minutes within a 32 MiB server history limit.
+
+The Registry selects the actual route. In replay, changing the request or policy uses
+the recorded clock and matching calls in order. Missing or ambiguous evidence
+stops the simulation. Each State example has its own initial observations.
+Skipping an invalid recording explicitly runs without its responses and
+leaves the result unverified. Offline mode never starts connectors, writes
+State or delivers actions. A `fixtures.json` next to `cases.json` supplies
+responses for unrecorded cases and fresh previews.
+
+### Live Playground
+
+The default library contains 80 local cases and 38 requiring Docker for
+fresh results. **Run with Docker** starts the required services on demand.
+If a built-in example needs an unavailable connector, **Upgrade to run**
+opens a confirmation. The same prompt covers batch checks and local Kafka
+delivery. Standard installations managed by the standalone installer or
+Cargo can switch in place. The standalone CLI checks the Full archive
+against the release checksum and the digest embedded in the packaged
+Standard CLI, then verifies its version, build and connector set.
+The backend restarts on the same loopback socket and restores saved runs.
+The tab keeps edits and resumes the pending operation. Cancel to replay
+without installing Full. Offline sessions and custom projects never
+initiate an installation.
+**Replay case** and **Replay all** use the recordings without Docker.
+After edits, **Use recorded data** reuses the case's observations.
+**Run history → Replay** uses the saved request, draft, time and resource
+responses and checks that the decision matches. Expired entries must be
+run again or replayed from an export. **Test delivery locally** verifies
+actions against isolated HTTP and Kafka endpoints. The legacy
+`--examples --live` command opens the same library. See the
+[simulator guide](../guides/quickstart.md#codel-playground).
+
+Trusted projects can use `codel playground --live --repo ./lab` with bindings
+for each policy set, or `codel playground --live -p ./loan --bindings ./bindings.yaml`.
+Only open trusted test configurations. A manual live run can read connected
+services and commit State. Use a disposable store. Actions are planned by
+default. Adding `--allow-delivery` enables the separate **Run and deliver**
+button. Confirming it runs the policy again and can trigger real external
+actions. The server never takes binding paths from the browser. Batch checks
+and frozen previews do not send actions.
+
+See [export and replay](../guides/playground-export.md) for downloads.
+
+## Check a source directory
+
+Use `check` to validate an entire directory or an in-progress set of sources.
+It checks YAML and CDL files and follows references when a registry is present.
+An optional `input-schema.yaml` enables input contract checks. The command
+skips deployment bindings at the root and nested independent policy sets.
+It rejects links and never runs a policy. Use `validate` to check only the
+entry file or `compile` when you need a complete executable policy.
+
+```sh
+codel check --offline --policy examples/policies/risk
+codel catalog project --offline < examples/config/risk/bindings.yaml
+```
+
+The check report contains `valid`, `sources`, `references_checked`,
+`input_schema_checked`, `execution_checked`, `revision` and `diagnostics`.
+Read JSON from stdout on success and stderr on validation failure.
+`catalog project` reads up to 4 MiB of trusted bindings YAML on stdin and
+prints only the public catalog. It leaves the runtime home unchanged and
+opens no connectors.
 
 ## Validate a repository
 
@@ -398,7 +558,12 @@ as JSON. Individual authoring commands still accept a policy directory.
 selected Registry, including provider order, argument checks, decision
 fields, expected errors and committed State values. Use `test --fixture <path>`
 to select another suite. With no suite, `test` accepts a single request
-or aligned arrays of requests and expectations.
+or aligned arrays of requests and expectations. Each case uses the
+[request number rules](../../spec/0.1/context.md) before rounding. A named
+case can assert `"error": "E_INPUT_SCHEMA"` with `"calls": []` for an
+invalid numeric override. This includes a valid JSON number outside the
+decoder's finite range. Keep the [original rejection evidence](../sdk/rust.md)
+when saving or comparing the case's Record.
 
 ```sh
 p=examples/policies/fraud
@@ -418,8 +583,10 @@ An execution without `--fixture` follows normal runtime binding rules.
 
 Use `execute --action-mode SIMULATE` with the trusted delivery bindings to
 inspect an offline plan. The default `RETURN_ONLY` can still commit State.
-Reuse the same `--request-id` for retries of one dispatch. Run `action-status`
-without a request ID to list pending requests. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
+Standalone `DISPATCH` creates a new execution on every invocation. Use
+`action-status` or `recover-actions` with the saved `--execution-id` and journal
+to inspect or resume it. A host can supply a stable `--request-id` for retries
+of one logical request. Omit both IDs from `action-status` to list pending keys. See [Action delivery and recovery](../domains/actions/design.md#cli-and-sdk)
 for `DISPATCH`, `action-status`, `recover-actions` and `abandon-action`.
 
 ## Review policy changes
@@ -472,5 +639,12 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Document offline Playground startup, project discovery and recording checks. |
+| 2026-12-23 | Use one command group for plugin management and policy execution. |
+| 2026-12-22 | Explain standalone ownership, directory checks and catalog projection. |
+| 2026-12-22 | Document the Corint prefix, directory overrides and migration. |
+| 2026-12-23 | Document standalone plugin management. |
+| 2026-12-22 | Link to local adapter installation and package verification. |
+| 2026-12-22 | Use the generated starter policy for daemon commands. |
 | 2026-12-20 | Explain how to inspect endpoint declarations offline. |
 | 2026-12-19 | Consolidate installation, authoring and runtime commands. |

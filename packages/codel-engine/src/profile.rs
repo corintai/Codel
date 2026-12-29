@@ -35,6 +35,30 @@ pub fn profile(
     as_of: i64,
     metrics: &Metrics,
 ) -> (Record, Vec<V>) {
+    collect(p, provider, facts, as_of, metrics, None)
+}
+
+/// Include the execution tree in the same evaluation as the timing log.
+pub fn profile_detailed(
+    p: &Program,
+    provider: &dyn Provider,
+    facts: V,
+    as_of: i64,
+    metrics: &Metrics,
+) -> (Record, Vec<V>, ExecutionDetails) {
+    let mut tree = trace::Tree::default();
+    let (record, events) = collect(p, provider, facts, as_of, metrics, Some(&mut tree));
+    (record, events, tree.finish())
+}
+
+fn collect(
+    p: &Program,
+    provider: &dyn Provider,
+    facts: V,
+    as_of: i64,
+    metrics: &Metrics,
+    tree: Option<&mut trace::Tree>,
+) -> (Record, Vec<V>) {
     let start = Instant::now();
     let request = provider.begin_request();
     let mut log = vec![];
@@ -46,7 +70,7 @@ pub fn profile(
         ExecutionLimits::default(),
         true,
         true,
-        Some(&mut log),
+        Some((&mut log, tree)),
     ));
     log.push(json!({"kind":"decision","elapsed_us":start.elapsed().as_micros() as u64}));
     let mut counts = metrics.0.lock().unwrap_or_else(|e| e.into_inner());

@@ -3,7 +3,7 @@ import:
 
 pipeline:
   id: export_data
-  name: "数据导出授权"
+  name: "Data export authorization"
 
   step:
     - id: access

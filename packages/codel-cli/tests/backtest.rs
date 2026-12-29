@@ -9,6 +9,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+const JSONL: &[&str] = &["--output-format", "jsonl"];
+
 fn example() -> &'static Path {
     Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -89,6 +91,7 @@ fn cmd(root: &Path, candidate: &Path, out: &str) -> Command {
 fn observed_cmd(root: &Path, candidate: &Path, name: &str, listener: &TcpListener) -> Command {
     let addr = listener.local_addr().unwrap();
     let mut command = cmd(root, candidate, name);
+    command.args(JSONL);
     for provider in ["IDENTITY", "CLASSIFIER", "AUDIT"] {
         command.env(
             format!("CODEL_TRANSFER_{provider}"),
@@ -122,15 +125,20 @@ fn check(o: Output, status: i32) -> Value {
         assert_eq!(result["status"], "completed");
         assert_eq!(events.first().unwrap()["phase"], "validate");
         assert_eq!(events.last().unwrap()["phase"], "publish");
-        let mut n = 0;
+        let mut evaluated = Vec::new();
+        let mut total = 0;
         for event in events {
             assert_eq!(event["type"], "progress");
             assert_eq!(event["run_id"], result["run_id"]);
             if event["phase"] == "evaluate" {
-                assert_eq!(event["processed"], n);
-                n += 1;
+                total = event["total"].as_u64().unwrap();
+                evaluated.push(event["processed"].as_u64().unwrap());
             }
         }
+        assert_eq!(
+            evaluated,
+            (0..total).step_by(1024).chain([total]).collect::<Vec<_>>()
+        );
         result
     } else {
         assert!(o.stdout.is_empty());
@@ -366,7 +374,7 @@ fn r4_two_errors_are_one_exclusion_and_zero_pairs() {
         .record(Value::Null, 1, &Unbound);
     assert!(r.result.is_err());
     dataset(root, &r, 1);
-    check(cmd(root, example(), "out").output().unwrap(), 0);
+    check(cmd(root, example(), "out").args(JSONL).output().unwrap(), 0);
     verify(root, "out", 1);
     let s = read(&root.join("out/summary.json"));
     assert_eq!(s["error"], 1);
@@ -473,12 +481,30 @@ fn c1_r5_mixed_rows_reconcile_exclusions_and_conflicting_indices() {
         );
         assert!(r.result.is_ok(), "{:?}", r.result);
         writeln!(f, "{}", envelope(i, &r)).unwrap();
+        if ambiguous {
+            fs::write(root.join("record.json"), serde_json::to_vec(&r).unwrap()).unwrap();
+            let diff = Command::new(env!("CARGO_BIN_EXE_codel"))
+                .current_dir(root)
+                .args(["--no-daemon", "diff", "--policy", "base", "--against"])
+                .arg(example())
+                .args(["--records", "record.json", "--strict-evidence"])
+                .output()
+                .unwrap();
+            assert!(diff.status.success(), "{diff:?}");
+            let report: Value = serde_json::from_slice(&diff.stdout).unwrap();
+            assert_eq!(report["incomparable"], 1);
+            assert!(report["missing"]
+                .to_string()
+                .contains("ambiguous_observation"));
+            assert!(!report.to_string().contains("sender_id"));
+        }
     }
     writeln!(f, "{}", envelope(2, &p.record(Value::Null, 102, &Unbound))).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_codel"))
         .current_dir(root)
         .args(["backtest", "--baseline", "base", "--policy"])
         .arg(example())
+        .args(JSONL)
         .args([
             "--dataset",
             "input",
@@ -618,6 +644,8 @@ pipeline:
     fs::remove_file(&db).unwrap();
     cli(&[
         "backtest",
+        "--output-format",
+        "jsonl",
         "--offline",
         "--baseline",
         ".",
@@ -637,3 +665,6 @@ pipeline:
     assert_eq!(row["candidate"]["status"], "missing");
     assert!(row["diff"].is_null());
 }
+
+#[path = "backtest/sqlite.rs"]
+mod sqlite;

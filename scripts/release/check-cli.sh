@@ -35,7 +35,8 @@ print("full" if verify_installed(Path(sys.argv[1]), sys.argv[2], sys.argv[3]) el
 PYTHON
 )
 cli="$work/bin/codel"
-[[ $("$cli" --version) = "codel-cli $version" ]]
+printed=$("$cli" --version)
+[[ $printed = "codel-cli $version" || $printed = "codel-cli $version (Standard)" ]]
 export HOME="$work/home"
 if [[ $layout = full ]]; then
   spec=$("$cli" spec --path)
@@ -56,6 +57,14 @@ else
 fi
 (cd "$work/policy demo" && "$cli" test)
 (cd "$work/policy demo" && "$cli" execute)
+# Backfilled archives can predate Playground even when they bundle the spec.
+if [[ $version = "$current" ]]; then
+  "$cli" capabilities | python3 -c 'import json,sys; assert json.load(sys.stdin)["connectors"]["enabled"] == []'
+fi
+if ! "$registry" && [[ $version = "$current" ]]; then
+  "$cli" playground --export-examples "$work/offline examples"
+  "$cli" repo validate "$work/offline examples" >/dev/null
+fi
 if "$cli" invalid-command >/dev/null 2>&1; then
   echo 'The npm CLI failed to forward the exit status' >&2
   exit 1

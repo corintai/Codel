@@ -92,6 +92,15 @@ pub(super) struct Stats {
     candidate: Distribution,
     pairs: BTreeMap<(String, String), usize>,
     changed: usize,
+    numeric_type_only: usize,
+    destinations_changed: usize,
+    path_changed: usize,
+    hits_changed: usize,
+    observations_changed: usize,
+    fields_changed: Counts,
+    output_fields_changed: Counts,
+    pub(super) writes_changed: usize,
+    pub(super) source_substituted: usize,
     error: usize,
     missing: usize,
     blocked: usize,
@@ -99,12 +108,8 @@ pub(super) struct Stats {
 
 impl Stats {
     /// Count exclusions once per input, including pairs where both sides failed.
-    pub(super) fn excluded(&self, paired: bool) -> usize {
-        if paired {
-            self.error + self.missing + self.blocked
-        } else {
-            self.candidate.error + self.candidate.missing + self.candidate.blocked
-        }
+    fn excluded(&self) -> usize {
+        self.error + self.missing + self.blocked
     }
 
     pub(super) fn add(&mut self, row: &Comparison) {
@@ -120,6 +125,7 @@ impl Stats {
             if let Some(diff) = &row.diff {
                 counts.comparable += 1;
                 counts.changed += usize::from(diff.changed);
+                self.source_substituted += usize::from(e.source_substituted);
             } else {
                 counts.incomparable += 1;
             }
@@ -138,6 +144,28 @@ impl Stats {
         self.candidate.add(candidate);
         if let Some(diff) = diff {
             self.changed += usize::from(diff.changed);
+            // Preserve the structural comparison and the original stored values.
+            // Classify its numeric-only subset separately for the summary.
+            if diff.changed
+                && !diff.outcome_changed
+                && baseline
+                    .decision
+                    .as_ref()
+                    .zip(candidate.decision.as_ref())
+                    .is_some_and(|(a, b)| crate::same_value(a, b))
+            {
+                self.numeric_type_only += 1;
+            }
+            self.destinations_changed += usize::from(diff.destinations_changed);
+            self.path_changed += usize::from(diff.path_changed);
+            self.hits_changed += usize::from(diff.hits_changed);
+            self.observations_changed += usize::from(diff.observations_changed);
+            for &name in &diff.fields {
+                *self.fields_changed.entry(name.to_owned()).or_default() += 1;
+            }
+            for name in &diff.output_fields {
+                *self.output_fields_changed.entry(name.clone()).or_default() += 1;
+            }
             let pair = (outcome(baseline).into(), outcome(candidate).into());
             *self.pairs.entry(pair).or_default() += 1;
         } else if status == "error" {
@@ -157,16 +185,19 @@ impl Stats {
         let candidate = self.candidate;
         RunSummary {
             summary: json!({"schema_version":SCHEMA_VERSION,"total":total,
+                "denominator":candidate.ok,"excluded":total-candidate.ok,
+                "fields_changed":null,"output_fields_changed":null,"path_changed":null,
+                "hits_changed":null,"observations_changed":null,
                 "error":candidate.error,"missing":candidate.missing,"blocked":candidate.blocked,
                 "candidate":candidate.summary(),"comparable":null,"incomparable":null,
-                "changed":null,"unchanged":null,"outcome_changed":null,"compatibility":null}),
+                "changed":null,"unchanged":null,"destinations_changed":null,"outcome_changed":null,"compatibility":null}),
             transitions: json!({"schema_version":SCHEMA_VERSION,"pairs":[],"before":{},"after":{}}),
             coverage: json!({"schema_version":SCHEMA_VERSION,"candidate":candidate.coverage(policy)}),
         }
     }
 
     pub(super) fn finish(self, plan: Plan<'_>, total: usize) -> RunSummary {
-        let incomparable = self.excluded(true);
+        let incomparable = self.excluded();
         let mut before = Counts::new();
         let mut after = Counts::new();
         let mut pairs = Vec::new();
@@ -185,13 +216,23 @@ impl Stats {
             summary: json!({"schema_version":SCHEMA_VERSION,"total":total,"comparable":comparable,
                 "incomparable":incomparable,"error":self.error,"missing":self.missing,"blocked":self.blocked,
                 "changed":self.changed,"unchanged":comparable-self.changed,"outcome_changed":outcome_changed,
+                "denominator":comparable,"excluded":incomparable,
+                "fields_changed":self.fields_changed,"output_fields_changed":self.output_fields_changed,
+                "path_changed":self.path_changed,"hits_changed":self.hits_changed,
+                "observations_changed":self.observations_changed,
+                "destinations_changed":self.destinations_changed,
                 "baseline":self.baseline.summary(),"candidate":self.candidate.summary(),
                 "compatibility":plan.baseline.compatibility(plan.candidate)}),
             transitions: json!({"schema_version":SCHEMA_VERSION,"pairs":pairs,"before":before,"after":after}),
             coverage: json!({"schema_version":SCHEMA_VERSION, "baseline":self.baseline.coverage(plan.baseline),
                 "candidate":self.candidate.coverage(plan.candidate)}),
         };
+        if self.numeric_type_only != 0 {
+            reports.summary["numeric_type_only"] = json!(self.numeric_type_only);
+            reports.summary["value_changed"] = json!(self.changed - self.numeric_type_only);
+        }
         if let Some([none, historical, mock]) = self.usage {
+            reports.summary["source_substituted"] = json!(self.source_substituted);
             reports.summary["supplement_usage"] =
                 json!({"none":none, "historical":historical, "mock":mock});
         }

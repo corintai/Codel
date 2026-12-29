@@ -3,7 +3,7 @@ import:
 
 table:
   id: transfer_bands
-  name: "用历史转账中位数和本次金额确定是否追加核验"
+  name: "Compare the current amount with the historical median to decide whether to require additional verification"
 
   inputs: [feature.typical_transfer, facts.amount]
   outputs: [signal, vars.transfer_limit]

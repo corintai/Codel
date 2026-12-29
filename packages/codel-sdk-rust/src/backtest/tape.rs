@@ -7,9 +7,11 @@ pub(super) fn compare(
     candidate: &Policy,
     record: &Record,
     extra: Option<&[Supplement]>,
+    candidate_invalid: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(Side, Side)> {
-    let resolved = baseline.resolved_record(record);
+    let wire = record;
+    let resolved = baseline.resolved_record(wire);
     let record = resolved.as_ref();
     let traced = codel_engine::replay_traced(&baseline.0, record, cancelled)?;
     let mut before = Side::complete(traced, (0..record.observations.len()).collect());
@@ -24,10 +26,17 @@ pub(super) fn compare(
             ..Evidence::default()
         });
     }
-    if super::same_policy(baseline, candidate) {
+    if candidate_invalid {
+        let mut after = Side::invalid_input();
+        after.evidence = extra.map(|_| Evidence::default());
+        return Ok((before, after));
+    }
+    if super::same_policy(baseline, candidate, record) {
         return Ok((before.clone(), before));
     }
     super::check(cancelled)?;
+    let tape = baseline.comparison_record(candidate, wire, resolved);
+    let record = tape.as_ref();
     let mut cursor = Cursor::default();
     let mut missing = None;
     let result = codel_engine::evaluate_tape(&candidate.0, record, true, |calls| {
@@ -51,12 +60,13 @@ pub(super) fn compare(
                 Pick::Extra(i) => {
                     evidence.supplement_used.push(i);
                     let entry = &entries[i];
-                    let classification = entry.classification(baseline, record);
+                    let classification = entry.classification(baseline, candidate, record);
                     evidence.source_substituted |= classification == "substitution";
                     EvidenceRef {
                         source: match entry.source {
                             Source::Historical => "historical",
                             Source::Mock => "mock",
+                            Source::Sample => "sample",
                         },
                         index: i,
                         source_id: Some(entry.source_id.clone()),
@@ -69,6 +79,111 @@ pub(super) fn compare(
         after.evidence = Some(evidence);
     }
     Ok((before, after))
+}
+
+impl Policy {
+    /// Simulate an observation array with the same ordered group matching as
+    /// Record backtests. Missing or ambiguous responses stop before fallback.
+    pub fn simulate_strict(
+        &self,
+        facts: Value,
+        as_of: i64,
+        limits: crate::ExecutionLimits,
+        observations: &[Observation],
+        trace: bool,
+    ) -> Result<Record> {
+        use std::borrow::Cow;
+        let mut resolved = Cow::Borrowed(observations);
+        for (i, obs) in observations.iter().enumerate() {
+            if let Cow::Owned(call) = self.resolve_observation(obs, false) {
+                resolved.to_mut()[i].call = call;
+            }
+        }
+        self.simulate_resolved(facts, as_of, limits, &resolved, trace)
+    }
+
+    fn simulate_resolved(
+        &self,
+        facts: Value,
+        as_of: i64,
+        limits: crate::ExecutionLimits,
+        observations: &[Observation],
+        trace: bool,
+    ) -> Result<Record> {
+        let mut cursor = Cursor::default();
+        codel_engine::evaluate_event(&self.0, facts, as_of, limits, trace, |calls| {
+            cursor.resolve(observations, None, calls).map_err(|d| {
+                err(
+                    &d.code,
+                    format!(
+                        "{} {} {} at indices {:?}",
+                        d.reason.unwrap_or("missing"),
+                        d.kind,
+                        d.resource_id,
+                        d.candidate_indices
+                    ),
+                )
+                .stage("execute")
+            })
+        })
+        .map_err(|(error, _)| *error)
+    }
+
+    /// Use the frozen inputs of a Record for a candidate without live calls.
+    /// This does not attest to the original decision. Use replay to verify it.
+    pub fn simulate_record(&self, record: &Record) -> Result<Record> {
+        if record.catalog_revision.is_some() && record.catalog_revision != self.0.catalog_revision {
+            return Err(err(
+                "E_INCOMPARABLE",
+                "record requires its original Catalog",
+            ));
+        }
+        self.simulate_tape(record, &self.resolved_record(record).observations, true)
+    }
+
+    pub(crate) fn simulate_tape(
+        &self,
+        record: &Record,
+        observations: &[Observation],
+        strict: bool,
+    ) -> Result<Record> {
+        if let Some(rejection) = record.number_rejection(&self.0, false)? {
+            return Ok(rejection);
+        }
+        let simulate = if strict {
+            Self::simulate_resolved
+        } else {
+            Self::simulate
+        };
+        let mut next = simulate(
+            self,
+            record.facts.clone(),
+            record.as_of,
+            record.limits.clone(),
+            observations,
+            false,
+        )?;
+        next.inherit_input_numbers(record);
+        Ok(next)
+    }
+
+    /// Verify the historical decision positionally before strict simulation.
+    pub fn compare_record_strict(&self, candidate: &Policy, record: &Record) -> Result<Record> {
+        let verified = self.replay(record)?;
+        if candidate.0.catalog_revision != self.0.catalog_revision {
+            return Err(err(
+                "E_INCOMPARABLE",
+                "baseline and candidate require the same Catalog revision",
+            ));
+        }
+        // A verified identical policy has a unique positional alignment, even
+        // when repeated calls returned different values.
+        if super::same_policy(self, candidate, record) {
+            return Ok(verified);
+        }
+        let tape = self.comparison_record(candidate, record, self.resolved_record(record));
+        candidate.simulate_tape(record, &tape.observations, true)
+    }
 }
 
 enum Pick {
@@ -191,21 +306,24 @@ impl Cursor {
                 return Err(Box::new(d));
             }
             next[k] = first + 1;
-            picks.push(if k == 0 {
-                Pick::Record(first)
+            if supplement.is_some() {
+                picks.push(if k == 0 {
+                    Pick::Record(first)
+                } else {
+                    Pick::Extra(first)
+                });
             } else {
-                Pick::Extra(first)
-            });
+                // Preserve legacy P1 prefix reporting on ambiguous groups.
+                self.used.push(first);
+            }
             replies.push(reply.clone());
         }
-        // Only publish evidence after the entire group succeeds.
+        // Only publish P2-A evidence after the entire group succeeds.
         for pick in picks {
             if let Pick::Record(i) = pick {
                 self.used.push(i);
             }
-            if supplement.is_some() {
-                self.order.push(pick);
-            }
+            self.order.push(pick);
         }
         self.next_extra = next[1];
         Ok(replies)

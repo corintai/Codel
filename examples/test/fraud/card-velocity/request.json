@@ -1,4 +1,7 @@
 {
   "operation": "card.velocity",
-  "subject": "card-regular"
+  "request_id": "AUTH-40971",
+  "card_token": "CARD-6F412A",
+  "amount_cents": 9900,
+  "currency": "CNY"
 }

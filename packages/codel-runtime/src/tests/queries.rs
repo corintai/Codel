@@ -531,6 +531,11 @@ fn binding_selects_both_sql_bounds_on_one_table() {
 #[test]
 #[ignore = "requires a disposable SQL service"]
 fn external_prepared_aggregates() {
+    check_integer_boundaries(
+        &std::env::var("CODEL_TEST_DRIVER").unwrap(),
+        &std::env::var("CODEL_TEST_SCHEMA").unwrap(),
+        "${CODEL_TEST_DATABASE}",
+    );
     exercise(
         &runtime(
             &std::env::var("CODEL_TEST_DRIVER").unwrap(),
@@ -548,7 +553,12 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     let path = dir.path().join("advanced.sqlite");
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch("CREATE TABLE attempts(uid TEXT,status TEXT,amount INTEGER,occurred INTEGER,received INTEGER);
-        INSERT INTO attempts VALUES ('x','failed',2,80,90),('x','failed',6,110,120),('x','failed',999,115,125);
+        INSERT INTO attempts VALUES ('x','failed',2,80,90),('x','failed',6,110,120),('x','failed',999,115,125),
+          ('x','ignored',2,110,NULL),('outside','failed',2,1,NULL),
+          ('x','failed',1,NULL,121),('x','ignored',1,NULL,90),
+          ('bad_pub','failed',1,80,'bad'),('fraction','failed',1,80,3.5),
+          ('null_event','failed',1,NULL,90),('bad_event','failed',1,'bad',90),
+          ('both','failed',1,NULL,NULL);
         CREATE TABLE members(entry TEXT, start INTEGER, expires INTEGER);
         INSERT INTO members VALUES ('x',110,120),('y',120,NULL);").unwrap();
     std::env::set_var(
@@ -621,8 +631,24 @@ fn late_rows_advanced_aggregates_and_expiring_lists() {
     for method in ["COUNT", "STDDEV", "MEDIAN"] {
         let p = program(method, "amount", "status == facts.status");
         check(&rt, &p).unwrap();
-        let rec = codel_engine::execute(&p, &rt, json!({"uid":"x","status":"failed"}), 120, true);
-        assert_eq!(rec.result.unwrap_err().code, "E_AS_OF_UNAVAILABLE");
+        for uid in [
+            "x",
+            "outside",
+            "fraction",
+            "bad_pub",
+            "both",
+            "null_event",
+            "bad_event",
+        ] {
+            let rec =
+                codel_engine::execute(&p, &rt, json!({"uid":uid,"status":"failed"}), 120, true);
+            let expected = if uid.ends_with("_event") {
+                "E_PROVIDER"
+            } else {
+                "E_AS_OF_UNAVAILABLE"
+            };
+            assert_eq!(rec.result.unwrap_err().code, expected, "{method} {uid}");
+        }
     }
     let mut c = call("list", "block", json!("x"), json!({}));
     for (at, hit) in [
@@ -706,10 +732,15 @@ provider:
     }
     let sql = trace.entries();
     assert!(sql[0]["sql"].as_str().unwrap().contains("COUNT(DISTINCT"));
-    assert!(sql[1]["sql"]
-        .as_str()
-        .unwrap()
-        .starts_with("SELECT `amount` FROM"));
+    let projection = sql[1]["sql"].as_str().unwrap();
+    assert!(
+        projection.starts_with("SELECT CASE WHEN CASE WHEN (`uid` IS NOT NULL")
+            && projection.contains("OR (`status` IS NOT NULL")
+            && projection.contains("AND `region` COLLATE BINARY = ?")
+            && projection.contains("THEN 4 WHEN typeof(`occurred`) <> 'integer' THEN 2")
+            && projection.contains("THEN `amount` END, CASE"),
+        "{projection}"
+    );
     let unexpected = call(
         "lookup",
         "other",
@@ -929,4 +960,667 @@ fn sqlite_snapshot_shared_without_merging_logical_filters() {
     assert_eq!(trace.physical_queries(), 1);
     assert_eq!(trace.reused_scans(), 1);
     assert_eq!(codel_engine::replay(&p, &rec).unwrap(), rec);
+}
+
+#[test]
+fn sql_pushdown_rejects_string_publication_columns_before_querying() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("orders.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE attempts(uid TEXT, occurred INTEGER, published TEXT, status TEXT, amount INTEGER);").unwrap();
+    let mut cfg = json!({"provider":[{"type":"sql","driver":"sqlite","id":"db","default_schema":"main",
+        "url":format!("sqlite://{}",db.display()),"feature_sources":{"attempts":{
+          "timestamp":"occurred", "available_at":"published", "append_only":true,
+          "fields":{"uid":"STRING","occurred":"INTEGER","published":"STRING","amount":"INTEGER","status":"STRING"},
+          "aggregate":{"dimensions":["uid"],"methods":["COUNT"]}}}}]});
+    let error = Runtime::from_json(cfg.to_string().as_bytes(), dir.path())
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "E_BINDING");
+    let entity = cfg["provider"][0]["feature_sources"]["attempts"]
+        .as_object_mut()
+        .unwrap();
+    entity.remove("available_at");
+    entity.remove("append_only");
+    let rt = configured(dir.path(), cfg);
+    let p = aggregate_program(
+        "metric",
+        "COUNT",
+        "amount",
+        "status == facts.status",
+        "available_at: published",
+    );
+    assert_eq!(check(&rt, &p).unwrap_err().code, "E_BINDING");
+}
+
+#[test]
+fn sqlite_reductions_validate_hidden_values_and_prioritize_time_across_rows() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("invalid.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT, status TEXT, amount INTEGER, occurred INTEGER, published INTEGER);").unwrap();
+    std::env::set_var("CODEL_MIXED_ERRORS", format!("sqlite://{}", path.display()));
+    let rt = configured(
+        dir.path(),
+        json!({"provider":[{"id":"db","type":"sql","driver":"sqlite",
+        "default_schema":"main","url":"${CODEL_MIXED_ERRORS}",
+        "feature_sources":{"attempts":{"append_only":true,"available_at":"published","timestamp":"occurred",
+        "fields":{"uid":"STRING","status":"STRING","amount":"INTEGER","occurred":"INTEGER","published":"INTEGER"},
+        "aggregate":{"dimensions":["uid"],"methods":["COUNT","DISTINCT","MIN","MAX","SUM","AVG","MEDIAN"]}}}}]}),
+    );
+    let facts = json!({"uid":"x","status":"ok"});
+    for method in ["COUNT", "DISTINCT", "MIN", "MAX", "SUM", "AVG", "MEDIAN"] {
+        let doc = aggregate_program(
+            "metric",
+            method,
+            "amount",
+            "status == facts.status",
+            "window: 1m\n      available_at: published",
+        );
+        check(&rt, &doc).unwrap();
+        for (samples, code) in [
+            (json!([[10, 80, 90], ["bad", 80, 90]]), "E_PROVIDER"),
+            (json!([[10, 80, 90], [3.5, 80, 90]]), "E_PROVIDER"),
+            (
+                json!([[10, 80, 90], [9007199254740992_i64, 80, 90]]),
+                "E_PROVIDER",
+            ),
+            (
+                json!([[9007199254740992_i64, 1, null]]),
+                "E_AS_OF_UNAVAILABLE",
+            ),
+            (
+                json!([[10, null, 90], [10, 80, null]]),
+                "E_AS_OF_UNAVAILABLE",
+            ),
+            (
+                json!([["bad", 80, 90], [10, 80, null]]),
+                "E_AS_OF_UNAVAILABLE",
+            ),
+            (json!([[10, null, 90], [10, 80, 90]]), "E_PROVIDER"),
+            (
+                json!([
+                    [10, 80, 90],
+                    [null, 80, 90],
+                    ["bad", null, 121],
+                    [3.5, 1, 90]
+                ]),
+                "",
+            ),
+        ] {
+            let mut data = samples.as_array().unwrap().clone();
+            for reversed in [false, true] {
+                if reversed {
+                    data.reverse();
+                }
+                db.execute("DELETE FROM attempts", []).unwrap();
+                let mut rows = vec![];
+                for row in &data {
+                    let cell = |i: usize| match &row[i] {
+                        V::Null => rusqlite::types::Value::Null,
+                        V::String(s) => s.clone().into(),
+                        v if v.is_i64() => v.as_i64().unwrap().into(),
+                        v => v.as_f64().unwrap().into(),
+                    };
+                    db.execute(
+                        "INSERT INTO attempts VALUES ('x','ok',?1,?2,?3)",
+                        rusqlite::params![cell(0), cell(1), cell(2)],
+                    )
+                    .unwrap();
+                    rows.push(json!({"uid":"x","status":"ok","amount":row[0],"occurred":row[1],"published":row[2]}));
+                }
+                let provider = |_: &Call| {
+                    Ok(json!({"timestamp":"occurred","input_type":"INTEGER","rows":rows}))
+                };
+                let live = codel_engine::execute(&doc, &rt, facts.clone(), 120, true);
+                let offline = codel_engine::execute(&doc, &provider, facts.clone(), 120, true);
+                let expected = if method == "COUNT"
+                    && data.iter().all(|r| !r[1].is_null() && !r[2].is_null())
+                {
+                    ""
+                } else {
+                    code
+                };
+                for record in [&live, &offline] {
+                    assert_eq!(
+                        record.result.as_ref().err().map_or("", |e| e.code.as_str()),
+                        expected,
+                        "{method} {data:?} {:?}",
+                        record.result
+                    );
+                    assert_eq!(&codel_engine::replay(&doc, record).unwrap(), record);
+                }
+                if expected.is_empty() {
+                    assert_eq!(live.result, offline.result);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sqlite_predicate_types_and_implicit_publication_match_bound_rows() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("filters.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT,status TEXT,paid INTEGER,amount INTEGER,occurred INTEGER,published INTEGER)").unwrap();
+    let rt = configured(
+        dir.path(),
+        json!({"provider":[{"id":"db","type":"sql","driver":"sqlite","default_schema":"main","url":format!("sqlite://{}",path.display()),
+        "feature_sources":{"attempts":{"timestamp":"occurred","available_at":"published","append_only":true,
+          "fields":{"uid":"STRING","status":"STRING","paid":"BOOLEAN","amount":"INTEGER","occurred":"INTEGER"},
+          "aggregate":{"dimensions":["uid"],"methods":["COUNT","MIN","SUM","DISTINCT"]}}}}]}),
+    );
+    let frozen = serde_json::to_value(rt.catalog()).unwrap();
+    assert_eq!(
+        frozen["feature_sources"]["attempts"]["available_at"],
+        "published"
+    );
+    let catalog = ResourceCatalog::try_from(frozen).unwrap();
+    let conflict = aggregate_program(
+        "metric",
+        "COUNT",
+        "amount",
+        "paid != false",
+        "available_at: occurred",
+    );
+    assert_eq!(
+        catalog.bind_program(&conflict).unwrap_err().code,
+        "E_BINDING"
+    );
+    for method in ["COUNT", "MIN", "SUM", "DISTINCT"] {
+        for (condition, paid, amount, publication, expected) in [
+            ("paid != false", json!(2), json!(5), json!(90), "E_TYPE"),
+            ("paid != false", json!("bad"), json!(5), json!(90), "E_TYPE"),
+            ("amount > 0", json!(true), json!("bad"), json!(90), "E_TYPE"),
+            ("amount < 0", json!(true), json!(1.5), json!(90), "E_TYPE"),
+            (
+                "status == facts.status, paid != false",
+                json!(2),
+                json!(5),
+                json!(null),
+                "empty",
+            ),
+            (
+                "paid != false, status == facts.status",
+                json!(2),
+                json!(5),
+                json!(null),
+                "E_TYPE",
+            ),
+            (
+                "paid != false",
+                json!(true),
+                json!(5),
+                json!(null),
+                "E_AS_OF_UNAVAILABLE",
+            ),
+            ("paid != false", json!(true), json!(5), json!(121), "empty"),
+            ("paid != false", json!(true), json!(5), json!(120), "hit"),
+            ("paid != false", json!(null), json!(5), json!(null), "empty"),
+        ] {
+            let source = program(method, "amount", condition);
+            check(&rt, &source).unwrap();
+            let bound = catalog.bind_program(&source).unwrap();
+            db.execute_batch("DELETE FROM attempts; INSERT INTO attempts VALUES ('other','different',2,'bad',NULL,NULL)").unwrap();
+            db.execute("INSERT INTO attempts VALUES ('x','different',json_extract(?1,'$'),json_extract(?2,'$'),80,json_extract(?3,'$'))",rusqlite::params![paid.to_string(),amount.to_string(),publication.to_string()]).unwrap();
+            let facts = json!({"uid":"x","status":"ok"});
+            let provider = |_: &Call| {
+                Ok(json!({"timestamp":"occurred","rows":[
+                    {"uid":"other","paid":2,"amount":"bad","occurred":null,"published":null},
+                    {"uid":"x","status":"different","paid":paid,"amount":amount,"occurred":80,"published":publication}
+                ]}))
+            };
+            let live = codel_engine::execute(&source, &rt, facts.clone(), 120, true);
+            let local = codel_engine::execute(&bound, &provider, facts, 120, true);
+            for (record, program) in [(&live, &source), (&local, &bound)] {
+                match expected {
+                    "hit" => assert_eq!(
+                        record.result.as_ref().unwrap()["set"]["value"],
+                        if method == "COUNT" || method == "DISTINCT" {
+                            1
+                        } else {
+                            5
+                        }
+                    ),
+                    "empty" => assert_eq!(
+                        record.result.as_ref().unwrap()["set"]["value"],
+                        if method == "COUNT" || method == "DISTINCT" {
+                            json!(0)
+                        } else {
+                            V::Null
+                        }
+                    ),
+                    code => assert_eq!(
+                        record.result.as_ref().unwrap_err().code,
+                        code,
+                        "{method} {condition} {record:?}"
+                    ),
+                }
+                assert_eq!(&codel_engine::replay(program, record).unwrap(), record);
+            }
+        }
+    }
+
+    // Reached predicate errors outrank missing publication evidence on
+    // another row, whichever row the provider returns first.
+    let source = program("COUNT", "amount", "paid != false");
+    check(&rt, &source).unwrap();
+    let bound = catalog.bind_program(&source).unwrap();
+    let mut rows = [(1, None, json!(true)), (2, Some(90), json!(2))];
+    for _ in 0..2 {
+        db.execute_batch("DELETE FROM attempts").unwrap();
+        let mut offline = Vec::new();
+        for (paid, publication, value) in &rows {
+            db.execute(
+                "INSERT INTO attempts VALUES ('x','ok',?1,5,80,?2)",
+                rusqlite::params![paid, publication],
+            )
+            .unwrap();
+            offline.push(json!({"uid":"x","paid":value,"occurred":80,"published":publication}));
+        }
+        let provider = |_: &Call| Ok(json!({"timestamp":"occurred","rows":offline}));
+        let facts = json!({"uid":"x","status":"ok"});
+        let live = codel_engine::execute(&source, &rt, facts.clone(), 120, true);
+        let local = codel_engine::execute(&bound, &provider, facts, 120, true);
+        for (record, program) in [(&live, &source), (&local, &bound)] {
+            assert_eq!(record.result.as_ref().unwrap_err().code, "E_TYPE");
+            assert_eq!(&codel_engine::replay(program, record).unwrap(), record);
+        }
+        rows.reverse();
+    }
+}
+
+#[test]
+fn sql_access_keys_numeric_operands_and_time_types_match_the_exported_catalog() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("access.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT, paid INTEGER, amount INTEGER, occurred INTEGER, published INTEGER)").unwrap();
+    let config = json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":format!("sqlite://{}",path.display()),
+        "feature_sources":{"attempts":{"fields":{"uid":"STRING","paid":"BOOLEAN","amount":"INTEGER","occurred":"INTEGER","published":"INTEGER"},
+        "timestamp":"occurred","available_at":"published","append_only":true,
+        "aggregate":{"dimensions":["uid"],"methods":["COUNT","SUM","MIN","DISTINCT"]}}}}]});
+    for (key, mode) in [
+        ("temporal", json!({"dimensions":["uid"]})),
+        ("lookup", json!({"keys":["uid"]})),
+        ("visible_at", json!("published")),
+        ("watermark", json!("published")),
+        ("source_revision", json!("revision")),
+        ("expires_at", json!("expiry")),
+        ("found", json!("present")),
+        ("cache_ttl_seconds", json!(1)),
+        ("json", json!(true)),
+        ("field", json!("snapshot")),
+    ] {
+        let mut invalid = config.clone();
+        invalid["provider"][0]["feature_sources"]["attempts"][key] = mode;
+        let error = Runtime::from_json(invalid.to_string().as_bytes(), dir.path())
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "E_BINDING");
+    }
+    let rt = configured(dir.path(), config);
+    let catalog = ResourceCatalog::try_from(serde_json::to_value(rt.catalog()).unwrap()).unwrap();
+    let cases = [
+        (
+            "uid == facts.uid, paid == true",
+            json!(2),
+            json!(90),
+            json!(80),
+            "E_TYPE",
+        ),
+        (
+            "paid == true, uid == facts.uid",
+            json!(2),
+            json!(90),
+            json!(80),
+            "E_TYPE",
+        ),
+        (
+            "paid == true, uid == facts.uid",
+            json!("bad"),
+            json!(null),
+            json!(null),
+            "E_TYPE",
+        ),
+        (
+            "paid == true, uid == facts.uid",
+            json!(false),
+            json!(null),
+            json!(null),
+            "empty",
+        ),
+        (
+            "paid == true, uid == facts.uid",
+            json!(true),
+            json!(120),
+            json!(80),
+            "hit",
+        ),
+        (
+            "paid == true, uid == facts.uid",
+            json!(true),
+            json!(121),
+            json!(80),
+            "empty",
+        ),
+        (
+            "amount == 1.5, uid == facts.uid",
+            json!(true),
+            json!(90),
+            json!(80),
+            "empty",
+        ),
+        (
+            "uid == facts.uid, amount == 1.5",
+            json!(true),
+            json!(90),
+            json!(80),
+            "empty",
+        ),
+        (
+            "uid == facts.uid, amount > 1.5",
+            json!(true),
+            json!(90),
+            json!(80),
+            "hit",
+        ),
+        (
+            "uid == facts.uid, amount > facts.min",
+            json!(true),
+            json!(90),
+            json!(80),
+            "hit",
+        ),
+        (
+            "uid == facts.uid, amount < facts.min",
+            json!(true),
+            json!(90),
+            json!(80),
+            "empty",
+        ),
+        (
+            "uid == facts.uid, paid == true",
+            json!(true),
+            json!("1970-01-01T00:01:30Z"),
+            json!(80),
+            "E_AS_OF_UNAVAILABLE",
+        ),
+        (
+            "uid == facts.uid, paid == true",
+            json!(true),
+            json!(90),
+            json!("1970-01-01T00:01:20Z"),
+            "E_PROVIDER",
+        ),
+        (
+            "uid == facts.uid, paid == true",
+            json!(true),
+            json!(121),
+            json!("bad"),
+            "empty",
+        ),
+    ];
+    for method in ["COUNT", "SUM", "MIN", "DISTINCT"] {
+        for (pred, paid, published, occurred, want) in &cases {
+            let text = format!(
+                r#"codel: "0.1"
+registry: [{{when: "true", pipeline: main}}]
+pipeline:
+  id: main
+  decision:
+    - {{when: "feature.metric > 0", results: {{outcome: APPROVE}}}}
+    - {{default: true, results: {{outcome: REVIEW}}}}
+feature:
+  - id: metric
+    from: attempts
+    aggregate:
+      method: {method}
+      field: amount
+      where: {{all: [{pred}]}}
+"#
+            );
+            let input="name: t\nfields: {uid: {type: STRING, required: true}, min: {type: NUMBER, required: true}}";
+            let p =
+                codel_compiler::compile(&["registry.yaml"], input, |_| Ok(text.clone())).unwrap();
+            check(&rt, &p).unwrap();
+            let bound = catalog.bind_program(&p).unwrap();
+            db.execute_batch(
+                "DELETE FROM attempts; INSERT INTO attempts VALUES ('other',2,'bad',NULL,NULL)",
+            )
+            .unwrap();
+            db.execute("INSERT INTO attempts VALUES ('x',json_extract(?1,'$'),5,json_extract(?2,'$'),json_extract(?3,'$'))",rusqlite::params![paid.to_string(),occurred.to_string(),published.to_string()]).unwrap();
+            let provider = |_: &Call| {
+                Ok(json!({"timestamp":"occurred","rows":[
+                    {"uid":"other","paid":2,"amount":"bad","occurred":null,"published":null},
+                    {"uid":"x","paid":paid,"amount":5,"occurred":occurred,"published":published}
+                ]}))
+            };
+            for threshold in [1.0, 1.5] {
+                let facts = json!({"uid":"x","min":threshold});
+                for (program, provider) in [
+                    (&p, &rt as &dyn codel_engine::Provider),
+                    (&bound, &provider),
+                ] {
+                    let rec = codel_engine::execute(program, provider, facts.clone(), 120, true);
+                    match *want {
+                        "hit" => assert_eq!(
+                            rec.result.as_ref().unwrap()["outcome"],
+                            "APPROVE",
+                            "{method} {pred}"
+                        ),
+                        "empty" => assert_eq!(
+                            rec.result.as_ref().unwrap()["outcome"],
+                            "REVIEW",
+                            "{method} {pred}"
+                        ),
+                        code => assert_eq!(
+                            rec.result.as_ref().unwrap_err().code,
+                            code,
+                            "{method} {pred}"
+                        ),
+                    }
+                    assert_eq!(codel_engine::replay(program, &rec).unwrap(), rec);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stored_access_keys_are_typed_before_filters_and_visibility() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("keys.sqlite");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE attempts(uid TEXT, paid INTEGER, amount INTEGER, occurred INTEGER, published INTEGER)").unwrap();
+    for (key, condition, paid, amount, want) in [
+        ("amount", "amount == 5.5", json!(true), json!(5.5), "E_TYPE"),
+        ("amount", "amount == 5", json!(true), json!(5.5), "E_TYPE"),
+        ("amount", "amount == 5.5", json!(true), json!(5), "empty"),
+        ("amount", "amount == 5", json!(true), json!(5), "hit"),
+        ("amount", "amount == 5", json!(true), json!(null), "empty"),
+        ("paid", "paid == true", json!(2), json!(5), "E_TYPE"),
+        ("paid", "paid == true", json!("bad"), json!(5), "E_TYPE"),
+        ("paid", "paid == true", json!(true), json!(5), "hit"),
+    ] {
+        let config = json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":format!("sqlite://{}",path.display()),
+            "feature_sources":{"attempts":{"fields":{"uid":"STRING","paid":"BOOLEAN","amount":"INTEGER","occurred":"INTEGER","published":"INTEGER"},
+            "timestamp":"occurred","append_only":true, "cache_ttl_seconds":0, "json":false,
+            "aggregate":{"dimensions":[key],"methods":["COUNT"]}}}}]});
+        let rt = configured(dir.path(), config);
+        let catalog =
+            ResourceCatalog::try_from(serde_json::to_value(rt.catalog()).unwrap()).unwrap();
+        assert_eq!(
+            catalog.describe("attempts").unwrap()["requires_available_at"],
+            true
+        );
+        for (publication, valid) in [
+            ("", false),
+            ("available_at: uid", false),
+            ("available_at: published", true),
+        ] {
+            let p = aggregate_program("metric", "COUNT", "amount", condition, publication);
+            if !valid {
+                assert_eq!(check(&rt, &p).unwrap_err().code, "E_BINDING");
+                let err = catalog.bind_program(&p).err().unwrap_or_else(|| {
+                    panic!("accepted {key} {publication:?} {:?}", p.requirements())
+                });
+                assert_eq!(err.code, "E_BINDING");
+                continue;
+            }
+            check(&rt, &p).unwrap();
+            let bound = catalog.bind_program(&p).unwrap();
+            for (uid, posted) in [("x", 90), ("other", 121)] {
+                db.execute_batch("DELETE FROM attempts").unwrap();
+                db.execute("INSERT INTO attempts VALUES (?1,json_extract(?2,'$'),json_extract(?3,'$'),80,?4)",rusqlite::params![uid,paid.to_string(),amount.to_string(),posted]).unwrap();
+                let rows = |_: &Call| {
+                    Ok(
+                        json!({"timestamp":"occurred","rows":[{"uid":uid,"paid":paid,"amount":amount,"occurred":80,"published":posted}]}),
+                    )
+                };
+                for (program, provider) in
+                    [(&p, &rt as &dyn codel_engine::Provider), (&bound, &rows)]
+                {
+                    let rec = codel_engine::execute(
+                        program,
+                        provider,
+                        json!({"uid":"x","status":"ok"}),
+                        120,
+                        true,
+                    );
+                    if want == "E_TYPE" {
+                        assert_eq!(
+                            rec.result.as_ref().unwrap_err().code,
+                            want,
+                            "{key} {condition}"
+                        );
+                    } else {
+                        assert_eq!(
+                            rec.result.as_ref().unwrap()["set"]["value"],
+                            i32::from(want == "hit" && uid == "x")
+                        );
+                    }
+                    assert_eq!(codel_engine::replay(program, &rec).unwrap(), rec);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sqlite_integer_boundaries_match_exported_catalog() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("bounds.sqlite");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(DDL)
+        .unwrap();
+    check_integer_boundaries("sqlite", "main", &format!("sqlite://{}", path.display()));
+}
+
+// Use the same physical BIGINT rows and exported Catalog for every driver.
+// Scope is applied before validation. Access keys precede the other filters.
+fn check_integer_boundaries(driver: &str, schema: &str, url: &str) {
+    let dir = tempdir().unwrap();
+    for (region, amount, threshold, expected) in [
+        (
+            "max",
+            json!(9007199254740991_i64),
+            "9007199254740991.0",
+            Some(1),
+        ),
+        (
+            "min",
+            json!(-9007199254740991_i64),
+            "-9007199254740991.0",
+            Some(1),
+        ),
+        (
+            "overflow",
+            json!(9007199254740992_i64),
+            "9007199254740992.0",
+            None,
+        ),
+        ("overflow", json!(9007199254740992_i64), "5", None),
+        (
+            "adjacent",
+            json!(9007199254740993_i64),
+            "9007199254740992.0",
+            None,
+        ),
+        ("underflow", json!(-9007199254740992_i64), "5", None),
+        ("hidden", json!(9007199254740992_i64), "5", None),
+        ("absent", V::Null, "5", Some(0)),
+    ] {
+        let (uid, occurred) = if region == "hidden" {
+            ("other", 121)
+        } else {
+            ("x", 80)
+        };
+        let rows = |_: &Call| {
+            Ok(
+                json!({"timestamp":"occurred","rows":[{"uid":uid,"amount":amount,"occurred":occurred}]}),
+            )
+        };
+        for key in ["amount", "uid"] {
+            let rt = configured(
+                dir.path(),
+                json!({"provider":[{"id":"source","type":"sql","driver":driver,"default_schema":schema,"url":url,
+                "scope":{"region":region},"feature_sources":{"attempts":{"fields":{"uid":"STRING","amount":"INTEGER","occurred":"INTEGER"},
+                "timestamp":"occurred","aggregate":{"dimensions":[key],"methods":["COUNT"]}}}}]}),
+            );
+            let catalog =
+                ResourceCatalog::try_from(serde_json::to_value(rt.catalog()).unwrap()).unwrap();
+            assert_eq!(
+                catalog.describe("attempts").unwrap()["requires_available_at"],
+                false
+            );
+            let condition = format!("amount == {threshold}");
+            for publication in ["", "available_at: occurred", "available_at: uid"] {
+                let p = aggregate_program("metric", "COUNT", "amount", &condition, publication);
+                if publication == "available_at: uid" {
+                    assert_eq!(check(&rt, &p).unwrap_err().code, "E_BINDING");
+                    assert_eq!(catalog.bind_program(&p).err().unwrap().code, "E_BINDING");
+                    continue;
+                }
+                check(&rt, &p).unwrap();
+                let bound = catalog.bind_program(&p).unwrap();
+                let live = rt.evaluation(
+                    std::time::UNIX_EPOCH + Duration::from_secs(120),
+                    Instant::now() + Duration::from_secs(30),
+                    None,
+                );
+                for (program, provider) in
+                    [(&p, &live as &dyn codel_engine::Provider), (&bound, &rows)]
+                {
+                    let rec = codel_engine::execute(
+                        program,
+                        provider,
+                        json!({"uid":"x","status":"ok"}),
+                        120,
+                        true,
+                    );
+                    let want = if region == "hidden" && key == "uid" {
+                        Some(0)
+                    } else {
+                        expected
+                    };
+                    match want {
+                        Some(n) => assert_eq!(
+                            rec.result.as_ref().unwrap()["set"]["value"],
+                            n,
+                            "{driver} {region} {key} {publication}"
+                        ),
+                        None => assert_eq!(
+                            rec.result.as_ref().unwrap_err().code,
+                            "E_TYPE",
+                            "{driver} {region} {key} {publication}"
+                        ),
+                    }
+                    assert_eq!(codel_engine::replay(program, &rec).unwrap(), rec);
+                }
+            }
+        }
+    }
 }

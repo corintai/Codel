@@ -1,6 +1,6 @@
 pipeline:
   id: agent_tool
-  name: "代理工具委托与外发内容审查"
+  name: "Agent tool delegation and outbound content review"
 
   step:
     - id: permission

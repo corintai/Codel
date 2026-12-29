@@ -52,7 +52,7 @@ def business_cases(args, out):
         counts[domain] = sum(len(g["examples"]) for g in selected)
         keys.extend(required(selected))
     if not args.group:
-        minimum = {"risk": 37, "fraud": 40, "security": 14, "agent-governance": 21}
+        minimum = {"risk": 37, "fraud": 46, "security": 14, "agent-governance": 21}
         if any(n < minimum[domain] for domain, n in counts.items()):
             raise ValueError("business case inventory shrank, review the domain minimums")
     external = bool(keys)
@@ -91,7 +91,9 @@ def plan(args, out):
         log = ["--cargo-log", out / "workspace.log"] if full else []
         yield Check("matrix", py + ["tests/semantics/matrix.py", *log, "--json", out / "matrix.json"])
     if full or integration or mode in ("agent", "stress", "scenario"):
-        native = ["-p", "codel-ffi", "--features", "remote-files"] if integration else []
+        native = ["-p", "codel-ffi"] if integration else []
+        if integration or mode == "scenario":
+            native += ["--features", "all-connectors"]
         yield Check("build", ["cargo", "build", "--locked", "-p", "codel-cli", *native])
     if full:
         yield Check("quickstart", py + ["tests/runtime/quickstart.py", cli], ("build",))

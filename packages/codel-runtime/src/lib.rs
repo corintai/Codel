@@ -1,6 +1,7 @@
 //! Codel's optional standard Provider. Bindings are trusted deployment input,
 //! deliberately separate from the compiled policy and replay tape.
 mod actions;
+pub use actions::CommittedDeliveries;
 mod evidence;
 mod freshness;
 mod home;
@@ -24,11 +25,33 @@ use std::{
     collections::BTreeMap,
     future::Future,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime},
 };
 /// Decoding never opens connectors. Activation and live SQL checks are explicit.
 pub use RuntimeConfig as Bindings;
+
+pub const CONNECTORS: &[(&str, bool)] = &[
+    ("kafka", cfg!(feature = "kafka")),
+    ("rabbitmq", cfg!(feature = "rabbitmq")),
+];
+
+pub fn connector_capabilities() -> V {
+    let mut enabled = vec![];
+    let mut disabled = vec![];
+    for &(name, active) in codel_connectors::CONNECTORS
+        .iter()
+        .chain(CONNECTORS)
+        .chain(codel_inference::CONNECTORS)
+    {
+        if active {
+            enabled.push(name);
+        } else {
+            disabled.push(name);
+        }
+    }
+    json!({"builtin":["sqlite","http","file-https","model-http","action-http"],"enabled":enabled,"disabled":disabled})
+}
 
 type Map<T> = BTreeMap<String, T>;
 fn check_state_value(contract: &V, value: &V) -> Result<()> {
@@ -95,9 +118,12 @@ pub struct RuntimeConfig {
 
 #[derive(Default)]
 pub struct Runtime {
+    // Keep only the latest projection. A runtime can serve many revisions.
+    bound: Mutex<Option<Arc<Program>>>,
     config: RuntimeConfig,
     sources: Map<Source>,
     models: Map<codel_inference::Model>,
+    unavailable_models: Map<Error>,
     // Keep immutable remote snapshots available for a worker restart.
     _snapshots: Vec<tempfile::NamedTempFile>,
     remote: Map<codel_inference::HttpModel>,
@@ -260,6 +286,21 @@ struct BoundEvaluation<'a> {
     scans: Option<EvaluationScans>,
 }
 impl Provider for BoundEvaluation<'_> {
+    fn prepare_call(&self, c: &Call) -> Result<()> {
+        self.runtime.prepare_call(c)
+    }
+    fn parallel_timed(&self, calls: &[Call], durations: &mut [Option<u64>]) -> Vec<Result<V>> {
+        codel_engine::parallel_calls(self, calls, Some(durations))
+    }
+    fn bound_program(&self, p: &Program) -> Result<Option<Arc<Program>>> {
+        self.runtime.bound_program(p)
+    }
+    fn action_parameter_type(&self, to: &str, key: &str) -> Option<&str> {
+        self.runtime.action_parameter_type(to, key)
+    }
+    fn validate_action(&self, to: &str, intent: &V) -> Result<()> {
+        self.runtime.validate_action(to, intent)
+    }
     fn call(&self, c: &Call) -> Result<V> {
         if matches!(c.kind.as_str(), "service" | "commit") {
             if let Some(scans) = &self.scans {
@@ -268,12 +309,6 @@ impl Provider for BoundEvaluation<'_> {
         }
         self.runtime
             .dispatch(c, None, false, self.context, self.scans.as_ref())
-    }
-    fn prepare_call(&self, c: &Call) -> Result<()> {
-        self.runtime.prepare_call(c)
-    }
-    fn check_action(&self, action: &str, to: Option<&str>, params: &V) -> Result<()> {
-        self.runtime.check_action(action, to, params)
     }
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         Some(Box::new(BoundEvaluation {
@@ -293,6 +328,24 @@ impl Runtime {
     /// Export effective logical capabilities without exposing connector settings.
     pub fn catalog(&self) -> ResourceCatalog {
         self.config.catalog()
+    }
+
+    /// Install only the parameter types required to evaluate a validated
+    /// policy. A preview can have a private signature but no delivery grant.
+    pub fn bind_action_types(&self, program: &mut Program) {
+        for decl in program
+            .resources
+            .get_mut("action")
+            .into_iter()
+            .flat_map(|d| d.values_mut())
+        {
+            let Some(to) = decl["to"].as_str() else {
+                continue;
+            };
+            if self.config.deliveries.contains_key(to) {
+                ResourceCatalog::project_declaration("action", decl, &self.config.contracts[to]);
+            }
+        }
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -378,12 +431,20 @@ impl Runtime {
         }
         let mut remote = Map::new();
         let mut models = Map::new();
+        let mut unavailable_models = Map::new();
         let mut snapshots = Vec::new();
         for (name, mut cfg) in std::mem::take(&mut config.remote) {
             cfg.endpoint = resolve_config_value(&cfg.endpoint)?;
             remote.insert(name, cfg.open(base, &config.headers)?);
         }
         for (name, mut model) in std::mem::take(&mut config.models) {
+            if let Err(e) = model
+                .check_connector()
+                .and_then(|_| files::check_connector(&model.artifact))
+            {
+                unavailable_models.insert(name, e);
+                continue;
+            }
             let path = files::Location::resolve(base, &model.artifact)?;
             model.artifact = match path {
                 files::Location::Local(path) => path,
@@ -401,6 +462,7 @@ impl Runtime {
         Ok(Self {
             config,
             models,
+            unavailable_models,
             _snapshots: snapshots,
             remote,
             sources,
@@ -413,6 +475,7 @@ impl Runtime {
             return Err(invalid());
         }
         self.config.registry.register(name, None)?;
+        *self.bound.get_mut().expect("exclusive runtime") = None;
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
@@ -428,10 +491,38 @@ impl Runtime {
             return Err(invalid());
         }
         self.config.registry.register(name, Some(allowed))?;
+        *self.bound.get_mut().expect("exclusive runtime") = None;
         self.custom.insert(name.to_owned(), provider);
         Ok(())
     }
+    fn local_model(&self, asset: &str) -> Result<&codel_inference::Model> {
+        if let Some(e) = self.unavailable_models.get(asset) {
+            return Err(e.clone());
+        }
+        self.models.get(asset).ok_or_else(invalid)
+    }
+
     pub fn check(&self, p: &Program, required: &BTreeMap<(String, String), bool>) -> Result<()> {
+        // A registry shared across pipelines has no selected request yet.
+        // Keep checking its full contract. Missing transports are checked on
+        // the actual call, or at preflight when a specific pipeline is known.
+        self.check_routes(p, required, p.all("pipeline").nth(1).is_some())
+    }
+
+    pub fn check_selected(
+        &self,
+        p: &Program,
+        required: &BTreeMap<(String, String), bool>,
+    ) -> Result<()> {
+        self.check_routes(p, required, false)
+    }
+
+    fn check_routes(
+        &self,
+        p: &Program,
+        required: &BTreeMap<(String, String), bool>,
+        defer_missing: bool,
+    ) -> Result<()> {
         let cfg = &self.config;
         if !cfg.contracts.is_empty() {
             cfg.catalog().validate_for(p, required, Some(cfg))?;
@@ -462,13 +553,19 @@ impl Runtime {
             match route {
                 Route::Custom => continue,
                 Route::Delivery => return Err(invalid()),
-                Route::Sql | Route::Redis => self.sources.get(name).ok_or_else(invalid)?.prepare(
-                    op,
-                    id,
-                    d,
-                    op != "list" && cfg.freshness.contains_key(asset),
-                    p.queries.get(id),
-                )?,
+                Route::Sql | Route::Redis => {
+                    let source = self.sources.get(name).ok_or_else(invalid)?;
+                    if !defer_missing {
+                        source.check_connector()?;
+                    }
+                    source.prepare(
+                        op,
+                        id,
+                        d,
+                        op != "list" && cfg.freshness.contains_key(asset),
+                        p.queries.get(id),
+                    )?;
+                }
                 Route::StaticList => {
                     if d["reload_interval"].as_u64().unwrap_or(0) > 0 {
                         return Err(err("E_BINDING", "static list cannot refresh"));
@@ -476,6 +573,9 @@ impl Runtime {
                     cfg.lists[name].validate_mode(local::mode(d))?;
                 }
                 Route::File => {
+                    if defer_missing && cfg.list_files[name].check_connector().is_err() {
+                        continue;
+                    }
                     cfg.list_files[name].lookup(
                         asset,
                         d,
@@ -484,17 +584,21 @@ impl Runtime {
                     )?;
                 }
                 Route::Graph => cfg.graphs[name].check(&cfg.contracts[asset])?,
-                Route::Neo4j => {}
+                Route::Neo4j | Route::State if defer_missing => continue,
+                Route::LocalModel
+                    if defer_missing && self.unavailable_models.contains_key(asset) =>
+                {
+                    continue
+                }
+                Route::Neo4j => codel_connectors::require("neo4j")?,
                 Route::LocalModel => self
-                    .models
-                    .get(asset)
-                    .ok_or_else(invalid)?
+                    .local_model(asset)?
                     .check(&cfg.model_signature(asset)?)?,
                 Route::RemoteModel => {
                     self.remote[name].check(&cfg.model_signature(asset)?)?;
                     activate.insert(name);
                 }
-                Route::State => {}
+                Route::State => cfg.states[name].check_connector()?,
                 Route::Service | Route::Http => {
                     let endpoints = &cfg.providers;
                     let endpoint = endpoints.get(name).ok_or_else(|| {
@@ -843,9 +947,7 @@ impl Runtime {
             Route::LocalModel => {
                 return wait(
                     until,
-                    self.models
-                        .get(logical(c))
-                        .ok_or_else(invalid)?
+                    self.local_model(logical(c))?
                         .predict(&c.declaration, &c.args),
                 )
             }
@@ -961,7 +1063,7 @@ impl Runtime {
                 .resource("lookup", logical(c))
                 .ok_or_else(invalid)?
                 .output;
-            let field = c.declaration["lookup"]["field"].as_str().unwrap_or(&c.id);
+            let field = codel_lang::lookup_field(&c.id, &c.declaration["lookup"]);
             let ty = output
                 .value
                 .as_ref()
@@ -990,6 +1092,57 @@ impl Runtime {
     }
 }
 impl Provider for Runtime {
+    fn prepare_call(&self, c: &Call) -> Result<()> {
+        let cfg = &self.config;
+        let asset = logical(c);
+        let provider = cfg.provider_for(&c.kind, asset);
+        cfg.registry
+            .resolve(provider, &c.kind, asset, &c.declaration, false)?;
+        cfg.check_arguments(c)?;
+        if c.kind == "service" && !self.custom.contains_key(provider) {
+            // The contract already checked the scalar type. Path and body
+            // templates can still reject a particular resolved argument.
+            let id = c.args["operation"].as_str().ok_or_else(invalid)?;
+            let operation = cfg.operation(asset, id)?;
+            operation.check(true)?;
+            cfg.registry.service(
+                provider,
+                id,
+                &json!({"method":operation.method,"path":operation.path}),
+            )?;
+            operation.args(id, &c.args["params"])?;
+        }
+        Ok(())
+    }
+    fn bound_program(&self, p: &Program) -> Result<Option<Arc<Program>>> {
+        if self.config.contracts.is_empty() || p.catalog_revision.is_some() {
+            return Ok(None);
+        }
+        let mut cache = self.bound.lock().map_err(|_| invalid())?;
+        if let Some(bound) = cache.as_ref() {
+            if bound.revision == p.revision && bound.input_digest == p.input_digest {
+                return Ok(Some(bound.clone()));
+            }
+        }
+        let mut program = self
+            .config
+            .catalog()
+            .project_program(p, Some(&self.config))?;
+        self.bind_action_types(&mut program);
+        let bound = Arc::new(program);
+        *cache = Some(bound.clone());
+        Ok(Some(bound))
+    }
+    fn action_parameter_type(&self, to: &str, key: &str) -> Option<&str> {
+        self.config.deliveries.get(to)?;
+        self.config.contracts.get(to)?["params"][key]["type"].as_str()
+    }
+    fn validate_action(&self, to: &str, intent: &V) -> Result<()> {
+        if self.config.contracts.contains_key(to) {
+            self.config.validate_intent(to, intent)?;
+        }
+        Ok(())
+    }
     fn model_batch_reader(&self) -> Option<Box<BatchReader<'_>>> {
         if self.remote.is_empty() {
             return None;
@@ -1018,63 +1171,6 @@ impl Provider for Runtime {
             false,
             None,
         )
-    }
-    fn prepare_call(&self, c: &Call) -> Result<()> {
-        let cfg = &self.config;
-        let mut resolved;
-        let c = if let Some(route) = cfg.resource(&c.kind, logical(c)) {
-            resolved = c.clone();
-            resolved.binding = route.provider.clone();
-            if c.kind == "list" {
-                cfg.list_settings(logical(c), &mut resolved.declaration);
-            } else if c.kind == "model" {
-                resolved.declaration = cfg.model_signature(logical(c))?;
-            } else if c.kind == "graph" {
-                let graph = &cfg.contracts[logical(c)];
-                let hops = c.declaration["hops"].as_u64().ok_or_else(invalid)?;
-                if hops == 0
-                    || hops > graph["max_hops"].as_u64().ok_or_else(invalid)?
-                    || !codel_lang::matches_type(&c.args, codel_lang::text(&graph["start"]["type"]))
-                {
-                    return Err(invalid());
-                }
-            }
-            &resolved
-        } else if c.declaration.get("from").is_some() {
-            resolved = c.clone();
-            let name = cfg.provider_for(&c.kind, logical(c));
-            if name.is_empty() {
-                return Err(err(
-                    if c.kind == "list" {
-                        "E_LIST_UNAVAILABLE"
-                    } else {
-                        "E_BINDING"
-                    },
-                    format!("unpublished {} asset {}", c.kind, logical(c)),
-                ));
-            }
-            resolved.binding = name.to_owned();
-            &resolved
-        } else {
-            c
-        };
-        cfg.check_arguments(c)?;
-        if c.kind == "service" && !self.custom.contains_key(&c.binding) {
-            let id = c.args["operation"].as_str().ok_or_else(invalid)?;
-            let op = cfg.operation(logical(c), id)?;
-            op.check(c.declaration["operations"][id]["parallel"] == true)?;
-            cfg.registry
-                .resolve(&c.binding, "service", logical(c), &c.declaration, false)?;
-            cfg.registry
-                .service(&c.binding, id, &json!({"method":op.method,"path":op.path}))?;
-            op.args(id, &c.args["params"])?;
-        } else {
-            cfg.registry.authorize(c)?;
-        }
-        Ok(())
-    }
-    fn check_action(&self, action: &str, to: Option<&str>, params: &V) -> Result<()> {
-        self.config.check_action_params(action, to, params)
     }
 }
 

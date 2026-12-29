@@ -268,7 +268,7 @@ impl Bindings {
                     if !options.is_object() {
                         return Err(invalid());
                     }
-                    let c = contract(kind, &mut options).map_err(|_| {
+                    let mut c = contract(kind, &mut options).map_err(|_| {
                         err(
                             "E_BINDING",
                             format!("invalid {kind} definition for {alias}"),
@@ -289,6 +289,27 @@ impl Bindings {
                             options = json!({});
                         } else {
                             routing::check_model_path(path)?;
+                        }
+                    }
+                    // Keep SQL's visibility mapping for the connector as well
+                    // as the logical row contract. Legacy mappings can omit
+                    // this implicit INTEGER column from the field inventory.
+                    if sql
+                        && kind == "feature"
+                        && c.get("aggregate").is_some()
+                        && options.get("field").is_none()
+                    {
+                        if let Some(field) = options["available_at"].as_str().map(str::to_owned) {
+                            options["fields"]
+                                .as_object_mut()
+                                .ok_or_else(invalid)?
+                                .entry(&field)
+                                .or_insert(json!("INTEGER"));
+                            c["available_at"] = json!(field);
+                        } else {
+                            // Raw event publication columns use INTEGER seconds,
+                            // even when selecting one is optional.
+                            c["requires_available_at"] = json!(options["append_only"] == true);
                         }
                     }
                     if b.contracts.insert(alias.clone(), c).is_some() {

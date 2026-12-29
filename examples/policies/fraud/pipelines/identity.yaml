@@ -1,6 +1,6 @@
 pipeline:
   id: identity
-  name: "核验申请人身份"
+  name: "Verify the applicant's identity"
 
   step:
     - id: verify

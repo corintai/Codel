@@ -3,7 +3,7 @@ import:
 
 table:
   id: limits
-  name: "额度分档（元）"
+  name: "Credit limit bands in CNY"
 
   inputs: [feature.credit_points, facts.income]
   outputs: [signal, vars.limit]

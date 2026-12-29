@@ -230,7 +230,32 @@ fn cancel(expr: E) -> Result<E, E> {
 }
 
 fn compares_false(e: &E, other: &E) -> bool {
-    matches!(e, E::Literal(V::Bool(false))) && !matches!(other, E::Literal(V::Null))
+    // A field or service result may be null at runtime. In particular,
+    // null != false is true, whereas a bare null is not a condition.
+    matches!(e, E::Literal(V::Bool(false)))
+        && match other {
+            E::Literal(V::Bool(_)) | E::Unary(Not, _) => true,
+            E::Call(name, _) => name == "exists",
+            E::Binary(_, op, _) => matches!(
+                op,
+                Op::Eq
+                    | Op::Ne
+                    | Op::Lt
+                    | Op::Le
+                    | Op::Gt
+                    | Op::Ge
+                    | Op::And
+                    | Op::Or
+                    | Op::In
+                    | Op::NotIn
+                    | Op::Contains
+                    | Op::NotContains
+                    | Op::StartsWith
+                    | Op::EndsWith
+                    | Op::Regex
+            ),
+            _ => false,
+        }
 }
 
 // Recurse only where the result must be Boolean. Do not distribute NOT over

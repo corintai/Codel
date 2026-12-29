@@ -83,6 +83,29 @@
             },
             "minItems": 0
           },
+          "exact_decision": {
+            "type": "object",
+            "required": ["outcome"],
+            "properties": { "outcome": { "type": "string" } }
+          },
+          "resource_calls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "id", "binding", "args"],
+              "properties": {
+                "kind": { "type": "string" },
+                "id": { "type": "string" },
+                "binding": { "type": "string" },
+                "args": {}
+              }
+            }
+          },
+          "rule_events": {
+            "type": "array",
+            "items": { "type": "object" }
+          },
           "required_actions": {
             "type": "array",
             "items": {
@@ -122,6 +145,9 @@
           "id"
         ],
         "anyOf": [
+          { "required": ["exact_decision"] },
+          { "required": ["rule_events"] },
+          { "required": ["resource_calls"] },
           {
             "required": [
               "outcome"

@@ -3,7 +3,7 @@ import:
 
 ruleset:
   id: inference_load
-  name: "多模型或高波动租户的超常请求需要复核"
+  name: "Review unusually large requests from tenants with multiple models or volatile demand"
   mode: ALL
 
   rules:

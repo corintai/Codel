@@ -1,6 +1,6 @@
 # Codel documentation
 
-[Interactive quickstart](guides/quickstart.md) · [First decision](getting-started.md) · [CLI](cli/README.md) · [SDKs](sdk/README.md) · [Language specification](../spec/README.md)
+[Interactive quickstart](guides/quickstart.md) · [First decision](getting-started.md) · [CLI](cli/README.md) · [SDKs](sdk/README.md) · [Language specification](../spec/README.md) · [Chinese README](guides/quickstart-zh.md)
 
 ## Write a policy
 
@@ -11,13 +11,16 @@
 
 ## Run and compare
 
+- [Try Codel Playground](guides/quickstart.md#codel-playground) with local example policies or [replay an exported project](guides/playground-export.md).
+- [Use policy plugins](cli/plugins.md) or [develop a plugin with the Drools example](guides/plugin-development.md).
 - [Install the CLI](cli/README.md#installation), [reuse the daemon](cli/README.md#reuse-a-policy-across-shell-calls) or [embed an SDK](sdk/README.md).
 - [Bind providers](runtime/bindings.md), [choose a connector](runtime/connectors.md) and [publish a Catalog](runtime/catalog.md).
 - [Deliver Actions and recover pending requests](domains/actions/design.md).
-- [Backtest Records or Events](cli/backtesting.md) and [interpret the results](domains/backtesting/design.md#result-files).
+- [Backtest policies](cli/backtesting.md) · [中文回测示例](cli/backtesting-zh.md) · [Interpret the results](domains/backtesting/design.md#result-files).
 
 ## Maintain Codel
 
+- [Playground CLI integration proposal (中文)](playground-plan-zh.md) covers installation, project loading and offline execution.
 - [Agent tooling plan](agent-plan.md) · [CLI contracts](cli/agent-tools.md) · [Agent benchmark](runbooks/agent-benchmark.md)
 - [Architecture](architecture.md) · [Rust packages](packages/README.md) · [Trace and replay](sdk/engine.md) · [Backtest design](domains/backtesting/design.md)
 - [Tests and benchmarks](runbooks/testing.md) · [Semantic coverage](runbooks/semantic-coverage.md)
@@ -27,6 +30,11 @@
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-27 | Index the Playground CLI integration proposal. |
+| 2026-12-26 | Index the Codel Playground offline replay guide. |
+| 2026-12-25 | Link the local web simulator guide. |
+| 2026-12-23 | Add the plugin usage and development guides. |
+| 2026-12-22 | Link the Chinese version of the project README. |
 | 2026-12-21 | Index the Rust packages and release README sources. |
 | 2026-12-20 | Link language rules to their regression tests. |
 | 2026-12-19 | Organize documentation by task. |

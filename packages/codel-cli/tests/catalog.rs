@@ -213,14 +213,14 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
     assert_eq!(entries["fund_reservations"], fund_reservations);
     assert_eq!(
         fund_reservations["description"],
-        "账户资金预占记录，每条记录代表一次资金预占。"
+        "Account holds with one record per hold."
     );
     assert_eq!(
         fund_reservations["fields"]["amount_cents"],
-        json!({"type":"INTEGER","description":"本次预占金额，单位为分"})
+        json!({"type":"INTEGER","description":"Hold amount in cents"})
     );
     assert_eq!(
-        cli(dir, &["catalog", "search", "本次预占金额"], true),
+        cli(dir, &["catalog", "search", "Hold amount"], true),
         json!(["fund_reservations"])
     );
     let compile = [
@@ -506,6 +506,12 @@ fn endpoint_plan_never_resolves_or_publishes_connection_values() {
         "CORINT_SCENARIO_POSTGRES_URL"
     );
     assert_eq!(find("card_postgres")["sources"], json!(["card_attempts"]));
+    assert_eq!(
+        find("devices_redis")["variable"],
+        "CORINT_SCENARIO_REDIS_URL"
+    );
+    assert_eq!(find("devices_redis")["sources"], json!(["device_scores"]));
+    assert_eq!(find("refunds_clickhouse")["driver"], "clickhouse");
     assert!(find("scenario_sqlite")["sources"]
         .as_array()
         .unwrap()

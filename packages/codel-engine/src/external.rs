@@ -1,6 +1,5 @@
 use super::*;
 use eval::{equal, scalar};
-
 fn check_numeric_bounds(value: &V) -> Result<()> {
     match value {
         V::Number(_) if !matches_type(value, "NUMBER") => {
@@ -9,31 +8,6 @@ fn check_numeric_bounds(value: &V) -> Result<()> {
         V::Array(items) => items.iter().try_for_each(check_numeric_bounds),
         V::Object(map) => map.values().try_for_each(check_numeric_bounds),
         _ => Ok(()),
-    }
-}
-
-/// Validate a Service wire response against numeric safety limits and an optional
-/// Catalog response field signature. Used across live evaluation and offline backtesting.
-pub fn validate_service_wire(wire: &V, expected: Option<&BTreeMap<String, String>>) -> Result<()> {
-    match wire["status"].as_u64() {
-        Some(500..=599) => Ok(()),
-        Some(200..=299) if wire["body"].is_object() => {
-            check_numeric_bounds(&wire["body"])?;
-            if let Some(fields) = expected {
-                for (field, ty) in fields {
-                    let Some(value) = wire["body"].get(field) else {
-                        return Err(provider_error("missing Service response field"));
-                    };
-                    if !matches_type(value, ty) {
-                        return Err(provider_error("invalid Service response field type"));
-                    }
-                }
-            }
-            Ok(())
-        }
-        Some(200..=299) => Err(provider_error("invalid Service response body")),
-        Some(100..=499) => Err(provider_error("HTTP failure")),
-        _ => Err(provider_error("invalid HTTP status")),
     }
 }
 
@@ -50,9 +24,16 @@ impl Run<'_> {
             declaration["hops"] = s["hops"].clone();
             self.fact(text(&s["start"]))?
         } else {
+            let signature = self.p.types.params.get(&(id.into(), operation.into()));
             let mut params = json!({});
             for (key, expr) in pairs(&s["params"]).collect::<BTreeMap<_, _>>() {
                 let value = self.value(expr).await?;
+                if signature
+                    .and_then(|fields| fields.get(key))
+                    .is_some_and(|ty| !matches_type(&value, ty))
+                {
+                    return Err(err("E_BINDING", format!("invalid parameter {id}.{key}")));
+                }
                 if kind == "model" {
                     scalar(&value)?;
                 }
@@ -76,7 +57,14 @@ impl Run<'_> {
     pub(super) async fn external_step(&mut self, s: &V) -> Result<()> {
         let call = self.external_call(s).await?;
         self.reserve_calls(1)?;
+        let start = self.details.as_ref().map(|_| std::time::Instant::now());
         let response = self.provider.invoke(&call).await;
+        if let (Some(tree), Some(start)) = (&mut self.details, start) {
+            tree.call_duration(
+                self.record.observations.len(),
+                start.elapsed().as_micros() as u64,
+            );
+        }
         self.record_reply(call, &response);
         self.apply_external(s, response)
     }
@@ -84,11 +72,25 @@ impl Run<'_> {
         let mut calls = Vec::with_capacity(members.len());
         for member in members {
             let call = self.external_call(member).await?;
-            self.provider.prepare_call(&call)?;
+            if let driver::Driver::Inline(provider) = &self.provider {
+                provider.prepare_call(&call)?;
+            }
             calls.push(call);
         }
         self.reserve_calls(calls.len() as u64)?;
-        let mut replies = self.provider.parallel(&calls).await;
+        let mut replies = match (&self.provider, &mut self.details) {
+            (driver::Driver::Inline(provider), Some(tree)) => {
+                let mut durations = vec![None; calls.len()];
+                let replies = provider.parallel_timed(&calls, &mut durations);
+                for (index, duration) in durations.into_iter().enumerate() {
+                    if let Some(us) = duration {
+                        tree.call_duration(self.record.observations.len() + index, us);
+                    }
+                }
+                replies
+            }
+            _ => self.provider.parallel(&calls).await,
+        };
         if replies.len() != calls.len() {
             // A malformed batch cannot be paired reliably. Record the protocol
             // failure for every issued call so offline replay follows the same path.
@@ -117,14 +119,28 @@ impl Run<'_> {
                 "E_TRANSPORT" => Err("UNAVAILABLE"),
                 _ => return Err(e),
             },
-            Ok(v) if kind == "model" => {
+            Ok(mut v) if kind == "model" => {
+                let model = text(&s["model"]);
+                let decl = self.p.get("model", model)?;
+                if let Some(fields) = self.p.types.responses.get(&(model.into(), String::new())) {
+                    if let Some(tree) = &mut self.details {
+                        tree.model_outputs(model, fields.keys().cloned());
+                    }
+                    let mut prediction = json!({});
+                    for (key, ty) in fields {
+                        if !matches_type(&v[key], ty) {
+                            return Err(provider_error("invalid model prediction type"));
+                        }
+                        prediction[key] = v[key].take();
+                    }
+                    v = prediction;
+                }
                 if !v.is_object()
                     || pairs(&v).next().is_none()
                     || pairs(&v).any(|(_, x)| scalar(x).is_err())
                 {
                     return Err(provider_error("invalid model prediction"));
                 }
-                let decl = self.p.get("model", text(&s["model"]))?;
                 if pairs(&decl["fields"]).any(|(key, ty)| !matches_type(&v[key], text(ty))) {
                     return Err(provider_error("invalid model prediction type"));
                 }
@@ -144,19 +160,30 @@ impl Run<'_> {
                 }
                 Ok(result)
             }
-            Ok(mut wire) => {
-                let (service, op) = service_target(s)?;
-                let expected = self
-                    .p
-                    .service_responses
-                    .get(&(service.to_owned(), op.to_owned()));
-                validate_service_wire(&wire, expected)?;
-                match wire["status"].as_u64() {
-                    Some(500..=599) => Err("SERVICE_ERROR"),
-                    Some(200..=299) => Ok(wire["body"].take()),
-                    _ => return Err(provider_error("HTTP failure")),
+            Ok(mut wire) => match wire["status"].as_u64() {
+                Some(500..=599) => Err("SERVICE_ERROR"),
+                Some(200..=299) if wire["body"].is_object() => {
+                    let (id, operation) = service_target(s)?;
+                    if let Some(fields) = self.p.types.responses.get(&(id.into(), operation.into()))
+                    {
+                        let mut projected = json!({});
+                        for (key, ty) in fields {
+                            if !matches_type(&wire["body"][key], ty) {
+                                return Err(provider_error(&format!(
+                                    "invalid Service response field {id}.{operation}.{key}"
+                                )));
+                            }
+                            projected[key] = wire["body"][key].take();
+                        }
+                        wire["body"] = projected;
+                    }
+                    check_numeric_bounds(&wire["body"])?;
+                    Ok(wire["body"].take())
                 }
-            }
+                Some(200..=299) => return Err(provider_error("invalid Service response body")),
+                Some(100..=499) => return Err(provider_error("HTTP failure")),
+                _ => return Err(provider_error("invalid HTTP status")),
+            },
         };
         let id = text(&s["id"]);
         let value = match result {
@@ -185,6 +212,15 @@ impl Run<'_> {
     }
     pub(super) async fn member(&mut self, id: &str, key: &V) -> Result<bool> {
         scalar(key)?;
+        if self
+            .p
+            .types
+            .lists
+            .get(id)
+            .is_some_and(|ty| !matches_type(key, ty))
+        {
+            return Err(err("E_BINDING", "List key differs from Catalog"));
+        }
         let d = self.p.get("list", id)?;
         let mode = text(&d["match_type"]);
         if matches!(mode, "REGEX" | "PREFIX") && !key.is_string() {
@@ -223,6 +259,7 @@ impl Run<'_> {
                     && (scalar(&raw["value"]).is_err()
                         || d["value_type"]
                             .as_str()
+                            .or_else(|| self.p.types.states.get(id).map(String::as_str))
                             .is_some_and(|t| !matches_type(&raw["value"], t))
                         || raw["revision"].is_null())
                 {
@@ -245,6 +282,7 @@ impl Run<'_> {
         scalar(&value)?;
         if self.p.get("state", id)?["value_type"]
             .as_str()
+            .or_else(|| self.p.types.states.get(id).map(String::as_str))
             .is_some_and(|t| !matches_type(&value, t))
         {
             return Err(failure("State type mismatch"));

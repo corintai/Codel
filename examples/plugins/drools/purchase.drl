@@ -1,0 +1,20 @@
+package demo;
+
+declare Purchase
+    amount : int
+    outcome : String
+end
+
+rule "Review large purchases"
+when
+    $p : Purchase( amount >= 100 )
+then
+    $p.setOutcome("REVIEW");
+end
+
+rule "Approve small purchases"
+when
+    $p : Purchase( amount < 100 )
+then
+    $p.setOutcome("APPROVE");
+end

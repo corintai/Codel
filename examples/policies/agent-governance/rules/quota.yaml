@@ -3,7 +3,7 @@ import:
 
 rule:
   id: quota_reached
-  name: "检查任务是否已获得两次调用授权"
+  name: "Check whether the task already has two authorized calls"
   when:
     all:
       - state.calls.found

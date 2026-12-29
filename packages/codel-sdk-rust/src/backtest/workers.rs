@@ -24,12 +24,13 @@ impl Default for SupplementOptions {
 pub fn run_supplemented(
     plan: Plan<'_>,
     options: SupplementOptions,
-    rows: impl IntoIterator<Item = Result<SupplementedRow>>,
+    rows: impl IntoIterator<Item = Result<impl Into<super::CheckedRow<SupplementedRow>>>>,
     mut sink: impl FnMut(&Comparison) -> Result<()>,
     mut progress: impl FnMut(usize),
     cancelled: impl Fn() -> bool + Sync,
 ) -> Result<RunSummary> {
-    let evaluate = |index, mut input: SupplementedRow| {
+    let evaluate = |index, checked: super::CheckedRow<SupplementedRow>| {
+        let mut input = checked.row;
         check(&cancelled)?;
         let Row { id, record } = input.row;
         for item in &mut input.observations {
@@ -45,14 +46,22 @@ pub fn run_supplemented(
             plan.candidate,
             &record,
             Some(&input.observations),
+            checked.candidate_invalid,
             &cancelled,
         )?;
-        Ok(Comparison::new(index, id, record.as_of, before, after))
+        Ok(Comparison::new(
+            plan,
+            index,
+            id,
+            record.as_of,
+            before,
+            after,
+        ))
     };
     let mut stats = Stats::default();
     let count = ordered(
         options.workers,
-        rows,
+        rows.into_iter().map(|r| r.map(Into::into)),
         evaluate,
         |row| {
             sink(row)?;

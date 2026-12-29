@@ -88,6 +88,7 @@ def main():
              {"recipient_group": "disclosure_on_call", "template_id": "outbound_review_pending"}),
         ]:
             assert message == {"action": receipt["action"], "request_id": "agent-review-17",
+                               "execution_id": first["execution_id"],
                                "delivery_id": receipt["delivery_id"], "params": params}
             print(receipt["provider"], json.dumps(message))
         print("Recovered only the SMS provider. One Kafka event, one webhook and one simulated SMS.")

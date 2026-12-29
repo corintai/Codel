@@ -14,6 +14,21 @@ from examples.test.run import groups
 class BindingTests(unittest.TestCase):
     url = "postgres://tester:secret@localhost:5432/keep"
 
+    def test_redis_and_clickhouse_never_use_supplied_servers(self):
+        keys = [db.REDIS, db.CLICKHOUSE]
+        supplied = dict.fromkeys(keys, self.url)
+        self.assertEqual(db.prerequisites(keys, True), {"docker"})
+        with patch.dict(os.environ, supplied), patch.object(db, "isolated") as remote, \
+                patch.object(db, "redis_fixture", return_value="local-redis") as redis, \
+                patch.object(db, "disposable", return_value=("local-clickhouse", ([], {}))) as launch, \
+                patch.object(db, "sql", return_value=True):
+            self.assertEqual(db.configuration(keys, False), {})
+            with db.databases(keys, supplied) as urls:
+                self.assertEqual(urls, {db.REDIS: "local-redis", db.CLICKHOUSE: "local-clickhouse"})
+            remote.assert_not_called()
+            redis.assert_called_once()
+            self.assertEqual(launch.call_args.args[1], db.CLICKHOUSE)
+
     def test_disposable_risingwave_uses_memory_in_both_suites(self):
         with patch.object(sys, "path", [str(Path(__file__).resolve().parent), *sys.path]):
             import events

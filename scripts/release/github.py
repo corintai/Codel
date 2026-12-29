@@ -15,8 +15,9 @@ def git(*args):
     return output("git", *args)
 
 
-def api(endpoint):
-    return json.loads(output("gh", "api", f"repos/{REPO}/{endpoint}"))
+def api(endpoint=""):
+    path = f"repos/{REPO}"
+    return json.loads(output("gh", "api", f"{path}/{endpoint}" if endpoint else path))
 
 
 def latest():

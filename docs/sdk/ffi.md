@@ -2,13 +2,38 @@
 
 The Python wheel and the matching npm platform package each contain the
 native runtime. Releases ship a self-contained CLI and no separate FFI archive.
-For a source build matching the packaged storage backends, run
-`cargo build --release --locked -p codel-ffi --features remote-files`.
-Omit `--features remote-files` for local and HTTPS files only, or enable
-individual [storage features](../runtime/connectors.md#file-locations).
+Build Standard with `cargo build --release --locked -p codel-ffi`.
+Add `--features all-connectors` for Full, `--features postgres,redis` for a subset,
+or choose other [connectors](../runtime/connectors.md#build-selection).
 Point `CODEL_LIBRARY` at the resulting `libcodel_ffi.so` on Linux or
 `libcodel_ffi.dylib` on macOS to override Python and TypeScript discovery or
 run the Java binding. Go uses the linker's library path.
+
+## Decision responses
+
+Codel 0.1.4 adds an opt-in envelope with `execution_id` and `decision`.
+Only PUBLIC reasons appear in the decision. Keep optional traces private
+because operands can reveal input values. Existing `execute` calls keep
+their previous result shape.
+
+| Binding | With a structured trace |
+| --- | --- |
+| C ABI | `{"op":"execute_response","handle":1,"facts":{},"as_of":42,"trace":true}` |
+| Python | `policy.execute_response(facts, 42, trace=True)` |
+| TypeScript | `policy.executeResponse(facts, 42, true)` |
+| Go | `policy.ExecuteResponse(facts, 42, true)` |
+| Java | `policy.executeResponse(facts, 42, true)` |
+
+Pass false to omit the trace. Use the SDK and native library from the
+same build. For Rust, see [Decision response](../cli/backtesting.md#decision-response).
+
+## Action delivery identity
+
+A managed C ABI `dispatch` without `request_id` starts a new execution.
+Use the returned `execution_id` with `action_status` and `recover_actions`
+on the same journal. For host-managed requests, supply the host's stable
+`request_id` instead. Each delivery carries its own `delivery_id`.
+See [Action delivery](../domains/actions/design.md#request-identity).
 
 ## Agent capabilities
 
@@ -73,7 +98,10 @@ Both yield null in the policy.
 | reload_status | Engine handle | Active revision, worker mode and most recent reload result |
 | execute | handle, facts, as_of | Decision |
 | record | handle, facts, as_of | Record with result, trace and observations |
-| replay | handle, record | Reproduced decision without live callbacks |
+| record_detailed | handle, facts, as_of, optional raw | Record and details. Set raw to true for a serialized Record |
+| check_catalog | handle, catalog | Compatible Catalog revision |
+| replay | handle, record, optional catalog | Reproduced decision without live callbacks |
+| simulate | handle, record, optional catalog | Candidate decision from frozen inputs with strict observation matching |
 | close | handle | null |
 
 A `resume` request consumes its pending token once. Supply exactly one
@@ -97,6 +125,19 @@ Go with cgo and a C compiler. Build Python and npm packages with
 in order. Each request has fresh variables and its own State transaction.
 Execution stops at the first failure. Earlier writes remain committed.
 The evaluation error message includes the zero-based index, such as `batch[1]`.
+Malformed JSON, duplicate keys and invalid request envelopes fail before
+execution. Single-request operations require an object in `facts`.
+A missing or non-object value yields an outer `E_SDK`, regardless of
+its numeric contents. The batch envelope requires an array.
+Handle validation precedes numeric input checks. A valid JSON
+number such as `1e400` can fail the input contract. Process this error
+at the affected index, giving any earlier execution failure priority.
+For `record`, `record_json` and `record_detailed`, return the usual recording
+response with `E_INPUT_SCHEMA` inside the replayable Record.
+For all input rejections, `record` and `record_json` include the error
+trace. `record_detailed` keeps tracing disabled, including with `raw: true`.
+On input rejection, `details.summary.rules` contains zero evaluated rules,
+zero matches and an empty `hits` array for every input type.
 Avoid retrying an entire batch with side effects. Use per-request execution
 when clients need individual recovery or idempotency.
 
@@ -109,6 +150,9 @@ To enable automatic reload, include the optional `reload` object in `open`.
 Omitting the object selects manual mode. Select `watch` or `poll` to start
 a worker. Closing the engine stops it. Query status with
 `{"op":"reload_status","handle":1}` using the returned handle.
+
+The example below opens the [generated starter policy](README.md) from
+the working directory of the host process.
 
 ```json
 {"op":"open","root":"demo","reload":{"mode":"watch","debounce_ms":500,"poll_interval_ms":5000}}
@@ -144,4 +188,6 @@ Synchronous ABI callbacks stay on the calling thread and run serially.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-22 | Clarify the policy path for the reload example. |
+| 2026-12-22 | Document strict simulation, Catalog checks and detailed recording. |
 | 2026-12-19 | Centralize the Embedded Codel bindings reference. |

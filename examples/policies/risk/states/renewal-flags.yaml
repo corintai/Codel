@@ -1,5 +1,5 @@
 state:
   - id: renewal_flags
-    description: "按借款人记录策略连续转复核的次数，通过清零，跳过评估时不变。"
+    description: "Count consecutive referrals per borrower. Reset on approval and keep the count when evaluation is skipped."
     from: risk_counters
     key: facts.subject

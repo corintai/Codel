@@ -338,8 +338,9 @@ Find an entry with `lookup` under `feature_sources` in the
 [Resource Catalog](../architecture.md#resource-catalog). Use its ID for `from` and
 give the result a local `id`. Read `lookup.keys` and supply one
 equality for each key. For a composite key, put the predicates in `where.all`.
-Match components by name. The [Redis example](../examples.md#redis-composite-lookup)
-shows two queries with the same keys in different predicate orders.
+Match components by name. For [Redis lookups](../runtime/connectors.md#redis-lookup-keys),
+the order in `lookup.keys` determines the stored key even when predicates appear
+in a different order.
 Check types and units in the entry’s `fields` or `value`. Keep physical table
 names, Redis prefixes and connections in bindings.
 
@@ -588,6 +589,7 @@ with a conforming implementation. Use the expected results above to trace each e
 
 | Date | Changes |
 |---|---|
+| 2026-12-23 | Link to the Redis key format in the connector reference. |
 | 2026-12-19 | Clarify single-file checks and link to the naming rules. |
 | 2026-12-18 | Show direct Model and Graph calls and explain when State and Action declarations are needed. |
 | 2026-12-18 | Choose State by ownership and commit timing. Read purchase funds from the ledger. |

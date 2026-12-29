@@ -7,9 +7,9 @@ includes the native runtime and the offline language specification.
 python3 -m pip install corint-codel
 ```
 
-Create a demo policy with `codel init --policy demo` using the
-[Codel CLI](https://github.com/corintai/Codel/blob/main/docs/cli/README.md).
-From the directory containing `demo/`, run the following example.
+From your application directory, run `codel init --policy demo` once with the
+[Codel CLI](https://github.com/corintai/Codel/blob/main/README.md#run-your-first-decision).
+Run the example from the same directory so the SDK can load `demo/`.
 
 ```python
 from corint_codel import Policy

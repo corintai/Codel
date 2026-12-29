@@ -1,0 +1,40 @@
+provider:
+  - id: balances_redis
+    type: kv
+    driver: redis
+    url: ${CODEL_REDIS_URL}
+    key_prefix: "balance:"
+    feature_sources:
+      account_balances:
+        description: "Look up balances by tenant and account"
+        lookup:
+          keys: [tenant_id, account_id]
+        format: hash
+        fields:
+          outstanding: {type: INTEGER, description: "Outstanding amount in cents"}
+
+  - id: limits_redis
+    type: kv
+    driver: redis
+    url: ${CODEL_REDIS_URL}
+    key_prefix: "limit:"
+    feature_sources:
+      account_limits:
+        description: "Look up credit limits by tenant and account"
+        lookup:
+          keys: [tenant_id, account_id]
+        value: {type: INTEGER, description: "Account credit limit in cents"}
+
+  - id: accounts_redis
+    type: kv
+    driver: redis
+    url: ${CODEL_REDIS_URL}
+    key_prefix: "account:"
+    feature_sources:
+      account_profiles:
+        description: "Account status stored as a JSON object"
+        lookup:
+          keys: [tenant_id, account_id]
+        format: json
+        fields:
+          active: {type: BOOLEAN, description: "Whether the account is active"}

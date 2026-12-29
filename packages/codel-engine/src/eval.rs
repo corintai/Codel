@@ -271,17 +271,24 @@ impl Run<'_> {
         Ok(v.clone())
     }
     pub(super) async fn values(&mut self, v: &V) -> Result<V> {
-        self.values_at(v, |_, e| e).await
+        self.values_at(v, None, |_, e| e).await
     }
     pub(super) async fn values_at(
         &mut self,
         v: &V,
+        types: Option<&codel_lang::FieldTypes>,
         locate: impl Fn(&str, Error) -> Error,
     ) -> Result<V> {
         let mut out = json!({});
         for (k, x) in pairs(v) {
             let value = self.value(x).await.map_err(|e| locate(k, e))?;
             scalar(&value).map_err(|e| locate(k, e))?;
+            if types
+                .and_then(|fields| fields.get(k))
+                .is_some_and(|ty| !matches_type(&value, ty))
+            {
+                return Err(locate(k, failure(&format!("invalid assignment to {k}"))));
+            }
             out[k] = value
         }
         Ok(out)
@@ -456,6 +463,9 @@ impl Run<'_> {
                 if matches!(op, And | Or) {
                     if boolean(&a)? == (*op == Or) {
                         if let Some(log) = self.diagnostics.as_mut() {
+                            if let Some(tree) = &mut self.details {
+                                tree.skip(log.len());
+                            }
                             log.push(json!({"kind":"skip","reason":"short_circuit","operator":format!("{op:?}"),"operand":"right"}));
                         }
                         return Ok(a);

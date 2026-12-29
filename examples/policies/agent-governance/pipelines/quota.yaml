@@ -4,7 +4,7 @@ import:
 
 pipeline:
   id: quota
-  name: "每个任务最多授权两次工具调用，授权即消耗一次配额"
+  name: "Authorize up to two tool calls per task and consume quota at authorization"
 
   step:
     - id: exhausted

@@ -64,7 +64,9 @@ types. Check dynamic values at evaluation. `NUMBER` also accepts integers.
 
 Evaluate only the [selected row](pipeline.md#33-decision-rows-and-action-intents).
 Evaluate `set` first, then intents in list order and arguments in ascending
-ASCII key order. Use one pre-commit snapshot, including staged State.
+ASCII key order. Check each computed argument against its parameter type
+immediately. An invalid value raises `E_TYPE` before any expression or
+external read for a later parameter. Use one pre-commit snapshot, including staged State.
 A sibling output is never an input. Apply the [scalar value rules](expression.md#value-expressions-and-interpolation).
 An expression or type error aborts before State commit. Release no partial
 results or intents. A [failed or uncertain commit](state.md#commit-and-retries)

@@ -35,6 +35,29 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn changed_import_is_read_once_per_preparation() {
+    let root = Fixture::new();
+    let mut cache = CompilationCache::empty();
+    let input = "name: demo\nfields: {}";
+    let read_file = |name: &str| Ok(fs::read_to_string(root.0.join(name)).unwrap());
+    let initial = cache.compile("registry.cdl", input, read_file).unwrap();
+    root.set("DECLINE");
+    let seen = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let changed = cache
+        .compile("registry.cdl", input, |name| {
+            assert!(seen.borrow_mut().insert(name.to_owned()), "reread {name}");
+            read_file(name)
+        })
+        .unwrap();
+    assert_eq!(seen.borrow().len(), 2);
+    assert_ne!(initial.revision(), changed.revision());
+    assert_eq!(
+        changed.execute(json!({}), 0, &crate::Unbound).unwrap()["outcome"],
+        "DECLINE"
+    );
+}
+
+#[test]
 fn compilation_follows_imports_and_schema_and_preserves_pins() {
     let fixture = Fixture::new();
     let engine = Engine::open(&fixture.0).unwrap();

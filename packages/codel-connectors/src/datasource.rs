@@ -11,7 +11,9 @@ use codel_lang::json;
 use codel_lang::FeatureQuery;
 use serde::Deserialize;
 use sql::{Events, Template};
-use sqlx::{Column, Row, TypeInfo, ValueRef};
+#[cfg(feature = "sql-network")]
+use sqlx::Column;
+use sqlx::{Row, TypeInfo, ValueRef};
 use std::sync::{Arc, RwLock, Weak};
 use std::{
     collections::BTreeMap,
@@ -89,6 +91,7 @@ struct DatasetPlan {
 
 #[derive(Default)]
 struct Mapping {
+    #[cfg_attr(not(feature = "redis"), allow(dead_code))]
     redis: Option<RedisRead>,
     // A snapshot can be keyed by a later equality in where.all.
     key_predicate: Option<usize>,
@@ -115,6 +118,7 @@ pub enum RedisPlan {
     Json(BTreeMap<String, String>),
 }
 
+#[cfg_attr(not(feature = "redis"), allow(dead_code))]
 enum RedisRead {
     Value(String),
     Hash(String, String),
@@ -122,15 +126,12 @@ enum RedisRead {
 }
 
 impl RedisPlan {
-    fn select(&self, field: Option<&V>, id: &str) -> Result<RedisRead> {
-        let name = match field {
-            Some(f) => f.as_str().ok_or_else(invalid)?,
-            None => id,
-        };
+    fn select(&self, id: &str, lookup: &V) -> Result<RedisRead> {
+        let name = codel_lang::lookup_field(id, lookup);
         let select =
             |fields: &BTreeMap<String, String>| fields.get(name).cloned().ok_or_else(invalid);
         Ok(match self {
-            Self::Value(ty) if field.is_none() => RedisRead::Value(ty.clone()),
+            Self::Value(ty) if lookup.get("field").is_none() => RedisRead::Value(ty.clone()),
             Self::Value(_) => return Err(invalid()),
             Self::Hash(fields) => RedisRead::Hash(name.into(), select(fields)?),
             Self::Json(fields) => RedisRead::Json(name.into(), select(fields)?),
@@ -139,6 +140,7 @@ impl RedisPlan {
 }
 
 impl RedisRead {
+    #[cfg(feature = "redis")]
     fn command(&self, key: &str) -> redis::Cmd {
         let mut cmd = redis::Cmd::new();
         match self {
@@ -148,6 +150,7 @@ impl RedisRead {
         cmd
     }
 
+    #[cfg(any(feature = "redis", test))]
     fn result(&self, raw: Option<String>) -> Result<V> {
         let missing = || json!({"found":false});
         let Some(raw) = raw else {
@@ -178,6 +181,7 @@ impl RedisRead {
 }
 
 impl Mapping {
+    #[cfg(any(feature = "redis", test))]
     fn redis_key(&self, prefix: &str, values: &V) -> Result<String> {
         let values = values.as_object().ok_or_else(invalid)?;
         if self.keys.is_empty() || values.len() != self.keys.len() {
@@ -219,8 +223,40 @@ impl Config {
         redis: Option<RedisPlan>,
     ) -> Result<()> {
         let timestamp = contract["timestamp"].as_str();
+        if let Some(entity) = self.entities.get(id) {
+            if (entity.append_only || entity.available_at.is_some())
+                && (contract.get("aggregate").is_none()
+                    || entity.field.is_some()
+                    || contract.get("lookup").is_some()
+                    || contract.get("temporal").is_some())
+            {
+                return Err(err(
+                    "E_BINDING",
+                    format!("{id}: SQL event visibility requires an aggregate-only event source"),
+                ));
+            }
+        }
         if contract.get("aggregate").is_some() {
             let entity = self.entities.get(id).ok_or_else(invalid)?;
+            // Reject impossible raw event mappings before exporting a catalog.
+            // A publication column may still be supplied by the Feature.
+            if entity.field.is_none()
+                && (entity.visible_at.is_some()
+                    || entity.watermark.is_some()
+                    || entity.source_revision.is_some()
+                    || entity.expires_at.is_some()
+                    || entity.found.is_some()
+                    || entity.json
+                    || entity.cache_ttl_seconds != 0)
+            {
+                return Err(err(
+                    "E_BINDING",
+                    format!("{id}: incompatible SQL event mapping"),
+                ));
+            }
+            if let (None, Some(field)) = (&entity.field, &entity.available_at) {
+                sql::check_publication_type(entity, field)?;
+            }
             if entity.field.is_none()
                 && timestamp.and_then(|name| entity.columns.get(name)) != Some(&sql::Type::Integer)
             {
@@ -228,14 +264,6 @@ impl Config {
                     "E_BINDING",
                     format!("{id}: SQL event timestamp must be INTEGER seconds"),
                 ));
-            }
-            if let Some(available) = entity.available_at.as_deref() {
-                if matches!(entity.columns.get(available), Some(ty) if *ty != sql::Type::Integer) {
-                    return Err(err(
-                        "E_BINDING",
-                        format!("{id}: SQL available_at column must be INTEGER seconds"),
-                    ));
-                }
             }
         }
         let names = |values: &V| {
@@ -330,7 +358,7 @@ impl Config {
                         .redis
                         .as_ref()
                         .ok_or_else(invalid)?
-                        .select(lookup.get("field"), id)?,
+                        .select(id, lookup)?,
                 ),
                 current: true,
                 ..Mapping::default()
@@ -361,7 +389,7 @@ impl Config {
                 if entity.field.is_some() {
                     return Err(invalid());
                 }
-                let field = lookup["field"].as_str().unwrap_or(id);
+                let field = codel_lang::lookup_field(id, lookup);
                 m.field = Some(field.into());
                 m.field_type = entity.columns.get(field).copied();
                 m.keys = lookup["equals"]
@@ -378,6 +406,20 @@ impl Config {
             "feature" => {
                 let dimension = d["dimension"].as_str().ok_or_else(invalid)?;
                 m.keys.push(dimension.into());
+                if let (Some(dataset), Some(query)) = (self.queries.get(logical), plan) {
+                    let dims = if d["type"] == "TEMPORAL" {
+                        &dataset.temporal
+                    } else {
+                        &dataset.aggregate
+                    };
+                    if !dims.iter().any(|k| k == dimension) {
+                        let index = query
+                            .access_predicate(|col| dims.iter().any(|k| k == col))
+                            .ok_or_else(invalid)?;
+                        m.keys[0] = query.predicates[index].path[0].clone();
+                        m.key_predicate = Some(index);
+                    }
+                }
                 if d["type"] == "AGGREGATION" && entity.field.is_none() {
                     let q = plan
                         .ok_or_else(|| err("E_BINDING", "aggregation requires a compiled query"))?;
@@ -391,27 +433,6 @@ impl Config {
                         .ok_or_else(|| err("E_BINDING", "missing source timestamp"))?;
                     m.events = Some(Events::from_query(q, d, entity, timestamp)?);
                 } else {
-                    // TEMPORAL and pre-grouped event histories use a row-array snapshot.
-                    if let (Some(dataset), Some(query)) = (self.queries.get(logical), plan) {
-                        let dims = if d["type"] == "TEMPORAL" {
-                            &dataset.temporal
-                        } else {
-                            &dataset.aggregate
-                        };
-                        if !dims.iter().any(|k| k == dimension) {
-                            let (i, k) = query
-                                .predicates
-                                .iter()
-                                .enumerate()
-                                .find_map(|(i, p)| {
-                                    let col = p.equality_column()?;
-                                    dims.iter().any(|k| k == col).then_some((i, col))
-                                })
-                                .ok_or_else(invalid)?;
-                            m.keys[0] = k.to_owned();
-                            m.key_predicate = Some(i);
-                        }
-                    }
                     m.field = Some(entity.field.as_deref().unwrap_or("records").into());
                     m.json = true;
                 }
@@ -558,10 +579,14 @@ struct Prepared {
 }
 
 enum Database {
+    #[cfg(feature = "pg-wire")]
     Pg(sqlx::PgPool),
     Sqlite(sqlx::SqlitePool),
+    #[cfg(feature = "mysql")]
     MySql(sqlx::MySqlPool),
+    #[cfg(feature = "redis")]
     Redis(redis::Client),
+    #[cfg(feature = "clickhouse")]
     ClickHouse(reqwest::Client, reqwest::Url),
 }
 pub struct Source {
@@ -585,6 +610,9 @@ struct ListSnapshot {
 type Rows = Vec<Vec<V>>;
 
 impl Source {
+    pub fn check_connector(&self) -> Result<()> {
+        require(&self.config.driver)
+    }
     pub fn cache_stats(&self) -> V {
         use std::sync::atomic::Ordering::Relaxed;
         let hits = self.hits.load(Relaxed);
@@ -632,15 +660,18 @@ impl Source {
     }
 
     fn connect(config: &Config) -> Result<Database> {
+        require(&config.driver)?;
         let url = resolve_config_value(&config.url)?;
         let size = config.pool_size;
         Ok(match config.driver.as_str() {
+            #[cfg(feature = "pg-wire")]
             "risingwave" | "postgres" => Database::Pg(
                 sqlx::postgres::PgPoolOptions::new()
                     .max_connections(size)
                     .connect_lazy(&url)
                     .map_err(|_| invalid())?,
             ),
+            #[cfg(feature = "mysql")]
             "mysql" => {
                 let options = url
                     .parse::<sqlx::mysql::MySqlConnectOptions>()
@@ -665,7 +696,9 @@ impl Source {
                             .read_only(true),
                     ),
             ),
+            #[cfg(feature = "redis")]
             "redis" => Database::Redis(redis::Client::open(url).map_err(|_| invalid())?),
+            #[cfg(feature = "clickhouse")]
             "clickhouse" => {
                 let url = reqwest::Url::parse(&url).map_err(|_| invalid())?;
                 if !matches!(url.scheme(), "https" | "http")
@@ -689,7 +722,7 @@ impl Source {
         {
             return Err(invalid());
         }
-        config_env_key(&config.url)?;
+        let variable = config_env_key(&config.url)?;
         let db = if config.driver == "redis" {
             let prefix = config
                 .key_prefix
@@ -705,7 +738,21 @@ impl Source {
             {
                 return Err(invalid());
             }
-            tokio::sync::OnceCell::new_with(Some(Self::connect(&config)?))
+            // Validate literal URLs now. Other pipelines in the same registry
+            // can run without resolving an unused Redis environment variable.
+            if variable.is_none()
+                && !cfg!(feature = "redis")
+                && !config.url.starts_with("redis://")
+                && !config.url.starts_with("rediss://")
+                && !config.url.starts_with("redis+unix://")
+            {
+                return Err(invalid());
+            }
+            if variable.is_some() || !cfg!(feature = "redis") {
+                tokio::sync::OnceCell::new()
+            } else {
+                tokio::sync::OnceCell::new_with(Some(Self::connect(&config)?))
+            }
         } else {
             dialect::Dialect::new(&config.driver)?;
             if config.key_prefix.is_some() || config.url.trim().is_empty() {
@@ -793,7 +840,7 @@ impl Source {
             }
             None => p.kind != kind || p.strict != strict || p.declaration != *d,
         });
-        if entries.len() >= 32 {
+        if !self.prepared_only && entries.len() >= 32 {
             if let Some(pos) = entries.iter().position(|p| p.plan.is_none()) {
                 entries.remove(pos);
             }
@@ -844,6 +891,7 @@ impl Source {
         trace: Option<&QueryTrace>,
         scans: Option<&EvaluationScans>,
     ) -> Result<V> {
+        self.check_connector()?;
         let prepared = self.prepared(c, strict)?;
         let m = &prepared.mapping;
         if m.current {
@@ -990,13 +1038,17 @@ impl Source {
     ) -> Result<V> {
         let m = &prepared.mapping;
         let strict = prepared.strict;
-        if let Some(Database::Redis(client)) = self.db.get() {
+        #[cfg(feature = "redis")]
+        if self.config.driver == "redis" {
             let key = m.redis_key(
                 self.config.key_prefix.as_deref().ok_or_else(invalid)?,
                 &c.args["key"],
             )?;
             let read = m.redis.as_ref().ok_or_else(invalid)?;
             let cmd = read.command(&key);
+            let Database::Redis(client) = self.database().await? else {
+                return Err(invalid());
+            };
             let mut conn = client
                 .get_multiplexed_async_connection()
                 .await
@@ -1049,8 +1101,7 @@ impl Source {
                 Some(input),
                 c.declaration["percentile"].as_u64().unwrap_or(50),
             )?;
-            let visibility = m.events.as_ref().is_some_and(|e| e.available_at.is_some());
-            self.reduce(sql, values, visibility, reducer, slot, reused)
+            self.reduce(sql, values, reducer, slot, reused)
                 .await
                 .map(|value| json!({"aggregate":method,"value":value}))
         } else if let Some(data) = reused {
@@ -1061,11 +1112,12 @@ impl Source {
         } else {
             self.query(sql, values).await.and_then(|mut rows| {
                 if let Some(method) = &template.aggregate {
-                    if m.events.as_ref().is_some_and(|e| e.available_at.is_some())
-                        && rows.first_mut().and_then(Vec::pop).and_then(|n| n.as_u64()) != Some(0)
-                    {
-                        return Err(history());
-                    }
+                    sql::check_flag(
+                        rows.first_mut()
+                            .and_then(Vec::pop)
+                            .and_then(|f| f.as_u64())
+                            .ok_or_else(invalid)?,
+                    )?;
                     sql::result(method, rows)
                 } else if m.expires_at.is_some() {
                     if rows.len() > 10000 || rows.iter().any(|r| r.len() != 1) {
@@ -1234,10 +1286,14 @@ impl Source {
             }};
         }
         match self.database().await? {
+            #[cfg(feature = "pg-wire")]
             Database::Pg(pool) => fetch!(pool, pg),
             Database::Sqlite(pool) => fetch!(pool, sqlite),
+            #[cfg(feature = "mysql")]
             Database::MySql(pool) => fetch!(pool, mysql),
+            #[cfg(feature = "redis")]
             Database::Redis(_) => Err(invalid()),
+            #[cfg(feature = "clickhouse")]
             Database::ClickHouse(client, base) => {
                 let mut url = base.clone();
                 url.query_pairs_mut()
@@ -1306,6 +1362,7 @@ fn clickhouse_type(ty: &str) -> Result<&str> {
     Ok("DECIMAL")
 }
 
+#[cfg(any(feature = "sql-network", feature = "clickhouse", test))]
 fn decimal_number(text: &str) -> Result<V> {
     // Parse the complete decimal once, including digits beyond the integer range.
     let n = text.parse::<f64>().map_err(|_| invalid())?;
@@ -1318,6 +1375,7 @@ fn decimal_number(text: &str) -> Result<V> {
 // ClickHouse prints whole floats such as 1e16 as JSON integer tokens.
 // Decode using column types to preserve NUMBER without widening INTEGER.
 // Request quoted nonfinite floats so they cannot become SQL nulls.
+#[cfg(any(feature = "clickhouse", test))]
 fn clickhouse_rows(data: &[u8], mut receive: impl FnMut(Vec<V>) -> Result<()>) -> Result<()> {
     let mut rows = serde_json::Deserializer::from_slice(data).into_iter::<Vec<V>>();
     let mut header = || rows.next().ok_or_else(invalid)?.map_err(|_| invalid());
@@ -1379,6 +1437,7 @@ fn number(n: f64) -> Result<V> {
         .map(V::Number)
         .ok_or_else(invalid)
 }
+#[cfg(feature = "sql-network")]
 fn decimal(n: sqlx::types::BigDecimal) -> Result<V> {
     use num_traits::ToPrimitive;
     // Preserve exact, safe integer lookups. Larger whole decimals are NUMBER.
@@ -1392,6 +1451,7 @@ fn decimal(n: sqlx::types::BigDecimal) -> Result<V> {
     }
     decimal_number(&n.to_string())
 }
+#[cfg(feature = "pg-wire")]
 fn pg(row: &sqlx::postgres::PgRow, i: usize) -> Result<V> {
     use sqlx::types::{
         chrono::{DateTime, NaiveDate, NaiveDateTime, Utc},
@@ -1429,6 +1489,7 @@ fn sqlite(row: &sqlx::sqlite::SqliteRow, i: usize) -> Result<V> {
         _ => return Err(invalid()),
     })
 }
+#[cfg(feature = "mysql")]
 fn mysql(row: &sqlx::mysql::MySqlRow, i: usize) -> Result<V> {
     if row.try_get_raw(i).map_err(|_| invalid())?.is_null() {
         return Ok(V::Null);
@@ -1622,6 +1683,25 @@ mod tests {
     }
 
     #[test]
+    fn redis_defers_environment_resolution_but_validates_prefix_and_literal_url() {
+        let mut config = missing_url("redis");
+        config.default_schema = None;
+        config.key_prefix = Some("device_risk:".into());
+        let source = Source::open(config.clone()).unwrap();
+        assert!(!source.db.initialized());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        assert!(matches!(runtime.block_on(source.database()), Err(e) if e.code == "E_BINDING"));
+        assert!(!source.db.initialized());
+        config.key_prefix = Some("invalid".into());
+        assert!(Source::open(config.clone()).is_err());
+        config.key_prefix = Some("valid:".into());
+        config.url = "http://localhost".into();
+        assert!(Source::open(config).is_err());
+    }
+
+    #[test]
     fn all_sql_drivers_defer_environment_resolution_but_validate_structure() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1641,6 +1721,30 @@ mod tests {
             let mut bad = missing_url(driver);
             bad.url = "${URL}/db".into();
             assert!(Source::open(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn sql_lookup_limit_applies_to_the_resolved_column_only() {
+        for driver in ["sqlite", "mysql", "postgres", "risingwave", "clickhouse"] {
+            let config = missing_url(driver);
+            let access = |id: &str, field: Option<&str>| {
+                let mut d = json!({"from":"reports","lookup":{"equals":{"id":1}}});
+                if let Some(name) = field {
+                    d["lookup"]["field"] = json!(name);
+                }
+                config.sql_access("lookup", id, &d, None)
+            };
+            let max = "x".repeat(63);
+            let long = "x".repeat(64);
+            for field in [None, Some(max.as_str())] {
+                assert!(access(&max, field).unwrap().1.contains(&max));
+            }
+            for field in [None, Some(long.as_str())] {
+                assert_eq!(access(&long, field).unwrap_err().code, "E_BINDING");
+            }
+            assert_eq!(access("short", Some(&long)).unwrap_err().code, "E_BINDING");
+            assert!(access(&long, Some("score")).unwrap().1.contains("score"));
         }
     }
 

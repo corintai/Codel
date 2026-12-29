@@ -7,7 +7,7 @@ import:
 
 pipeline:
   id: inference
-  name: "推理请求准入和周预算检查"
+  name: "Inference admission and weekly budget checks"
 
   step:
     - id: pool

@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-const SOURCE_GUIDANCE: &str = "Cargo cannot verify ownership of this build. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --force";
+const SOURCE_GUIDANCE: &str = "Cargo cannot verify ownership of this build. From an updated Codel checkout run: cargo install --locked --path packages/codel-cli --root \"${CORINT_INSTALL_PREFIX:-$HOME/.corint}\" --force";
 const REPOSITORY: &str = "https://github.com/corintai/Codel.git";
 const FORMULA: &str = "corintai/tap/codel";
 const INSTALLER: &str = include_str!("../../../../scripts/install.sh");
@@ -45,6 +45,51 @@ fn cargo_root(exe: &Path) -> Option<&Path> {
         .then_some(root)
 }
 
+const STANDALONE: &str = ".codel-standalone.sha256";
+
+// A shared prefix may contain Cargo metadata for unrelated executables.
+// Leave unreadable, ambiguous or stale ownership of codel alone.
+fn cargo_claims_binary(dir: &Path) -> bool {
+    let file = dir.join("../.crates2.json");
+    if !file.is_file() {
+        return dir.join("../.crates.toml").is_file();
+    }
+    let Ok(bytes) = fs::read(file) else {
+        return true;
+    };
+    let Ok(data) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return true;
+    };
+    data["installs"].as_object().is_none_or(|records| {
+        records.values().any(|record| {
+            record["bins"]
+                .as_array()
+                .is_none_or(|bins| bins.iter().any(|b| b == "codel"))
+        })
+    })
+}
+
+fn standalone_record(exe: &Path) -> bool {
+    let path = exe.with_file_name(STANDALONE);
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 65)
+    {
+        return false;
+    }
+    fs::read_to_string(path)
+        .is_ok_and(|expected| digest(exe).is_ok_and(|hash| hash == expected.trim()))
+}
+
+fn replace_standalone(staged: &Path, exe: &Path) -> Result<()> {
+    use std::io::Write;
+    let mut record = tempfile::NamedTempFile::new_in(exe.parent().unwrap())?;
+    writeln!(record, "{}", digest(staged)?)?;
+    record.persist(exe.with_file_name(STANDALONE))?;
+    fs::rename(staged, exe)?;
+    Ok(())
+}
+
 impl Method {
     pub fn detect(exe: &Path) -> Self {
         let dir = exe.parent().expect("executable directory");
@@ -54,14 +99,16 @@ impl Method {
         if exe.ancestors().any(|p| p.ends_with("node_modules")) {
             return Self::Npm;
         }
+        if standalone_record(exe) {
+            return Self::Standalone;
+        }
         if cargo_root(exe).is_some() {
             return Self::Cargo;
         }
         let custom_cargo = env::var_os("CARGO_HOME").map(PathBuf::from);
         let custom_target = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
         if dir.ends_with(".cargo/bin")
-            || dir.join("../.crates2.json").is_file()
-            || dir.join("../.crates.toml").is_file()
+            || cargo_claims_binary(dir)
             || custom_cargo
                 .is_some_and(|home| home.join("bin").canonicalize().is_ok_and(|p| p == dir))
             || exe
@@ -91,9 +138,15 @@ impl Method {
         }
     }
 
-    pub fn install(self, exe: &Path, current: &Release, target: &Release) -> Result<()> {
+    pub fn install(
+        self,
+        exe: &Path,
+        current: &Release,
+        target: &Release,
+        full: bool,
+    ) -> Result<()> {
         match self {
-            Self::Standalone => standalone(exe, current, target),
+            Self::Standalone => standalone(exe, current, target, full),
             Self::Brew => {
                 let prefix = command_path("brew", &["--prefix", FORMULA])?;
                 if prefix.join("bin/codel").canonicalize()? != exe {
@@ -153,9 +206,15 @@ impl Method {
                             "--root",
                         ])
                         .arg(root)
+                        .args(if full {
+                            &["--features", "all-connectors"][..]
+                        } else {
+                            &[]
+                        })
                         .arg("codel-cli"),
                 )?;
-                verify(Command::new(exe), target)
+                verify(Command::new(exe), target)?;
+                verify_edition(exe, if full { "full" } else { "standard" })
             }
             Self::Source => Err(SOURCE_GUIDANCE.into()),
         }
@@ -192,6 +251,25 @@ fn verify(mut cmd: Command, target: &Release) -> Result<()> {
     let bytes = invoke(cmd.args(["version", "--json"]))?;
     if !Release::parse(&bytes)?.same(target) {
         return Err("installed CLI version or build differs from the selected release".into());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_current(exe: &Path, current: &Release) -> Result<()> {
+    verify(Command::new(exe), current)?;
+    verify_edition(exe, "standard")
+}
+
+fn verify_edition(exe: &Path, edition: &str) -> Result<()> {
+    let bytes = invoke(Command::new(exe).arg("capabilities"))?;
+    let info: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let empty = if edition == "full" {
+        "disabled"
+    } else {
+        "enabled"
+    };
+    if info["edition"] != edition || info["connectors"][empty] != serde_json::json!([]) {
+        return Err("CLI connector set differs from the requested edition".into());
     }
     Ok(())
 }
@@ -246,7 +324,7 @@ pub(super) fn lock(exe: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
+fn standalone(exe: &Path, current: &Release, target: &Release, full: bool) -> Result<()> {
     let work = tempfile::Builder::new()
         .prefix(".codel-upgrade-")
         .tempdir_in(exe.parent().unwrap())?;
@@ -262,11 +340,22 @@ fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
                 "--version",
                 &target.version,
             ])
+            .args(full.then_some("--full"))
+            .env(
+                "CODEL_EXPECT_FULL_SHA256",
+                if current.same(target) && full {
+                    option_env!("CODEL_FULL_ARCHIVE_SHA256").unwrap_or("")
+                } else {
+                    ""
+                },
+            )
             .env_remove("BASH_ENV")
+            .env_remove("CORINT_INSTALL_PREFIX")
             .env("CODEL_INSTALL_DIR", work.path()),
     )?;
     let staged = work.path().join("codel");
     verify(Command::new(&staged), target)?;
+    verify_edition(&staged, if full { "full" } else { "standard" })?;
 
     let dir = backup_dir(exe);
     let old = work.path().join("previous");
@@ -283,8 +372,7 @@ fn standalone(exe: &Path, current: &Release, target: &Release) -> Result<()> {
     }
     fs::rename(old, dir.join("codel"))?;
     fs::rename(manifest, dir.join("backup.json"))?;
-    fs::rename(staged, exe)?;
-    Ok(())
+    replace_standalone(&staged, exe)
 }
 
 pub(super) fn restore(exe: &Path, target: &Release) -> Result<()> {
@@ -292,7 +380,7 @@ pub(super) fn restore(exe: &Path, target: &Release) -> Result<()> {
         return Err("backup changed during confirmation".into());
     }
     let dir = backup_dir(exe);
-    fs::rename(dir.join("codel"), exe)?;
+    replace_standalone(&dir.join("codel"), exe)?;
     let _ = fs::remove_file(dir.join("backup.json"));
     let _ = fs::remove_dir(dir);
     Ok(())

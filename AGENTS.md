@@ -1,5 +1,11 @@
 # Codel repository guidance
 
+## Keep both README versions in sync
+
+Whenever you change the root `README.md`, update its Simplified Chinese
+counterpart `docs/guides/quickstart-zh.md` in the same change. Match the
+features, examples, commands and links, adjusting relative paths and anchors.
+
 ## Where to document a change
 
 Keep `spec/` exclusively for the Codel language itself. Write for agents

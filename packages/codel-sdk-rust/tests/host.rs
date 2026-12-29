@@ -264,6 +264,7 @@ fn service_selector_and_parameters() {
             "service: scoring.lookup",
             r#"service: scoring.lookup, params: {id: "a/b", currency: "USD", months: "${facts.scores[1]}"}"#,
         );
+    let doc = doc.replace("when: \"true\"", "when: 'exists(facts.scores[1])'");
     let policy = compile(&doc).unwrap();
     let record = policy.record(input(), 0, &|_: &Call| Ok(valid()));
     let call = &record.observations[0].call;

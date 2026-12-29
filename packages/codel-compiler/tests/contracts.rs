@@ -736,7 +736,7 @@ fn contract_types_responses_only_and_untyped_service_merge_symmetry() {
     );
     let schema = "name: req\nfields: {flag: {type: BOOLEAN, required: true}}";
 
-    // M2: responses-only ContractTypes must not early-return.
+    // A response-only contract still constrains field types.
     let single = r#"codel: "0.1"
 registry: [{when: "true", pipeline: main}]
 pipeline:
@@ -764,7 +764,7 @@ rule:
         "E_BINDING"
     );
 
-    // H2: untyped + typed Service merge must be symmetric in both branch orders.
+    // An untyped Service writer keeps the join dynamic in both branch orders.
     for (first, second) in [("custom.any", "api.as_int"), ("api.as_int", "custom.any")] {
         let merged = format!(
             r#"codel: "0.1"

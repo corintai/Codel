@@ -3,7 +3,7 @@ import:
 
 table:
   id: inference_tier
-  name: "新租户优先分配小模型"
+  name: "Prefer a small model for new tenants"
 
   inputs: [feature.usage_days, facts.model.id]
   outputs: [signal, vars.suggested_model]

@@ -29,6 +29,8 @@ export class Policy {
   catalog(): Data
   readonly revision: string
   provider?: Provider
+  /** Trace operands are for trusted diagnostics only. */
+  executeResponse(facts: Data, asOf: number, trace?: boolean): { execution_id: string, decision: Data, trace?: Data }
   execute(facts: Data, asOf: number): Data
   dispatch(facts: Data, asOf: number, requestId: string, journal: string): Data
   recoverActions(requestId: string, journal: string): Data
@@ -37,7 +39,10 @@ export class Policy {
   executeBatch(requests: Data[], asOf: number): Data[]
   executeAsync(facts: Data, asOf: number, signal?: AbortSignal): Promise<Data>
   record(facts: Data, asOf: number): CodelRecord
-  replay(record: CodelRecord | string | Data): Data
+  recordDetailed(facts: Data, asOf: number): { record: CodelRecord, details: { pipeline: Json, features: Data, summary: Json, truncated: boolean } }
+  checkCatalog(catalog: Data): string
+  simulate(record: CodelRecord | string | Data, catalog?: Data): Data
+  replay(record: CodelRecord | string | Data, catalog?: Data): Data
   close(): void
 }
 export type ReloadMode = 'manual' | 'watch' | 'poll'

@@ -8,6 +8,9 @@ pub use inspect::UsageIndex;
 mod catalog;
 pub mod coverage;
 mod fixtures;
+mod request;
+mod response;
+pub use response::Execution;
 mod verify;
 pub use fixtures::Fixtures;
 mod engine;
@@ -29,8 +32,8 @@ pub use codel_compiler::{
     structured_condition, validate,
 };
 pub use codel_engine::{
-    BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, Metrics, Observation,
-    OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
+    generate_id, BatchReader, Call, Continuation, ExecutionDetails, ExecutionLimits, IdKind,
+    Metrics, Observation, OrderedProvider, Progress, Provider, Record, StaticList, Unbound,
 };
 pub use codel_lang::{err, strict_json, Error, FeatureQuery, Result, V as Value};
 use codel_lang::{items, json, service_target};
@@ -66,14 +69,19 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, Bindings, Capability, ManagedList, Proofs, QueryTrace,
-    ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome, RuntimeRecord,
+    config_env_key, resolve_config_value, Bindings, Capability, CommittedDeliveries, ManagedList,
+    Proofs, QueryTrace, ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome,
+    RuntimeRecord,
 };
 
 #[cfg(feature = "runtime")]
 mod policy_repository;
 #[cfg(feature = "runtime")]
+mod policy_workspace;
+#[cfg(feature = "runtime")]
 pub use policy_repository::{PolicyRepository, PolicySetPaths};
+#[cfg(feature = "runtime")]
+pub use policy_workspace::PolicyWorkspace;
 #[cfg(feature = "runtime")]
 mod repository;
 #[cfg(feature = "runtime")]
@@ -128,6 +136,18 @@ impl Policy {
     pub fn check_runtime(&self, runtime: &Runtime) -> Result<()> {
         runtime.check(self.original(), &self.requirements())
     }
+    /// Check only resources reachable from a selected pipeline. Runtime calls
+    /// still enforce their own grants and connector availability independently.
+    #[cfg(feature = "runtime")]
+    pub fn check_pipeline_runtime(&self, runtime: &Runtime, pipeline: &str) -> Result<()> {
+        self.original().get("pipeline", pipeline)?;
+        let usage = self.usage_index();
+        let root = format!("pipeline.{pipeline}");
+        let mut required = self.requirements();
+        required.retain(|(kind, id), _| usage.impact(&format!("{kind}.{id}")).contains(&root));
+        runtime.check_selected(self.original(), &required)
+    }
+
     /// Offline logical compatibility check, independent of live activation.
     #[cfg(feature = "runtime")]
     pub fn check_catalog(&self, catalog: &ResourceCatalog) -> Result<()> {
@@ -138,59 +158,7 @@ impl Policy {
     #[cfg(feature = "runtime")]
     pub fn with_catalog(&self, catalog: &ResourceCatalog) -> Result<Self> {
         let original = self.original();
-        let types = catalog.checked_feature_types(original, &self.requirements())?;
-        let mut p = (**original).clone();
-        p.feature_types = types;
-        p.catalog_revision = Some(catalog.revision().to_owned());
-        p.source_timestamps.clear();
-        p.feature_inputs.clear();
-        p.service_responses.clear();
-        for (id, query) in &p.queries {
-            if p.get("feature", id)?["enabled"] == false {
-                continue;
-            }
-            if let Some(source) = catalog.describe(&query.entity) {
-                if let Some(field) = &query.field {
-                    if let Some(ty) = source["fields"][field]["type"].as_str() {
-                        p.feature_inputs.insert(id.clone(), ty.into());
-                    }
-                }
-                if let Some(timestamp) = source["timestamp"].as_str() {
-                    p.source_timestamps
-                        .insert(query.entity.clone(), timestamp.into());
-                }
-            }
-        }
-        for (id, decl) in p.resources.get("feature").into_iter().flatten() {
-            if decl["type"] != "LOOKUP" || decl["enabled"] == false {
-                continue;
-            }
-            let field = decl["lookup"]["field"].as_str().unwrap_or(id);
-            if let Some(source) = catalog.describe(codel_lang::text(&decl["from"])) {
-                let output = source.get("value").unwrap_or(&source["fields"][field]);
-                if let Some(ty) = output["type"].as_str() {
-                    p.feature_inputs.insert(id.clone(), ty.into());
-                }
-            }
-        }
-        for (step, _) in original.service_calls() {
-            if let Ok((service, op)) = codel_lang::service_target(step) {
-                if let Some(fields) = catalog.service_response_types(service, op) {
-                    p.service_responses
-                        .insert((service.to_owned(), op.to_owned()), fields);
-                }
-            }
-        }
-        for kind in ["list", "model", "state", "action", "graph"] {
-            for d in p
-                .resources
-                .get_mut(kind)
-                .into_iter()
-                .flat_map(|group| group.values_mut())
-            {
-                catalog.bind_declaration(kind, d);
-            }
-        }
+        let p = catalog.bind_program(original)?;
         Ok(Self(Arc::new(p), Some(original.clone())))
     }
 
@@ -207,43 +175,74 @@ impl Policy {
     /// Evaluate once and deliver via a durable runtime journal. Inspect `complete`
     /// and the individual dispatch receipts even on a successful decision.
     #[cfg(feature = "runtime")]
-    pub fn dispatch(
+    pub fn dispatch<'a>(
         &self,
         facts: Value,
         as_of: i64,
         runtime: &Runtime,
-        request_id: &str,
+        request_id: impl Into<Option<&'a str>>,
         journal: &Path,
     ) -> Result<Value> {
-        self.check_runtime(runtime)?;
-        runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
+        self.dispatch_at(
+            facts,
+            as_of,
+            std::time::SystemTime::now(),
+            runtime,
+            request_id,
+            journal,
+        )
     }
-    /// Like `dispatch`, preserving an earlier request start instant for live-only
-    /// sources when journal admission crosses a UTC second boundary.
+
+    /// Use the host's request start instant when initialization can cross a UTC second.
     #[cfg(feature = "runtime")]
-    pub fn dispatch_at(
+    pub fn dispatch_at<'a>(
         &self,
         facts: Value,
         as_of: i64,
         started: std::time::SystemTime,
         runtime: &Runtime,
-        request_id: &str,
+        request_id: impl Into<Option<&'a str>>,
         journal: &Path,
     ) -> Result<Value> {
         self.check_runtime(runtime)?;
         runtime.dispatch_actions_at(self.original(), facts, as_of, started, request_id, journal)
     }
-    /// Send the approved intents from a previously committed host result once.
-    /// The caller supplies the original request ID and owns confirmation and retries.
+    /// Deliver once per journal, keyed by the host request ID or standalone execution ID.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch_committed<'a>(
+        &self,
+        runtime: &Runtime,
+        decision: &Value,
+        request_id: impl Into<Option<&'a str>>,
+        execution_id: &str,
+        journal: &Path,
+    ) -> Result<Value> {
+        runtime.dispatch_committed(self.original(), decision, request_id, execution_id, journal)
+    }
+    /// Allocate delivery IDs once. Keep the plan and call `send` again on retry.
+    #[cfg(feature = "runtime")]
+    pub fn plan_committed_actions<'a>(
+        &self,
+        runtime: &'a Runtime,
+        decision: &'a Value,
+        execution_id: &'a str,
+        request_id: Option<&'a str>,
+    ) -> Result<CommittedDeliveries<'a>> {
+        runtime.plan_committed_actions(self.original(), decision, execution_id, request_id)
+    }
+
+    /// Send a committed host result once with fresh delivery IDs.
+    /// For retries use `plan_committed_actions` or journaled `dispatch`.
     #[cfg(feature = "runtime")]
     pub async fn deliver_committed_actions(
         &self,
         runtime: &Runtime,
         decision: &Value,
-        request_id: &str,
+        execution_id: &str,
+        request_id: Option<&str>,
     ) -> Result<()> {
         runtime
-            .deliver_committed_actions(self.original(), decision, request_id)
+            .deliver_committed_actions(self.original(), decision, execution_id, request_id)
             .await
     }
 
@@ -251,6 +250,11 @@ impl Policy {
     #[cfg(feature = "runtime")]
     pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
         RuntimeConfig::simulate_actions(bindings, self.original(), decision)
+    }
+    /// Plan routes from an already validated binding snapshot without opening providers.
+    #[cfg(feature = "runtime")]
+    pub fn simulate_bound_actions(&self, bindings: &Bindings, decision: &Value) -> Result<Value> {
+        bindings.simulate_bound_actions(self.original(), decision)
     }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {
@@ -303,54 +307,7 @@ impl Policy {
     /// External references in compiled expressions and executable steps.
     /// A declared but unused data source does not force a host binding.
     pub fn requirements(&self) -> BTreeMap<(String, String), bool> {
-        use codel_lang::Expression::*;
-        let mut refs = BTreeMap::new();
-        let mut queue: Vec<_> = self.0.expressions.values().collect();
-        while let Some(expr) = queue.pop() {
-            match expr {
-                FieldAccess(path) if path.len() >= 2 => {
-                    let kind = path[0].as_str();
-                    if matches!(kind, "feature" | "list" | "state") {
-                        let id = if kind == "list" {
-                            path[1..].join(".")
-                        } else {
-                            path[1].clone()
-                        };
-                        refs.insert((kind.to_string(), id), false);
-                    }
-                }
-                Binary(a, _, b) => {
-                    queue.push(a);
-                    queue.push(b);
-                }
-                Unary(_, a) => queue.push(a),
-                Call(_, args) => queue.extend(args),
-                _ => {}
-            }
-        }
-        for deps in self.0.dependencies.values() {
-            for id in deps {
-                refs.insert(("feature".into(), id.clone()), false);
-            }
-        }
-        for (_, p) in self.resources("pipeline") {
-            for step in items(&p["step"])
-                .iter()
-                .flat_map(|s| std::iter::once(s).chain(items(&s["parallel"])))
-            {
-                if let Some(id) = step["state"].as_str() {
-                    refs.insert(("state".into(), id.into()), true);
-                } else if let Some(id) = step["model"].as_str() {
-                    refs.insert(("model".into(), id.into()), false);
-                } else if let Some(id) = step["graph"].as_str() {
-                    refs.insert(("graph".into(), id.into()), false);
-                } else if step.get("service").is_some() {
-                    let (name, _) = service_target(step).expect("compiled Service selector");
-                    refs.insert(("service".into(), name.into()), false);
-                }
-            }
-        }
-        refs
+        self.0.requirements()
     }
     pub fn registry(&self) -> &[Value] {
         items(&self.0.registry)
@@ -619,6 +576,16 @@ impl Policy {
     ) -> (Record, Vec<Value>) {
         codel_engine::profile(&self.0, provider, facts, as_of, metrics)
     }
+    /// Profile once, including the selected pipeline and its nested conditions.
+    pub fn profile_detailed(
+        &self,
+        facts: Value,
+        as_of: i64,
+        provider: &dyn Provider,
+        metrics: &Metrics,
+    ) -> (Record, Vec<Value>, ExecutionDetails) {
+        codel_engine::profile_detailed(&self.0, provider, facts, as_of, metrics)
+    }
     /// Offline evaluation. Only exact recorded calls, in order, may supply data.
     /// A candidate may skip calls. An unrecorded call invalidates the comparison
     /// even if a policy fallback would otherwise hide it.
@@ -630,6 +597,29 @@ impl Policy {
         observations: &[Observation],
         trace: bool,
     ) -> Result<Record> {
+        self.with_observations(observations, |provider| {
+            self.record_with(facts, as_of, provider, limits, trace)
+        })
+    }
+
+    /// Collect condition operands without touching live resources or writing State.
+    pub fn profile_observations(
+        &self,
+        facts: Value,
+        as_of: i64,
+        observations: &[Observation],
+        metrics: &Metrics,
+    ) -> Result<(Record, Vec<Value>, ExecutionDetails)> {
+        self.with_observations(observations, |provider| {
+            self.profile_detailed(facts, as_of, provider, metrics)
+        })
+    }
+
+    fn with_observations<T>(
+        &self,
+        observations: &[Observation],
+        evaluate: impl FnOnce(&dyn Provider) -> T,
+    ) -> Result<T> {
         let cursor = std::sync::Mutex::new(observations.iter());
         let missing = std::sync::OnceLock::new();
         let provider = |call: &Call| {
@@ -647,8 +637,8 @@ impl Policy {
                     .clone()),
             }
         };
-        let record = self.record_with(facts, as_of, &OrderedProvider(provider), limits, trace);
-        missing.into_inner().map_or(Ok(record), Err)
+        let result = evaluate(&OrderedProvider(provider));
+        missing.into_inner().map_or(Ok(result), Err)
     }
     /// Verify the baseline before evaluating a different revision without live I/O.
     pub fn compare_record(&self, candidate: &Policy, record: &Record) -> Result<Record> {
@@ -659,13 +649,7 @@ impl Policy {
                 "baseline and candidate require the same Catalog revision",
             ));
         }
-        candidate.simulate(
-            record.facts.clone(),
-            record.as_of,
-            record.limits.clone(),
-            &self.resolved_record(record).observations,
-            false,
-        )
+        candidate.simulate_tape(record, &self.resolved_record(record).observations, false)
     }
     /// Pass the business object described by the input schema directly.
     /// Its fields are available as `facts.*` without an envelope or a required routing key.
@@ -719,6 +703,11 @@ impl Policy {
                         .keys()
                         .all(|(kind, _)| !matches!(kind.as_str(), "state" | "service"))
                 {
+                    if let Some(program) = provider.bound_program(&self.0)? {
+                        let mut bound = self.clone();
+                        bound.0 = program;
+                        return bound.execute_model_batches(requests, as_of, &reader);
+                    }
                     return self.execute_model_batches(requests, as_of, &reader);
                 }
             }
@@ -816,9 +805,22 @@ impl Policy {
 }
 // A JSON integer can match its NUMBER representation. Avoid converting
 // two distinct large integers to the same rounded floating-point value.
-fn same_value(a: &Value, b: &Value) -> bool {
+/// Compare JSON using the numeric equivalence rules for Codel expected values.
+pub fn same_value(a: &Value, b: &Value) -> bool {
     if a == b {
         return true;
+    }
+    match (a, b) {
+        (Value::Array(xs), Value::Array(ys)) => {
+            return xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same_value(x, y));
+        }
+        (Value::Object(xs), Value::Object(ys)) => {
+            return xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .all(|(key, x)| ys.get(key).is_some_and(|y| same_value(x, y)));
+        }
+        _ => {}
     }
     let (number, integer) = if a.is_f64() { (a, b) } else { (b, a) };
     number.is_f64()

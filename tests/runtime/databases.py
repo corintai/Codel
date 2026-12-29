@@ -95,9 +95,9 @@ def redis_lookup():
             time.sleep(0.2)
         else:
             raise TimeoutError("redis")
-        root = Path("examples/policies/redis-lookup")
+        root = Path("tests/policies/redis-lookup")
         facts = json.loads((root / "request.json").read_text())
-        with Policy(root, bindings=Path("examples/config/redis-lookup/bindings.yaml")) as policy:
+        with Policy(root, bindings=Path("tests/bindings/redis-lookup.yaml")) as policy:
             def current(request):
                 # Redis reads live data. Retry only if the second changed before execution.
                 now = int(time.time())

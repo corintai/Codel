@@ -3,7 +3,7 @@ import:
 
 rule:
   - id: high_velocity
-    name: "过去一小时累计转出至少一万元且涉及至少三名收款人"
+    name: "At least CNY 10,000 sent to at least three recipients in the past hour"
     when:
       all:
         - feature.sent_hour >= 10000
@@ -11,17 +11,17 @@ rule:
     score: 55
 
   - id: unusual_amount
-    name: "单笔金额达到过去三十天均额的五倍"
+    name: "Transfer amount at least five times the 30-day average"
     when: facts.amount >= (feature.mean_transfer * 5)
     score: 45
 
   - id: first_payee
-    name: "首次转给该收款人"
+    name: "First transfer to this recipient"
     when: facts.new_payee
     score: 25
 
   - id: familiar_small_payment
-    name: "熟悉收款人的小额转账减分"
+    name: "Reduce the risk score for a small transfer to a known recipient"
     when:
       all:
         - not:

@@ -3,14 +3,19 @@ use codel_lang::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 mod driver;
+mod identity;
+pub use identity::{generate_id, IdKind};
 mod profile;
-pub use profile::{profile, Metrics};
+pub use profile::{profile, profile_detailed, Metrics};
 mod eval;
 pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
-pub use external::{validate_service_wire, StaticList};
+pub use external::StaticList;
 mod feature;
-pub use feature::{feature_rows, integer_average, validate_aggregate_response, NumericAggregate};
+pub use feature::{
+    feature_rows, integer_average, typed_aggregate_response, validate_aggregate_response,
+    NumericAggregate,
+};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Call {
     pub kind: String,
@@ -26,13 +31,22 @@ pub type BatchReader<'a> = dyn Fn(&[Call]) -> Vec<Result<V>> + Send + Sync + 'a;
 /// Implement one scoped host binding. A commit must compare every observed revision
 /// and apply all writes atomically. Provider values are data, never policy source.
 pub trait Provider: Send + Sync {
+    /// Resolve trusted signatures before evaluating expressions. Ordinary
+    /// callbacks already receive a prepared program from their host.
+    fn bound_program(&self, _program: &Program) -> Result<Option<std::sync::Arc<Program>>> {
+        Ok(None)
+    }
     fn call(&self, call: &Call) -> Result<V>;
-    /// Validate a prepared call before a parallel group reserves budget or dispatches I/O.
-    fn prepare_call(&self, _call: &Call) -> Result<()> {
+    /// Return a trusted scalar signature without exposing the delivery configuration.
+    fn action_parameter_type(&self, _destination: &str, _key: &str) -> Option<&str> {
+        None
+    }
+    /// Check resolved parameters before State commit, without delivering the Action.
+    fn validate_action(&self, _destination: &str, _intent: &V) -> Result<()> {
         Ok(())
     }
-    /// Validate an evaluated Action intent against host destination contracts before State commit.
-    fn check_action(&self, _action: &str, _to: Option<&str>, _params: &V) -> Result<()> {
+    /// Validate a parallel member without issuing any provider I/O.
+    fn prepare_call(&self, _call: &Call) -> Result<()> {
         Ok(())
     }
     /// Bind clocks and other per-request resources once, before any provider I/O.
@@ -45,24 +59,49 @@ pub trait Provider: Send + Sync {
     }
     /// Dispatch a bounded group of reads and return one reply per call in input order.
     fn parallel(&self, calls: &[Call]) -> Vec<Result<V>> {
-        std::thread::scope(|scope| {
-            let tasks: Vec<_> = calls
-                .iter()
-                .map(|call| {
-                    std::thread::Builder::new().spawn_scoped(scope, move || self.call(call))
-                })
-                .collect();
-            tasks
-                .into_iter()
-                .map(|task| match task {
-                    Ok(t) => t
-                        .join()
-                        .unwrap_or_else(|_| Err(err("E_PROVIDER", "parallel provider panicked"))),
-                    Err(_) => Err(err("E_PROVIDER", "cannot start parallel provider")),
-                })
-                .collect()
-        })
+        parallel_calls(self, calls, None)
     }
+
+    /// Custom batch providers retain their scheduling and can supply individual
+    /// timings when available. Never attribute a batch duration to each call.
+    fn parallel_timed(&self, calls: &[Call], _durations: &mut [Option<u64>]) -> Vec<Result<V>> {
+        self.parallel(calls)
+    }
+}
+
+/// Default concurrent dispatch, optionally collecting timings in input order.
+pub fn parallel_calls<P: Provider + ?Sized>(
+    provider: &P,
+    calls: &[Call],
+    mut durations: Option<&mut [Option<u64>]>,
+) -> Vec<Result<V>> {
+    let timed = durations.is_some();
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = calls
+            .iter()
+            .map(|call| {
+                std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let start = timed.then(std::time::Instant::now);
+                    let reply = provider.call(call);
+                    (reply, start.map(|s| s.elapsed().as_micros() as u64))
+                })
+            })
+            .collect();
+        tasks
+            .into_iter()
+            .enumerate()
+            .map(|(index, task)| {
+                let task = task.map_err(|_| err("E_PROVIDER", "cannot start parallel provider"))?;
+                let (reply, duration) = task
+                    .join()
+                    .map_err(|_| err("E_PROVIDER", "parallel provider panicked"))?;
+                if let Some(slot) = durations.as_deref_mut().and_then(|d| d.get_mut(index)) {
+                    *slot = duration;
+                }
+                reply
+            })
+            .collect()
+    })
 }
 /// Keep ordered tapes and thread-affine foreign callbacks on the caller thread.
 pub struct OrderedProvider<F>(pub F);
@@ -75,6 +114,9 @@ impl<F: Fn(&Call) -> Result<V> + Send + Sync> Provider for OrderedProvider<F> {
     }
 }
 impl<F: Fn(&Call) -> Result<V> + Send + Sync> Provider for F {
+    fn parallel_timed(&self, calls: &[Call], durations: &mut [Option<u64>]) -> Vec<Result<V>> {
+        parallel_calls(self, calls, Some(durations))
+    }
     fn call(&self, c: &Call) -> Result<V> {
         self(c)
     }
@@ -110,8 +152,12 @@ impl Default for ExecutionLimits {
         }
     }
 }
+type ActionTypes = BTreeMap<String, BTreeMap<String, String>>;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Record {
+    /// Only types actually checked for routed intents. Never include credentials or endpoints.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub action_types: ActionTypes,
     pub limits: ExecutionLimits,
     pub revision: String,
     /// Absent for historical records and policies evaluated without an offline Catalog.
@@ -122,6 +168,14 @@ pub struct Record {
     )]
     pub catalog_revision: Option<String>,
     pub facts: V,
+    /// Exact JSON for numeric overrides on rejected inputs, including siblings missing from
+    /// decoded facts (for example a fractional token rounded to an integer).
+    /// Never present on an accepted input.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rejected_facts: BTreeMap<String, String>,
+    /// Original fields on ordinary records whose fractions rounded to integers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub numeric_facts: BTreeMap<String, String>,
     pub as_of: i64,
     pub observations: Vec<Observation>,
     /// Absent on legacy recordings which inferred tracing from the events.
@@ -147,6 +201,7 @@ struct Run<'a> {
     record: Record,
     trace: bool,
     collect: bool,
+    replay_types: Option<&'a ActionTypes>,
     remaining: ExecutionLimits,
     vars: V,
     outputs: V,
@@ -270,6 +325,12 @@ pub fn record_detailed(
 ) -> (Record, ExecutionDetails) {
     let request = provider.begin_request();
     let mut details = trace::Tree::default();
+    let binding = provider.bound_program(p);
+    let p = binding
+        .as_ref()
+        .ok()
+        .and_then(|p| p.as_deref())
+        .unwrap_or(p);
     let mut run = new_run(
         p,
         driver::Driver::Inline(request.as_deref().unwrap_or(provider)),
@@ -280,16 +341,12 @@ pub fn record_detailed(
         false,
         None,
     );
-    let result = driver::complete(run.decision(Some(&mut details)));
-    let cache = std::mem::take(&mut run.cache);
+    let result = binding
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|_| driver::complete(run.decision(Some(&mut details))));
     let record = run.finish(result);
-    let mut details = details.finish();
-    for (key, value) in cache {
-        if let Some(id) = key.strip_prefix("feature.") {
-            details.features.insert(id.to_owned(), value);
-        }
-    }
-    (record, details)
+    (record, details.finish())
 }
 
 /// Internal commit boundary for a durable coordinator. Never expose the tentative
@@ -300,6 +357,8 @@ pub fn prepare(
     facts: V,
     as_of: i64,
 ) -> Result<(V, Option<Call>)> {
+    let bound = provider.bound_program(p)?;
+    let p = bound.as_deref().unwrap_or(p);
     let request = provider.begin_request();
     let mut run = new_run(
         p,
@@ -321,6 +380,8 @@ pub fn feature_values(
     facts: V,
     as_of: i64,
 ) -> Result<V> {
+    let bound = provider.bound_program(p)?;
+    let p = bound.as_deref().unwrap_or(p);
     for id in ids {
         p.get("feature", id)?;
     }
@@ -357,6 +418,7 @@ fn new_run<'a>(
         details: None,
         diagnostics,
         collect,
+        replay_types: None,
         remaining: limits.clone(),
         p,
         provider,
@@ -372,6 +434,9 @@ fn new_run<'a>(
         baseline: BTreeMap::new(),
         formula: false,
         record: Record {
+            rejected_facts: Default::default(),
+            numeric_facts: Default::default(),
+            action_types: Default::default(),
             limits,
             revision: p.revision.clone(),
             catalog_revision: p.catalog_revision.clone(),
@@ -393,19 +458,34 @@ async fn run_policy(
     limits: ExecutionLimits,
     collect: bool,
     trace: bool,
-    diagnostics: Option<&mut Vec<V>>,
+    diagnostics: Option<(&mut Vec<V>, Option<&mut trace::Tree>)>,
 ) -> Record {
+    let (log, details) = match diagnostics {
+        Some((events, tree)) => (Some(events), tree),
+        None => (None, None),
+    };
+    let binding = match &provider {
+        driver::Driver::Inline(host) => host.bound_program(p),
+        driver::Driver::Deferred(_) => Ok(None),
+    };
     let mut run = new_run(
-        p,
+        binding
+            .as_ref()
+            .ok()
+            .and_then(|p| p.as_deref())
+            .unwrap_or(p),
         provider,
         facts,
         as_of,
         limits,
         collect,
         trace,
-        diagnostics,
+        log,
     );
-    let result = run.decision(None).await;
+    let result = match &binding {
+        Ok(_) => run.decision(details).await,
+        Err(e) => Err(e.clone()),
+    };
     run.finish(result)
 }
 impl Run<'_> {
@@ -413,10 +493,76 @@ impl Run<'_> {
         if let Err(e) = &result {
             self.event("error", json!(e.code))
         }
+        if let Some(tree) = self.details {
+            tree.capture_features(self.cache);
+        }
         self.record.result = result.map_err(|e| e.stage("execute"));
         self.record
     }
 }
+impl Record {
+    /// After number_rejection has checked a tape, keep the tokens that
+    /// would lose their original numeric classification on reuse.
+    /// A previous rejection may now be a valid NUMBER request.
+    pub fn inherit_input_numbers(&mut self, source: &Self) {
+        self.numeric_facts.clone_from(&source.numeric_facts);
+        for (key, text) in &source.rejected_facts {
+            if serde_json::from_str(text).is_ok_and(request::rounded_integer) {
+                self.numeric_facts.insert(key.clone(), text.clone());
+            }
+        }
+    }
+
+    /// Recheck the original tokens against the selected policy. The stored
+    /// error itself is never used as proof of rejection.
+    pub fn number_rejection(&self, p: &Program, trace: bool) -> Result<Option<Self>> {
+        let bad = || err("E_REPLAY", "invalid rejected input evidence").stage("replay");
+        let mut rejected = false;
+        if !self.numeric_facts.is_empty() && !self.rejected_facts.is_empty() {
+            return Err(bad());
+        }
+        for (name, source) in self.rejected_facts.iter().chain(&self.numeric_facts) {
+            check_unique_json(source.as_bytes()).map_err(|_| bad())?;
+            let raw: &serde_json::value::RawValue =
+                serde_json::from_str(source).map_err(|_| bad())?;
+            if !request::contains_number(raw)
+                || (!self.numeric_facts.is_empty() && !request::rounded_integer(raw))
+                || !request::matches_decoded(raw, self.facts.get(name))
+            {
+                return Err(bad());
+            }
+            if request::field(&p.input["fields"][name], raw).is_err()
+                || serde_json::from_str::<serde_json::Value>(raw.get()).is_err()
+            {
+                rejected = true;
+            }
+        }
+        if !rejected {
+            return Ok(None);
+        }
+        let mut evidence = self.rejected_facts.clone();
+        evidence.extend(self.numeric_facts.clone());
+        Ok(Some(Self {
+            numeric_facts: Default::default(),
+            action_types: Default::default(),
+            limits: self.limits.clone(),
+            revision: p.revision.clone(),
+            catalog_revision: p.catalog_revision.clone(),
+            facts: self.facts.clone(),
+            rejected_facts: evidence,
+            as_of: self.as_of,
+            observations: vec![],
+            trace_enabled: Some(trace),
+            trace: if trace {
+                vec![json!({"path":[],"event":"error","data":"E_INPUT_SCHEMA"})]
+            } else {
+                vec![]
+            },
+            result: Err(request::invalid()),
+        }))
+    }
+}
+
 /// Replay through a closed, ordered tape. No live provider is accepted.
 pub fn replay(p: &Program, rec: &Record) -> Result<Record> {
     verify_record(p, rec, false, || false)
@@ -452,24 +598,61 @@ fn verify_record(
         .stage("replay"));
     }
     let reproduce = |trace| {
+        if let Some(rejection) = rec.number_rejection(p, trace)? {
+            return Ok(rejection);
+        }
+        if !rec.rejected_facts.is_empty() {
+            return Err(mismatch());
+        }
         let mut tape = rec.observations.iter();
-        let actual = evaluate_tape(p, rec, trace, |calls| {
-            if cancelled() {
-                return Err(err("E_CANCELLED", "replay cancelled").stage("replay"));
-            }
-            calls
-                .iter()
-                .map(|call| {
-                    tape.next()
-                        .filter(|o| o.call == *call)
-                        .map(|o| o.response.clone())
-                        .ok_or_else(mismatch)
-                })
-                .collect()
-        })
+        let mut actual = driver::evaluate_frozen(
+            p,
+            rec.facts.clone(),
+            rec.as_of,
+            rec.limits.clone(),
+            trace,
+            Some(&rec.action_types),
+            |calls| {
+                if cancelled() {
+                    return Err(err("E_CANCELLED", "replay cancelled").stage("replay"));
+                }
+                calls
+                    .iter()
+                    .map(|call| {
+                        tape.next()
+                            .filter(|o| o.call == *call)
+                            .map(|o| o.response.clone())
+                            .ok_or_else(mismatch)
+                    })
+                    .collect()
+            },
+        )
         .map_err(|(error, _)| *error)?;
         if tape.len() != 0 {
             return Err(mismatch());
+        }
+        // Earlier fixtures used the numeric preflight diagnostic without
+        // retaining tokens. Accept it only when the saved input itself
+        // independently reproduces a numeric rejection.
+        if rec.result == Err(request::invalid())
+            && actual
+                .result
+                .as_ref()
+                .is_err_and(|e| e.code == "E_INPUT_SCHEMA")
+            && request::object(
+                &p.input["fields"],
+                &serde_json::value::to_raw_value(&rec.facts).map_err(|_| mismatch())?,
+            )
+            .is_err()
+        {
+            actual.result = Err(request::invalid());
+        }
+        // Older recordings did not carry dynamic signatures. A bound program
+        // still validates them, but the returned wire representation stays intact.
+        // number_rejection already checked these tokens against the saved facts.
+        actual.numeric_facts.clone_from(&rec.numeric_facts);
+        if rec.action_types.is_empty() {
+            actual.action_types.clear();
         }
         Ok(actual)
     };
@@ -490,8 +673,52 @@ fn verify_record(
     Ok(actual)
 }
 impl<'a> Run<'a> {
+    fn check_action_parameter(&mut self, decl: &V, key: &str, value: &V) -> Result<()> {
+        eval::scalar(value)?;
+        let id = text(&decl["id"]);
+        let destination = decl["to"].as_str();
+        let declared = decl["params"][key].as_str();
+        // Only baseline replay can supply a missing live signature. A bound
+        // declaration or an offline Catalog always takes precedence.
+        let ty = declared.or_else(|| {
+            let to = destination?;
+            match &self.provider {
+                driver::Driver::Inline(provider) => provider.action_parameter_type(to, key),
+                driver::Driver::Deferred(_)
+                    if self.p.catalog_revision.is_none() && decl.get("params").is_none() =>
+                {
+                    let ty = self.replay_types?.get(id)?.get(key)?.as_str();
+                    matches!(ty, "STRING" | "BOOLEAN" | "NUMBER" | "INTEGER").then_some(ty)
+                }
+                _ => None,
+            }
+        });
+        if let Some(ty) = ty {
+            // A live Record can also be verified against a matching offline
+            // Catalog. Preserve its original projection in that case.
+            if self.collect
+                && destination.is_some()
+                && (self.p.catalog_revision.is_none()
+                    || self.replay_types.is_some_and(|types| !types.is_empty()))
+            {
+                self.record
+                    .action_types
+                    .entry(id.to_owned())
+                    .or_default()
+                    .insert(key.to_owned(), ty.to_owned());
+            }
+            if !matches_type(value, ty) {
+                return Err(failure("invalid Action parameter type"));
+            }
+        }
+        Ok(())
+    }
+
     fn event(&mut self, kind: &str, data: V) {
         if self.trace {
+            if let Some(tree) = &mut self.details {
+                tree.event(self.record.trace.len());
+            }
             self.record
                 .trace
                 .push(json!({"path":self.stack,"event":kind,"data":data}));
@@ -533,17 +760,29 @@ impl<'a> Run<'a> {
     }
     async fn prepare_decision(
         &mut self,
-        details: Option<&'a mut trace::Tree>,
+        mut details: Option<&'a mut trace::Tree>,
     ) -> Result<(V, Option<Call>)> {
         self.validate_facts()?;
         let p = self.p;
+        // A standalone detailed record still starts at the selected pipeline.
+        // Only the combined CLI profile also captures the registry search.
+        if self.trace {
+            self.details = details.take();
+            if let Some(tree) = &mut self.details {
+                tree.open("registry", json!({}));
+            }
+        }
         let row = self
             .choose(items(&p.registry))
             .await?
             .ok_or_else(|| err("E_NO_PIPELINE_MATCH", "no Registry route"))?;
         let entry = text(&row["pipeline"]);
-        // Registry selection is complete. CLI recording uses its independent event stream.
-        self.details = details;
+        if let Some(tree) = &mut self.details {
+            tree.set("next", json!(entry));
+            tree.close();
+        } else {
+            self.details = details;
+        }
         let result = self
             .pipeline(entry)
             .await?
@@ -579,12 +818,14 @@ impl<'a> Run<'a> {
                 Err(e)
                     if matches!(
                         e.code.as_str(),
-                        "E_STATE_CONFLICT" | "E_REPLAY" | "E_EXECUTION_LIMIT" | "E_PROVIDER_BUSY"
+                        "E_STATE_CONFLICT" | "E_REPLAY" | "E_EXECUTION_LIMIT"
                     ) =>
                 {
                     Err(e)
                 }
-                Err(e) if e.code == "E_STATE_ROUTE" => Err(err("E_STATE_COMMIT", e.message)),
+                Err(e) if matches!(e.code.as_str(), "E_STATE_ROUTE" | "E_PROVIDER_BUSY") => {
+                    Err(err("E_STATE_COMMIT", e.message))
+                }
                 Err(e) => Err(err(
                     "E_STATE_COMMIT",
                     format!("commit outcome unknown: {}", e.message),
@@ -602,6 +843,9 @@ impl<'a> Run<'a> {
         Ok(result)
     }
     async fn when(&mut self, v: &V) -> Result<bool> {
+        self.when_at(v, None).await
+    }
+    async fn when_at(&mut self, v: &V, row: Option<usize>) -> Result<bool> {
         if v.is_null() {
             return Ok(true);
         }
@@ -613,6 +857,9 @@ impl<'a> Run<'a> {
                 json!({"operator":pairs(v).next().map(|(op, _)| op)})
             };
             tree.open("conditions", node);
+            if let Some(row) = row {
+                tree.set("row", json!(row));
+            }
             if v.is_string() && tree.recording() {
                 operands = Some(json!({}));
             }
@@ -663,6 +910,9 @@ impl<'a> Run<'a> {
             if hit == (k == "any") {
                 if let Some(log) = self.diagnostics.as_mut() {
                     for skipped in &items(xs)[i + 1..] {
+                        if let Some(tree) = &mut self.details {
+                            tree.skip(log.len());
+                        }
                         log.push(json!({"kind":"skip","reason":"short_circuit","group":k,"condition":skipped}));
                     }
                 }
@@ -673,7 +923,7 @@ impl<'a> Run<'a> {
     }
     async fn choose<'b>(&mut self, rows: &'b [V]) -> Result<Option<&'b V>> {
         for (i, r) in rows.iter().enumerate() {
-            if self.when(&r["when"]).await? {
+            if self.when_at(&r["when"], Some(i)).await? {
                 if let Some(tree) = &mut self.details {
                     tree.set("row", json!(i));
                     if r.get("when").is_none() {
@@ -693,7 +943,7 @@ impl<'a> Run<'a> {
             // Evaluate against the snapshot before any assignment.
             let p = self.p;
             let mut values = self
-                .values_at(set, |key, e| match rule {
+                .values_at(set, Some(&p.types.variables), |key, e| match rule {
                     Some(id) => p.locate(e, "rule", id, &format!("/set/{key}")),
                     None => e,
                 })
@@ -899,6 +1149,9 @@ impl<'a> Run<'a> {
             }
             if !run {
                 if let Some(log) = self.diagnostics.as_mut() {
+                    if let Some(tree) = &mut self.details {
+                        tree.skip(log.len());
+                    }
                     log.push(json!({"kind":"skip","step":next,"reason":"guard_false"}));
                 }
             }
@@ -917,6 +1170,7 @@ impl<'a> Run<'a> {
                 next = text(&selected.unwrap_or(fallback)["next"]);
                 if let Some(tree) = &mut self.details {
                     if selected.is_none() {
+                        tree.set("row", json!(routes.len()));
                         tree.set("default", json!(true));
                     }
                     tree.set("next", json!(next));
@@ -1031,29 +1285,18 @@ impl<'a> Run<'a> {
         }
         if let Some(intents) = response.get_mut("actions").and_then(V::as_array_mut) {
             for intent in intents {
-                let to = intent.get("to").and_then(V::as_str).map(str::to_owned);
                 intent.as_object_mut().unwrap().remove("to");
-                let action_id = text(&intent["action"]).to_owned();
-                let decl = self.p.get("action", &action_id)?;
+                let decl = self.p.get("action", text(&intent["action"]))?;
                 if let Some(params) = intent.get_mut("params") {
-                    let mut out = serde_json::Map::new();
-                    for (key, expr) in pairs(params).collect::<BTreeMap<_, _>>() {
-                        let value = self.value(expr).await?;
-                        eval::scalar(&value)?;
-                        if decl["params"][key]
-                            .as_str()
-                            .is_some_and(|t| !matches_type(&value, t))
-                        {
-                            return Err(failure("invalid Action parameter type"));
-                        }
-                        out.insert(key.clone(), value);
+                    for (key, value) in params.as_object_mut().unwrap() {
+                        *value = self.value(value).await?;
+                        self.check_action_parameter(decl, key, value)?;
                     }
-                    *params = V::Object(out);
-                    self.provider
-                        .check_action(&action_id, to.as_deref(), params)?;
-                } else {
-                    self.provider
-                        .check_action(&action_id, to.as_deref(), &json!({}))?;
+                }
+                if let (Some(to), driver::Driver::Inline(provider)) =
+                    (decl["to"].as_str(), &self.provider)
+                {
+                    provider.validate_action(to, intent)?;
                 }
             }
         }

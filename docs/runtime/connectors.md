@@ -4,6 +4,69 @@ Start with the [binding contract](bindings.md#binding-contract) and check provid
 
 [SQL](#sql-and-redis) · [Redis](#redis-lookup-keys) · [Files](#file-locations) · [HTTP](#http-data-requests) · [Model services](#http-model-service) · [Local models](#local-models)
 
+## Build selection
+
+Standard is the default for CLI installations and native SDK packages.
+Full adds all 15 optional connectors. The Rust SDK
+starts with the policy engine alone. Its `runtime` feature adds SQLite
+(queries, State and local storage), HTTP/HTTPS resources and services,
+HTTPS files, HTTP models and HTTP action delivery. Local files and in-memory
+resources are always available with the runtime. These capabilities are
+built into every CLI, including the base build.
+
+From a checkout, choose one build per command. Custom packaging uses Python 3
+at build time. Running Playground does not need a Python or Node.js installation.
+
+```sh
+./scripts/package.sh --list-connectors
+./scripts/package.sh
+./scripts/package.sh --connectors postgres,redis,kafka
+./scripts/package.sh --connectors all
+./scripts/package-bindings.sh --connectors mysql,file-s3
+cargo build --release --locked -p codel-cli --features postgres,redis
+```
+
+| Capability | Optional names |
+|---|---|
+| SQL | `postgres`, `risingwave`, `mysql`, `clickhouse` |
+| Key-value and graph | `redis`, `neo4j` |
+| Delivery | `kafka`, `rabbitmq` |
+| Remote files | `file-s3`, `file-gcs`, `file-oss`, `file-sftp`, `file-hdfs` |
+| Local inference | `model-xgboost`, `model-lightgbm` |
+
+Select both a model and its storage backend for remote artifacts.
+[Local model workers](#local-models) need their own Python dependencies.
+RisingWave shares a PostgreSQL transport, but each driver needs its own
+selection. The same rule applies to ClickHouse and RabbitMQ over HTTP.
+Build the intended Cargo package separately to avoid workspace feature unification.
+
+Both scripts accept `none` (default), `all`, or a comma-separated list of
+unique names. A custom build writes to `dist/custom/<selection>/` in canonical
+order with a `connectors.json` manifest. Override the output root with
+`CODEL_DIST`. Standard and Full CLI archives go to `dist/`. Full adds a
+`-full` suffix. Both include `connectors.json`. Switch a standalone CLI
+with `codel upgrade --full` or `codel upgrade --standard`. Normal upgrades
+preserve the installed edition.
+Use `codel upgrade --check` to check versions on a custom build and rebuild
+with the same selection to update it.
+
+Read `connectors.builtin`, `connectors.enabled` and `connectors.disabled` in
+`codel capabilities` or the runtime SDK's `capabilities()`. They describe the
+binary. Hosts must still authorize resources and delivery destinations.
+A missing driver produces `E_BINDING` during activation of a required route,
+a live schema check, a connector call or actual delivery. Binding decoding,
+catalog projection, action simulation and recorded replay remain available.
+
+A registry containing several pipelines can still load when only some of
+them need an omitted driver. The general runtime validates the shared
+contracts and rejects an unavailable driver when it is called. To check
+a particular pipeline in advance use `policy.check_pipeline_runtime(&runtime, id)`.
+Playground checks the selected pipeline before live evaluation. Its base
+build runs the 80 local examples and replays all 118 recordings. For the
+38 container cases, Playground offers an upgrade before a live run when a connector is missing.
+Cancel to keep using recordings without Docker. A missing Kafka connector prevents broker delivery and leaves
+decision evaluation and the projected delivery plan available.
+
 ## Check SQL schemas
 
 Call `Bindings::check_sql_schema` explicitly on **trusted, authorized**
@@ -108,7 +171,10 @@ provider:
 ~~~
 
 **SELECT** derives the table from the Feature’s `from`, key equalities from `lookup.where`
-and the value column from `lookup.field` or the Feature ID. Bindings can
+and the value column from the [resolved Lookup field](../../spec/0.1/feature.md#lookup-keys-and-fields).
+The SQL connector accepts identifiers up to 63 bytes. It rejects a longer
+column with `E_BINDING` before issuing a query. A longer Feature ID can
+map to a shorter column through `lookup.field`. Bindings can
 optionally override physical table names under `feature_sources`. Declare non-text
 ClickHouse keys in the feature source’s `fields` map.
 
@@ -130,7 +196,27 @@ Without a snapshot field, each event occupies one row. The source binding
 selects the table and event timestamp. The Feature selects the dimension,
 projection, window and filters.
 Use a non-null integer Unix timestamp in UTC seconds and a complete event
-source where an empty match proves zero events.
+source where an empty match proves zero events. SQL event aggregation
+requires both event and publication columns to hold integer Unix seconds.
+For an event source, the Catalog also publishes the mapped publication
+column. A mapping without a separate field declaration implies INTEGER.
+The connector rejects a declared text column during binding. SQLite checks stored values, including the
+[reached filter operands](../../spec/0.1/feature.md#row-filters-and-templates). See the
+[visibility and window rules](../../spec/0.1/feature.md#time-windows).
+
+SQL bindings with `append_only: true` or a mapped `available_at` require
+raw event aggregation. Combining either setting with a snapshot field,
+lookup or temporal mode fails at load time with `E_BINDING`. Use separate
+bindings for these operations. Raw event aggregation also rejects
+`visible_at`, `watermark`, `source_revision`, `found`, `expires_at`,
+`json: true` and nonzero `cache_ttl_seconds`. When an append-only binding
+omits `available_at`, each aggregate must supply an INTEGER publication
+column. See [Catalog migration](catalog.md#migrate-bindings-and-snapshots).
+
+If another equality supplies the SQL
+access key, grant access to both columns. The first equality remains
+a typed filter. Comparing integer columns to fractional thresholds
+does not relax validation of the stored column.
 
 Multiple Features can use this source within its declared modes. Here `transfer_history`
 selects the `transfers` table. To change tables, set `table: settled_transfers`.
@@ -150,9 +236,12 @@ still applies. For indexed reads, index scope, dimension, equality filters
 and timestamp in that order.
 
 The [precision and rounding rules](../../spec/0.1/feature.md#precision-and-rounding)
-apply to every database. SQL computes counts, exact distinct counts and
-integer minima and maxima. For other numeric aggregates, SQL filters rows
-and projects the input column and any required publication time. Codel
+apply to every database. SQL computes counts, integer minima and maxima,
+and distinct counts for INTEGER, STRING and BOOLEAN. For NUMBER, Codel
+counts distinct binary64 values after conversion from database numbers. The query checks every selected value before
+returning an extreme. For other numeric aggregates, SQL filters rows and
+projects the input column with a validation flag. Streaming and scalar
+queries share the [error priority](../../spec/0.1/feature.md#time-windows). Codel
 computes the result with the same accumulator used for row snapshots.
 This transfers more data than a scalar query. The SQLx drivers stream
 rows. ClickHouse reads a bounded HTTP response. Median and percentile
@@ -249,12 +338,16 @@ The feature source ID contributes no text to the key.
 | `balance:` | `[tenant_id, account_id]` | `account_id = A1001`, `tenant_id = shop42` | `balance:shop42:A1001` |
 
 Use nonempty strings. Reserve `:` as the separator in a composite key.
-A single key may contain `:`. The [example](../examples.md#redis-composite-lookup)
-uses three prefixes on one Redis instance. Feature sources that share a prefix and
-the same ordered values address the same Redis entry.
+A single key may contain `:`. Feature sources that share a prefix and the
+same ordered values address the same Redis entry. Use distinct prefixes to
+keep unrelated values separate on the same instance.
 
 Put `lookup.keys` and the result declaration on each feature source.
-Redis reads current data only.
+Redis reads current data only. A lookup resolves its URL variable on
+first use, so a policy that skips the lookup can run without Redis.
+Activation still validates literal URLs and the key prefix. For example,
+the [device score binding](../../examples/config/fraud/bindings.yaml)
+uses `device_risk:` to read the key `device_risk:DEV-3A65C8` for a flagged device.
 
 | Feature source declaration | Command | Result |
 |---|---|---|
@@ -286,12 +379,12 @@ The `file` driver describes the contents. Change only `path` to move a
 single JSON List or a model between storage systems. The host must approve
 the new location before loading it. `root` supports local directories only.
 
-The CLI, Decision and packaged native libraries enable `remote-files`.
+Full includes all five remote file backends. Standard reads local and HTTPS files.
 The OpenDAL 0.60 backends require Rust 1.95 or later to build.
 When embedding the Rust SDK or building the FFI directly, enable only the
 backends needed. Each file feature on `codel` also enables `runtime`.
 A disabled backend fails with `E_BINDING` during activation. To build a
-smaller CLI, use `--no-default-features --features file-s3`, for example.
+smaller CLI, use `--features file-s3`, for example.
 
 | Example `path` | Cargo feature | Host configuration |
 |---|---|---|
@@ -634,4 +727,5 @@ bindings suite. Tests against a deployed model server belong to its host.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-23 | Explain prefix isolation alongside the Redis key format. |
 | 2026-12-19 | Separate backend behavior from the binding format. |

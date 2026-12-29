@@ -11,6 +11,7 @@ exclude = ["tests/"]
 
 [dependencies]
 codel-lang.workspace = true
+getrandom = "0.3"
 serde_json.workspace = true
 regex.workspace = true
 num-bigint = "0.4"

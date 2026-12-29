@@ -24,6 +24,7 @@ impl Repository {
             )
         })?;
         policy.check_runtime(&runtime)?;
+        let policy = policy.with_runtime_types(&runtime)?;
         Ok(Self { policy, runtime })
     }
 
@@ -69,11 +70,28 @@ impl Repository {
             validate(&policy, config, document)
         })?;
         policy.check_runtime(&runtime)?;
+        let policy = policy.with_runtime_types(&runtime)?;
         Ok(Self { policy, runtime })
     }
 }
 
 impl Policy {
+    /// Bind the runtime's verified signatures before wrapping it in
+    /// a closure or driving deferred requests with an asynchronous callback.
+    pub fn with_runtime(&self, runtime: &Runtime) -> Result<Self> {
+        self.check_runtime(runtime)?;
+        self.clone().with_runtime_types(runtime)
+    }
+
+    // Deferred callbacks cannot provide signatures themselves.
+    pub(crate) fn with_runtime_types(self, runtime: &Runtime) -> Result<Self> {
+        let original = self.original();
+        Ok(match super::Provider::bound_program(runtime, original)? {
+            Some(bound) => Self(bound, Some(original.clone())),
+            None => Self(original.clone(), None),
+        })
+    }
+
     /// Optional local bindings for execution with a caller-selected entry.
     pub fn repository_runtime(&self, root: &Path) -> Result<Option<Runtime>> {
         let Some(text) = Repository::bindings(root)? else {

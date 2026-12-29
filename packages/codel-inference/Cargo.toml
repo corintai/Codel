@@ -9,12 +9,16 @@ readme.workspace = true
 description = "Local and HTTP model execution for Codel"
 exclude = ["tests/"]
 
+[features]
+model-xgboost = ["tokio/process", "tokio/io-util"]
+model-lightgbm = ["tokio/process", "tokio/io-util"]
+
 [dependencies]
 codel-lang.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { version = "1", features = ["process", "io-util", "time", "sync"] }
+tokio = { version = "1", features = ["time", "sync"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
 serde_jcs = "0.1"
 uuid = { version = "1", features = ["v4"] }

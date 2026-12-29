@@ -11,7 +11,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs::File,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::Path,
 };
 
@@ -21,7 +21,7 @@ pub(super) fn catalog(path: &Path) -> Result<ResourceCatalog> {
     ResourceCatalog::from_json(&bytes)
 }
 
-pub(super) fn snapshot(path: &Path) -> Result<(InitialState, Value)> {
+pub(super) fn snapshot(path: &Path, archive: Option<&Path>) -> Result<(InitialState, Value)> {
     if path == Path::new("empty") {
         return Ok((InitialState::empty(), json!({"kind":"empty"})));
     }
@@ -32,6 +32,11 @@ pub(super) fn snapshot(path: &Path) -> Result<(InitialState, Value)> {
     };
     let bytes = std::fs::read(path).map_err(|_| invalid())?;
     let snapshot = InitialState::from_json(&bytes).map_err(|_| invalid())?;
+    if let Some(dir) = archive {
+        let mut file = File::create_new(dir.join("initial.json")).map_err(super::output_error)?;
+        file.write_all(&bytes).map_err(super::output_error)?;
+        file.sync_all().map_err(super::output_error)?;
+    }
     Ok((
         snapshot,
         json!({"kind":"snapshot","sha256":format!("{:x}",Sha256::digest(&bytes))}),
@@ -45,16 +50,45 @@ pub(super) fn compile(
     entry: Option<&str>,
     input: &str,
     catalog: Option<&ResourceCatalog>,
+    archive: Option<&Path>,
 ) -> Result<(Policy, Value)> {
     let entry = match entry {
         Some(e) => e,
         None => Policy::repository_entry(root)?,
     };
     let schema = codel::read_source(root, input)?;
+    let sources = RefCell::new(BTreeMap::new());
+    let compiled = compile_sources(entry, input, &schema, catalog, |path| {
+        let source = codel::read_source(root, path)?;
+        if archive.is_some() {
+            sources.borrow_mut().insert(path.to_owned(), source.clone());
+        }
+        Ok(source)
+    })?;
+    if let Some(dir) = archive {
+        let saved = super::saved::Sources {
+            entry: entry.to_owned(),
+            input: input.to_owned(),
+            schema,
+            files: sources.into_inner(),
+            catalog: catalog.cloned(),
+        };
+        super::write_json(&dir.join("policy.json"), &saved).map_err(super::output_error)?;
+    }
+    Ok(compiled)
+}
+
+pub(super) fn compile_sources(
+    entry: &str,
+    input: &str,
+    schema: &str,
+    catalog: Option<&ResourceCatalog>,
+    read: impl Fn(&str) -> Result<String>,
+) -> Result<(Policy, Value)> {
     let files = RefCell::new(BTreeMap::new());
     let language = RefCell::new(Value::Null);
-    let policy = Policy::compile(&[entry], &schema, |path| {
-        let source = codel::read_source(root, path)?;
+    let policy = Policy::compile(&[entry], schema, |path| {
+        let source = read(path)?;
         if path == entry {
             for doc in codel::decode_source(&source)? {
                 if let Some(version) = doc.get("codel") {
@@ -103,6 +137,7 @@ pub(super) struct ExtraInfo {
 
 pub(super) struct Dataset {
     pub events: bool,
+    pub csv: bool,
     pub event_mock: bool,
     pub db: Connection,
     pub count: usize,
@@ -150,6 +185,34 @@ fn scan(
     Ok((count, format!("{:x}", hash.finalize())))
 }
 
+// A valid Event may contain a number beyond the JSON Value range.
+// Preserve the original bytes for per-policy checks. Only facts may defer
+// numeric decoding. The envelope and all observations remain strict.
+pub(super) fn row_value(bytes: &[u8]) -> Result<Value> {
+    use serde_json::value::RawValue;
+    if let Ok(value) = serde_json::from_slice(bytes) {
+        return Ok(value);
+    }
+    let bad = |_| err("E_DATASET", "invalid event").stage("validate");
+    let mut envelope: BTreeMap<String, &RawValue> = serde_json::from_slice(bytes).map_err(bad)?;
+    let invalid = || err("E_DATASET", "invalid event").stage("validate");
+    let facts = envelope.remove("facts").ok_or_else(invalid)?;
+    let mut row = serde_json::from_slice::<Value>(&serde_json::to_vec(&envelope).map_err(bad)?)
+        .map_err(bad)?;
+    if row["kind"] != "event" {
+        return Err(invalid());
+    }
+    let fields: BTreeMap<String, &RawValue> = serde_json::from_str(facts.get()).map_err(bad)?;
+    row["facts"] = Value::Object(
+        fields
+            .into_iter()
+            .map(|(key, v)| Ok((key, codel_lang::request::event_value(v)?)))
+            .collect::<serde_json::Result<_>>()
+            .map_err(bad)?,
+    );
+    Ok(row)
+}
+
 // The scanner has already rejected duplicate keys. Use a closed envelope
 // and keep the SDK EventRow independent of the file protocol.
 pub(super) fn decode_event(mut value: Value) -> Result<EventRow> {
@@ -168,7 +231,6 @@ pub(super) fn decode_event(mut value: Value) -> Result<EventRow> {
         let obs = &entry["observation"];
         if obs.as_object().map(|o| o.len()) != Some(2)
             || obs["call"].as_object().map(|o| o.len()) != Some(6)
-            || entry.get("available_at").is_some_and(Value::is_null)
         {
             return Err(invalid());
         }
@@ -181,6 +243,7 @@ pub(super) fn validate(
     options: &super::Options,
     plan: &EventPlan<'_>,
     spool: &Path,
+    archive: Option<&Path>,
 ) -> Result<Dataset> {
     let mut db = Connection::open(spool).map_err(spool_error)?;
     let tx = db.transaction().map_err(spool_error)?;
@@ -190,12 +253,20 @@ pub(super) fn validate(
     let mut events = None;
     let mut event_mock = false;
     let mut previous = None;
+    let csv = options
+        .dataset
+        .as_deref()
+        .is_some_and(super::wide::detected);
     let (count, digest) = {
         let mut insert = tx
-            .prepare("INSERT INTO rows(id,line,as_of) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING")
+            .prepare("INSERT INTO rows(id,line,as_of,extra) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
             .map_err(spool_error)?;
-        scan(ctx, &options.dataset, 0, |buf| {
-            let raw: Value = serde_json::from_slice(buf).map_err(|_| invalid())?;
+        let path = options
+            .dataset
+            .as_deref()
+            .ok_or_else(|| err("E_USAGE", "missing dataset").stage("arguments"))?;
+        let mut accept = |buf: &[u8], replies: Option<&[u8]>| {
+            let raw = row_value(buf)?;
             let is_event = match raw["kind"].as_str() {
                 Some("event") => true,
                 Some("record") => false,
@@ -207,7 +278,9 @@ pub(super) fn validate(
             let illegal = if is_event {
                 options.supplement.is_some()
             } else {
-                options.initial_state.is_some()
+                options.save_baseline
+                    || options.baseline_run.is_some()
+                    || options.initial_state.is_some()
                     || plan.baseline.is_none()
                     || options.project_facts
                     || (options.supplement.is_none()
@@ -218,6 +291,8 @@ pub(super) fn validate(
                     err("E_USAGE", "invalid backtest arguments for dataset").stage("arguments")
                 );
             }
+            // Candidate and Event input failures belong to the affected
+            // side. Only malformed baseline Records invalidate the dataset.
             let (id, as_of) = if is_event {
                 let row = decode_event(raw)?;
                 if options.initial_state.is_some() {
@@ -230,6 +305,9 @@ pub(super) fn validate(
                 (row.id, row.as_of)
             } else {
                 let row: Envelope = serde_json::from_value(raw).map_err(|_| invalid())?;
+                if let Some(baseline) = plan.baseline {
+                    baseline.check_record_numbers(buf, &["record", "facts"], &row.record)?;
+                }
                 if row.schema_version != super::SCHEMA_VERSION
                     || row.kind != "record"
                     || row.id.trim().is_empty()
@@ -238,11 +316,20 @@ pub(super) fn validate(
                 }
                 (row.id, row.record.as_of)
             };
-            if insert.execute((&id, buf, as_of)).map_err(spool_error)? != 1 {
+            if insert
+                .execute((&id, buf, as_of, replies))
+                .map_err(spool_error)?
+                != 1
+            {
                 return Err(invalid());
             }
             Ok(())
-        })?
+        };
+        if csv {
+            super::wide::scan(ctx, path, archive, plan, accept)?
+        } else {
+            scan(ctx, path, 0, |buf| accept(buf, None))?
+        }
     };
     let extra = if let Some(path) = &options.supplement {
         // UPDATE only a known, previously unmatched ID. Preserve original rowid.
@@ -259,7 +346,6 @@ pub(super) fn validate(
                 let obs = &entry["observation"];
                 if obs.as_object().map(|o| o.len()) != Some(2)
                     || obs["call"].as_object().map(|o| o.len()) != Some(6)
-                    || entry.get("available_at").is_some_and(Value::is_null)
                 {
                     return Err(invalid());
                 }
@@ -307,6 +393,7 @@ pub(super) fn validate(
     ctx.progress("validate", validated, Some(validated));
     Ok(Dataset {
         events: events.unwrap_or_default(),
+        csv,
         event_mock,
         db,
         count,

@@ -43,6 +43,12 @@ pub(super) enum Store {
     Remote(Box<codel_connectors::RemoteStore>),
 }
 impl Store {
+    pub fn check_connector(&self) -> Result<()> {
+        match self {
+            Self::Remote(store) => store.check_connector(),
+            Self::Local(_) => Ok(()),
+        }
+    }
     pub fn prepare(&mut self, base: &Path) -> Result<()> {
         match self {
             Self::Local(s) => {
@@ -53,6 +59,10 @@ impl Store {
                 Ok(())
             }
             Self::Remote(remote) => {
+                remote.validate()?;
+                if remote.check_connector().is_err() {
+                    return Ok(());
+                }
                 let _entered = executor()?.enter();
                 remote.open()
             }
@@ -125,43 +135,19 @@ impl Sqlite {
                 key TEXT PRIMARY KEY, value TEXT NOT NULL);"
         )
         .map_err(&before)?;
-        let instance_id = match db
+        // Multiple processes can initialize the same file concurrently.
+        db.execute(
+            "INSERT OR IGNORE INTO codel_state_meta(key,value) VALUES ('instance_id', ?)",
+            params![uuid::Uuid::new_v4().to_string()],
+        )
+        .map_err(&before)?;
+        let instance_id = db
             .query_row(
                 "SELECT value FROM codel_state_meta WHERE key='instance_id'",
                 [],
                 |r| r.get::<_, String>(0),
             )
-            .optional()
-            .map_err(&before)?
-        {
-            Some(id) => id,
-            None => {
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-                let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let nanos = SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos();
-                let seed = format!(
-                    "{}:{}:{}:{seq}",
-                    canonical_path.display(),
-                    std::process::id(),
-                    nanos
-                );
-                let generated = format!("{:x}", Sha256::digest(seed.as_bytes()));
-                db.execute(
-                    "INSERT OR IGNORE INTO codel_state_meta(key, value) VALUES ('instance_id', ?)",
-                    params![&generated],
-                )
-                .map_err(&before)?;
-                db.query_row(
-                    "SELECT value FROM codel_state_meta WHERE key='instance_id'",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .map_err(before)?
-            }
-        };
+            .map_err(before)?;
         Ok(OpenSqlite {
             db,
             canonical_path,
@@ -178,6 +164,10 @@ impl Sqlite {
                 "E_BINDING",
                 "dispatch requires a persistent State store",
             ));
+        }
+        // Never create a missing database while reconciling a prepared commit.
+        if !self.path.is_file() {
+            return Err(err("E_BINDING", "unavailable State database"));
         }
         let mut guard = self.connection.lock().map_err(|_| invalid())?;
         if guard.is_none() {

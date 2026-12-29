@@ -1,0 +1,97 @@
+/* Shared controls implement the compact sizes used by Cognition's management pages. */
+.design-button, .design-select, .icon-button, .design-field {
+  color: var(--cc-text); font-size: 13px; border-radius: 8px; min-height: 36px;
+}
+.design-button, .design-select {
+  padding: 6px 12px; border: 1px solid transparent; gap: 8px; flex: none;
+}
+.design-button.secondary { border-color: var(--cc-border) }
+.design-button.primary {
+  background: var(--cc-primary-soft); color: var(--cc-link); border-color: var(--cc-primary-border);
+  font-size: 14px; font-weight: 600;
+}
+.design-button.primary:hover:enabled { background: var(--cc-primary-hover) }
+.design-button.ghost { color: var(--cc-text-soft); padding: 4px 6px; font-size: 12px }
+.design-button.danger {
+  color: var(--cc-danger); border-color: color-mix(in srgb, var(--cc-danger) 25%, transparent); background: var(--cc-danger-bg)
+}
+.design-button.danger:hover:enabled { color: var(--cc-danger); border-color: currentColor }
+.icon-button { min-width: 32px; min-height: 32px; flex-shrink: 0 }
+.icon-button:is(:hover,:focus-visible,[aria-expanded=true]):enabled,
+.design-button:is(.ghost,.secondary):hover:enabled, .design-select.compact:hover {
+  background: var(--cc-soft); color: var(--cc-text)
+}
+.design-field { border: 1px solid var(--cc-border-strong); background: var(--cc-panel) }
+.design-field:disabled { background: var(--cc-soft); color: var(--cc-muted); cursor: not-allowed }
+@media (forced-colors: none) {
+  .design-field:is(:focus-within,[aria-expanded=true]):not(:disabled) {
+    border-color: var(--cc-primary-strong); outline: none
+  }
+}
+.design-select { justify-content: space-between; gap: 6px; width: 100%; text-align: left }
+.design-select.compact { width: auto; padding: 4px 8px }
+.design-select span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.options, .tooltip {
+  background: var(--cc-panel); color: var(--cc-text); z-index: 12; padding: 4px;
+  border: 1px solid var(--cc-border); border-radius: 12px; box-shadow: var(--cc-shadow);
+  max-width: calc(100vw - 16px); overflow-wrap: anywhere;
+}
+.options {
+  max-height: min(360px, var(--radix-select-content-available-height));
+  min-width: min(var(--radix-select-trigger-width), calc(100vw - 16px));
+}
+.option {
+  min-height: 34px; display: flex; align-items: center; gap: 8px; justify-content: space-between;
+  border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+}
+.option[data-highlighted] { background: var(--cc-soft); outline: 1px solid var(--cc-primary-strong); outline-offset: -1px }
+.option[data-state=checked] { color: var(--cc-link); font-weight: 600 }
+.tooltip { font-size: 12px; padding: 4px 8px; border-radius: 8px; max-width: min(320px, 90vw) }
+[data-tone] { color: var(--signal); --signal: var(--cc-text-soft); --light: var(--cc-soft) }
+[data-tone="success"] { --signal: var(--cc-success); --light: var(--cc-success-bg) }
+[data-tone="warning"] { --signal: var(--cc-warning); --light: var(--cc-warning-bg) }
+[data-tone="danger"] { --signal: var(--cc-danger); --light: var(--cc-danger-bg) }
+[data-tone="info"] { --signal: var(--cc-info); --light: var(--cc-info-bg) }
+.badge, .alert { border: 1px solid color-mix(in srgb, var(--signal) 20%, transparent); border-radius: 8px; background: var(--light) }
+.badge { font-size: 12px; font-weight: 550; padding: 2px 8px; white-space: nowrap }
+.alert { font-size: 13px; margin: 12px 16px 0; padding: 8px 12px }
+
+dialog {
+  padding: 0; border: 1px solid var(--cc-border); border-radius: 16px; background: var(--cc-panel);
+  box-shadow: var(--cc-shadow); color: var(--cc-text); width: min(92vw, 720px); overflow: hidden;
+  max-height: 90vh; max-height: 90dvh;
+}
+dialog[open] { display: flex; flex-direction: column }
+body:has(dialog[open]) { overflow: hidden }
+dialog::backdrop { background: var(--cc-overlay) }
+dialog .panel-title { flex: none }
+dialog.confirm { width: min(92vw, 420px) }
+.confirm p { padding: 16px }
+.confirm .tools { justify-content: flex-end; padding: 0 16px 16px }
+.library-dialog { height: 90vh; height: 90dvh }
+.splitter {
+  cursor: col-resize; position: absolute; inset: 0 auto 0 0; width: 8px; z-index: 4;
+  touch-action: none; display: flex; justify-content: center;
+}
+.splitter::after { content: ""; width: 1px; background: var(--cc-border) }
+.splitter:is(:focus-visible,:hover,:active)::after, .sidebar-edge:focus-within .splitter::after, .sidebar-edge:hover .splitter::after {
+  background: var(--cc-primary)
+}
+.source-tree .splitter, .sidebar-edge .splitter { left: auto; right: -4px }
+.source-drawer > .splitter { justify-content: start }
+.sidebar-edge { position: absolute; inset: 0 0 0 auto }
+.sidebar-edge .fold {
+  position: sticky; top: 4px; z-index: 5; margin-top: 4px; margin-right: -12px; float: right;
+  min-height: 24px; min-width: 24px; border: 1px solid var(--cc-border-strong); border-radius: 50%;
+  background: var(--cc-workspace-bg);
+}
+.sidebar-edge .fold:is(:hover,:focus-visible), .sidebar-edge:has(.splitter:is(:hover,:focus-visible,:active)) .fold {
+  color: var(--cc-link); border-color: var(--cc-primary)
+}
+.sidebar-edge .fold[aria-expanded=false] { margin-right: -26px }
+@media (hover: hover) {
+  .sidebar-edge:not(:hover,:focus-within) .fold[aria-expanded=true] { opacity: 0 }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+}

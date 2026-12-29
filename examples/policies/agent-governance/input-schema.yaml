@@ -1,5 +1,5 @@
 name: agent_governance
-description: Agent 治理。subject 是主体或交易编号。
+description: Agent governance. The subject field identifies the principal or transaction.
 
 fields:
   operation:
@@ -11,11 +11,11 @@ fields:
   tool:
     type: STRING
     required: false
-    description: 待授权的工具
+    description: Tool requiring authorization
   text:
     type: STRING
     required: false
-    description: 待发送的合成文本
+    description: Synthetic text to send
   delegation_valid:
     type: BOOLEAN
     required: false
@@ -75,7 +75,7 @@ fields:
   budget_id:
     type: STRING
     required: false
-    description: "采购系统核验过的预算编号，用于查询账本可用余额。"
+    description: "Budget ID verified by the procurement system and used to retrieve the available ledger balance."
   vendor:
     type: STRING
     required: false

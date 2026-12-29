@@ -4,7 +4,7 @@ import:
 
 pipeline:
   id: credit
-  name: "查询征信分并确定试算额度"
+  name: "Look up the credit score and estimate the credit limit"
 
   step:
     - id: offer
