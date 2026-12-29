@@ -336,7 +336,7 @@ test("links preserve menu and policy navigation without embedding drafts or requ
     start + "resources?kind=lookup", start + "request?view=history",
     start + "raw?view=code&runtime=typescript", start + "compare?view=what-if&field=12",
     "#/resources/risk/provider.redis?driver=redis",
-    "#/resources/risk/provider.redis?policy=provider.redis&context=risk%2Flookup%2Fb&file=bindings.yaml&at=10-15",
+    "#/resources/risk/provider.redis?policy=provider.redis&context=risk%2Flookup%2Fb&file=resources.yaml&at=10-15",
   ]) assert.equal(routeHash(readRoute(hash, catalog)), hash)
   const project = { ...catalog, origin: "examples" }
   assert.equal(readRoute(start + "overview?mode=docker", project).mode, "local")

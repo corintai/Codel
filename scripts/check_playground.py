@@ -77,11 +77,10 @@ def check(cli, root):
     def replay(data, name):
         folder = root / name
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            assert not any(f.endswith("bindings.yaml") for f in archive.namelist())
+            assert not any(f.endswith("resources.yaml") for f in archive.namelist())
             archive.extractall(folder)
         args = ["replay", "--offline", "-p", "policy", "--record", "record.json"]
-        if (folder / "catalog.json").exists():
-            args += ["--catalog", "catalog.json"]
+        assert not (folder / "catalog.json").exists()
         assert json.loads(command(*args, cwd=folder)) == json.loads((folder / "expected.json").read_bytes())
         return folder
 
@@ -106,7 +105,22 @@ def check(cli, root):
                                              source=c["source"], mode="replay", preview=True))
                     assert saved["evidence"] == "replay" and saved["checks"][0]["passed"]
         assert run["checks"][0]["passed"] and run["evidence"] == "replay"
-        replay(api("export", {"runId": run["runId"]}), "example")
+        folder = replay(api("export", {"runId": run["runId"], "kind": "strict"}), "example")
+        manifest = folder / "scenario.json"
+        metadata = json.loads(manifest.read_bytes())
+        contracts = metadata["resource_contracts"]
+        assert contracts["revision"] == domain["catalogRevision"]
+        assert "provider" not in contracts
+        report = json.loads(command("verify", "--offline", "-p", "policy", "--suite", "suite.json",
+                                    "--fixture", "fixture.json", cwd=folder))
+        assert report["passed"] and report["catalog_revision"] == contracts["revision"]
+        explained = json.loads(command("explain", "--offline", "-p", "policy", "--evidence",
+                                        "--as-of", (folder / "as-of.txt").read_text(),
+                                        "--facts", folder / "facts.json", "--fixture", "observations.json", cwd=folder))
+        assert explained["catalog_revision"] == contracts["revision"]
+        contracts["revision"] = "0" * 64
+        manifest.write_text(json.dumps(metadata))
+        command("replay", "--offline", "-p", "policy", "--record", "record.json", cwd=folder, status=1)
     with serve(cli, root, "--offline", "--examples") as (project, api):
         assert not project["capabilities"]["canSimulate"]
         api("project", status=403, **{"X-Codel-Simulator": "1"})
@@ -114,6 +128,16 @@ def check(cli, root):
     # Exercise the same synthetic cases from disk, without a hardcoded domain ID.
     command("playground", "--export-examples", "workspace")
     repo = root / "workspace"
+    assert not list(repo.rglob("catalog.json"))
+    assert not list(repo.rglob("resources.yaml"))
+    command("repo", "validate", "workspace")
+    cases = repo / "test" / domain["id"] / "cases.json"
+    original = cases.read_bytes()
+    suite = json.loads(original)
+    suite["resource_contracts"]["revision"] = "0" * 64
+    cases.write_text(json.dumps(suite))
+    command("repo", "validate", "workspace", status=1)
+    cases.write_bytes(original)
     for section in ("policies", "test", "config"):
         (repo / section / domain["id"]).rename(repo / section / "new_team")
     with serve(cli, repo) as (project, api):

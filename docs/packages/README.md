@@ -20,6 +20,6 @@ hot reload, use `Engine`. The SDK embeds the language specification in
 | `codel-lang` | Defines shared types, diagnostics and the expression syntax tree. |
 | `codel-compiler` | Resolves imports and checks references, types and control flow. |
 | `codel-engine` | Evaluates compiled policies and supports tracing and replay. |
-| `codel-runtime` | Resolves trusted Resource Bindings and builds the Resource Catalog. |
+| `codel-runtime` | Resolves trusted resource configuration and builds the Resource Catalog. |
 | `codel-connectors` | Connects to SQL, Redis, files and HTTP services. |
 | `codel-inference` | Runs models locally or through an HTTP endpoint. |

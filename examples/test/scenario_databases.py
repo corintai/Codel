@@ -95,7 +95,7 @@ def configuration(keys, interactive):
     missing = [key for key in keys if not urls[key]]
     ci = os.getenv("CI", "").strip().lower() not in ("", "0", "no", "false", "off")
     if missing and not (interactive and sys.stdin.isatty() and not ci):
-        raise ValueError("Missing test database bindings. Set " + ", ".join(missing) + " or use Docker.")
+        raise ValueError("Missing test database URLs. Set " + ", ".join(missing) + " or use Docker.")
     for key in missing:
         print(f"{key} is unset. Use a test server with CREATE and DROP DATABASE privileges.")
         with warnings.catch_warnings():

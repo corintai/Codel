@@ -132,10 +132,19 @@ fn dispatch(
         )?
         .len()));
     }
+    // A stale client must not silently open a policy without its configuration.
+    if matches!(op.as_str(), "compile" | "open" | "check_sql_schema")
+        && (req.get("bindings").is_some() || req.get("resources").is_some_and(Value::is_null))
+    {
+        return Err(err(
+            "E_BINDING",
+            "expected a path or configuration object in resources",
+        ));
+    }
     if op == "check_sql_schema" {
-        let bindings = match &req["bindings"] {
-            Value::String(path) => codel::Bindings::from_file(path.as_ref())?,
-            doc @ Value::Object(_) => codel::Bindings::from_value(doc)?,
+        let resources = match &req["resources"] {
+            Value::String(path) => codel::ResourceConfig::from_file(path.as_ref())?,
+            doc @ Value::Object(_) => codel::ResourceConfig::from_value(doc)?,
             _ => return Err(bad()),
         };
         let provider = match &req["provider_id"] {
@@ -143,26 +152,26 @@ fn dispatch(
             Value::String(id) => Some(id.as_str()),
             _ => return Err(bad()),
         };
-        return bindings.check_sql_schema(provider);
+        return resources.check_sql_schema(provider);
     }
     if matches!(op.as_str(), "compile" | "open") {
         let document = req
-            .get_mut("bindings")
+            .get_mut("resources")
             .filter(|v| v.is_object())
             .map(Value::take);
         let root = req["root"].as_str().ok_or_else(bad)?;
         let entry = req["entry"].as_str().unwrap_or("registry.yaml");
         let input = req["input"].as_str().unwrap_or("input-schema.yaml");
-        let bindings = req
-            .get("bindings")
+        let resources = req
+            .get("resources")
             .filter(|v| !v.is_null())
             .map(|path| path.as_str().map(std::path::Path::new).ok_or_else(bad))
             .transpose()?;
-        if req["host_provider"] == true && (bindings.is_some() || document.is_some()) {
-            return Err(err("E_BINDING", "choose bindings or a callback"));
+        if req["host_provider"] == true && (resources.is_some() || document.is_some()) {
+            return Err(err("E_BINDING", "choose resources or a callback"));
         }
         if op == "compile" && document.is_none() {
-            let fixed = Snapshot::load_files(root.as_ref(), entry, input, bindings)?;
+            let fixed = Snapshot::load_files(root.as_ref(), entry, input, resources)?;
             return Handle::Fixed(Arc::new(fixed)).register();
         }
         let reload: codel::ReloadConfig = match req.get("reload") {
@@ -186,7 +195,7 @@ fn dispatch(
         } else if req["host_provider"] == true {
             Engine::open_for_provider(root.as_ref(), entry, input)?
         } else {
-            Engine::open_files(root.as_ref(), entry, input, bindings)?
+            Engine::open_files(root.as_ref(), entry, input, resources)?
         };
         let source = std::path::Path::new(root)
             .canonicalize()
@@ -260,7 +269,7 @@ fn dispatch(
     if op == "catalog" {
         let runtime = runtime
             .as_ref()
-            .ok_or_else(|| err("E_BINDING", "catalog requires managed bindings"))?;
+            .ok_or_else(|| err("E_BINDING", "catalog requires managed resources"))?;
         return Ok(json!(runtime.catalog()));
     }
     if op == "revision" {
@@ -354,7 +363,7 @@ fn dispatch(
         }
         let rt = runtime
             .as_ref()
-            .ok_or_else(|| err("E_BINDING", "Action delivery requires managed bindings"))?;
+            .ok_or_else(|| err("E_BINDING", "Action delivery requires managed resources"))?;
         if op == "recover_actions" {
             return rt.recover_actions(journal, key.ok_or_else(bad)?);
         }
@@ -421,7 +430,7 @@ fn dispatch(
     };
     let callback = codel::OrderedProvider(provider);
     let provider: &dyn codel::Provider = match runtime.as_ref() {
-        Some(_) if cb.is_some() => return Err(err("E_BINDING", "choose bindings or a callback")),
+        Some(_) if cb.is_some() => return Err(err("E_BINDING", "choose resources or a callback")),
         Some(runtime) => runtime,
         None => &callback,
     };

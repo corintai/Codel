@@ -51,7 +51,7 @@ class Neo4jTests(unittest.TestCase):
             policy.mkdir()
             (policy / "input-schema.yaml").write_text(
                 "name: demo\nfields: {node: {type: INTEGER, required: true}}\n")
-            binding = folder / "bindings.json"
+            binding = folder / "resources.json"
             provider = {
                 "id": "network", "type": "graph", "driver": "neo4j", "database": "neo4j",
                 "url": "${CORINT_SCENARIO_NEO4J_URL}", "username": "${CORINT_SCENARIO_NEO4J_USERNAME}",
@@ -85,7 +85,7 @@ pipeline:
     - default: true
       results: {outcome: REVIEW}
 """.replace("HOPS", str(hops)))
-                proc = subprocess.run([CLI, "execute", "-p", policy, "--bindings", binding, "--no-daemon"],
+                proc = subprocess.run([CLI, "execute", "-p", policy, "--resources", binding, "--no-daemon"],
                                       env=env, text=True, capture_output=True, timeout=15)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 return json.loads(proc.stdout)

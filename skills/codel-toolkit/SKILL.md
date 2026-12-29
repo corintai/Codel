@@ -108,14 +108,15 @@ reading outputs and coverage before `graph.<step>.count`.
 Do not declare or import Lists, Models, Graphs or Services.
 Use `pipeline.step`, `step.route` and `ruleset.rules`. For a Table, declare
 `inputs` and `outputs`, supply a rectangular `rows` matrix and a separate
-`default` mapping. Use `{skip: true}` for a variable cell that should keep its value. Look up logical assets with `codel catalog list` and
-`codel catalog describe <asset>`. Put `from` beside `id` on each external
+`default` mapping. Use `{skip: true}` for a variable cell that should keep its value. Read the approved `resources.yaml`
+or use `codel catalog list --offline --resources FILE` and
+`codel catalog describe <asset> --offline --resources FILE`. Put `from` beside `id` on each external
 declaration or Feature group. Omit it on group members and expression Features.
 Check `state_stores` for read and write permissions. Use `to` only for an entry in `destinations`. Omit `provider` and transport fields.
 Match each use against its [contract](../../spec/0.1/contracts.md).
-When supplied a snapshot, run `codel compile --catalog SNAPSHOT`. Treat
+Run `codel compile --offline --resources FILE`. Treat
 missing or incompatible contracts as errors and report the asset IDs.
-Leave bindings and catalog publication to the operator during ordinary policy authoring. Report
+Treat resource configuration as read-only during policy authoring. Report
 missing resources and required capabilities. Follow the [naming rules](../../spec/0.1/overall.md#declaration-and-collection-names).
 
 Select `service: <asset>.<operation>` directly from the Catalog. Put

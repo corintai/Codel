@@ -360,7 +360,7 @@ fn redis_prefix_is_a_generic_key_namespace() {
 mod queries;
 
 #[test]
-fn bindings_yaml_and_json_share_validation_and_relative_paths() {
+fn resources_yaml_and_json_share_validation_and_relative_paths() {
     let dir = tempdir().unwrap();
     std::env::set_var("CODEL_TEST_BINDING_HTTP", "http://127.0.0.1:4321/test");
     std::env::set_var("CODEL_TEST_BINDING_STATE", "local.sqlite");
@@ -390,7 +390,7 @@ fn bindings_yaml_and_json_share_validation_and_relative_paths() {
 }
 
 #[test]
-fn bindings_reject_ambiguous_documents_and_unresolved_endpoints() {
+fn resources_reject_ambiguous_documents_and_unresolved_endpoints() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("runtime.yaml");
     for text in [
@@ -502,4 +502,39 @@ fn neo4j_validates_physical_mappings_offline_and_limits_graph_calls() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn example_resource_files_match_the_published_schema() {
+    let registry = jsonschema::Registry::new()
+        .add(
+            "https://codel.invalid/contract.json",
+            serde_json::from_str::<V>(include_str!("../schema/contract.json")).unwrap(),
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let schema: V = serde_json::from_str(include_str!("../schema/resources.json")).unwrap();
+    let validator = jsonschema::draft7::options()
+        .with_registry(&registry)
+        .with_base_uri("https://codel.invalid/resources.json")
+        .build(&schema)
+        .expect("valid resource schema");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths =
+        vec![root.join("packages/codel-sdk-python/examples/runtime-home/config/resources.yaml")];
+    for domain in fs::read_dir(root.join("examples/config")).unwrap() {
+        let domain = domain.unwrap().path();
+        if domain.is_dir() {
+            paths.push(domain.join("resources.yaml"));
+        }
+    }
+    for path in paths {
+        let doc = ResourceConfig::decode_yaml(&fs::read(&path).unwrap()).unwrap();
+        if let Err(e) = validator.validate(&doc) {
+            panic!("{}: {e}", path.display());
+        }
+        ResourceConfig::from_value(&doc).unwrap();
+    }
+    assert!(!validator.is_valid(&json!({"provider":[{"id":"missing_type"}]})));
 }

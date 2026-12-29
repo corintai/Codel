@@ -70,12 +70,12 @@ pub struct Options {
     /// Complete snapshot immediately before the first Event, or 'empty' for a cold start.
     #[arg(long, value_name = "FILE|empty")]
     initial_state: Option<PathBuf>,
-    /// Optional offline resource contracts. On replay the candidate inherits the saved Catalog.
+    /// Derive the effective contracts from resources.yaml without opening connectors.
     #[arg(long, value_name = "FILE")]
-    catalog: Option<PathBuf>,
-    /// Separate offline Catalog snapshot for the baseline.
+    resources: Option<PathBuf>,
+    /// Separate resources.yaml for the baseline.
     #[arg(long, value_name = "FILE", requires = "baseline")]
-    baseline_catalog: Option<PathBuf>,
+    baseline_resources: Option<PathBuf>,
     /// Emit JSONL progress on stderr.
     #[arg(long,value_parser=["jsonl"])]
     progress: Option<String>,
@@ -229,15 +229,11 @@ fn run(
     if let Some(dir) = &archive {
         fs::create_dir(dir).map_err(output_error)?;
     }
-    let catalog = options.catalog.as_deref().map(input::catalog).transpose()?;
+    let catalog = crate::catalog::load(options.resources.as_deref())?;
     let catalog = catalog
         .as_ref()
         .or_else(|| saved.as_ref()?.sources.catalog.as_ref());
-    let baseline_catalog = options
-        .baseline_catalog
-        .as_deref()
-        .map(input::catalog)
-        .transpose()?;
+    let baseline_catalog = crate::catalog::load(options.baseline_resources.as_deref())?;
     // Only inherit names. Candidate files are always read under --policy.
     let archived = saved.as_ref().map(|run| &run.sources);
     let entry = options

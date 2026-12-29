@@ -21,16 +21,14 @@ def capture(cli, docker):
                 domain = item["id"]
                 config = root / "config" / domain
                 public = subprocess.check_output([cli, "catalog", "project", "--offline"],
-                                                 input=(config / "bindings.yaml").read_bytes())
+                                                 input=(config / "resources.yaml").read_bytes())
                 remote = api("sets/" + domain)
                 folder = root / "test" / domain
                 if json.loads(public) != remote["catalog"] or any(
                     (root / "policies" / domain / name).read_text() != text
-                    for name, text in remote["files"].items() if name != "bindings.yaml"
+                    for name, text in remote["files"].items() if name != "resources.yaml"
                 ):
                     raise RuntimeError("Rebundle current examples and rebuild the CLI first")
-                if not (config / "catalog.json").exists() or json.loads((config / "catalog.json").read_bytes()) != json.loads(public):
-                    (config / "catalog.json").write_bytes(public)
                 (folder / "records").mkdir(exist_ok=True)
                 for group in item["groups"]:
                     if group["containers"] and not docker:
@@ -50,7 +48,7 @@ def capture(cli, docker):
                         path = Path(tmp) / "record.json"
                         path.write_text(raw)
                         subprocess.run([cli, "replay", "--offline", "--no-daemon", "-p", root / "policies" / domain,
-                                        "--catalog", config / "catalog.json", "--record", path],
+                                        "--resources", config / "resources.yaml", "--record", path],
                                        stdout=subprocess.DEVNULL, check=True)
                         (folder / "records" / (case["id"] + ".json")).write_text(raw, encoding="utf-8")
         finally:

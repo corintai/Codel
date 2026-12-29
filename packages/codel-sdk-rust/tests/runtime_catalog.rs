@@ -1,6 +1,7 @@
 #![cfg(feature = "runtime")]
 use codel::{
-    Bindings, Capability, Engine, Policy, Repository, ResourceCatalog, Runtime, RuntimeContext,
+    Capability, Engine, Policy, Repository, ResourceCatalog, ResourceConfig, Runtime,
+    RuntimeContext,
 };
 use serde_json::json;
 use std::{
@@ -13,12 +14,27 @@ const INPUT: &str = include_str!(
 );
 const SOURCE: &str =
     include_str!("../../../packages/codel-sdk-python/examples/runtime-home/policy/registry.yaml");
-const FILE: &[u8] =
-    include_bytes!("../../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml");
+const FILE: &[u8] = include_bytes!(
+    "../../../packages/codel-sdk-python/examples/runtime-home/config/resources.yaml"
+);
+
+#[test]
+fn resource_config_from_home_and_file_produce_the_same_runtime_catalog() {
+    let home = codel::RuntimeHome::new(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../codel-sdk-python/examples/runtime-home/config"),
+    );
+    let config: ResourceConfig = home.resources().unwrap();
+    let path = home.resources_path();
+    assert_eq!(path, home.root().join("resources.yaml"));
+    let expected = ResourceConfig::from_file(&path).unwrap().catalog();
+    let runtime = Runtime::from_resources(config, home.root()).unwrap();
+    assert_eq!(runtime.catalog().revision(), expected.revision());
+}
 
 #[test]
 fn no_connector_or_secret_access_for_offline_catalog() {
-    let cfg = Bindings::from_value(&json!({
+    let cfg = ResourceConfig::from_value(&json!({
             "destinations": {"review":{"description":"Review","params":{},"providers":["queue"]}},
             "provider": [
                 {
@@ -215,7 +231,7 @@ fn feature_source_descriptions_are_local_and_part_of_the_catalog_revision() {
             }
         ]
     });
-    let original = Bindings::from_value(&doc).unwrap().catalog();
+    let original = ResourceConfig::from_value(&doc).unwrap().catalog();
     let scores = original.describe("scores").unwrap();
     assert_eq!(scores["description"], "Risk scores");
     assert_eq!(scores["fields"]["score"]["type"], "NUMBER");
@@ -229,7 +245,7 @@ fn feature_source_descriptions_are_local_and_part_of_the_catalog_revision() {
 
     doc["provider"][0]["feature_sources"]["scores"]["fields"]["score"]["description"] =
         json!("Default probability within 90 days");
-    let changed = Bindings::from_value(&doc).unwrap().catalog();
+    let changed = ResourceConfig::from_value(&doc).unwrap().catalog();
     assert_ne!(original.revision(), changed.revision());
     assert_eq!(changed.search("90 days"), ["scores"]);
 }
@@ -253,7 +269,7 @@ fn invalid_feature_source_metadata_is_rejected_before_activation() {
             "feature_sources":{"users":dataset}
         }]});
         assert_eq!(
-            Bindings::from_value(&doc).err().unwrap().code,
+            ResourceConfig::from_value(&doc).err().unwrap().code,
             "E_BINDING",
             "{dataset}"
         );
@@ -261,12 +277,12 @@ fn invalid_feature_source_metadata_is_rejected_before_activation() {
 }
 
 #[test]
-fn policy_and_bindings_in_memory_reload_together_or_keep_the_old_pair() {
-    let row = Arc::new(Mutex::new(Bindings::decode_yaml(FILE).unwrap()));
+fn policy_and_resources_in_memory_reload_together_or_keep_the_old_pair() {
+    let row = Arc::new(Mutex::new(ResourceConfig::decode_yaml(FILE).unwrap()));
     let read = row.clone();
     let engine = Engine::with_loader(move |cache| {
         let policy = cache.compile("registry.yaml", INPUT, |_| Ok(SOURCE.into()))?;
-        let repo = Repository::from_bindings_with(
+        let repo = Repository::from_resources_with(
             policy,
             Path::new("."),
             read.lock().unwrap().clone(),
@@ -290,10 +306,13 @@ fn policy_and_bindings_in_memory_reload_together_or_keep_the_old_pair() {
     assert_eq!(evaluate(&pinned.0)["outcome"], "REVIEW");
     assert_eq!(
         pinned.1.revision(),
-        Bindings::from_yaml(FILE).unwrap().catalog().revision()
+        ResourceConfig::from_yaml(FILE)
+            .unwrap()
+            .catalog()
+            .revision()
     );
     row.lock().unwrap()["provider"][0]["access"]["resources"] = json!(["other"]);
-    let denied = Bindings::from_value(&row.lock().unwrap())
+    let denied = ResourceConfig::from_value(&row.lock().unwrap())
         .unwrap()
         .catalog();
     assert!(pinned.0.policy.check_catalog(&denied).is_err());
@@ -355,8 +374,8 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
         let root = examples.join("policies").join(name);
         let policy = Policy::load_repository(&root).unwrap();
         let bytes =
-            std::fs::read(examples.join("config").join(name).join("bindings.yaml")).unwrap();
-        let mut config = Bindings::from_yaml(&bytes).unwrap();
+            std::fs::read(examples.join("config").join(name).join("resources.yaml")).unwrap();
+        let mut config = ResourceConfig::from_yaml(&bytes).unwrap();
         let catalog = config.catalog();
         policy.check_catalog(&catalog).unwrap();
         let snapshot = json!(catalog);
@@ -377,12 +396,12 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
         }
         match name {
             "risk" => {
-                let mut document = Bindings::decode_yaml(&bytes).unwrap();
+                let mut document = ResourceConfig::decode_yaml(&bytes).unwrap();
                 document["provider"][0]["feature_sources"]["fund_reservations"]["fields"]
                     .as_object_mut()
                     .unwrap()
                     .remove("amount_cents");
-                let missing = Bindings::from_value(&document).unwrap().catalog();
+                let missing = ResourceConfig::from_value(&document).unwrap().catalog();
                 let error = policy.check_catalog(&missing).unwrap_err();
                 assert_eq!(error.code, "E_BINDING");
                 assert!(error.message.contains("fund_reservations.amount_cents"));
@@ -393,7 +412,7 @@ fn domain_snapshots_accept_actual_contracts_and_reject_narrower_grants() {
             "security" => {
                 let narrow = json!({"provider":[{"id":"scenario_http", "type":"http",
                     "url":"https://private.test","access":{"operations":["clearance"]}}]});
-                config = Bindings::from_value(&narrow).unwrap();
+                config = ResourceConfig::from_value(&narrow).unwrap();
             }
             "fraud" => config.restrict_capabilities("scenario_neo4j", &[]).unwrap(),
             "agent-governance" => {
@@ -434,11 +453,11 @@ fn malformed_objects_fail_before_host_authorization() {
         json!({"provider":[{"id":"data","type":"http","url":"http://localhost","feature_sources":["scores"]}]}),
         json!({"provider":[{"id":"data","type":"http","url":"http://localhost","feature_sources":{"scores":{}}}]}),
     ] {
-        assert!(Bindings::from_value(&invalid).is_err());
-        assert!(Bindings::from_json(invalid.to_string().as_bytes()).is_err());
+        assert!(ResourceConfig::from_value(&invalid).is_err());
+        assert!(ResourceConfig::from_json(invalid.to_string().as_bytes()).is_err());
         assert!(
             Runtime::from_value_with(Path::new("."), Some(invalid), |_, _| {
-                panic!("malformed bindings reached host")
+                panic!("malformed resources reached host")
             })
             .is_err()
         );
@@ -457,9 +476,9 @@ fn only_an_explicit_matching_asset_can_satisfy_a_declaration() {
             doc["provider"][0]["feature_sources"]["flagged_devices"]["lookup"] =
                 json!({"keys":["device"]});
         }
-        let cfg = Bindings::from_value(&doc).unwrap();
+        let cfg = ResourceConfig::from_value(&doc).unwrap();
         assert!(p.check_catalog(&cfg.catalog()).is_err());
-        let rt = Runtime::from_bindings(cfg, Path::new(".")).unwrap();
+        let rt = Runtime::from_resources(cfg, Path::new(".")).unwrap();
         assert!(p.check_runtime(&rt).is_err());
     }
 }
@@ -467,22 +486,22 @@ fn only_an_explicit_matching_asset_can_satisfy_a_declaration() {
 #[test]
 fn example_provider_ids_name_the_backend_and_stay_out_of_the_catalog() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut documents = vec![Bindings::decode_yaml(FILE).unwrap()];
+    let mut documents = vec![ResourceConfig::decode_yaml(FILE).unwrap()];
     for domain in ["risk", "fraud", "security", "agent-governance"] {
         let path = root
             .join("examples/config")
             .join(domain)
-            .join("bindings.yaml");
-        documents.push(Bindings::decode_yaml(&std::fs::read(path).unwrap()).unwrap());
+            .join("resources.yaml");
+        documents.push(ResourceConfig::decode_yaml(&std::fs::read(path).unwrap()).unwrap());
     }
     let redis = include_bytes!("../../../tests/bindings/redis-lookup.yaml");
-    documents.push(Bindings::decode_yaml(redis).unwrap());
+    documents.push(ResourceConfig::decode_yaml(redis).unwrap());
     for file in ["devices.json", "velocity.json"] {
         let bytes = std::fs::read(root.join("tests/bindings").join(file)).unwrap();
         documents.push(serde_json::from_slice(&bytes).unwrap());
     }
     for doc in documents {
-        let catalog = Bindings::from_value(&doc).unwrap().catalog();
+        let catalog = ResourceConfig::from_value(&doc).unwrap().catalog();
         for provider in doc["provider"].as_array().unwrap() {
             let id = provider["id"].as_str().unwrap();
             let backend = provider["driver"]

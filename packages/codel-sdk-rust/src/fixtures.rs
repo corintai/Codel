@@ -10,7 +10,7 @@ type Fields = BTreeMap<String, Value>;
 #[serde(deny_unknown_fields)]
 pub struct Fixtures {
     as_of: i64,
-    /// Offline provider bindings, keyed by logical source (never Feature ID).
+    /// Offline provider resources, keyed by logical source (never Feature ID).
     #[serde(default)]
     timestamps: BTreeMap<String, String>,
     responses: Fields,

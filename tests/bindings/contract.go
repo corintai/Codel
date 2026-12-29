@@ -171,7 +171,7 @@ func main() {
 		check(json.Unmarshal(catalog, &snapshot))
 		if snapshot.Revision == "" || snapshot.Revision != revision || snapshot.Version != 12 || snapshot.Lists["flagged_devices"].MatchType != "EXACT" ||
 			!strings.Contains(string(decision), "REVIEW") {
-			panic("in-memory bindings")
+			panic("in-memory resources")
 		}
 		check(fixed.Close())
 		check(live.Close())
@@ -188,8 +188,8 @@ func main() {
 	if root := os.Getenv("CODEL_RELOAD"); root != "" {
 		checkReload(root)
 	}
-	if path := os.Getenv("CODEL_SLOW_BINDINGS"); path != "" {
-		slow, e := codel.CompileWithBindings("tests/policies/parallel-table", path)
+	if path := os.Getenv("CODEL_SLOW_RESOURCES"); path != "" {
+		slow, e := codel.CompileWithResources("tests/policies/parallel-table", path)
 		check(e)
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		_, e = slow.ExecuteContext(ctx, map[string]int{"amount": 10}, 120)
@@ -214,7 +214,7 @@ func main() {
 			panic(fmt.Sprintf("got %s, expected %s", actual, want))
 		}
 	}
-	if path := os.Getenv("CODEL_TEST_BINDINGS"); path != "" {
+	if path := os.Getenv("CODEL_TEST_RESOURCES"); path != "" {
 		report, err := codel.CheckSQLSchema(path, "")
 		check(err)
 		var schema struct{ Checked []string }
@@ -227,7 +227,7 @@ func main() {
 		if string(report) != string(selected) {
 			panic("SQL schema selection")
 		}
-		bound, err := codel.OpenWithBindings("tests/bindings/runtime", path)
+		bound, err := codel.OpenWithResources("tests/bindings/runtime", path)
 		check(err)
 		defer bound.Close()
 		loaded, err := bound.Reload()

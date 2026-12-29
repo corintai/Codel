@@ -32,8 +32,8 @@ pipeline:
       results: {outcome: PASS}
 YAML
 # Always exercise the native runtime. A supplied fixture may target a disposable RisingWave instance.
-if [[ -z "${CODEL_TEST_BINDINGS:-}" ]]; then
-  export CODEL_TEST_BINDINGS="$out/runtime.json" CODEL_TEST_DB="sqlite://$out/features.sqlite"
+if [[ -z "${CODEL_TEST_RESOURCES:-}" ]]; then
+  export CODEL_TEST_RESOURCES="$out/runtime.json" CODEL_TEST_DB="sqlite://$out/features.sqlite"
   python3 - "$out" <<'PYTHON'
 import json, sqlite3, sys
 from pathlib import Path
@@ -65,15 +65,15 @@ if [[ ${1:-} != --contracts-only ]]; then
   PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/actions.py
   python3 -B examples/test/run.py test --codel "$native/codel"
 fi
-export CODEL_SLOW_BINDINGS="$out/slow.json"
-PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/slow.py "$CODEL_SLOW_BINDINGS" &
+export CODEL_SLOW_RESOURCES="$out/slow.json"
+PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/slow.py "$CODEL_SLOW_RESOURCES" &
 server=$!
 for _ in {1..200}; do
-  [[ -f "$CODEL_SLOW_BINDINGS" ]] && break
+  [[ -f "$CODEL_SLOW_RESOURCES" ]] && break
   kill -0 "$server"
   sleep 0.05
 done
-test -s "$CODEL_SLOW_BINDINGS"
+test -s "$CODEL_SLOW_RESOURCES"
 PYTHONPATH=packages/codel-sdk-python python3 tests/bindings/contract.py >"$out/python"
 node tests/bindings/contract.js >"$out/node"
 java=packages/codel-sdk-java

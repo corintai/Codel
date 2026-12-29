@@ -210,30 +210,25 @@ fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
     result
 }
 
-pub fn format_runtime_file(
-    path: &std::path::Path,
-    check: bool,
-    catalog: bool,
-    dry_run: bool,
-) -> Report {
+pub fn format_runtime_file(path: &std::path::Path, check: bool) -> Report {
     let root = path.parent().ok_or("expected a YAML file")?;
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("invalid file name")?;
     let src = codel::read_source(root, name)?;
-    let out = super::format::runtime_yaml(&src, catalog)?;
+    let out = super::format::runtime_yaml(&src)?;
     let mut changes = Vec::new();
     if src != out {
         changes.push((name, src, out));
     }
-    write_formatted(root, check, dry_run, changes)
+    write_formatted(root, check, false, changes)
 }
 
 pub fn format_sources(
     policy: &PolicyArgs,
     check: bool,
-    include_bindings: bool,
+    include_resources: bool,
     files: &[String],
     dry_run: bool,
 ) -> Report {
@@ -241,21 +236,10 @@ pub fn format_sources(
     let originals = codel::resolve_for_format(&a.root, a.entry_in(&a.root)?)?;
     let mut names: BTreeSet<&str> = originals.keys().map(String::as_str).collect();
     names.insert(&policy.input);
-    const BINDINGS: &str = "bindings.yaml";
-    const CATALOGS: [&str; 2] = ["catalog.yaml", "catalog.yml"];
-    // Local runtime files are optional and outside the Registry's import graph.
-    // Read them as source only, without preparing any runtime connectors.
-    for name in CATALOGS
-        .into_iter()
-        .chain(include_bindings.then_some(BINDINGS))
-    {
-        match a.root.join(name).symlink_metadata() {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-            Ok(_) => {
-                names.insert(name);
-            }
-        }
+    const RESOURCES: &str = "resources.yaml";
+    // Runtime configuration is outside the policy's import graph.
+    if include_resources && a.root.join(RESOURCES).try_exists()? {
+        names.insert(RESOURCES);
     }
     // Validate the complete selection before preparing any writes. An existing
     // file outside the formatting set is still an invalid target.
@@ -267,8 +251,12 @@ pub fn format_sources(
         }
         names = files.iter().map(String::as_str).collect();
     }
-    if dry_run && (names.contains(BINDINGS) || names.contains("bindings.yml")) {
-        return Err("cannot preview Resource Bindings".into());
+    if dry_run
+        && [RESOURCES, "resources.yml", "bindings.yaml", "bindings.yml"]
+            .iter()
+            .any(|name| names.contains(name))
+    {
+        return Err("cannot preview resource configuration".into());
     }
     let input_source = codel::read_source(&a.root, &policy.input)?;
     let quoted_input = codel::quote_yaml_conflicts(&input_source);
@@ -294,15 +282,13 @@ pub fn format_sources(
         } else {
             codel::read_source(&a.root, name)?
         };
-        let catalog =
-            CATALOGS.contains(&name) && !originals.contains_key(name) && name != policy.input;
-        let mut out = if catalog || name == BINDINGS {
-            super::format::runtime_yaml(&src, catalog)?
+        let mut out = if name == RESOURCES {
+            super::format::runtime_yaml(&src)?
         } else {
             let quoted = codel::quote_yaml_conflicts(&src);
             super::format::normalized(quoted.as_deref().unwrap_or(&src))?
         };
-        if !catalog && name != BINDINGS && name != policy.input {
+        if name != RESOURCES && name != policy.input {
             if let Some(updated) = super::format::format_conditions(&out) {
                 // Flow guards can now be laid out as ordinary block collections.
                 out = super::format::normalized(&updated)?;

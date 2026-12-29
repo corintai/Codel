@@ -63,7 +63,7 @@ pub(super) fn project_feature(
     any
 }
 
-// Validate the exported shape independently of bindings. Resolve the shared
+// Validate the exported shape independently of the resource configuration. Resolve the shared
 // field definitions in memory so a standalone catalog check needs no network.
 pub(super) fn validate_catalog(data: &V) -> Result<()> {
     static SCHEMA: OnceLock<jsonschema::Validator> = OnceLock::new();
@@ -124,7 +124,7 @@ pub(super) fn validate_catalog(data: &V) -> Result<()> {
     Ok(())
 }
 
-impl RuntimeConfig {
+impl ResourceConfig {
     pub(crate) fn validate_contracts(&self) -> Result<()> {
         for id in self
             .resources

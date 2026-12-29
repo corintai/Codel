@@ -232,7 +232,7 @@ the full scenario. If the installed CLI is older than the examples, omit
 Quickstart uses synthetic data and displays actions without sending them.
 Run `./quickstart.sh --cli codel --all` for 80 local cases without Docker or
 `./quickstart.sh --cli codel --all --docker` for all 118 with Full, Docker and `psql`.
-The [database guide](docs/guides/quickstart.md#test-database-bindings)
+The [database guide](docs/guides/quickstart.md#test-database-configuration)
 covers setup and automatic cleanup.
 
 ## Try Codel Playground
@@ -244,8 +244,8 @@ To try the examples from any directory, run
 codel playground --examples
 ```
 
-The server listens on `127.0.0.1:3200` by default and picks a free port if
-3200 is busy. To choose a port, run `codel playground --examples --port 4180`.
+The server listens on `127.0.0.1:3220` by default and picks a free port if
+3220 is busy. To choose a port, run `codel playground --examples --port 4180`.
 If the browser does not open, use the full URL printed in the terminal.
 Keep that link private. Select **简体中文** in the language menu
 to switch from English to Chinese. Press Ctrl+C to stop the server.
@@ -332,7 +332,7 @@ Install the Docker CLI and start the local Docker engine. On macOS,
 Playground can also start Colima on demand. The CLI initializes each
 container and shows its status. No host database clients are required.
 
-Open **Resources** to inspect bindings and edit test data. Search for
+Open **Resources** to inspect resources and edit test data. Search for
 **Redis** to try device scoring or **ClickHouse** to count recent refunds.
 Choose **Update for an external recipient** and **Test delivery locally**, then open **Actions**
 to inspect the message read back from the temporary Kafka broker.
@@ -353,7 +353,7 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-Vite opens the built-in examples on port 5173 or the next free port.
+Vite opens the built-in examples on port 3200 or the next free port.
 The command builds and starts the Rust backend on a separate free port.
 React and CSS edits update in the browser. Saving Rust code triggers a
 rebuild and reloads the page on success. No global CLI reinstall
@@ -380,7 +380,10 @@ with Policy("demo") as policy:
 ```
 
 See [Python, TypeScript and Rust examples](docs/sdk/README.md) or the
-[Java](docs/sdk/java.md) and [Go](docs/sdk/go.md) bindings.
+[Java](docs/sdk/java.md) and [Go](docs/sdk/go.md) SDKs.
+For policies that use providers, [load the resource configuration](docs/sdk/README.md#resource-configuration)
+from a file or an in-memory document. In Python, pass `resources=path` to
+`Policy` or `Engine`. In Rust, load `ResourceConfig::from_file(path)?`.
 
 ## Review a policy change with an agent
 
@@ -399,6 +402,22 @@ the [sample applicant](examples/test/risk/credit-scoring/request.json) scores
 80 and receives `DECLINE`. At 79.99% the score drops to 45 and the decision
 changes to `REVIEW`. Use backtesting to compare a
 proposed threshold against recorded requests.
+
+An agent can read [Risk resources](examples/config/risk/resources.yaml) and
+check contracts offline. The engine builds the Catalog in memory. Run the
+last command only to share or compare public contracts. Pass the resource
+configuration to `--resources`. The exported JSON snapshot cannot be used
+as input to that option. Playground replay packages include their own contracts.
+
+For `execute` and `explain`, the same `--resources FILE` selects live
+providers by default. Add `--offline` or supply a fixture to check contracts
+without contacting providers.
+
+```sh
+resources=examples/config/risk/resources.yaml
+target/debug/codel compile --offline -p examples/policies/risk --resources "$resources"
+target/debug/codel catalog export --offline --resources "$resources" --output risk-snapshot.json
+```
 
 ## Edit Drools rules with Codel
 

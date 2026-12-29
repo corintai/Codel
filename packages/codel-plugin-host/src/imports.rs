@@ -125,7 +125,7 @@ pub(super) fn materialize(
                             | "snapshot"
                             | "source-map.json"
                             | "review-report.json"
-                            | "bindings.yaml"
+                            | "resources.yaml"
                             | "cases.json"
                     )
                 ),
@@ -137,7 +137,7 @@ pub(super) fn materialize(
             .add(
                 &name,
                 &docs,
-                optional(&dir.join("bindings.yaml"))?.as_deref(),
+                optional(&dir.join("resources.yaml"))?.as_deref(),
                 optional(&dir.join("cases.json"))?.as_deref(),
             )
             .with_context(|| format!("Invalid policy {id}"))?;

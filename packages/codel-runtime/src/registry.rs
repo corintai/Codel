@@ -9,7 +9,7 @@ pub use catalog::ResourceCatalog;
 pub(super) fn asset_kind(cap: Capability) -> &'static str {
     catalog::kind_of(cap)
 }
-pub(super) use config::Bindings;
+pub(super) use config::ResourceDocument;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, serde::Serialize)]
 pub enum Capability {
@@ -256,7 +256,7 @@ impl Registry {
     }
 }
 
-impl RuntimeConfig {
+impl ResourceConfig {
     /// Intersect deployment capabilities with a host allowlist in Runtime::load_with.
     /// Repeated calls can only remove grants.
     pub fn restrict_capabilities(&mut self, name: &str, allowed: &[Capability]) -> Result<()> {

@@ -221,7 +221,7 @@ codel repo list imported
 codel compile --offline --policy imported/policies/xiatiao-10
 ```
 
-Codel creates `policies/<adapter>-<id>/`, `config/` and `test/`. Bindings
+Codel creates `policies/<adapter>-<id>/`, `config/` and `test/`. Resources
 and test cases use the same set ID when supplied. The index
 `.codel/imports/policies.json` maps source IDs to `policy_set` names and
 lists each entry's `read_only` flag. Preserve the entire hidden directory,

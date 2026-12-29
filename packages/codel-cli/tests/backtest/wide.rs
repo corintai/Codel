@@ -1,5 +1,22 @@
 use super::*;
 
+fn resources(root: &Path, name: &str) -> std::path::PathBuf {
+    let config = example().join(format!("../../config/{name}/resources.yaml"));
+    let doc = codel::ResourceConfig::decode_yaml(&fs::read(config).unwrap()).unwrap();
+    let path = root.join(format!("{name}.json"));
+    fs::write(&path, doc.to_string()).unwrap();
+    path
+}
+
+fn provider<'a>(doc: &'a mut Value, section: &str, name: &str) -> &'a mut Value {
+    doc["provider"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|p| p[section].get(name).is_some())
+        .unwrap()
+}
+
 fn run(root: &Path, policy: &Path, out: &str, flags: &[&str], status: i32) -> Value {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codel"));
     cmd.current_dir(root)
@@ -19,7 +36,7 @@ fn run(root: &Path, policy: &Path, out: &str, flags: &[&str], status: i32) -> Va
 }
 
 #[test]
-fn csv_archives_original_bytes_and_replays_without_input_or_bindings() {
+fn csv_archives_original_bytes_and_replays_without_input_or_resources() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let p = root.join("policy");
@@ -442,7 +459,7 @@ fn csv_catalog_projection_preserves_identity_in_both_directions() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let policy = example().with_file_name(name);
-        let catalog = example().join(format!("../../config/{name}/catalog.json"));
+        let catalog = resources(root, name);
         let cat = catalog.to_str().unwrap();
         fs::write(root.join("samples.CSV"), csv).unwrap();
         run(root, &policy, "base", &["--save-baseline"], 0);
@@ -453,7 +470,7 @@ fn csv_catalog_projection_preserves_identity_in_both_directions() {
             &[
                 "--baseline-run",
                 "base",
-                "--catalog",
+                "--resources",
                 cat,
                 "--output-format",
                 "jsonl",
@@ -467,7 +484,7 @@ fn csv_catalog_projection_preserves_identity_in_both_directions() {
             &[
                 "--baseline",
                 policy.to_str().unwrap(),
-                "--baseline-catalog",
+                "--baseline-resources",
                 cat,
                 "--output-format",
                 "jsonl",
@@ -482,22 +499,14 @@ fn csv_catalog_projection_preserves_identity_in_both_directions() {
     }
 }
 
-fn refresh_test_catalog(catalog: &mut Value) {
-    let mut groups = catalog.as_object().unwrap().clone();
-    groups.remove("revision");
-    let version = groups.remove("schema_version").unwrap();
-    let bytes = serde_json::to_vec(&(version, groups)).unwrap();
-    catalog["revision"] = json!(format!("{:x}", Sha256::digest(bytes)));
-}
-
 #[test]
 fn csv_does_not_merge_conflicting_bound_list_modes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let original = example().join("../../config/fraud/catalog.json");
+    let original = resources(root, "fraud");
     let mut catalog = read(&original);
-    catalog["lists"]["flagged_payout_instruments"]["match_type"] = json!("PREFIX");
-    refresh_test_catalog(&mut catalog);
+    provider(&mut catalog, "lists", "flagged_payout_instruments")["lists"]
+        ["flagged_payout_instruments"]["match_type"] = json!("PREFIX");
     fs::write(root.join("prefix.json"), catalog.to_string()).unwrap();
     fs::write(root.join("samples.CSV"), concat!(
         "id,as_of,operation,account_id,instrument,graph.fraud_account_links,list.flagged_payout_instruments,feature.devices\n",
@@ -507,7 +516,7 @@ fn csv_does_not_merge_conflicting_bound_list_modes() {
         root,
         example(),
         "base",
-        &["--save-baseline", "--catalog", original.to_str().unwrap()],
+        &["--save-baseline", "--resources", original.to_str().unwrap()],
         0,
     );
     run(
@@ -517,7 +526,7 @@ fn csv_does_not_merge_conflicting_bound_list_modes() {
         &[
             "--baseline-run",
             "base",
-            "--catalog",
+            "--resources",
             "prefix.json",
             "--output-format",
             "jsonl",
@@ -546,7 +555,7 @@ fn csv_catalog_checks_skipped_columns_and_numeric_bounds() {
         ("fraud", "service.transfer_identity.verify.status", "", 1),
     ] {
         let p = example().with_file_name(name);
-        let catalog = example().join(format!("../../config/{name}/catalog.json"));
+        let catalog = resources(root, name);
         fs::write(
             root.join("samples.CSV"),
             format!("id,as_of,{header}\na,1,{cell}\n"),
@@ -556,7 +565,7 @@ fn csv_catalog_checks_skipped_columns_and_numeric_bounds() {
             root,
             &p,
             "bad",
-            &["--catalog", catalog.to_str().unwrap()],
+            &["--resources", catalog.to_str().unwrap()],
             1,
         );
         assert_eq!(e["code"], "E_DATASET");
@@ -571,7 +580,7 @@ fn csv_catalog_checks_skipped_columns_and_numeric_bounds() {
                 &[
                     "--baseline-run",
                     "base",
-                    "--catalog",
+                    "--resources",
                     catalog.to_str().unwrap(),
                 ],
                 1,
@@ -879,12 +888,12 @@ fn csv_resolves_dotted_resource_ids_and_rejects_ambiguous_headers() {
         Some("risk.records.income"),
     );
     fs::write(&csv, INCOME_CSV.replace("borrower_records", "risk.records")).unwrap();
-    let mut catalog = read(&example().join("../../config/risk/catalog.json"));
-    let service = catalog["services"]["borrower_records"].take();
-    catalog["services"] = json!({"risk": service, "risk.records": service});
-    refresh_test_catalog(&mut catalog);
+    let mut catalog = read(&resources(root, "risk"));
+    let http = provider(&mut catalog, "services", "borrower_records");
+    let service = http["services"]["borrower_records"].take();
+    http["services"] = json!({"risk": service, "risk.records": service});
     fs::write(root.join("cat.json"), catalog.to_string()).unwrap();
-    let cat = ["--catalog", "cat.json", "--output-format", "jsonl"];
+    let cat = ["--resources", "cat.json", "--output-format", "jsonl"];
     for (out, flags) in [("bound", cat.as_slice()), ("unbound", JSONL)] {
         run(root, Path::new("long"), out, flags, 0);
         let row = read(&root.join(out).join("decisions.jsonl"));
@@ -917,11 +926,14 @@ fn csv_service_identity_ignores_another_unused_operation() {
     report_policy(root, "old", service, None);
     report_policy(root, "new", service, Some("borrower_records.credit"));
     fs::write(root.join("samples.CSV"), INCOME_CSV).unwrap();
-    let catalog = example().join("../../config/risk/catalog.json");
+    let catalog = resources(root, "risk");
     let cat = catalog.to_str().unwrap();
     for (out, flags) in [
         ("unbound", vec![]),
-        ("bound", vec!["--catalog", cat, "--baseline-catalog", cat]),
+        (
+            "bound",
+            vec!["--resources", cat, "--baseline-resources", cat],
+        ),
     ] {
         run(
             root,
@@ -950,11 +962,10 @@ fn csv_lookup_rechecks_bound_responses_after_a_catalog_change() {
         &rules,
         "name: example\nfields: {subject: {type: STRING, required: true}}",
     );
-    let original = example().join("../../config/risk/catalog.json");
+    let original = resources(root, "risk");
     let mut catalog = read(&original);
-    catalog["feature_sources"]["borrower_profiles"]["fields"]["credit_points"]["type"] =
-        json!("STRING");
-    refresh_test_catalog(&mut catalog);
+    provider(&mut catalog, "feature_sources", "borrower_profiles")["feature_sources"]
+        ["borrower_profiles"]["fields"]["credit_points"]["type"] = json!("STRING");
     fs::write(root.join("new.json"), catalog.to_string()).unwrap();
     fs::write(
         root.join("samples.CSV"),
@@ -968,9 +979,9 @@ fn csv_lookup_rechecks_bound_responses_after_a_catalog_change() {
         &[
             "--baseline",
             "p",
-            "--baseline-catalog",
+            "--baseline-resources",
             original.to_str().unwrap(),
-            "--catalog",
+            "--resources",
             "new.json",
             "--output-format",
             "jsonl",
@@ -991,13 +1002,13 @@ fn csv_service_checks_changed_catalog_on_each_side() {
     let policy = Path::new("old");
     report_policy(root, "old", "service: borrower_records.income", None);
     fs::write(root.join("samples.CSV"), INCOME_CSV).unwrap();
-    let original = example().join("../../config/risk/catalog.json");
+    let original = resources(root, "risk");
     let cat = original.to_str().unwrap();
     run(
         root,
         policy,
         "base",
-        &["--save-baseline", "--catalog", cat],
+        &["--save-baseline", "--resources", cat],
         0,
     );
     for (out, field, ty) in [
@@ -1005,9 +1016,9 @@ fn csv_service_checks_changed_catalog_on_each_side() {
         ("changed", "monthly", "STRING"),
     ] {
         let mut catalog = read(&original);
-        catalog["services"]["borrower_records"]["operations"]["income"]["response"][field] =
+        provider(&mut catalog, "services", "borrower_records")["services"]["borrower_records"]
+            ["operations"]["income"]["response"][field] =
             json!({"type":ty,"description":"New contract"});
-        refresh_test_catalog(&mut catalog);
         fs::write(root.join("new.json"), catalog.to_string()).unwrap();
         run(
             root,
@@ -1016,7 +1027,7 @@ fn csv_service_checks_changed_catalog_on_each_side() {
             &[
                 "--baseline-run",
                 "base",
-                "--catalog",
+                "--resources",
                 "new.json",
                 "--output-format",
                 "jsonl",
@@ -1036,9 +1047,9 @@ fn csv_service_checks_changed_catalog_on_each_side() {
         &[
             "--baseline",
             "old",
-            "--baseline-catalog",
+            "--baseline-resources",
             "new.json",
-            "--catalog",
+            "--resources",
             cat,
             "--output-format",
             "jsonl",
@@ -1056,9 +1067,9 @@ fn csv_service_checks_changed_catalog_on_each_side() {
         &[
             "--baseline",
             "old",
-            "--baseline-catalog",
+            "--baseline-resources",
             cat,
-            "--catalog",
+            "--resources",
             "new.json",
         ],
         1,
@@ -1072,7 +1083,7 @@ fn csv_service_checks_every_supplied_field_and_changed_operations() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let risk = example().with_file_name("risk");
-    let catalog = example().join("../../config/risk/catalog.json");
+    let catalog = resources(root, "risk");
     let cat = catalog.to_str().unwrap();
     fs::write(
         root.join("samples.CSV"),
@@ -1082,7 +1093,7 @@ fn csv_service_checks_every_supplied_field_and_changed_operations() {
         ),
     )
     .unwrap();
-    let e = run(root, &risk, "bad", &["--catalog", cat], 1);
+    let e = run(root, &risk, "bad", &["--resources", cat], 1);
     assert_eq!(e["column"], 5);
     assert_eq!(e["line"], 2);
 
@@ -1098,7 +1109,7 @@ fn csv_service_checks_every_supplied_field_and_changed_operations() {
         &[
             "--baseline-run",
             "raw",
-            "--catalog",
+            "--resources",
             cat,
             "--output-format",
             "jsonl",
@@ -1112,7 +1123,7 @@ fn csv_service_checks_every_supplied_field_and_changed_operations() {
         root,
         Path::new("old"),
         "base",
-        &["--save-baseline", "--catalog", cat],
+        &["--save-baseline", "--resources", cat],
         0,
     );
     run(
@@ -1133,9 +1144,9 @@ fn csv_number_aggregates_respect_saved_types_and_identify_type_only_changes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let policy = Path::new("p");
-    let mut catalog = read(&example().join("../../config/risk/catalog.json"));
-    catalog["feature_sources"]["loan_repayments"]["fields"]["days_late"]["type"] = json!("NUMBER");
-    refresh_test_catalog(&mut catalog);
+    let mut catalog = read(&resources(root, "risk"));
+    provider(&mut catalog, "feature_sources", "loan_repayments")["feature_sources"]
+        ["loan_repayments"]["fields"]["days_late"]["type"] = json!("NUMBER");
     fs::write(root.join("cat.json"), catalog.to_string()).unwrap();
     let rules = SIMPLE.replace(
         "results: {outcome: APPROVE}",
@@ -1166,7 +1177,7 @@ e,5,user,"{""aggregate"":""MAX"",""value"":5,""timestamp"":""occurred_at"",""inp
         &[
             "--baseline-run",
             "base",
-            "--catalog",
+            "--resources",
             "cat.json",
             "--output-format",
             "jsonl",
@@ -1187,7 +1198,7 @@ e,5,user,"{""aggregate"":""MAX"",""value"":5,""timestamp"":""occurred_at"",""inp
         &[
             "--baseline",
             "p",
-            "--baseline-catalog",
+            "--baseline-resources",
             "cat.json",
             "--output-format",
             "jsonl",

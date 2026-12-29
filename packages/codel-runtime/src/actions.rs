@@ -161,7 +161,7 @@ impl DeliveryProvider {
     }
 }
 
-impl RuntimeConfig {
+impl ResourceConfig {
     fn delivery_provider(&self, action: &str, id: &str) -> Result<&DeliveryProvider> {
         if let Some(grants) = &self.action_grants {
             if !grants
@@ -461,7 +461,7 @@ fn message(
     Ok(body)
 }
 
-impl RuntimeConfig {
+impl ResourceConfig {
     /// Inspect delivery without resolving endpoints, opening connectors or writing a journal.
     pub fn simulate_actions(path: &Path, p: &Program, decision: &V) -> Result<V> {
         Self::from_file(path)?.simulate_bound_actions(p, decision)

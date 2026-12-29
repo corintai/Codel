@@ -289,7 +289,7 @@ cache keys, runtime reuse, limits and automatic shutdown.
 To inspect SQL, Redis, graph and HTTP endpoint declarations locally, run
 
 ```sh
-codel catalog check --plan --bindings examples/config/fraud/bindings.yaml
+codel catalog check --plan --resources examples/config/fraud/resources.yaml
 ```
 
 The plan reports provider IDs, endpoint fields, variable names, logical
@@ -298,19 +298,19 @@ endpoint has a null variable. The plan never resolves variables, prints
 endpoint values, contacts providers or publishes a Catalog. It requires
 an explicit file and cannot be combined with `--provider`.
 
-Run `catalog check` against trusted Resource Bindings when configuring a deployment.
+Run `catalog check` against trusted resource configuration when configuring a deployment.
 The CLI and SDK start without this probe. Refresh, compilation and fixture
 tests remain offline.
 
 ```sh
 codel catalog check
-codel catalog check --bindings examples/config/fraud/bindings.yaml --provider scenario_sqlite
+codel catalog check --resources examples/config/fraud/resources.yaml --provider scenario_sqlite
 ```
 
-The first command reads `bindings.yaml` from the [runtime home](#runtime-home-and-resource-catalog).
+The first command reads `resources.yaml` from the [runtime home](#runtime-home-and-resource-catalog).
 The second needs only the SQLite database at `CORINT_SCENARIO_DB`.
-Use the provider ID from `bindings.yaml`. No existing catalog or policy is
-required. The command leaves `catalog.json` unchanged.
+Use the provider ID from `resources.yaml`. No existing catalog or policy is
+required.
 
 The default check requires every SQL provider with feature sources or lists.
 Use `--provider ID` when only one database is available. A successful report
@@ -323,9 +323,9 @@ compatibility and the limits of metadata checks.
 
 ## Runtime home and Resource Catalog
 
-Resource Bindings map resource IDs to providers. The default filename is
-`bindings.yaml`. For live `execute` and `explain`, an explicit `--bindings FILE` wins. Otherwise
-policies with external reads or State use `bindings.yaml` from the first
+Resource configuration maps resource IDs to providers. The default filename is
+`resources.yaml`. For live `execute` and `explain`, an explicit `--resources FILE` wins. Otherwise
+policies with external reads or State use `resources.yaml` from the first
 applicable root in this order.
 
 1. `--home DIR`
@@ -333,33 +333,48 @@ applicable root in this order.
 3. `~/.corint/codel/`
 
 An invalid or missing selected file fails the request. The CLI no longer
-discovers a policy's sibling `bindings.yaml`. To migrate, pass its path with
-`--bindings` or move it and any relative assets to a trusted runtime home.
+discovers a policy's sibling `resources.yaml`. To migrate, pass its path with
+`--resources` or move it and any relative assets to a trusted runtime home.
 Use only policies authorized to use that home's providers.
 SQL queries and Redis lookups resolve URL variables on first use.
 Unused query sources need no connection credentials. Facts-only
-execution skips ambient bindings. Action simulation, dispatch and recovery
-still require explicit binding paths. Fixtures, compilation and replay
-never open live connections.
+execution skips ambient configuration.
 
-The operator runs `codel catalog init` once to create an empty bindings file
-without overwriting an existing one. This is independent of `codel init`,
+`--resources FILE` selects one resource file. The command and mode determine
+how Codel uses it.
+
+| Command or mode | Use of the resource file |
+| --- | --- |
+| `compile`, `lint`, `test` with fixtures, `replay` | Check contracts in memory without opening providers. |
+| `execute` or `explain` with `--offline` or `--fixture` | Check contracts and evaluate with fixture replies or no providers. |
+| `execute --action-mode SIMULATE` | Require the file for contract checks and routing. Return a plan without sending or writing a delivery journal. |
+| Live `execute` or `explain` | Use configured providers. Evaluation can commit State. |
+| `execute --action-mode DISPATCH`, `deliver-record`, `recover-actions` | Require both `--resources FILE` and `--journal PATH` for real delivery. |
+| `reverify` | Call the configured model using recorded inputs. |
+
+The operator runs `codel catalog init` once to create an empty `resources.yaml`
+without overwriting an existing one. The JSON result gives the path in
+`resources`. This is independent of `codel init`,
 which creates a policy. Put each resource or Action destination's
-[logical contract](../runtime/bindings.md#logical-contracts) in its binding.
-See [Catalog migration](../runtime/catalog.md#migrate-bindings-and-snapshots) before refreshing an older snapshot.
-Use `test --catalog` to check signatures without opening connectors.
+[logical contract](../runtime/resources.md#logical-contracts) in its binding.
+Rename existing `bindings.yaml` files to `resources.yaml` in place. Update any explicit paths.
+See [Catalog migration](../runtime/catalog.md#migrate-resource-configuration-and-snapshots) for older snapshots.
 
-`catalog list`, `search`, `describe` and `export` derive the current catalog
-from trusted bindings without opening connections. They create or atomically
-replace the runtime home's `catalog.json` if it is missing, invalid, from an
-older schema or has a different public revision. A credential-only change
-leaves the file untouched. Missing or invalid bindings fail the command and
-leave the previous snapshot intact.
+For a standalone record, pass the configuration that produced its recorded
+revision. A [Playground replay package](../guides/playground-export.md)
+includes its frozen contracts and loads them automatically.
 
-`catalog refresh --bindings FILE` records the absolute source path in the
-home's private `.catalog-source.json` for subsequent catalog reads. Run
-`catalog refresh` without that option to switch back to the home's
-`bindings.yaml`. Live execution always uses its own bindings selection.
+`catalog list`, `search`, `describe` and `export` read the current resource
+configuration each time. Pass `--resources FILE` for one query, including
+offline. Otherwise these commands use the runtime home. No command
+automatically creates or refreshes a home Catalog file.
+The `--resources` option reads a trusted `ResourceConfig` in YAML or JSON.
+Passing the public JSON snapshot from `catalog export` fails with `E_BINDING`.
+
+For a persistent source override, `catalog refresh --resources FILE` validates
+the configuration and stores only its absolute path in the home's private
+`.catalog-source.json`. Run `catalog refresh` without that option to select
+the home's `resources.yaml` again. Live execution uses its own selection.
 
 The exported snapshot groups inline signatures by logical ID.
 For example, `catalog describe borrower_profiles` returns the body of
@@ -369,29 +384,27 @@ and check the type and units in
 Use `catalog search` to find text in resource or field descriptions and
 `catalog describe` to inspect the [published fields](../examples.md#domain-policies).
 
-For the device example, create a temporary catalog from the supplied bindings.
+Check the device example directly and optionally export a portable snapshot.
 
 ```sh
-home=$(mktemp -d)
-codel catalog refresh --home "$home" --bindings packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml
-codel catalog list --home "$home"
-codel catalog search "device" --home "$home"
-codel catalog describe flagged_devices --home "$home"
-codel catalog export --home "$home" --output "$home/snapshot.json"
-codel compile -p packages/codel-sdk-python/examples/runtime-home/policy --catalog "$home/snapshot.json"
-codel test -p packages/codel-sdk-python/examples/runtime-home/policy --catalog "$home/snapshot.json"
+resources=packages/codel-sdk-python/examples/runtime-home/config/resources.yaml
+policy=packages/codel-sdk-python/examples/runtime-home/policy
+codel catalog list --offline --resources "$resources"
+codel catalog search "device" --offline --resources "$resources"
+codel catalog describe flagged_devices --offline --resources "$resources"
+codel compile --offline -p "$policy" --resources "$resources"
+codel test --offline -p "$policy" --resources "$resources"
+snapshot=$(mktemp -d)/snapshot.json
+codel catalog export --offline --resources "$resources" --output "$snapshot"
 ```
 
-When `--catalog FILE` names the active runtime home's `catalog.json`, both
-`compile` and `test` refresh it on demand, including in daemon mode.
-Other files are frozen snapshots and can be checked offline. Export prints JSON
-if you omit `--output` and refuses to overwrite files. See the
-[complete example](../examples.md#one-policy-with-file-and-database-bindings)
+Export prints JSON if you omit `--output` and refuses to overwrite files. See the
+[complete example](../examples.md#one-policy-with-file-and-database-configuration)
 and [catalog checks](../runtime/catalog.md#resource-catalog).
-Both `compile --catalog` and `test --catalog` return `catalog_revision` on
+With `--resources`, `compile` and `test` return `catalog_revision` on
 success. Missing or incompatible contracts fail with `E_BINDING` before
 fixture execution. Offline checks cannot verify endpoint behavior.
-Without `--catalog`, compilation and fixture tests work without a runtime home.
+Without `--resources`, compilation and fixture tests skip resource contract checks.
 
 ## Start a policy
 
@@ -441,11 +454,14 @@ bundled examples. Export requires a new or empty directory and
 exits without starting a server. Use `--repo my-lab` to explore your copy.
 
 The four source options are mutually exclusive. For a single policy,
-`--entry` and `--input` name files under the policy root. Explicit `--catalog`
+`--entry` and `--input` name files under the policy root. Explicit `--resources`
 and `--fixture` paths resolve from the calling directory. A policy uses the
-same Registry, imports and input schema as the CLI. A repository looks for
-`config/<id>/catalog.json` or projects a public Catalog from bindings.
-A conflicting snapshot blocks loading. The browser never receives bindings.
+same Registry, imports and input schema as the CLI. A repository reads
+`config/<id>/resources.yaml`. The browser displays the original resource file
+as read-only text, including comments and literal connection settings. Use
+environment variable placeholders for secrets. The viewer leaves them unexpanded.
+Exported examples carry only the public resource contracts inside
+`test/<id>/cases.json` for offline use.
 
 Put these optional files beside the Registry or under `test/<id>/` in a
 repository.
@@ -459,7 +475,7 @@ repository.
   named variants. Without a request you can enter one in a blank editor.
   An absent expectation is never counted as a pass.
 
-The server listens on 127.0.0.1. Port 3200 falls back to a free port when
+The server listens on 127.0.0.1. Port 3220 falls back to a free port when
 busy. An explicit busy port fails. Use the private launch URL printed by
 the CLI. Session credentials expire when the process exits. For local projects,
 open **View policy** beside the scenario, then choose **Reload project**.
@@ -498,8 +514,8 @@ actions against isolated HTTP and Kafka endpoints. The legacy
 `--examples --live` command opens the same library. See the
 [simulator guide](../guides/quickstart.md#codel-playground).
 
-Trusted projects can use `codel playground --live --repo ./lab` with bindings
-for each policy set, or `codel playground --live -p ./loan --bindings ./bindings.yaml`.
+Trusted projects can use `codel playground --live --repo ./lab` with resource files
+for each policy set, or `codel playground --live -p ./loan --resources ./resources.yaml`.
 Only open trusted test configurations. A manual live run can read connected
 services and commit State. Use a disposable store. Actions are planned by
 default. Adding `--allow-delivery` enables the separate **Run and deliver**
@@ -514,19 +530,19 @@ See [export and replay](../guides/playground-export.md) for downloads.
 Use `check` to validate an entire directory or an in-progress set of sources.
 It checks YAML and CDL files and follows references when a registry is present.
 An optional `input-schema.yaml` enables input contract checks. The command
-skips deployment bindings at the root and nested independent policy sets.
+skips the root resource configuration and nested independent policy sets.
 It rejects links and never runs a policy. Use `validate` to check only the
 entry file or `compile` when you need a complete executable policy.
 
 ```sh
 codel check --offline --policy examples/policies/risk
-codel catalog project --offline < examples/config/risk/bindings.yaml
+codel catalog project --offline < examples/config/risk/resources.yaml
 ```
 
 The check report contains `valid`, `sources`, `references_checked`,
 `input_schema_checked`, `execution_checked`, `revision` and `diagnostics`.
 Read JSON from stdout on success and stderr on validation failure.
-`catalog project` reads up to 4 MiB of trusted bindings YAML on stdin and
+`catalog project` reads up to 4 MiB of trusted resource YAML on stdin and
 prints only the public catalog. It leaves the runtime home unchanged and
 opens no connectors.
 
@@ -544,12 +560,16 @@ A repository contains `config/`, a nonempty `policies/` and optionally `test/`.
 Each `policies/<id>/` directory needs one Registry (`registry.yaml`,
 `registry.yml` or `registry.cdl`) and `input-schema.yaml`. Use up to 64 ASCII
 letters, digits, underscores or hyphens for the ID. Keep these trees free of
-symbolic links. Place optional bindings in `config/<id>/bindings.yaml` and
+symbolic links. Place optional resource configuration in `config/<id>/resources.yaml` and
 test groups in `test/<id>/cases.json`.
 
 The Rust SDK exposes the same checks through `codel::PolicyRepository::open`
 with the runtime feature enabled. Validation compiles each set and checks
-local resource catalogs offline. The list command emits the validated paths
+each local `resources.yaml` offline. When `cases.json` includes
+`resource_contracts`, validation also checks the frozen Catalog's version,
+revision and compatibility with the policy. This check runs independently
+of the local configuration, including in a Playground export that has no
+resource file. The list command emits the validated paths
 as JSON. Individual authoring commands still accept a policy directory.
 
 ## Run an offline provider example
@@ -577,11 +597,11 @@ codel replay -p "$p" --record example-record.json
 For `execute` and `explain`, select synthetic replies explicitly. Omitting
 `--fixture-case` runs the baseline. A missing reply or an unknown case
 fails the command. See the [fixture format](../examples.md#run-the-examples-locally).
-An execution without `--fixture` follows normal runtime binding rules.
+Without `--fixture`, use `--offline` to prevent live reads and State commits.
 
 ## Preview Action delivery
 
-Use `execute --action-mode SIMULATE` with the trusted delivery bindings to
+Use `execute --action-mode SIMULATE --resources FILE` to
 inspect an offline plan. The default `RETURN_ONLY` can still commit State.
 Standalone `DISPATCH` creates a new execution on every invocation. Use
 `action-status` or `recover-actions` with the saved `--execution-id` and journal
@@ -597,7 +617,7 @@ Run these commands from a Codel checkout with a compiled CLI on PATH.
 policy=examples/policies/risk
 data="$PWD/examples/test/risk/risk-pricing"
 codel fmt --policy "$policy" --check
-codel fmt --bindings examples/config/risk/bindings.yaml --check
+codel fmt --resources examples/config/risk/resources.yaml --check
 codel lint --policy "$policy"
 codel test --policy "$policy" -f "$data/request.json" --expected "$data/expected.json" --coverage
 codel diff --policy "$policy" --against ./candidate --facts requests.json
@@ -605,10 +625,9 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 ```
 
 - `fmt --check` lists pending changes and exits nonzero without writing.
-  `fmt` formats the policy, input contract and local YAML Catalog. Add
-  `--include-bindings` for legacy policy-local bindings. To format just one
-  file, use `fmt --bindings FILE` or `fmt --catalog FILE`. These commands
-  leave the runtime home's `catalog.json` untouched.
+  `fmt` formats the policy and input contract. Add `--include-resources`
+  to include a policy-local `resources.yaml`. To format just one
+  file, use `fmt --resources FILE`.
 - Review formatting changes before committing. The formatter quotes
   ambiguous YAML, rewrites logical guards in evaluation order and can
   rewrite array membership tests. It preserves comments, so quote

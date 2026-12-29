@@ -121,14 +121,13 @@ export default function ResourcesPage({ catalog, unavailable, indexes, selected,
             t("Docker · starts on demand", "Docker · 按需启动")}</p>
         </div>
         <section className="panel resource-section">
-          <h2>{t("Bindings and schemas", "资源绑定与结构")}</h2>
+          <h2>{t("Resources and schemas", "资源与结构")}</h2>
           {samplesFailed && driver === "sqlite" && <DesignAlert danger>
             {t("Could not load the original sample rows.", "无法加载原始示例数据。")}
             <DesignButton onClick={() => retry(n => n + 1)}>{t("Retry", "重试")}</DesignButton>
           </DesignAlert>}
-          {resources.map((id, i) => <div className="binding-row" key={id}>
-            <div className="tools"><Source to={"binding." + id}><code>{id}</code></Source>
-              {index.symbols.has(id) && <Source to={id}>{t("Catalog", "资源目录")}</Source>}</div>
+          {resources.map((id, i) => <div className="resource-row" key={id}>
+            <div className="tools"><Source to={id}><code>{id}</code></Source></div>
             {index.schemas.has(id) && <details><summary>{t("Schema", "结构")}</summary>
               <JsonBlock compact source={pretty(index.schemas.get(id))} label={t("Schema", "结构") + " · " + id}/></details>}
             {driver === "sqlite" && samples[keys[i]] && <details><summary>{t("Original rows", "原始数据")} · {keys[i]}</summary>
@@ -155,9 +154,9 @@ export default function ResourcesPage({ catalog, unavailable, indexes, selected,
       <SessionBar session={session} busy={busy}/>
     </div>
     {!!unavailable.length && <DesignAlert danger>
-      {t(`Could not load provider bindings for ${unavailable.map(domainName).join(", ")}.`,
-        `${unavailable.map(domainName).join("、")}的提供方绑定加载失败。`)}
-      <DesignButton onClick={refresh}>{t("Reload bindings", "重新加载绑定")}</DesignButton>
+      {t(`Could not load resources for ${unavailable.map(domainName).join(", ")}.`,
+        `${unavailable.map(domainName).join("、")}的资源加载失败。`)}
+      <DesignButton onClick={refresh}>{t("Reload resources", "重新加载资源")}</DesignButton>
     </DesignAlert>}
     <div className="resource-grid">
       <section className="provider-list panel">

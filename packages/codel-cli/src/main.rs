@@ -41,7 +41,7 @@ type Report = Result<Value, Box<dyn std::error::Error>>;
     after_help = "Getting started:\n  codel init --policy demo\n  codel test --policy demo\n  codel execute --policy demo\n\nRun 'codel <COMMAND> --help' for command options."
 )]
 struct Cli {
-    /// Runtime directory for the Resource Catalog and live execution (defaults to CODEL_HOME or ~/.corint/codel).
+    /// Runtime directory for resources.yaml and live execution (defaults to CODEL_HOME or ~/.corint/codel).
     #[arg(long, global = true, value_name = "DIR")]
     home: Option<PathBuf>,
     /// Run in this process without starting or contacting a daemon.
@@ -132,9 +132,9 @@ enum Command {
     Compile {
         #[command(flatten)]
         policy: PolicyArgs,
-        /// Check a snapshot. The runtime home catalog refreshes automatically.
+        /// Check contracts directly from resources.yaml without connecting to providers.
         #[arg(long, value_name = "FILE")]
-        catalog: Option<PathBuf>,
+        resources: Option<PathBuf>,
     },
     /// Run a policy on a request and print the decision.
     Execute {
@@ -146,19 +146,16 @@ enum Command {
         /// Read a synthetic fixture suite or an exact observation array.
         #[arg(long)]
         fixture: Option<PathBuf>,
-        /// Resolve offline types and event times from this Catalog snapshot.
-        #[arg(long, requires = "fixture", value_name = "FILE")]
-        catalog: Option<PathBuf>,
+        /// Select resources.yaml for live execution or offline contract checks.
+        #[arg(long, value_name = "FILE")]
+        resources: Option<PathBuf>,
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
         /// Reject conflicting replies for identical calls in an observation array.
         #[arg(long, requires = "fixture", conflicts_with = "fixture_case")]
         strict_evidence: bool,
-        /// Load trusted Resource Bindings from a YAML or JSON file.
-        #[arg(long)]
-        bindings: Option<PathBuf>,
-        /// DISPATCH requires explicit bindings and a journal. SIMULATE never opens providers.
+        /// DISPATCH requires --resources and --journal. SIMULATE never opens providers.
         #[arg(long, value_enum, default_value = "RETURN_ONLY")]
         action_mode: ActionMode,
         /// Optional host idempotency key. Without one each DISPATCH starts a new execution.
@@ -171,8 +168,8 @@ enum Command {
     DeliverRecord {
         #[command(flatten)]
         policy: PolicyArgs,
-        #[arg(long)]
-        bindings: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        resources: PathBuf,
         #[arg(long)]
         record: PathBuf,
         #[arg(long)]
@@ -193,8 +190,8 @@ enum Command {
         /// Standalone execution ID or host request ID.
         #[arg(long, visible_alias = "execution-id")]
         request_id: String,
-        #[arg(long)]
-        bindings: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        resources: PathBuf,
     },
     /// Compare decisions with expected results.
     Test {
@@ -203,7 +200,7 @@ enum Command {
         /// Run a trusted examples directory's test/run.py with live, disposable providers.
         /// Set --policy to the domain name, e.g. fraud.
         #[arg(long, value_name = "DIR", requires = "root",
-              conflicts_with_all = ["offline", "fixture", "expected", "catalog", "coverage", "entry",
+              conflicts_with_all = ["offline", "fixture", "expected", "resources", "coverage", "entry",
                                     "input", "facts", "as_of", "evidence", "with_revision", "home"])]
         examples: Option<PathBuf>,
         /// Select an example Pipeline (repeatable).
@@ -221,9 +218,9 @@ enum Command {
         /// Include rule and branch coverage in the report.
         #[arg(long)]
         coverage: bool,
-        /// Check a snapshot before running cases. The home catalog refreshes automatically.
+        /// Check contracts directly from resources.yaml without connecting to providers.
         #[arg(long, value_name = "FILE")]
-        catalog: Option<PathBuf>,
+        resources: Option<PathBuf>,
     },
     /// Explain a decision and optionally save a replay record.
     Explain {
@@ -236,7 +233,7 @@ enum Command {
         #[arg(long, conflicts_with = "fixture")]
         response: bool,
         /// Include projected provider payloads for optional delivery. Does not send.
-        #[arg(long, requires_all=["profile","response","bindings"])]
+        #[arg(long, requires_all=["profile","response","resources"])]
         plan_actions: bool,
         /// Save private diagnostics on evaluation failure. Exit status remains nonzero.
         #[arg(long, requires = "profile")]
@@ -247,18 +244,15 @@ enum Command {
         /// Read a synthetic fixture suite or an exact observation array.
         #[arg(long)]
         fixture: Option<PathBuf>,
-        /// Resolve offline types and event times from this Catalog snapshot.
-        #[arg(long, requires = "fixture", value_name = "FILE")]
-        catalog: Option<PathBuf>,
+        /// Select resources.yaml for live execution or offline contract checks.
+        #[arg(long, value_name = "FILE")]
+        resources: Option<PathBuf>,
         /// Select a named case in a fixture suite (defaults to its baseline).
         #[arg(long, requires = "fixture")]
         fixture_case: Option<String>,
         /// Reject conflicting replies for identical calls in an observation array.
         #[arg(long, requires = "fixture", conflicts_with = "fixture_case")]
         strict_evidence: bool,
-        /// Load trusted Resource Bindings from a YAML or JSON file.
-        #[arg(long, conflicts_with = "fixture")]
-        bindings: Option<PathBuf>,
     },
     /// Replay a saved decision using recorded observations.
     Replay {
@@ -267,9 +261,9 @@ enum Command {
         /// Read the record from this path, relative to the working directory.
         #[arg(long)]
         record: PathBuf,
-        /// Use the exact offline Catalog snapshot supplied when recording.
+        /// Check contracts directly from resources.yaml without connecting to providers.
         #[arg(long, value_name = "FILE")]
-        catalog: Option<PathBuf>,
+        resources: Option<PathBuf>,
     },
     /// Recheck frozen HTTP model inputs against the recorded outputs.
     Reverify {
@@ -277,14 +271,14 @@ enum Command {
         policy: PolicyArgs,
         #[arg(long)]
         record: PathBuf,
-        #[arg(long)]
-        bindings: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        resources: PathBuf,
         #[arg(long, default_value_t = 0.0)]
         atol: f64,
         #[arg(long, default_value_t = 0.0)]
         rtol: f64,
     },
-    /// Format policy files, the input schema and local Resource Catalog YAML.
+    /// Format policy files and the input schema. Resource files require explicit selection.
     ///
     /// Separate policy sections and entries with blank lines, expand inline
     /// declarations and verify that parsed values stay the same. Separate
@@ -293,20 +287,17 @@ enum Command {
     Fmt {
         #[command(flatten)]
         policy: PolicyArgs,
-        /// Also format a legacy bindings.yaml beside the Registry.
+        /// Also format resources.yaml beside the Registry.
         #[arg(long)]
-        include_bindings: bool,
-        /// Format only this Resource Catalog YAML file, without loading a policy.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["bindings", "include_bindings"])]
-        catalog: Option<PathBuf>,
-        /// Format only this Resource Bindings YAML file, without loading providers.
-        #[arg(long, value_name = "FILE", conflicts_with = "include_bindings")]
-        bindings: Option<PathBuf>,
+        include_resources: bool,
+        /// Format only this resources.yaml file, without loading providers.
+        #[arg(long, value_name = "FILE", conflicts_with = "include_resources")]
+        resources: Option<PathBuf>,
         /// Limit formatting to a resolved policy-relative path. Repeat to select more files.
-        #[arg(long, value_name = "PATH", conflicts_with_all = ["catalog", "bindings"])]
+        #[arg(long, value_name = "PATH", conflicts_with = "resources")]
         file: Vec<String>,
-        /// Preview full text edits without writing files. Excludes Resource Bindings.
-        #[arg(long, visible_alias = "preview", conflicts_with_all = ["check", "include_bindings", "bindings"])]
+        /// Preview full text edits without writing files. Excludes resource configuration.
+        #[arg(long, visible_alias = "preview", conflicts_with_all = ["check", "include_resources", "resources"])]
         dry_run: bool,
         /// Fail if formatting would change files, without writing them.
         #[arg(long)]
@@ -319,9 +310,9 @@ enum Command {
         /// Fail when any advisory diagnostic is present.
         #[arg(long)]
         strict: bool,
-        /// Check an offline Catalog snapshot before linting.
-        #[arg(long)]
-        catalog: Option<PathBuf>,
+        /// Check contracts directly from resources.yaml without connecting to providers.
+        #[arg(long, value_name = "FILE")]
+        resources: Option<PathBuf>,
     },
     /// Backtest a policy offline on historical Records or independent Events.
     Backtest(backtest::Options),
@@ -335,9 +326,9 @@ enum Command {
         /// Compare using a baseline Record, array or directory of JSON records.
         #[arg(long, conflicts_with_all=["facts","as_of"])]
         records: Option<PathBuf>,
-        /// Resolve both policies against the recorded offline Catalog snapshot.
-        #[arg(long, requires = "records", value_name = "FILE")]
-        catalog: Option<PathBuf>,
+        /// Check contracts directly from resources.yaml without connecting to providers.
+        #[arg(long, value_name = "FILE", requires = "records")]
+        resources: Option<PathBuf>,
         /// Fail on missing observations, errors or regressions against feedback.
         #[arg(long, requires = "records")]
         gate: bool,
@@ -347,9 +338,9 @@ enum Command {
         /// Apply Backtest ambiguity checks to historical observations.
         #[arg(long, requires = "records")]
         strict_evidence: bool,
-        /// Validate candidate Resource Bindings and run configured activation samples.
-        #[arg(long, requires = "records")]
-        target_bindings: Option<PathBuf>,
+        /// Activate the candidate with a separate resources.yaml and run activation samples.
+        #[arg(long, value_name = "FILE", requires = "records")]
+        target_resources: Option<PathBuf>,
         /// Write a new report file relative to the working directory.
         #[arg(long)]
         report: Option<PathBuf>,
@@ -435,7 +426,7 @@ struct Evaluation {
     as_of: Option<i64>,
 }
 
-// Live providers compare the cutoff to the request start. Bindings can take
+// Live providers compare the cutoff to the request start. Loading resources can take
 // long enough to load that sampling the wall clock twice crosses a second.
 struct RequestTime {
     started: SystemTime,
@@ -495,16 +486,40 @@ impl Evaluation {
             RequestTime::at(SystemTime::now(), self.as_of),
         ))
     }
+
+    // Simulation must use the same configuration for contract checks and
+    // action routing, even if the file changes between those steps.
+    fn offline_policy(
+        &self,
+        policy: Policy,
+        resources: Option<&Path>,
+        fixture: Option<&Path>,
+        identity: &mut Value,
+    ) -> Result<(Policy, Option<codel::ResourceConfig>), Box<dyn std::error::Error>> {
+        let config = resources
+            .map(codel::ResourceConfig::from_file)
+            .transpose()?;
+        let catalog = match &config {
+            Some(config) => Some(config.catalog()),
+            None => catalog::for_input(None, &self.policy.source.root, fixture, &policy)?,
+        };
+        if let Some(catalog) = catalog {
+            identity["catalog_revision"] = json!(catalog.revision());
+            return Ok((policy.with_catalog(&catalog)?, config));
+        }
+        Ok((policy, config))
+    }
+
     fn runtime(
         &self,
         policy: &Policy,
-        bindings: Option<PathBuf>,
+        resources: Option<PathBuf>,
         home: Option<PathBuf>,
     ) -> Result<Option<Arc<codel::Runtime>>, Box<dyn std::error::Error>> {
-        let path = match bindings {
+        let path = match resources {
             Some(path) => path,
-            None if !policy.needs_bindings() => return Ok(None),
-            None => codel::RuntimeHome::resolve(home)?.bindings_path(),
+            None if !policy.needs_resources() => return Ok(None),
+            None => codel::RuntimeHome::resolve(home)?.resources_path(),
         };
         let runtime = match &self.policy.prepared {
             Some(snapshot) => snapshot.runtime(&path)?,
@@ -696,6 +711,7 @@ fn main() -> std::io::Result<()> {
         return Ok(());
     }
     if offline
+        && !matches!(&command, Command::Catalog(c) if c.offline())
         && !matches!(
             &command,
             Command::Compile { .. }
@@ -703,14 +719,15 @@ fn main() -> std::io::Result<()> {
                 | Command::Test { .. }
                 | Command::Replay { .. }
                 | Command::Execute {
-                    bindings: None,
-                    action_mode: ActionMode::ReturnOnly,
+                    action_mode: ActionMode::ReturnOnly | ActionMode::Simulate,
                     ..
                 }
-                | Command::Explain { bindings: None, .. }
+                | Command::Explain {
+                    plan_actions: false,
+                    ..
+                }
                 | Command::Validate(_)
                 | Command::Check { .. }
-                | Command::Catalog(catalog::Command::Project)
                 | Command::Resolve(_)
                 | Command::Verify(_)
                 | Command::Inspect(_)
@@ -724,7 +741,7 @@ fn main() -> std::io::Result<()> {
                 | Command::Mcp(_)
                 | Command::Lsp(_)
                 | Command::Diff {
-                    target_bindings: None,
+                    target_resources: None,
                     ..
                 }
                 | Command::Backtest(_)
@@ -867,20 +884,7 @@ fn run_local(
     Ok(identity)
 }
 
-fn frozen_catalog(path: &Path) -> Result<codel::ResourceCatalog, Box<dyn std::error::Error>> {
-    Ok(codel::ResourceCatalog::from_json(&fs::read(path)?)?)
-}
-
 fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: bool) -> Report {
-    let snapshot = |root: Option<PathBuf>,
-                    path: &Path|
-     -> Result<codel::ResourceCatalog, Box<dyn std::error::Error>> {
-        if offline {
-            frozen_catalog(path)
-        } else {
-            catalog::for_policy(root, path)
-        }
-    };
     match command {
         Command::Lsp(_) | Command::Mcp(_) | Command::Playground(_) => unreachable!("server mode"),
         Command::Verify(options) => verify::run(options),
@@ -919,15 +923,14 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             &source.root,
             source.entry_in(&source.root)?,
         )?),
-        Command::Compile { policy, catalog } => {
+        Command::Compile { policy, resources } => {
             let policy = policy.load()?;
             identity["mode"] = json!("compile");
             let mut result = json!({"revision":policy.revision()});
             if !policy.warnings().is_empty() {
                 result["warnings"] = json!(policy.warnings());
             }
-            if let Some(path) = catalog {
-                let catalog = snapshot(home, &path)?;
+            if let Some(catalog) = catalog::load(resources.as_deref())? {
                 policy.check_catalog(&catalog)?;
                 identity["catalog_revision"] = json!(catalog.revision());
                 result["catalog_revision"] = json!(catalog.revision());
@@ -936,7 +939,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         }
         Command::DeliverRecord {
             policy,
-            bindings,
+            resources,
             record,
             journal,
         } => {
@@ -949,13 +952,13 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             }
             let decision = &body["record"]["result"]["Ok"];
             if codel::Execution::public_decision(decision)? != body["decision"]
-                || policy.simulate_actions(&bindings, decision)?["dispatch_plan"]
+                || policy.simulate_actions(&resources, decision)?["dispatch_plan"]
                     != body["dispatch_plan"]
             {
                 return Err("record or action plan mismatch".into());
             }
             let mut report = policy.dispatch_committed(
-                &codel::Runtime::load(&bindings)?,
+                &codel::Runtime::load(&resources)?,
                 decision,
                 body.get("request_id")
                     .map(|id| id.as_str().ok_or("invalid request ID"))
@@ -978,35 +981,27 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::RecoverActions {
             journal,
             request_id,
-            bindings,
-        } => Ok(codel::Runtime::load(&bindings)?.recover_actions(&journal, &request_id)?),
+            resources,
+        } => Ok(codel::Runtime::load(&resources)?.recover_actions(&journal, &request_id)?),
         Command::Execute {
             response,
             evaluation,
             fixture,
             fixture_case,
             strict_evidence,
-            catalog,
-            bindings,
+            resources,
             action_mode,
             request_id,
             journal,
         } => {
             let (policy, input, time) = evaluation.load_raw(identity)?;
-            let policy = if let Some(path) = catalog {
-                let c = frozen_catalog(&path)?;
-                identity["catalog_revision"] = json!(c.revision());
-                policy.with_catalog(&c)?
-            } else {
-                policy
-            };
             if matches!(action_mode, ActionMode::Dispatch) {
                 if fixture.is_some() {
                     return Err("fixtures cannot dispatch".into());
                 }
                 let journal = journal.ok_or("DISPATCH requires --journal")?;
                 let runtime =
-                    codel::Runtime::load(&bindings.ok_or("DISPATCH requires --bindings")?)?;
+                    codel::Runtime::load(&resources.ok_or("DISPATCH requires --resources")?)?;
                 let mut report = policy.dispatch(
                     policy.parse_facts(&input)?,
                     time.as_of,
@@ -1030,10 +1025,18 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 None => Ok(decision),
             };
             let simulate = matches!(action_mode, ActionMode::Simulate);
-            if fixture.is_some() || simulate {
-                if !simulate && bindings.is_some() {
-                    return Err("--fixture with --bindings requires SIMULATE".into());
-                }
+            if fixture.is_some() || simulate || offline {
+                let (policy, config) = evaluation.offline_policy(
+                    policy,
+                    resources.as_deref(),
+                    fixture.as_deref(),
+                    identity,
+                )?;
+                let simulation = if simulate {
+                    Some(config.as_ref().ok_or("SIMULATE requires --resources")?)
+                } else {
+                    None
+                };
                 let decision = if let Some(path) = fixture {
                     let rec = history::simulate(
                         &policy,
@@ -1048,11 +1051,12 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                     identity["mode"] = json!("fixture");
                     rec.result?
                 } else {
+                    identity["mode"] = json!("unbound");
+                    identity["as_of"] = json!(time.as_of);
                     policy.execute(policy.parse_facts(&input)?, time.as_of, &Unbound)?
                 };
-                if simulate {
-                    let path = bindings.ok_or("SIMULATE requires --bindings")?;
-                    let mut plan = policy.simulate_actions(&path, &decision)?;
+                if let Some(config) = simulation {
+                    let mut plan = policy.simulate_bound_actions(config, &decision)?;
                     if response {
                         let mut body = output(decision)?;
                         body["dispatch_plan"] = plan["dispatch_plan"].take();
@@ -1064,12 +1068,9 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             }
             identity["as_of"] = json!(time.as_of);
             let facts = policy.parse_facts(&input)?;
-            identity["mode"] = json!(if offline { "unbound" } else { "execute" });
-            if offline {
-                return Ok(output(policy.execute(facts, time.as_of, &Unbound)?)?);
-            }
+            identity["mode"] = json!("execute");
 
-            if let Some(runtime) = evaluation.runtime(&policy, bindings, home)? {
+            if let Some(runtime) = evaluation.runtime(&policy, resources, home)? {
                 let until = Instant::now() + Duration::from_secs(30);
                 let request = runtime.evaluation(time.started, until, None);
                 return Ok(output(policy.execute(facts, time.as_of, &request)?)?);
@@ -1081,12 +1082,11 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             expected,
             fixture,
             coverage,
-            catalog,
+            resources,
             ..
         } => {
             let (mut policy, facts, time) = evaluation.load(identity)?;
-            let checked = if let Some(path) = catalog {
-                let catalog = snapshot(home, &path)?;
+            let checked = if let Some(catalog) = catalog::load(resources.as_deref())? {
                 policy = policy.with_catalog(&catalog)?;
                 identity["catalog_revision"] = json!(catalog.revision());
                 Some(catalog.revision().to_owned())
@@ -1120,18 +1120,17 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             fixture,
             fixture_case,
             strict_evidence,
-            catalog,
-            bindings,
+            resources,
             profile,
             response,
             plan_actions,
             failure_profile,
         } => {
             let (policy, input, time) = evaluation.load_raw(identity)?;
-            let policy = if let Some(path) = catalog {
-                let c = frozen_catalog(&path)?;
-                identity["catalog_revision"] = json!(c.revision());
-                policy.with_catalog(&c)?
+            let policy = if offline || fixture.is_some() {
+                evaluation
+                    .offline_policy(policy, resources.as_deref(), fixture.as_deref(), identity)?
+                    .0
             } else {
                 policy
             };
@@ -1183,7 +1182,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let runtime = if offline {
                     None
                 } else {
-                    evaluation.runtime(&policy, bindings.clone(), home)?
+                    evaluation.runtime(&policy, resources.clone(), home)?
                 };
                 let mut tape: codel::RuntimeRecord = if response || profile || runtime.is_some() {
                     let runtime = runtime.unwrap_or_default();
@@ -1246,7 +1245,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 if profile {
                     body["record"] = recording();
                     if plan_actions {
-                        let path = bindings.as_deref().ok_or("missing bindings")?;
+                        let path = resources.as_deref().ok_or("missing resources")?;
                         // Evaluation and State commit already succeeded. Surface a
                         // projection error without discarding their evidence.
                         match policy.simulate_actions(path, &body["record"]["result"]["Ok"]) {
@@ -1263,13 +1262,14 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Replay {
             policy,
             record,
-            catalog,
+            resources,
         } => {
+            let root = &policy.source.root;
             let mut policy = policy.load()?;
             let bytes = input_bytes(&record, identity, "record_sha256")?;
             let rec: Record = codel::strict_json(&bytes)?;
-            if let Some(path) = catalog {
-                let c = frozen_catalog(&path)?;
+            if let Some(c) = catalog::for_input(resources.as_deref(), root, Some(&record), &policy)?
+            {
                 identity["catalog_revision"] = json!(c.revision());
                 policy = policy.with_catalog(&c)?;
             }
@@ -1281,7 +1281,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Reverify {
             policy,
             record,
-            bindings,
+            resources,
             atol,
             rtol,
         } => {
@@ -1289,7 +1289,7 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             let bytes = fs::read(record)?;
             let saved: codel::RuntimeRecord = codel::strict_json(&bytes)?;
             policy.check_request_numbers(&bytes, &["facts"])?;
-            let runtime = codel::Runtime::load(&bindings)?;
+            let runtime = codel::Runtime::load(&resources)?;
             let n = policy.reverify_models(&runtime, &saved, atol, rtol)?;
             if n == 0 {
                 return Err("no HTTP model observations".into());
@@ -1301,26 +1301,19 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             check,
             file,
             dry_run,
-            include_bindings,
-            catalog,
-            bindings,
-        } => match (catalog, bindings) {
-            (Some(path), _) => {
-                tools::format_runtime_file(&policy.source.root.join(path), check, true, dry_run)
-            }
-            (_, Some(path)) => {
-                tools::format_runtime_file(&policy.source.root.join(path), check, false, dry_run)
-            }
-            _ => tools::format_sources(&policy, check, include_bindings, &file, dry_run),
+            include_resources,
+            resources,
+        } => match resources {
+            Some(path) => tools::format_runtime_file(&policy.source.root.join(path), check),
+            _ => tools::format_sources(&policy, check, include_resources, &file, dry_run),
         },
         Command::Lint {
             policy,
             strict,
-            catalog,
+            resources,
         } => {
             let mut p = policy.load()?;
-            if let Some(path) = catalog {
-                let snapshot = frozen_catalog(&path)?;
+            if let Some(snapshot) = catalog::load(resources.as_deref())? {
                 identity["catalog_revision"] = json!(snapshot.revision());
                 p = p.with_catalog(&snapshot)?;
             }
@@ -1339,17 +1332,22 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             evaluation,
             against,
             records,
-            catalog,
+            resources,
             gate,
             check_effects,
             strict_evidence,
-            target_bindings,
+            target_resources,
             report,
         } => {
             let mut candidate = evaluation.policy.load_in(&against)?;
             let data = if let Some(path) = records {
                 let mut base = evaluation.policy.load()?;
-                let snapshot = catalog.as_deref().map(frozen_catalog).transpose()?;
+                let snapshot = catalog::for_input(
+                    resources.as_deref(),
+                    &evaluation.policy.source.root,
+                    Some(&path),
+                    &base,
+                )?;
                 if let Some(c) = &snapshot {
                     base = base.with_catalog(c)?;
                     candidate = candidate.with_catalog(c)?;
@@ -1358,9 +1356,9 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 if let Some(c) = snapshot {
                     report["catalog_revision"] = json!(c.revision());
                 }
-                if let Some(path) = target_bindings {
+                if let Some(path) = target_resources {
                     candidate.runtime(&path)?;
-                    report["target_bindings_validated"] = json!(true);
+                    report["target_resources_validated"] = json!(true);
                 }
                 report
             } else {

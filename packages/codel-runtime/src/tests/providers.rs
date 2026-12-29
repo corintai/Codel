@@ -52,7 +52,7 @@ fn provider_ids_are_required_and_unique_before_authorization() {
         r#"{"provider":[{"id":" ","type":"memory","entries":[]}]}"#,
         r#"{"provider":[{"id":"local","type":"memory","entries":[]},{"id":"local","type":"http","url":"http://localhost"}]}"#,
     ] {
-        let reject = |_: &RuntimeConfig, _: Option<&V>| -> Result<RuntimeContext> {
+        let reject = |_: &ResourceConfig, _: Option<&V>| -> Result<RuntimeContext> {
             panic!("invalid provider reached host")
         };
         assert_eq!(
@@ -143,7 +143,7 @@ fn explicit_providers_execute_and_replay() {
     }
     let incompatible = yaml.replace("[feature.lookup]", "[feature.aggregate]");
     assert_eq!(
-        Bindings::from_yaml(incompatible.as_bytes())
+        ResourceConfig::from_yaml(incompatible.as_bytes())
             .err()
             .unwrap()
             .code,
@@ -327,16 +327,16 @@ fn state_restricts_every_write_before_the_atomic_commit() {
     let read = call("state", "n", json!(1), V::Null);
     let mut readonly = def.clone();
     readonly["access"]["mode"] = json!("read_only");
-    let mut bindings = source_binding(readonly);
-    bindings["provider"][0]["state_stores"] = json!({"n": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]}});
-    let rt = configured(dir.path(), bindings);
+    let mut resources = source_binding(readonly);
+    resources["provider"][0]["state_stores"] = json!({"n": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]}});
+    let rt = configured(dir.path(), resources);
     assert_eq!(rt.call(&batch).unwrap_err().code, "E_BINDING");
-    let mut bindings = source_binding(def);
-    bindings["provider"][0]["state_stores"] = json!({
+    let mut resources = source_binding(def);
+    resources["provider"][0]["state_stores"] = json!({
         "n": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]},
         "hidden": {"description": "Counters", "key_types": ["INTEGER"], "value_types": ["INTEGER"]}
     });
-    let rt = configured(dir.path(), bindings);
+    let rt = configured(dir.path(), resources);
     batch
         .args
         .as_array_mut()
@@ -375,7 +375,7 @@ fn http_denies_feature_operations_even_for_direct_calls() {
 #[test]
 fn host_capabilities_only_narrow_typed_grants() {
     let dir = tempdir().unwrap();
-    let file = dir.path().join("bindings.yaml");
+    let file = dir.path().join("resources.yaml");
     fs::write(
         &file,
         r#"provider:
@@ -527,7 +527,7 @@ pipeline:
 
 #[test]
 fn operation_templates_keep_transport_and_projection_out_of_replay() {
-    let cfg = Bindings::from_value(&json!({
+    let cfg = ResourceConfig::from_value(&json!({
         "provider": [
             {
                 "id": "api",

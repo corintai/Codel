@@ -149,7 +149,7 @@ pipeline:
         outcome: PASS
         set: {p: "${model.fraud.risk}", a: "${model.fraud.aux}"}
 """)
-    path = root / "bindings.json"
+    path = root / "resources.json"
 
     signature = {
         "path": "/", "description": "Fraud prediction",
@@ -161,7 +161,7 @@ pipeline:
         binding = dict(type="http", url=url, model=model, timeout_ms=2000)
         binding.update(patch)
         path.write_text(json.dumps({"provider": [{"id": "predictor", "models": {"fraud": signature}, **binding}]}))
-        return Policy(root, bindings=path)
+        return Policy(root, resources=path)
 
     mode = "normal"
     for patch in (dict(url="http://example.invalid"), dict(headers={"X-Override": "bad"}),
@@ -181,10 +181,10 @@ pipeline:
     events.clear()
     path.write_text(json.dumps({"provider": [dict(typed, id="predictor", models={"fraud": signature}, access=dict(resources=["other"]))]}))
     with fails("E_BINDING"):
-        Policy(root, bindings=path)
+        Policy(root, resources=path)
     assert not events
     path.write_text(json.dumps({"provider": [{"id": "predictor", "models": {"fraud": signature}, **typed}]}))
-    with Policy(root, bindings=path) as sdk:
+    with Policy(root, resources=path) as sdk:
         events.clear()
         assert sdk.execute_batch([row, row], 1)[1]["set"]["p"] == 0.5
         assert events == [("/v1/predict-batch", 2)]
@@ -200,7 +200,7 @@ pipeline:
         if binary := os.environ.get("CODEL_TEST_CLI"):
             (root / "request.json").write_text(json.dumps(row))
             record = root / "saved.json"
-            args = ["--policy", str(root), "--bindings", str(path), "--record", str(record)]
+            args = ["--policy", str(root), "--resources", str(path), "--record", str(record)]
             trace = subprocess.run([binary, "explain", *args, "--as-of", "1", "--profile"],
                                    check=True, capture_output=True)
             assert json.loads(trace.stdout)["profile"]["metrics"]["counts"]["decisions"] == 1
@@ -272,14 +272,14 @@ pipeline:
         "fraud": dict(signature, path="/second/v2"),
     })
     events.clear()
-    with Policy(root, bindings={"provider": [dict(source, id="data"), rest],
+    with Policy(root, resources={"provider": [dict(source, id="data"), rest],
                                 "freshness": {"events": {"max_lag_seconds": 5, "source_revision": "v1"}}}) as sdk:
         assert sdk.execute(row, 120)["set"]["p"] == 3
         assert events == [("/base/first/v1", 1), ("/base/second/v2", 2)]
     path.write_text(json.dumps(dict(
         provider=[dict(source, id="data"), dict(typed, id="predictor", models={"first": signature, "fraud": signature})],
         freshness=dict(events=dict(max_lag_seconds=5, source_revision="v1")))))
-    with Policy(root, bindings=path) as sdk:
+    with Policy(root, resources=path) as sdk:
         events.clear()
         assert sdk.execute(row, 120)["set"]["p"] == 1
         assert events == [("/v1/predict", 0)] * 2

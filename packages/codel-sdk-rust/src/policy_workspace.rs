@@ -73,7 +73,7 @@ impl PolicyWorkspace {
         &mut self,
         id: &str,
         resources: &BTreeMap<String, String>,
-        bindings: Option<&[u8]>,
+        resource_config: Option<&[u8]>,
         cases: Option<&[u8]>,
     ) -> Result<PathBuf> {
         if !identifier(id)
@@ -96,7 +96,7 @@ impl PolicyWorkspace {
             put(&file, yaml.as_bytes())?;
         }
         for (base, name, data) in [
-            ("config", "bindings.yaml", bindings),
+            ("config", "resources.yaml", resource_config),
             ("test", "cases.json", cases),
         ] {
             if let Some(data) = data {
@@ -133,7 +133,7 @@ mod tests {
             "rules/../r.yaml",
             "rules/./a.yaml",
             "rules/a/b.yaml",
-            "bindings.yaml",
+            "resources.yaml",
             "test/run.py",
             "snapshot/review.json",
             r"rules/a\b.yaml",

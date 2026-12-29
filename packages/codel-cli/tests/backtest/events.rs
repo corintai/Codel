@@ -1216,37 +1216,40 @@ fn continuous_frozen_catalog_supplies_state_types() {
     save(root, &stream());
     let catalog = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/config/risk/catalog.json"
+        "/../../examples/config/risk/resources.yaml"
     );
     let args = [
         "--mode",
         "continuous",
         "--initial-state",
         "empty",
-        "--catalog",
+        "--resources",
         catalog,
     ];
     invoke_jsonl(root, "result", &args);
     assert_eq!(
         read(&root.join("result/manifest.json"))["candidate"]["catalog_revision"],
-        read(Path::new(catalog))["revision"]
+        codel::ResourceConfig::from_file(Path::new(catalog))
+            .unwrap()
+            .catalog()
+            .revision()
     );
     let rows = lines(&fs::read(root.join("result/decisions.jsonl")).unwrap());
     assert_eq!(rows[3]["candidate"]["decision"]["outcome"], "DECLINE");
 }
 
 fn list_projection(policy: &Policy, mode: &str, root: &Path) -> (Policy, codel::Runtime) {
-    let bindings = codel::Bindings::from_value(&json!({"provider":[{
+    let document = json!({"provider":[{
         "id":"local","type":"memory","entries":["staff"],"lists":{"denied":{
             "description":"Denied","key":{"type":"STRING","description":"Name"},"match_type":mode
         }}
-    }]}))
-    .unwrap();
-    let catalog = bindings.catalog();
-    fs::write(root.join(mode), serde_json::to_vec(&catalog).unwrap()).unwrap();
+    }]});
+    let resources = codel::ResourceConfig::from_value(&document).unwrap();
+    let catalog = resources.catalog();
+    fs::write(root.join(mode), document.to_string()).unwrap();
     (
         policy.with_catalog(&catalog).unwrap(),
-        codel::Runtime::from_bindings(bindings, root).unwrap(),
+        codel::Runtime::from_resources(resources, root).unwrap(),
     )
 }
 
@@ -1364,9 +1367,9 @@ fn runtime_and_catalog_apply_the_same_model_and_state_types() {
         ),
     ] {
         let raw = write_policy(root, kind, &doc, SCHEMA);
-        let bindings = codel::Bindings::from_value(&json!({"provider":[provider]})).unwrap();
-        let catalog = raw.with_catalog(&bindings.catalog()).unwrap();
-        let runtime = codel::Runtime::from_bindings(bindings, root).unwrap();
+        let resources = codel::ResourceConfig::from_value(&json!({"provider":[provider]})).unwrap();
+        let catalog = raw.with_catalog(&resources.catalog()).unwrap();
+        let runtime = codel::Runtime::from_resources(resources, root).unwrap();
         let runtime = raw.with_runtime(&runtime).unwrap();
         for p in [&runtime, &catalog] {
             let plan = EventPlan::new(p);
@@ -1441,9 +1444,9 @@ fn ambiguous_projections_fail_in_event_and_supplement_preflight() {
     let cli_args = [
         "--baseline",
         "new",
-        "--baseline-catalog",
+        "--baseline-resources",
         "PREFIX",
-        "--catalog",
+        "--resources",
         "EXACT",
     ];
     save(root, std::slice::from_ref(&bare));
@@ -1575,7 +1578,7 @@ fn conflicting_model_and_state_projections_require_explicit_declarations() {
                     "state_stores":{"counters":{"description":"Counts","key_types":["INTEGER"],"value_types":[ty]}}
                 })
             };
-            let c = codel::Bindings::from_value(&json!({"provider":[provider]}))
+            let c = codel::ResourceConfig::from_value(&json!({"provider":[provider]}))
                 .unwrap()
                 .catalog();
             raw.with_catalog(&c).unwrap()
@@ -1759,7 +1762,7 @@ fn saved_event_run_replays_imports_after_in_place_edits_and_checks_every_sample(
     let root = tmp.path();
     let risk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/risk");
     copy(&risk, &root.join("new"));
-    fs::write(root.join("new/bindings.yaml"), "not part of the archive").unwrap();
+    fs::write(root.join("new/resources.yaml"), "not part of the archive").unwrap();
     let rows = [24, 12].map(|term| {
         event(
             &format!("q{term}"),
@@ -1863,7 +1866,7 @@ fn saved_continuous_run_pins_catalog_and_initial_state() {
     fs::write(root.join("start"), snapshot.to_string()).unwrap();
     let catalog = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/config/risk/catalog.json"
+        "/../../examples/config/risk/resources.yaml"
     );
     invoke(
         root,
@@ -1874,7 +1877,7 @@ fn saved_continuous_run_pins_catalog_and_initial_state() {
             "continuous",
             "--initial-state",
             "start",
-            "--catalog",
+            "--resources",
             catalog,
         ],
         0,

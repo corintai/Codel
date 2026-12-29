@@ -135,7 +135,7 @@ impl EventObservation {
         }) {
             return Err(invalid());
         }
-        // Each side can only consume observations valid for its own bindings.
+        // Each side can only consume observations valid for its own resources.
         // Two different runtime contracts can produce identical raw calls.
         let resolve = |policy: &Policy| {
             let call = policy.resolve_observation(&self.observation, false);

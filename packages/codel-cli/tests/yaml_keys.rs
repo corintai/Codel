@@ -9,7 +9,7 @@ fields:
     let policy = r#"codel: "0.1"
 registry: [{when: "true", pipeline: x, 'pipeline': y}]
 "#;
-    let bindings = r#"provider:
+    let resources = r#"provider:
   - id: customer
     type: sql
     scope: {tenant: private-value, "tenant": second}
@@ -21,10 +21,10 @@ registry: [{when: "true", pipeline: x, 'pipeline': y}]
     })
     .unwrap_err();
     assert!(err.message.contains("duplicate key pipeline"), "{err}");
-    let err = codel::Bindings::decode_yaml(bindings.as_bytes()).unwrap_err();
+    let err = codel::ResourceConfig::decode_yaml(resources.as_bytes()).unwrap_err();
     assert_eq!(err.code, "E_BINDING");
     assert!(!err.message.contains("private-value"));
-    assert!(codel::Bindings::from_yaml(bindings.as_bytes()).is_err());
+    assert!(codel::ResourceConfig::from_yaml(resources.as_bytes()).is_err());
     // Separate mappings may each use the same name.
     assert!(codel::decode_source("a: {x: 1}\nb: {x: 2}").is_ok());
 }
@@ -37,16 +37,10 @@ fn formatter_rejects_duplicate_keys_before_writing() {
     fs::write(root.join("registry.yaml"), registry).unwrap();
     for (file, src, flag, target) in [
         (
-            "catalog.yaml",
-            "schema_version: 12\nrevision: abc\nlists: {first: {}, 'first': {}}\n",
-            "--catalog",
-            "catalog.yaml",
-        ),
-        (
-            "bindings.yaml",
+            "resources.yaml",
             "provider: [{id: a, type: sql, 'type': sql}]\n",
-            "--bindings",
-            "bindings.yaml",
+            "--resources",
+            "resources.yaml",
         ),
         (
             "input-schema.yaml",
@@ -65,8 +59,7 @@ fn formatter_rejects_duplicate_keys_before_writing() {
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(
             diagnostic.contains(match flag {
-                "--catalog" => "E_CATALOG",
-                "--bindings" => "E_BINDING",
+                "--resources" => "E_BINDING",
                 _ => "duplicate key type",
             }),
             "{diagnostic}"

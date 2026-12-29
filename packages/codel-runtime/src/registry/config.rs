@@ -2,10 +2,10 @@
 //! runs before host validation and must never resolve secrets or open resources.
 use super::*;
 
-// Index contracts and ordered delivery routes before opening connectors.
+/// Raw contents of a resource file before validation and indexing.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct Bindings {
+pub(crate) struct ResourceDocument {
     #[serde(deserialize_with = "providers")]
     provider: Vec<ProviderDeclaration>,
     #[serde(deserialize_with = "destinations")]
@@ -198,7 +198,7 @@ fn feature_source_metadata(
     Ok((description, output))
 }
 
-impl Bindings {
+impl ResourceDocument {
     pub(crate) fn index(self) -> Result<Index> {
         let mut b = Index {
             freshness: self.freshness,
@@ -393,13 +393,13 @@ fn decode<T: serde::de::DeserializeOwned>(v: V) -> Result<T> {
     serde_json::from_value(v).map_err(|_| invalid())
 }
 
-impl TryFrom<Bindings> for RuntimeConfig {
+impl TryFrom<ResourceDocument> for ResourceConfig {
     type Error = Error;
-    fn try_from(b: Bindings) -> Result<Self> {
+    fn try_from(b: ResourceDocument) -> Result<Self> {
         Self::try_from(b.index()?)
     }
 }
-impl TryFrom<Index> for RuntimeConfig {
+impl TryFrom<Index> for ResourceConfig {
     type Error = Error;
     fn try_from(b: Index) -> Result<Self> {
         let mut config = Self {
@@ -454,7 +454,7 @@ impl TryFrom<Index> for RuntimeConfig {
             }
             // A bare HTTP URL can also be referenced by an Action. Never
             // inherit a Service token, access restrictions or a model contract.
-            if RuntimeConfig::is_shared_http(&value) {
+            if ResourceConfig::is_shared_http(&value) {
                 config.actions.insert(name.clone(), decode(value.clone())?);
                 config.registry.add(&name, Route::Delivery)?;
             }
@@ -511,7 +511,7 @@ fn move_field(v: &mut V, from: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
-impl RuntimeConfig {
+impl ResourceConfig {
     /// Plain endpoints are eligible for both evaluation and delivery.
     /// The host must grant each use separately.
     pub fn is_shared_http(binding: &V) -> bool {

@@ -48,7 +48,8 @@ pub fn download(set: &Set, run: &Run, kind: &str) -> Result<Vec<u8>> {
         .find_map(|event| event["path"].get(0)?.as_str())
         .context("no pipeline")?;
     let entry = policy.inspect(Some(&format!("pipeline.{pipeline}")))?["node"]["source"].clone();
-    let scenario = json!({"domain":run.domain,"case":run.case,"pipeline":pipeline,
+    let scenario = json!({"format":super::REPLAY_FORMAT,"policy_revision":policy.revision(),
+        "resource_contracts":set.catalog,"domain":run.domain,"case":run.case,"pipeline":pipeline,
         "source_pipeline":set.groups.iter().find(|g|codel_lang::items(&g["examples"]).iter().any(|e|e["id"]==run.case)).map(|g|&g["pipeline"]),
         "file":format!("policy/{}",entry.as_str().context("missing source")?)});
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -63,24 +64,20 @@ pub fn download(set: &Set, run: &Run, kind: &str) -> Result<Vec<u8>> {
     for (name, src) in files {
         add(&format!("policy/{name}"), src.as_bytes())?;
     }
-    let mut flags = format!(
+    let flags = format!(
         "--offline --no-daemon --policy policy --entry '{}' --input '{}'",
         set.entry.replace('\'', "'\\''"),
         set.input.replace('\'', "'\\''")
     );
-    if let Some(catalog) = &set.catalog {
-        add("catalog.json", &serde_json::to_vec(catalog)?)?;
-        flags.push_str(" --catalog catalog.json");
-        if set.input == "input-schema.yaml" && set.entry == "registry.yaml" {
-            add(
-                "replay.py",
-                include_bytes!("../../../../web/example/replay.py"),
-            )?;
-            add(
-                "replay.ts",
-                include_bytes!("../../../../web/example/replay.ts"),
-            )?;
-        }
+    if set.catalog.is_some() && set.input == "input-schema.yaml" && set.entry == "registry.yaml" {
+        add(
+            "replay.py",
+            include_bytes!("../../../../web/example/replay.py"),
+        )?;
+        add(
+            "replay.ts",
+            include_bytes!("../../../../web/example/replay.ts"),
+        )?;
     }
     add("version.txt", env!("CARGO_PKG_VERSION").as_bytes())?;
     add("scenario.json", &serde_json::to_vec_pretty(&scenario)?)?;

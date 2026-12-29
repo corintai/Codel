@@ -395,7 +395,7 @@ impl Policy {
             out["catalog_revision"] = json!(revision);
         }
         out["analysis"] = json!("static");
-        out["live_bindings_verified"] = json!(false);
+        out["live_resources_verified"] = json!(false);
         if let Some(id) = resource {
             out["node"] = graph.describe(id)?;
             if let Some((kind, name)) = id.split_once('.') {

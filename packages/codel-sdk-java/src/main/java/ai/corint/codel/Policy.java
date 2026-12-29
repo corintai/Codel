@@ -74,11 +74,11 @@ public class Policy implements AutoCloseable {
     public static int validate(String source) {
         return request(Map.of("op", "validate", "source", source), null).getAsInt();
     }
-    public static JsonObject checkSqlSchema(Path bindings) {
-        return request(Map.of("op", "check_sql_schema", "bindings", bindings.toString()), null).getAsJsonObject();
+    public static JsonObject checkSqlSchema(Path resources) {
+        return request(Map.of("op", "check_sql_schema", "resources", resources.toString()), null).getAsJsonObject();
     }
-    public static JsonObject checkSqlSchema(Path bindings, String provider) {
-        return request(Map.of("op", "check_sql_schema", "bindings", bindings.toString(),
+    public static JsonObject checkSqlSchema(Path resources, String provider) {
+        return request(Map.of("op", "check_sql_schema", "resources", resources.toString(),
                 "provider_id", provider), null).getAsJsonObject();
     }
     public Policy(Path root) { this(root, null); }
@@ -88,11 +88,11 @@ public class Policy implements AutoCloseable {
     public Policy(Path root, Provider provider, String entry, String input) {
         this(provider, Map.of("op", "compile", "root", root.toString(), "entry", entry, "input", input));
     }
-    public static Policy withBindings(Path root, Path bindings) {
-        return withBindings(root, bindings, "registry.yaml", "input-schema.yaml");
+    public static Policy withResources(Path root, Path resources) {
+        return withResources(root, resources, "registry.yaml", "input-schema.yaml");
     }
-    public static Policy withDocument(Path root, JsonObject bindings) {
-        return new Policy(null, Map.of("op", "compile", "root", root.toString(), "bindings", bindings));
+    public static Policy withDocument(Path root, JsonObject resources) {
+        return new Policy(null, Map.of("op", "compile", "root", root.toString(), "resources", resources));
     }
     public static JsonObject capabilities() {
         return request(Map.of("op", "capabilities"), null).getAsJsonObject();
@@ -102,9 +102,9 @@ public class Policy implements AutoCloseable {
         return request(Map.of("op", "inspect", "handle", handle, "resource", resource), null).getAsJsonObject();
     }
     public JsonObject catalog() { return operation("catalog").getAsJsonObject(); }
-    public static Policy withBindings(Path root, Path bindings, String entry, String input) {
+    public static Policy withResources(Path root, Path resources, String entry, String input) {
         return new Policy(null, Map.of("op", "compile", "root", root.toString(),
-            "bindings", bindings.toString(), "entry", entry, "input", input));
+            "resources", resources.toString(), "entry", entry, "input", input));
     }
     Policy(Provider provider, Map<String, Object> command) {
         this(provider, request(command, null).getAsJsonObject());
@@ -169,7 +169,7 @@ public class Policy implements AutoCloseable {
     }
     public CompletableFuture<JsonObject> executeAsync(JsonObject facts, long asOf, Executor executor,
                                                        AsyncProvider handler) {
-        if (managed) throw new IllegalArgumentException("choose bindings or a callback");
+        if (managed) throw new IllegalArgumentException("choose resources or a callback");
         CompletableFuture<JsonObject> result = new CompletableFuture<>();
         class Driver {
             final AtomicLong pending = new AtomicLong();

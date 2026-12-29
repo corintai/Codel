@@ -74,8 +74,7 @@ export function testCaseZip(run: Run, data: ReturnType<typeof fixture>, strict: 
       : "Verification reads the request in `suite.json`. The file `request.json` is a separate copy.", ""] : []),
     "```sh",
     `case_dir="$PWD/${folder}"`,
-    `target/debug/codel catalog project --offline < examples/config/${domain}/bindings.yaml > "$case_dir/catalog.json"`,
-    `target/debug/codel ${args} --offline --policy examples/policies/${domain} --catalog "$case_dir/catalog.json"`,
+    `target/debug/codel ${args} --offline --policy examples/policies/${domain} --resources examples/config/${domain}/resources.yaml`,
     "```", "",
   ].join("\n")
   return zipSync(Object.fromEntries(Object.entries(files).map(([key, text]) => [key, strToU8(text)])))

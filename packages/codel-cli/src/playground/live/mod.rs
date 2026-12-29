@@ -17,7 +17,7 @@ pub use sessions::{Progress, Sessions};
 pub struct Simulator {
     root: tempfile::TempDir,
     config: V,
-    bindings: BTreeMap<String, V>,
+    resources: BTreeMap<String, V>,
     disabled: Vec<String>,
     pub sessions: Sessions,
 }
@@ -30,15 +30,15 @@ impl Simulator {
         );
         let root = tempfile::tempdir()?;
         source::unpack(root.path(), include_bytes!("../../../assets/simulator.zip"))?;
-        let mut bindings = BTreeMap::new();
+        let mut resources = BTreeMap::new();
         for id in project.sets.keys() {
             let bytes = fs::read(
                 root.path()
                     .join("examples/config")
                     .join(id)
-                    .join("bindings.yaml"),
+                    .join("resources.yaml"),
             )?;
-            let raw = codel::Bindings::decode_yaml(&bytes)?;
+            let raw = codel::ResourceConfig::decode_yaml(&bytes)?;
             // Never route deliveries outside the test services.
             for p in codel_lang::items(&raw["provider"]) {
                 if p["type"] == "http" {
@@ -67,11 +67,11 @@ impl Simulator {
                     );
                 }
             }
-            bindings.insert(id.clone(), raw);
+            resources.insert(id.clone(), raw);
         }
         Ok(Self {
             root,
-            bindings,
+            resources,
             config: serde_json::from_str(include_str!("../../../assets/simulator.json"))?,
             disabled: serde_json::from_value(
                 codel::capabilities()["connectors"]["disabled"].clone(),
@@ -89,7 +89,7 @@ impl Simulator {
             json!({"live":true,"offline":true,"delivery":true,"simulator":true,"canSimulate":true});
         for d in info["domains"].as_array_mut().unwrap() {
             let id = d["id"].as_str().unwrap().to_string();
-            let routes = routes(&self.bindings[&id]);
+            let routes = routes(&self.resources[&id]);
             d["groups"]
                 .as_array_mut()
                 .unwrap()
@@ -160,42 +160,6 @@ impl Simulator {
             }
         }
         Ok(())
-    }
-    pub fn preview(&self, id: &str) -> Result<String> {
-        let doc = &self.bindings[id];
-        let mut providers = vec![];
-        for p in codel_lang::items(&doc["provider"]) {
-            let mut entry = json!({"id":p["id"],"type":p["type"],"driver":p["driver"]});
-            for section in [
-                "feature_sources",
-                "services",
-                "lists",
-                "models",
-                "state_stores",
-                "graphs",
-            ] {
-                for (name, asset) in codel_lang::pairs(&p[section]) {
-                    let meta = match section {
-                        "feature_sources" if p["driver"] == "sqlite" => {
-                            json!({"table":asset["table"].as_str().unwrap_or(name)})
-                        }
-                        "services" => {
-                            json!({"operations":asset["operations"].as_object().context("operations")?.keys().collect::<Vec<_>>()})
-                        }
-                        _ => json!({}),
-                    };
-                    entry[section][name] = meta;
-                }
-            }
-            providers.push(entry);
-        }
-        let mut dest = json!({});
-        for (name, d) in codel_lang::pairs(&doc["destinations"]) {
-            dest[name] = json!({"providers":d["providers"]});
-        }
-        Ok(serde_json::to_string_pretty(
-            &json!({"provider":providers,"destinations":dest}),
-        )?)
     }
 }
 fn required(group: &V) -> Vec<&str> {
@@ -329,7 +293,7 @@ pub fn execute(
     };
     if let Some(sim) = sim {
         validate(body, group, &sim.config)?;
-        let doc = &sim.bindings[domain];
+        let doc = &sim.resources[domain];
         sim.sessions.execute(body, progress, |run| {
             sim.preflight(group, doc, &request.policy, body.get("draft").is_some())?;
             let scratch = tempfile::tempdir()?;
@@ -351,9 +315,9 @@ pub fn execute(
         })
     } else {
         let (root, doc) = set
-            .binding
+            .resource_config
             .as_ref()
-            .context("live mode needs trusted bindings")?;
+            .context("live mode needs a trusted resource configuration")?;
         ensure!(
             project.info["capabilities"]["live"] == true,
             "live mode not enabled"
@@ -368,7 +332,7 @@ pub fn execute(
                 "delivery not enabled"
             );
         }
-        let rt = codel::Runtime::from_bindings(codel::Bindings::from_value(doc)?, root)?;
+        let rt = codel::Runtime::from_resources(codel::ResourceConfig::from_value(doc)?, root)?;
         let mut result = request.evaluate(&rt, doc, None)?;
         if body["deliver"] == true && ready(&result, body) {
             let tmp = tempfile::tempdir()?;
@@ -421,7 +385,12 @@ impl Request<'_> {
             &root.join("outbox.sqlite"),
         )?)
     }
-    fn evaluate(&self, rt: &codel::Runtime, binding: &V, local: Option<&Local<'_>>) -> Result<V> {
+    fn evaluate(
+        &self,
+        rt: &codel::Runtime,
+        resource_config: &V,
+        local: Option<&Local<'_>>,
+    ) -> Result<V> {
         let policy = &self.policy;
         policy.check_pipeline_runtime(rt, self.body["pipeline"].as_str().context("pipeline")?)?;
         let mut checks = vec![];
@@ -469,7 +438,7 @@ impl Request<'_> {
             if self.body["preview"] != true {
                 result["responseJson"] = json!(response.to_string());
                 result["execution_id"] = response["execution_id"].clone();
-                runner::plan(policy, binding, &mut result);
+                runner::plan(policy, resource_config, &mut result);
             }
             return Ok(result);
         }

@@ -1,4 +1,4 @@
-//! Codel's optional standard Provider. Bindings are trusted deployment input,
+//! Codel's optional standard Provider. Resource configuration is trusted deployment input,
 //! deliberately separate from the compiled policy and replay tape.
 mod actions;
 pub use actions::CommittedDeliveries;
@@ -28,8 +28,6 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime},
 };
-/// Decoding never opens connectors. Activation and live SQL checks are explicit.
-pub use RuntimeConfig as Bindings;
 
 pub const CONNECTORS: &[(&str, bool)] = &[
     ("kafka", cfg!(feature = "kafka")),
@@ -91,15 +89,17 @@ impl From<codel_engine::Record> for RuntimeRecord {
     }
 }
 
+/// Trusted resource configuration decoded without opening connectors.
+/// Activation and live SQL checks are explicit.
 #[derive(Default, Deserialize)]
-#[serde(try_from = "registry::Bindings")]
-pub struct RuntimeConfig {
+#[serde(try_from = "registry::ResourceDocument")]
+pub struct ResourceConfig {
     registry: Registry,
     contracts: Map<V>,
     resources: Map<routing::Resource>,
     deliveries: Map<Vec<String>>,
     actions: Map<actions::DeliveryProvider>,
-    /// Trusted host grants by logical destination. Standalone callers trust their supplied bindings.
+    /// Trusted host grants by logical destination. Standalone callers trust their supplied resources.
     pub action_grants: Option<BTreeMap<String, std::collections::BTreeSet<String>>>,
     providers: Map<Endpoint>,
     lists: Map<StaticList>,
@@ -111,7 +111,7 @@ pub struct RuntimeConfig {
     states: Map<state::Store>,
     freshness: Map<freshness::Freshness>,
     sources: Map<codel_connectors::SourceConfig>,
-    /// Provided by the embedding application only, never read from policy or binding files.
+    /// Provided by the embedding application only, never read from policy or resource files.
     pub headers: Map<String>,
     pub state_namespace: String,
 }
@@ -120,7 +120,7 @@ pub struct RuntimeConfig {
 pub struct Runtime {
     // Keep only the latest projection. A runtime can serve many revisions.
     bound: Mutex<Option<Arc<Program>>>,
-    config: RuntimeConfig,
+    config: ResourceConfig,
     sources: Map<Source>,
     models: Map<codel_inference::Model>,
     unavailable_models: Map<Error>,
@@ -168,7 +168,7 @@ where
         Err(_) => run(),
     }
 }
-impl RuntimeConfig {
+impl ResourceConfig {
     /// Check only SQL query adapters, without activating a policy or unrelated providers.
     /// Every selected provider must resolve its URL and pass the live check.
     pub fn check_sql_schema(&self, provider: Option<&str>) -> Result<V> {
@@ -213,7 +213,7 @@ impl RuntimeConfig {
     /// Decode operator input without reading environment variables or activating adapters.
     pub fn from_file(path: &Path) -> Result<Self> {
         let bytes =
-            std::fs::read(path).map_err(|_| err("E_BINDING", "cannot read bindings file"))?;
+            std::fs::read(path).map_err(|_| err("E_BINDING", "cannot read resource file"))?;
         if !matches!(
             path.extension().and_then(|s| s.to_str()),
             Some("yaml" | "yml")
@@ -225,12 +225,12 @@ impl RuntimeConfig {
     /// Decode one restricted YAML document for a host-managed snapshot.
     pub fn decode_yaml(bytes: &[u8]) -> Result<V> {
         // Use the policy decoder's restricted YAML syntax, without importing
-        // bindings into the policy graph or accepting multiple documents.
+        // resource configuration into the policy graph or accepting multiple documents.
         let src = std::str::from_utf8(bytes).map_err(|_| invalid())?;
         let mut docs =
-            codel_compiler::decode(src).map_err(|_| err("E_BINDING", "invalid bindings YAML"))?;
+            codel_compiler::decode(src).map_err(|_| err("E_BINDING", "invalid resource YAML"))?;
         if docs.len() != 1 || !docs[0].is_object() {
-            return Err(err("E_BINDING", "expected one bindings mapping"));
+            return Err(err("E_BINDING", "expected one resource mapping"));
         }
         Ok(docs.remove(0))
     }
@@ -238,7 +238,7 @@ impl RuntimeConfig {
         if !value.is_object() {
             return Err(invalid());
         }
-        registry::Bindings::deserialize(value)
+        registry::ResourceDocument::deserialize(value)
             .map_err(|_| invalid())?
             .try_into()
     }
@@ -246,12 +246,12 @@ impl RuntimeConfig {
         if data.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Err(invalid());
         }
-        codel_lang::strict_json::<registry::Bindings>(data)
+        codel_lang::strict_json::<registry::ResourceDocument>(data)
             .map_err(|e| {
                 err(
                     "E_BINDING",
                     format!(
-                        "invalid bindings at line {} column {}",
+                        "invalid resource configuration at line {} column {}",
                         e.line(),
                         e.column()
                     ),
@@ -316,9 +316,9 @@ impl Provider for BoundEvaluation<'_> {
 }
 
 impl Runtime {
-    /// Activate a trusted, previously decoded binding set. Only file adapters need a base.
-    pub fn from_bindings(bindings: Bindings, base: &Path) -> Result<Self> {
-        Self::prepare(bindings, base)
+    /// Activate a trusted, previously decoded resource configuration. Only file adapters need a base.
+    pub fn from_resources(config: ResourceConfig, base: &Path) -> Result<Self> {
+        Self::prepare(config, base)
     }
 
     /// Export effective logical capabilities without exposing connector settings.
@@ -350,9 +350,9 @@ impl Runtime {
     /// Configure host constraints before opening connections or preparing queries.
     pub fn load_with(
         path: &Path,
-        configure: impl FnOnce(&mut RuntimeConfig) -> Result<()>,
+        configure: impl FnOnce(&mut ResourceConfig) -> Result<()>,
     ) -> Result<Self> {
-        let mut config = RuntimeConfig::from_file(path)?;
+        let mut config = ResourceConfig::from_file(path)?;
         configure(&mut config)?;
         Self::prepare(config, path.parent().unwrap_or(Path::new(".")))
     }
@@ -363,10 +363,10 @@ impl Runtime {
     pub fn from_repository(
         base: &Path,
         document: Option<&str>,
-        validate: impl FnOnce(&RuntimeConfig, Option<&V>) -> Result<RuntimeContext>,
+        validate: impl FnOnce(&ResourceConfig, Option<&V>) -> Result<RuntimeContext>,
     ) -> Result<Self> {
         let decoded = document
-            .map(|text| RuntimeConfig::decode_yaml(text.as_bytes()))
+            .map(|text| ResourceConfig::decode_yaml(text.as_bytes()))
             .transpose()?;
         Self::from_value_with(base, decoded, |config, view| validate(config, view))
     }
@@ -376,19 +376,20 @@ impl Runtime {
     pub fn from_value_with(
         base: &Path,
         document: Option<V>,
-        validate: impl FnOnce(&mut RuntimeConfig, Option<&V>) -> Result<RuntimeContext>,
+        validate: impl FnOnce(&mut ResourceConfig, Option<&V>) -> Result<RuntimeContext>,
     ) -> Result<Self> {
         let (mut config, host_document) = match document {
             Some(value) => {
                 if !value.is_object() {
                     return Err(invalid());
                 }
-                let bindings = registry::Bindings::deserialize(&value).map_err(|_| invalid())?;
-                let bindings = bindings.index()?;
-                let view = bindings.host_document();
-                (RuntimeConfig::try_from(bindings)?, Some(view))
+                let document =
+                    registry::ResourceDocument::deserialize(&value).map_err(|_| invalid())?;
+                let resources = document.index()?;
+                let view = resources.host_document();
+                (ResourceConfig::try_from(resources)?, Some(view))
             }
-            None => (RuntimeConfig::default(), None),
+            None => (ResourceConfig::default(), None),
         };
         let context = validate(&mut config, host_document.as_ref())?;
         config.action_grants = Some(context.action_grants);
@@ -401,9 +402,9 @@ impl Runtime {
         Ok(runtime)
     }
     pub fn from_json(data: &[u8], base: &Path) -> Result<Self> {
-        Self::prepare(RuntimeConfig::from_json(data)?, base)
+        Self::prepare(ResourceConfig::from_json(data)?, base)
     }
-    fn prepare(mut config: RuntimeConfig, base: &Path) -> Result<Self> {
+    fn prepare(mut config: ResourceConfig, base: &Path) -> Result<Self> {
         for (name, provider) in &config.actions {
             if !config.providers.contains_key(name) {
                 provider.validate()?;
@@ -465,7 +466,7 @@ impl Runtime {
             ..Self::default()
         })
     }
-    /// Add an application provider alongside the standard bindings without shadowing one.
+    /// Add an application provider alongside the standard resources without shadowing one.
     pub fn register(&mut self, name: &str, provider: std::sync::Arc<dyn Provider>) -> Result<()> {
         if self.config.actions.contains_key(name) {
             return Err(invalid());

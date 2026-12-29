@@ -19,6 +19,22 @@ fn call(req: Value) -> Value {
     invoke(&req.to_string(), None)
 }
 
+#[test]
+fn obsolete_configuration_cannot_silently_disable_managed_resources() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/policies/parallel-table"
+    );
+    for op in ["compile", "open", "check_sql_schema"] {
+        for key in [json!({"bindings":{}}), json!({"resources":null})] {
+            let mut request = key;
+            request["op"] = json!(op);
+            request["root"] = json!(root);
+            assert_eq!(call(request)["error"]["code"], "E_BINDING");
+        }
+    }
+}
+
 fn with_policy(test: impl FnOnce(u64)) {
     let root = concat!(
         env!("CARGO_MANIFEST_DIR"),

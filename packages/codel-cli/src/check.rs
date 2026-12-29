@@ -44,8 +44,11 @@ fn collect(
         if kind.is_symlink() {
             return Err("links are not supported".into());
         }
-        // Deployment bindings are not Codel source documents.
-        if depth == 0 && kind.is_file() && file.file_name() == "bindings.yaml" {
+        // Deployment resources are not Codel source documents.
+        if depth == 0
+            && kind.is_file()
+            && (file.file_name() == "resources.yaml" || file.file_name() == "bindings.yaml")
+        {
             continue;
         }
         if kind.is_dir() {

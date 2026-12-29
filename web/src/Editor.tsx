@@ -43,7 +43,7 @@ export default function Editor({ source, onChange, onRun, label, busy, policy }:
       parent: host.current!,
       doc: initial.current,
       extensions: [
-        config.of([]), policy ? [yaml(), lineNumbers(), bracketMatching(), syntaxHighlighting(jsonColors)] : jsonView, history(), EditorView.lineWrapping,
+        config.of([]), policy ? [yaml(), foldGutter(), lineNumbers(), keymap.of(foldKeymap), bracketMatching(), syntaxHighlighting(jsonColors)] : jsonView, history(), EditorView.lineWrapping,
         keymap.of([
           { key: "Mod-Enter", run: () => { runRef.current?.(); return true } },
           { key: "Escape", run: current => { current.contentDOM.blur(); return true } },

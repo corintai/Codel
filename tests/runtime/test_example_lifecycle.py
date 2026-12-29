@@ -46,12 +46,12 @@ class ScenarioControls(unittest.TestCase):
                         variable="MY_NEW_URL", delivery_only=False)
         with patch("subprocess.check_output", return_value=json.dumps({"endpoints": [endpoint]})), \
                 self.assertRaisesRegex(ValueError, "MY_NEW_URL"):
-            run.check_bindings("cli", "risk")
+            run.check_resources("cli", "risk")
         endpoint.update(id="bureau_mysql", driver="mysql", variable=db.MYSQL, sources=["reports"])
         with patch("subprocess.check_output", side_effect=[json.dumps({"endpoints": [endpoint]}),
                                                            '{"impact":["pipeline.underwrite"]}']), \
                 self.assertRaisesRegex(ValueError, "underwrite"):
-            run.check_bindings("cli", "risk")
+            run.check_resources("cli", "risk")
         self.assertEqual(db.required([{"requires_env": [db.MYSQL, db.POSTGRES]}, {"requires_env": db.MYSQL}]),
                          [db.MYSQL, db.POSTGRES])
 
@@ -69,7 +69,7 @@ class ScenarioControls(unittest.TestCase):
         results = [{"result": {"Ok": {"outcome": "WRONG"}}}] * len(run.groups("risk")[0]["examples"])
         for end in (["q"], [EOFError()], ["0", "0", "0"]):
             with patch("builtins.input", side_effect=["1", "1", *end]), redirect_stdout(io.StringIO()), \
-                    patch("sys.argv", ["quickstart.sh", "--cli", "/fake"]), patch.object(tour, "check_bindings"), \
+                    patch("sys.argv", ["quickstart.sh", "--cli", "/fake"]), patch.object(tour, "check_resources"), \
                     patch.object(tour, "source", return_value=run.ROOT / "policy"), \
                     patch.object(tour, "explain", return_value=results):
                 self.assertEqual(tour.main(), 1)
@@ -81,7 +81,7 @@ class ScenarioControls(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "TLS"):
             db.check_tools([db.POSTGRES], True)
         with patch("sys.argv", ["quickstart.sh", "--cli", "/fake", "--all"]), \
-                patch.object(tour, "check_bindings", side_effect=subprocess.TimeoutExpired(["psql"], 30)), \
+                patch.object(tour, "check_resources", side_effect=subprocess.TimeoutExpired(["psql"], 30)), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(tour.main(), 1)
             self.assertIn("timed out", errors.getvalue())

@@ -49,11 +49,11 @@ fn domain_registries_have_offline_baselines_and_routed_examples() {
         ("agent-governance", 10, 21),
     ] {
         let p = examples().join("policies").join(domain);
-        assert!(!p.join("bindings.yaml").exists());
+        assert!(!p.join("resources.yaml").exists());
         assert!(examples()
             .join("config")
             .join(domain)
-            .join("bindings.yaml")
+            .join("resources.yaml")
             .is_file());
         let report = run(&p, &["test"], true);
         let baseline_cases = match domain {
@@ -202,7 +202,7 @@ fn named_fixture_explain_replays_and_unknown_cases_fail() {
     run_case(
         &p,
         "fraud/transfer-verification",
-        &["execute", "--fixture", args, "--bindings", "missing.yaml"],
+        &["execute", "--fixture", args, "--resources", "missing.yaml"],
         false,
     );
 }
@@ -394,7 +394,10 @@ fn a_typed_intent_only_plans_delivery_with_a_destination() {
     let simulate = |domain: &str, scenario: &str, case: &str| {
         let root = examples().join("policies").join(domain);
         let fixture = examples().join("test").join(scenario).join("fixtures.json");
-        let bindings = examples().join("config").join(domain).join("bindings.yaml");
+        let resources = examples()
+            .join("config")
+            .join(domain)
+            .join("resources.yaml");
         run_case(
             &root,
             scenario,
@@ -404,8 +407,8 @@ fn a_typed_intent_only_plans_delivery_with_a_destination() {
                 fixture.to_str().unwrap(),
                 "--fixture-case",
                 case,
-                "--bindings",
-                bindings.to_str().unwrap(),
+                "--resources",
+                resources.to_str().unwrap(),
                 "--action-mode",
                 "SIMULATE",
             ],

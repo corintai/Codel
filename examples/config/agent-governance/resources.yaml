@@ -212,6 +212,7 @@ provider:
     default_schema: main
     feature_sources:
       purchase_balances:
+        table: purchase_balances
         description: "Available balance by budget ID from the procurement ledger. The procurement system verifies the actual charge."
         fields:
           budget_id: {type: STRING, description: "Budget ID"}
@@ -220,6 +221,7 @@ provider:
           keys: [budget_id]
 
       inference_usage:
+        table: inference_usage
         description: "Inference token usage"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -233,6 +235,7 @@ provider:
           methods: [COUNT, DISTINCT, SUM, MEDIAN, MAX, MIN, AVG, PERCENTILE, STDDEV]
 
       inference_usage_history:
+        table: inference_usage_history
         description: "Inference call times grouped by subject"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -243,6 +246,7 @@ provider:
           dimensions: [subject]
 
       inference_usage_limits:
+        table: inference_usage_limits
         description: "Rolling seven-day token budget"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -282,18 +286,21 @@ destinations:
       tool: {type: STRING, description: "Tool ID"}
       risk: {type: NUMBER, description: "Disclosure risk score from 0 to 1"}
       queue: {type: STRING, description: "Review queue"}
+
   notify_reviewer:
     description: "Notify the on-call reviewer"
     providers: [reviewer_sms_http]
     params:
       recipient_group: {type: STRING, description: "Recipient group"}
       template_id: {type: STRING, description: "Notification template ID"}
+
   deny_tool_call:
     description: "Deny an unauthorized tool call"
     providers: [tool_events_kafka]
     params:
       agent_id: {type: STRING, description: "Agent ID"}
       tool: {type: STRING, description: "Tool ID"}
+
   log_tool_call:
     description: "Log an authorized call"
     providers: [tool_events_kafka]
@@ -301,35 +308,41 @@ destinations:
       agent_id: {type: STRING, description: "Agent ID"}
       tool: {type: STRING, description: "Tool ID"}
       risk: {type: NUMBER, description: "Disclosure risk score from 0 to 1"}
+
   redact_content:
     description: "Request redaction"
     providers: [tool_events_kafka]
     params:
       agent_id: {type: STRING, description: "Agent ID"}
       tool: {type: STRING, description: "Tool ID"}
+
   request_inspection:
     description: "Request another scan of the outbound content"
     providers: [tool_events_kafka]
     params:
       agent_id: {type: STRING, description: "Agent ID"}
       tool: {type: STRING, description: "Tool ID"}
+
   retry_authorization:
     description: "Recheck tool authorization"
     providers: [tool_events_kafka]
     params:
       agent_id: {type: STRING, description: "Agent ID"}
       tool: {type: STRING, description: "Tool ID"}
+
   request_more_quota:
     description: "Request additional quota"
     providers: [quota_events_kafka]
     params:
       task_id: {type: STRING, description: "Task ID"}
+
   reserve_call:
     description: "Notify the caller that authorization consumes quota even if the tool call fails."
     providers: [quota_events_kafka]
     params:
       task_id: {type: STRING, description: "Task ID"}
       reserved: {type: INTEGER, description: "Total calls authorized for this task"}
+
   inference_pool_probe:
     description: "Check inference pool health and available capacity without sending tenant data or inference content."
     providers: [inference_pool_probe_http]

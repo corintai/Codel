@@ -54,6 +54,7 @@ provider:
           dimensions: [customer_id]
 
       customer_scores:
+        table: customer_scores
         description: "Current trust score for each customer."
         fields:
           customer_id: {type: STRING, description: "Customer ID"}
@@ -74,6 +75,7 @@ provider:
           methods: [DISTINCT]
 
       user_login_events:
+        table: user_login_events
         description: "Login events by user."
         fields:
           user_id: {type: STRING, description: "User ID"}
@@ -114,6 +116,7 @@ provider:
     default_schema: corint_scenarios
     feature_sources:
       card_attempts:
+        table: card_attempts
         description: "Card transaction attempts with one record per authorization request."
         fields:
           subject: {type: STRING, description: "Card ID"}
@@ -159,6 +162,7 @@ provider:
     default_schema: default
     feature_sources:
       refund_requests:
+        table: refund_requests
         description: "Submitted refund requests by account"
         fields:
           subject: {type: STRING, description: "Account ID"}
@@ -195,6 +199,7 @@ provider:
         relation: shares_device
         target: restricted_account
         max_hops: 2
+
       fraud_account_links:
         description: "Identify accounts linked by a shared device"
         start: {type: STRING, description: "Sending account ID"}
@@ -365,7 +370,6 @@ provider:
         outputs:
           probability: {type: NUMBER, description: "Predicted probability from 0 to 1"}
 
-
   - id: fraud_state_sqlite
     type: sql
     driver: sqlite
@@ -398,12 +402,14 @@ destinations:
       transfer_id: {type: STRING, description: "ID of the transfer to review"}
       operation: {type: STRING, description: "Operation ID"}
       probability: {type: NUMBER, description: "Predicted probability from 0 to 1"}
+
   request_verification:
     description: "Request transfer verification"
     providers: [transfer_verification_kafka]
     params:
       transfer_id: {type: STRING, description: "ID of the transfer to verify"}
       method: {type: STRING, description: "Verification method"}
+
   identity_probe:
     description: "Check the identity service without replaying the transfer request."
     providers: [identity_probe_http]

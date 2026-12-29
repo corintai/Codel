@@ -317,7 +317,7 @@ function Playground({ catalog, renderHeader }: {
       return
     }
     if (useSavedRun && !run?.runId) return
-    if (deliver && (!allowDelivery || !confirm(t("Run with live bindings and send the resulting actions?", "将使用真实绑定执行并投递本次动作，确认继续吗？")))) return
+    if (deliver && (!allowDelivery || !confirm(t("Run with live resources and send the resulting actions?", "将使用实际资源执行并投递本次动作，确认继续吗？")))) return
     if (inFlight.current || busy || inputError) return
     if (overlay && !Object.keys(overlay).length) overlay = undefined
     saveCopies(old => ({ ...old, [domain.id]: overlay }))
@@ -536,7 +536,7 @@ function Playground({ catalog, renderHeader }: {
       </div>
       <footer><ShieldCheck size={15}/>{replaying ? t("Replay uses saved data and never sends actions.", "回放使用已保存的数据，不会投递动作。")
         : testingDelivery ? t("Test delivery uses only local HTTP and Kafka services.", "测试投递仅使用本机的 HTTP 和 Kafka 服务。")
-        : live ? t("Live bindings. Runs may update state. Delivery requires explicit confirmation.", "使用真实绑定，运行可能更新状态。投递需要单独确认。") : offline ? t("Offline only. No policy files, state or external systems are changed.", "仅离线执行，不修改策略文件、状态或外部系统。") : docker && session.reuse ? t("Containers are shared in this tab. Each run starts with fresh policy state. Kafka deliveries stay local.", "容器在标签页内复用。每次运行使用独立的策略状态，Kafka 消息仅投递到本地。")
+        : live ? t("Live resources. Runs may update state. Delivery requires explicit confirmation.", "使用实际资源，运行可能更新状态。投递需要单独确认。") : offline ? t("Offline only. No policy files, state or external systems are changed.", "仅离线执行，不修改策略文件、状态或外部系统。") : docker && session.reuse ? t("Containers are shared in this tab. Each run starts with fresh policy state. Kafka deliveries stay local.", "容器在标签页内复用。每次运行使用独立的策略状态，Kafka 消息仅投递到本地。")
         : docker ? t("Temporary containers are removed after each run. Kafka messages stay in the local broker. HTTP actions use a local mock.", "每次运行后自动清理临时容器。Kafka 消息仅投递到本地代理，HTTP 动作使用本地模拟服务。")
         : t("Local simulation with synthetic data. Actions are returned without delivery.", "使用本地模拟数据运行，动作仅展示，不会发送。")}</footer>
     </main>

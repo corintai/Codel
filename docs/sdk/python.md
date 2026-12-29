@@ -29,39 +29,39 @@ Report timeouts with `TimeoutError` and transfer failures with `ConnectionError`
 Raise `AsOfUnavailable` when the requested historical snapshot is unavailable.
 Wait for completion before leaving the context manager.
 
-## In-memory bindings
+## In-memory resource configuration
 
-Pass a Python dictionary as `bindings` to `Policy` or `Engine`. Call
+Pass a Python dictionary as `resources` to `Policy` or `Engine`. Call
 `policy.catalog()` to read the active provider metadata.
 Use a trusted document. Reloading policy files retains that document.
-To publish a new binding revision, prepare a new handle before switching
-requests. The SDK no longer picks up a sibling `bindings.yaml` implicitly.
+To publish a new resource configuration revision, prepare a new handle before switching
+requests. The SDK no longer picks up a sibling `resources.yaml` implicitly.
 
 To [check SQL schemas](../runtime/connectors.md#check-sql-schemas)
 before loading a policy, use `from corint_codel import check_sql_schema`.
 Call `check_sql_schema(path)` for all SQL sources or
 `check_sql_schema(path, "scenario_sqlite")` for one provider. Pass a trusted
-bindings file path or dictionary. This check runs only when requested.
+resource file path or dictionary. This check runs only when requested.
 
 See the [catalog contract](../runtime/catalog.md#resource-catalog).
 
 ## Snapshots and hot reload
 
 These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
-and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/resources.yaml).
 Run from the checkout root. The engine validates every required resource at load time.
 
 ```python
 from corint_codel import Engine
 
-with Engine("packages/codel-sdk-python/examples/runtime-home/policy", bindings="packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml") as engine:
+with Engine("packages/codel-sdk-python/examples/runtime-home/policy", resources="packages/codel-sdk-python/examples/runtime-home/config/resources.yaml") as engine:
     with engine.snapshot() as pinned:
         revision = engine.reload()
         print(pinned.revision, engine.revision)
 ```
 
 Call `reload()` after preparing a complete update. On `CodelError` the previous
-version stays active. Use `Engine(root, bindings=path)` for an explicit runtime.
+version stays active. Use `Engine(root, resources=path)` for an explicit runtime.
 Both handles support the same execution methods as `Policy`.
 See [snapshot lifetime](../architecture.md#snapshots-and-hot-reload).
 
@@ -77,7 +77,7 @@ Use the context manager for the lifetime of the application.
 ```python
 from corint_codel import Engine
 
-with Engine("packages/codel-sdk-python/examples/runtime-home/policy", bindings="packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml", reload="watch",
+with Engine("packages/codel-sdk-python/examples/runtime-home/policy", resources="packages/codel-sdk-python/examples/runtime-home/config/resources.yaml", reload="watch",
             debounce_ms=500, poll_interval_ms=5000) as engine:
     print(engine.reload_status())
 ```

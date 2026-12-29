@@ -110,7 +110,7 @@ fn catalog_publishes_inline_signatures_and_rejects_legacy_groups() {
         assert!(invalid.stdout.is_empty());
         let message = String::from_utf8_lossy(&invalid.stderr);
         assert!(message.contains("Resource Catalog"));
-        assert!(message.contains("Resource Bindings"));
+        assert!(message.contains("resource configuration"));
         assert!(!message.contains("private.db"));
     }
 }

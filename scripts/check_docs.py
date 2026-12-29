@@ -194,7 +194,7 @@ def check(cli, tmp):
             links(path, spec if directory == spec else bundle, offline=True)
     for path in spec.rglob("*.json"):
         schema_refs(path, json.loads(path.read_text()), spec)
-    counts = dict(documents=0, commands=0, bindings=0)
+    counts = dict(documents=0, commands=0, resources=0)
     for name in names:
         path = ROOT / name
         check_document(name, bundle)
@@ -207,10 +207,10 @@ def check(cli, tmp):
                 example = tmp / "example.yaml"
                 example.write_text(content)
                 try:
-                    run("catalog", "refresh", "--bindings", example)
+                    run("catalog", "list", "--offline", "--resources", example)
                 except subprocess.CalledProcessError as exc:
-                    raise ValueError(f"{name}: invalid binding example") from exc
-                counts["bindings"] += 1
+                    raise ValueError(f"{name}: invalid resource configuration example") from exc
+                counts["resources"] += 1
             if language not in ("sh", "bash", "shell"):
                 continue
             for command, args in COMMAND.findall(content.replace("\\\n", " ")):
@@ -223,12 +223,12 @@ def check(cli, tmp):
                     raise ValueError(f"{name}: unknown {command} options {sorted(unknown)}")
                 counts["commands"] += 1
 
-    run("catalog", "refresh", "--bindings", "examples/config/risk/bindings.yaml")
-    generated = tmp / "home/catalog.json"
-    snapshot = ROOT / "examples/config/risk/catalog.json"
-    if json.loads(generated.read_text()) != json.loads(snapshot.read_text()):
-        raise ValueError("Regenerate the risk Catalog from its bindings")
-    run("compile", "-p", "examples/policies/risk", "--catalog", generated)
+    resources = "examples/config/risk/resources.yaml"
+    generated = tmp / "export.json"
+    run("catalog", "export", "--offline", "--resources", resources, "--output", generated)
+    compile_args = ("compile", "--offline", "-p", "examples/policies/risk")
+    if json.loads(run(*compile_args, "--resources", resources))["catalog_revision"] != json.loads(generated.read_bytes())["revision"]:
+        raise ValueError("Resource configuration and exported contracts disagree")
     print("Checked documentation, offline bundle and risk Catalog", counts)
 
 

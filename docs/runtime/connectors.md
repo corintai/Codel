@@ -1,6 +1,6 @@
 # Runtime connectors
 
-Start with the [binding contract](bindings.md#binding-contract) and check provider capabilities before deployment.
+Start with the [binding contract](resources.md#binding-contract) and check provider capabilities before deployment.
 
 [SQL](#sql-and-redis) · [Redis](#redis-lookup-keys) · [Files](#file-locations) · [HTTP](#http-data-requests) · [Model services](#http-model-service) · [Local models](#local-models)
 
@@ -69,14 +69,14 @@ decision evaluation and the projected delivery plan available.
 
 ## Check SQL schemas
 
-Call `Bindings::check_sql_schema` explicitly on **trusted, authorized**
-bindings. It borrows the configuration, so the host can reuse it to create a
+Call `ResourceConfig::check_sql_schema` explicitly on **trusted, authorized**
+resource configurations. It borrows the configuration, so the host can reuse it to create a
 runtime. Neither startup nor catalog generation triggers a metadata check.
 
 ```rust
-let bindings = codel::Bindings::from_file(std::path::Path::new("bindings.yaml"))?;
-let one = bindings.check_sql_schema(Some("scenario_sqlite"))?;
-let all = bindings.check_sql_schema(None)?;
+let config = codel::ResourceConfig::from_file(std::path::Path::new("resources.yaml"))?;
+let one = config.check_sql_schema(Some("scenario_sqlite"))?;
+let all = config.check_sql_schema(None)?;
 ```
 
 Choose one call. A named provider must publish SQL feature sources or lists and
@@ -170,12 +170,14 @@ provider:
           methods: [COUNT, SUM, DISTINCT]
 ~~~
 
-**SELECT** derives the table from the Feature’s `from`, key equalities from `lookup.where`
-and the value column from the [resolved Lookup field](../../spec/0.1/feature.md#lookup-keys-and-fields).
+**SELECT** resolves the Feature’s `from` to a feature source. In the example
+above, `from: transfer_history` reads `transfers` in the `public` schema.
+The connector uses the source ID as the table or view name when `table`
+is omitted. It derives key equalities from `lookup.where` and the value column
+from the [resolved Lookup field](../../spec/0.1/feature.md#lookup-keys-and-fields).
 The SQL connector accepts identifiers up to 63 bytes. It rejects a longer
 column with `E_BINDING` before issuing a query. A longer Feature ID can
-map to a shorter column through `lookup.field`. Bindings can
-optionally override physical table names under `feature_sources`. Declare non-text
+map to a shorter column through `lookup.field`. Declare non-text
 ClickHouse keys in the feature source’s `fields` map.
 
 **Snapshots** use `field` to select a column holding a complete JSON row
@@ -204,14 +206,14 @@ The connector rejects a declared text column during binding. SQLite checks store
 [reached filter operands](../../spec/0.1/feature.md#row-filters-and-templates). See the
 [visibility and window rules](../../spec/0.1/feature.md#time-windows).
 
-SQL bindings with `append_only: true` or a mapped `available_at` require
+SQL sources with `append_only: true` or a mapped `available_at` require
 raw event aggregation. Combining either setting with a snapshot field,
 lookup or temporal mode fails at load time with `E_BINDING`. Use separate
-bindings for these operations. Raw event aggregation also rejects
+sources for these operations. Raw event aggregation also rejects
 `visible_at`, `watermark`, `source_revision`, `found`, `expires_at`,
 `json: true` and nonzero `cache_ttl_seconds`. When an append-only binding
 omits `available_at`, each aggregate must supply an INTEGER publication
-column. See [Catalog migration](catalog.md#migrate-bindings-and-snapshots).
+column. See [Catalog migration](catalog.md#migrate-resource-configuration-and-snapshots).
 
 If another equality supplies the SQL
 access key, grant access to both columns. The first equality remains
@@ -345,7 +347,7 @@ Put `lookup.keys` and the result declaration on each feature source.
 Redis reads current data only. A lookup resolves its URL variable on
 first use, so a policy that skips the lookup can run without Redis.
 Activation still validates literal URLs and the key prefix. For example,
-the [device score binding](../../examples/config/fraud/bindings.yaml)
+the [device score binding](../../examples/config/fraud/resources.yaml)
 uses `device_risk:` to read the key `device_risk:DEV-3A65C8` for a flagged device.
 
 | Feature source declaration | Command | Result |
@@ -387,7 +389,7 @@ smaller CLI, use `--features file-s3`, for example.
 
 | Example `path` | Cargo feature | Host configuration |
 |---|---|---|
-| `watch.json`, `file:///srv/data/watch.json` | Base runtime | Relative paths start at the bindings directory. Absolute paths also work. |
+| `watch.json`, `file:///srv/data/watch.json` | Base runtime | Relative paths start at the directory containing `resources.yaml`. Absolute paths also work. |
 | `https://storage.example/keys.json` | Base runtime | Direct HTTPS GET with status 200. Redirects are disabled. |
 | `s3://bucket/risk.ubj` | `file-s3` | Set `AWS_REGION` or `AWS_DEFAULT_REGION`. Use the AWS credential chain and optionally `CODEL_FILE_S3_ENDPOINT` for a compatible store. |
 | `gs://bucket/keys.json` | `file-gcs` | Use Google application credentials or `CODEL_FILE_GCS_TOKEN`. Optionally set `CODEL_FILE_GCS_ENDPOINT`. |
@@ -443,7 +445,7 @@ operations and authorize each logical destination explicitly.
 Use a read-only database account. The Runtime opens the Bolt pool on the
 first traversal. The logical `graphs` section is portable. Each entry has
 one private `mappings` entry with the same key, as in the
-[Fraud bindings](../../examples/config/fraud/bindings.yaml).
+[Fraud resources](../../examples/config/fraud/resources.yaml).
 
 ```yaml
 provider:
@@ -494,7 +496,7 @@ Connection, authentication and query failures follow the provider error path.
 
 The following provider settings illustrate connector configuration only.
 They publish no logical assets. To expose a resource, add its
-[route and contract](bindings.md#logical-contracts). A file List uses its binding’s
+[route and contract](resources.md#logical-contracts). A file List uses its binding’s
 `reload_interval` in seconds. A failed refresh fails the read. Graph counts
 distinct target nodes through the specified hop bound, excluding the start
 even on cycles. Use [Neo4j](#neo4j) for direct Bolt access or `type: http` for a graph service. Use an HTTP REST
@@ -625,13 +627,13 @@ contract = {
     "outputs": {f["name"]: {"type": "NUMBER", "description": f["meaning"]}
                 for f in io["outputs"]},
 }
-Path("bindings.json").write_text(json.dumps({
+Path("resources.json").write_text(json.dumps({
     "provider": [{"id": "risk_http", "models": {"payment_risk": contract}, **binding}],
 }))
 ```
 
 For a policy that already uses other resources, merge this entry into its
-bindings. The corresponding Pipeline can use this step.
+`resources.yaml`. The corresponding Pipeline can use this step.
 
 ```yaml
 - id: payment_risk
@@ -694,7 +696,7 @@ provider:
 Use `type: file` and `driver: xgboost` or `driver: lightgbm`.
 The provider can set `python` to an interpreter with NumPy and the
 inference library. For each model set `path` to a file relative to the
-bindings directory, an absolute path or a supported object URI. For
+resource file’s directory, an absolute path or a supported object URI. For
 example, replace `s3://risk-models/risk.ubj` with `models/v2/risk.ubj`
 to load the artifact from disk. Inference runs locally in both cases.
 
@@ -711,7 +713,7 @@ model use the HTTP binding above. See [the executable model example](../../tests
 
 Run `bash tests/bindings/run.sh` for the SQLite contract across four languages.
 To repeat it on the disposable RisingWave fixture, set
-`CODEL_TEST_BINDINGS=tests/bindings/velocity.json` and `VELOCITY_DB`.
+`CODEL_TEST_RESOURCES=tests/bindings/velocity.json` and `VELOCITY_DB`.
 The [State checks](../../tests/runtime/state.py) use temporary SQLite storage
 and optional disposable databases from `TEST_POSTGRES` and `TEST_REDIS`.
 With the native library built, set `PYTHONPATH=packages/codel-sdk-python`

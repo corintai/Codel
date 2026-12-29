@@ -42,7 +42,7 @@ fn selected_edits_match_the_write_and_preserve_unselected_files() {
     fs::write(&registry, &entry).unwrap();
     fs::write(&imported, feature).unwrap();
     fs::write(&schema, &input).unwrap();
-    fs::write(root.join("catalog.yaml"), "broken: [").unwrap();
+    fs::write(root.join("resources.yaml"), "broken: [").unwrap();
     let selected = [
         "fmt",
         "--file",
@@ -80,7 +80,7 @@ fn selected_edits_match_the_write_and_preserve_unselected_files() {
 }
 
 #[test]
-fn reject_unknown_targets_before_any_write_and_keep_bindings_private() {
+fn reject_unknown_targets_before_any_write_and_keep_resources_private() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     ok(root, &["init"]);
@@ -89,14 +89,14 @@ fn reject_unknown_targets_before_any_write_and_keep_bindings_private() {
     fs::write(&registry, &original).unwrap();
     fs::write(root.join("unrelated.yaml"), "name: other\n\n").unwrap();
     fs::write(
-        root.join("bindings.yaml"),
+        root.join("resources.yaml"),
         "provider: [{id: source, url: secret-value}]\n",
     )
     .unwrap();
     for name in [
         "../registry.yaml",
         "unrelated.yaml",
-        "bindings.yaml",
+        "resources.yaml",
         "unknown.yaml",
     ] {
         let result = run(root, &["fmt", "--file", "registry.yaml", "--file", name]);
@@ -105,8 +105,8 @@ fn reject_unknown_targets_before_any_write_and_keep_bindings_private() {
         assert_eq!(fs::read_to_string(&registry).unwrap(), original);
     }
     for args in [
-        &["fmt", "--preview", "--include-bindings"][..],
-        &["fmt", "--dry-run", "--bindings", "bindings.yaml"],
+        &["fmt", "--preview", "--include-resources"][..],
+        &["fmt", "--dry-run", "--resources", "resources.yaml"],
         &["fmt", "--check", "--dry-run"],
     ] {
         let result = run(root, args);
@@ -114,23 +114,6 @@ fn reject_unknown_targets_before_any_write_and_keep_bindings_private() {
         assert!(result.stdout.is_empty());
         assert!(!String::from_utf8_lossy(&result.stderr).contains("secret-value"));
     }
-}
-
-#[test]
-fn preview_standalone_catalog_without_loading_a_policy() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("snapshot.yaml");
-    let src = "{lists: {}, revision: abc, schema_version: 12} # snapshot\n";
-    fs::write(&path, src).unwrap();
-    let report = ok(
-        dir.path(),
-        &["fmt", "--catalog", "snapshot.yaml", "--preview"],
-    );
-    assert_eq!(
-        report["edits"],
-        json!([{"file":"snapshot.yaml","before":src,"after":"# snapshot\nschema_version: 12\nrevision: abc\n\nlists: {}\n"}])
-    );
-    assert_eq!(fs::read_to_string(path).unwrap(), src);
 }
 
 #[test]

@@ -99,6 +99,22 @@ async function main() {
       const facts = execFileSync("unzip", ["-p", await (await zip).path(), "request.json"], { encoding: "utf8" })
       assert.equal(JSON.parse(facts).installment, 4000)
     })
+    const exported = join(root, "exported")
+    execFileSync(cli, ["playground", "--export-examples", exported], { cwd: root })
+    for (const [cwd, file, expected, absent] of [
+      [root, "resources.yaml", "provider", "cases.json#resource_contracts"],
+      [exported, "cases.json#resource_contracts", "schema_version", "resources.yaml"],
+    ]) {
+      await visit(browser, cwd, async page => {
+        await page.getByRole("button", { name: /^View policy ·/ }).click()
+        const dialog = page.getByRole("dialog")
+        await dialog.getByRole("button", { name: file, exact: true }).click()
+        await dialog.getByLabel("YAML source").getByText(expected, { exact: true }).first().waitFor()
+        assert.equal(await dialog.getByRole("button", { name: absent, exact: true }).count(), 0)
+        assert.equal(await dialog.getByRole("button", { name: "Edit", exact: true }).count(), 0)
+        if (cwd === exported) await dialog.getByText("Public contracts · Read only").waitFor()
+      })
+    }
     // PATH is empty for the server. Exercise every local live scenario through
     // the same controls as a user, including the per-case preview endpoint.
     await visit(browser, root, async page => {

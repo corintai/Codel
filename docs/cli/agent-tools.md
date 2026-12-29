@@ -8,22 +8,22 @@ runtime, Catalog format, commands and schemas. Use `codel spec rules R005`,
 
 ## Offline workflow
 
-Run these commands from a policy directory. Supply an exported Catalog
-where contracts depend on providers. The host supplies expectations and
+Run these commands from a policy directory. Use `--resources FILE` to
+read an approved `resources.yaml` directly. Adjust its path to your deployment. The host supplies expectations and
 keeps them outside the candidate's write permissions.
 
 ```sh
-codel lint --offline --strict --catalog snapshot.json
-codel test --offline --catalog snapshot.json --fixture fixtures.json --evidence
-codel execute --offline --catalog snapshot.json --fixture fixtures.json --evidence
-codel explain --offline --catalog snapshot.json --fixture fixtures.json --record row.json
-codel replay --offline --catalog snapshot.json --record row.json
-codel diff --offline --catalog snapshot.json --against ../candidate --records row.json --check-effects
+codel lint --offline --strict --resources ../resources.yaml
+codel test --offline --resources ../resources.yaml --fixture fixtures.json --evidence
+codel execute --offline --resources ../resources.yaml --fixture fixtures.json --evidence
+codel explain --offline --resources ../resources.yaml --fixture fixtures.json --record row.json
+codel replay --offline --resources ../resources.yaml --record row.json
+codel diff --offline --resources ../resources.yaml --against ../candidate --records row.json --check-effects
 ```
 
-`--offline` bypasses the daemon, home Bindings and automatic Catalog
-refresh. It rejects live binding arguments and dispatch. Calls require
-fixture evidence or run unbound. Explicit report and record files can
+`--offline` bypasses the daemon and runtime home. It reads an explicit
+`--resources FILE` for local contract checks and rejects live delivery.
+Evaluation uses fixture evidence or runs without providers. Explicit report and record files can
 still be written. Ordinary RETURN_ONLY execution can call providers and
 commit State. Keep Records, source definitions, counterexample inputs and
 diagnostic details within the authorized workspace.
@@ -33,9 +33,9 @@ language versions, source revision, input schema digest, mode, offline
 flag and Catalog revision. File digests cover the exact bytes read for
 facts, expectations, fixtures and replay inputs when present. A null
 Catalog revision leaves provider contracts unverified. Evaluations also report Unix seconds. Test suites report times
-in case order. Keep the original Record and its Catalog snapshot together.
-Records created with `--catalog` pin its revision. Supply that exact snapshot
-to replay or compare them. [Historical comparisons](backtesting.md#compare-historical-records-offline)
+in case order. For a standalone Record created with `--resources`, keep the
+corresponding configuration revision. Supply it for replay or comparison.
+Playground packages automatically load their frozen public contracts. [Historical comparisons](backtesting.md#compare-historical-records-offline)
 use one snapshot for both policies.
 
 Raw JSON rejects duplicate keys recursively. Fixture `timestamps` must
@@ -60,7 +60,7 @@ requirements. Physical delivery remains unverified. Save the report with
 
 ```sh
 codel inspect
-codel inspect feature.used_tokens --catalog snapshot.json
+codel inspect feature.used_tokens --resources ../resources.yaml
 codel references feature.used_tokens
 codel impact feature.used_tokens
 codel catalog diff old.json new.json
@@ -89,7 +89,7 @@ Each edit matches once, in order, within resolved source or the input
 schema. Optional `sha256` checks the original file bytes. Preview compiles
 in memory. Repeat allow flags to limit paths and normalized resources.
 The comparison checks resolved sources and protects the standard root
-request, expected, fixtures, Bindings and Catalog files, plus `fixtures.json`
+request, expected, fixture and resource files and legacy snapshots, plus `fixtures.json`
 beside the Registry. Repeat `--protect-file PATH` for custom inputs relative
 to both policy roots. Use `/` between path components.
 A missing file on both sides, a symlink or a path
@@ -124,7 +124,7 @@ Use a JSON object as the seed request. For each direct comparison between
 a top-level integer input and an integer literal in either policy, the
 command tries the threshold and its two neighbors within the supported
 integer range. Each probe replaces one field. Both policies use the same
-time, which defaults to Unix second zero. Policies requiring bindings need
+time, which defaults to Unix second zero. Policies requiring external resources need
 a [backtest](backtesting.md) with frozen observations instead.
 
 Inspect `boundary_probes` for changed outcomes, output field names, effects
@@ -180,8 +180,9 @@ State see [backtesting](backtesting.md).
 ## Local protocols
 
 Launch `codel mcp -p DIR` or `codel lsp -p DIR` with an optional
-`--catalog FILE`. Both use stdio and a fixed policy root. Neither tool
-accepts provider configuration, dispatches Actions or writes policy files.
+`--resources FILE`. Both use stdio and a fixed policy root.
+The host loads contracts at startup. Neither tool opens providers,
+dispatches Actions or writes policy files.
 
 [MCP stdio](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
 uses newline-delimited JSON-RPC. Initialize and list tools. The available

@@ -12,13 +12,13 @@ fn cli(path: &Path, args: &[&str], ok: bool) -> Value {
 }
 
 #[test]
-fn offline_commands_do_not_follow_action_bindings() {
+fn offline_commands_do_not_follow_action_resources() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies/fraud");
     let policy = example.to_str().unwrap();
-    let file = example.join("../../config/fraud/bindings.yaml");
-    let bindings = file.to_str().unwrap();
+    let file = example.join("../../config/fraud/resources.yaml");
+    let resources = file.to_str().unwrap();
     let fixtures = example.join("../../test/fraud/transfer-verification/fixtures.json");
     let fixture = fixtures.to_str().unwrap();
     let plan = cli(
@@ -35,8 +35,9 @@ fn offline_commands_do_not_follow_action_bindings() {
             "manual review",
             "--action-mode",
             "SIMULATE",
-            "--bindings",
-            bindings,
+            "--offline",
+            "--resources",
+            resources,
         ],
         true,
     );
@@ -85,8 +86,8 @@ fn offline_commands_do_not_follow_action_bindings() {
             "../../test/fraud/transfer-verification/request.json",
             "--action-mode",
             "DISPATCH",
-            "--bindings",
-            bindings,
+            "--resources",
+            resources,
             "--journal",
             "unused.db",
             "--request-id",
@@ -96,6 +97,23 @@ fn offline_commands_do_not_follow_action_bindings() {
         ],
         false,
     );
+    let error = cli(
+        p,
+        &[
+            "execute",
+            "--offline",
+            "-p",
+            policy,
+            "--action-mode",
+            "DISPATCH",
+            "--resources",
+            resources,
+            "--journal",
+            "unused.db",
+        ],
+        false,
+    );
+    assert_eq!(error["code"], "E_USAGE");
     assert!(!p.join("unused.db").exists());
 }
 
@@ -155,8 +173,8 @@ fn agent_review_projects_only_the_fields_for_each_destination() {
             "../../test/agent-governance/actions/review.json",
             "--fixture",
             "../../test/agent-governance/actions/review-fixture.json",
-            "--bindings",
-            "../../config/agent-governance/bindings.yaml",
+            "--resources",
+            "../../config/agent-governance/resources.yaml",
             "--action-mode",
             "SIMULATE",
         ],

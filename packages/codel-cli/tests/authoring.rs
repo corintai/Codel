@@ -539,11 +539,11 @@ feature:
 }
 
 #[test]
-fn format_optional_bindings_without_resolving_providers() {
+fn format_optional_resources_without_resolving_providers() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     cli(root, &["init"], true);
-    let path = root.join("bindings.yaml");
+    let path = root.join("resources.yaml");
     cli(root, &["fmt"], true);
     assert!(!path.exists());
 
@@ -572,12 +572,12 @@ fn format_optional_bindings_without_resolving_providers() {
     cli(root, &["fmt", "--check"], true);
     cli(root, &["fmt"], true);
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    let check = cli(root, &["fmt", "--include-bindings", "--check"], false);
-    assert!(check.to_string().contains("bindings.yaml"));
+    let check = cli(root, &["fmt", "--include-resources", "--check"], false);
+    assert!(check.to_string().contains("resources.yaml"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
-    let changed = cli(root, &["format", "--include-bindings"], true);
-    assert_eq!(changed["changed"], serde_json::json!(["bindings.yaml"]));
+    let changed = cli(root, &["format", "--include-resources"], true);
+    assert_eq!(changed["changed"], serde_json::json!(["resources.yaml"]));
     let expected = r#"provider:
   - id: history
     type: sql
@@ -603,135 +603,88 @@ fn format_optional_bindings_without_resolving_providers() {
     url: '${CODEL_TEST_UNSET_SERVICE_URL}'
 "#;
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-    cli(root, &["fmt", "--include-bindings", "--check"], true);
+    cli(root, &["fmt", "--include-resources", "--check"], true);
     assert_eq!(cli(root, &["fmt"], true)["changed"], serde_json::json!([]));
 }
 
 #[test]
-fn fmt_catalog_header_spacing_and_descriptions_round_trip() {
+fn fmt_resources_spacing_and_descriptions_round_trip() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     cli(root, &["init"], true);
     cli(root, &["fmt"], true);
-    let path = root.join("catalog.yaml");
-    let original = r#"# Resource Catalog
-destinations:
-  review:
-    description: 风险
-      "复核" # keep
-    params: {}
-  # Signal only
-  counter:
-    description: 'Review
-      counter' # totals
-    params: {}
-feature_sources:
-  account_balances:
-    description: |-
-      Balance
-      in cents
-    fields:
-      account_id: {type: STRING, description: 账户编号}
-    lookup:
-      keys:
-        - account_id
-  borrower_profiles:
-    description: "Profile"
-    fields: {}
-revision: abc123 # snapshot
-
-schema_version: 12
-services:
-  records: {}
+    let path = root.join("resources.yaml");
+    let original = r#"provider:
+  - id: data
+    type: memory
+    lists:
+      accounts:
+        description: 账户编号 # keep
+      users:
+        description: |-
+          User
+          names
 "#;
     fs::write(&path, original).unwrap();
-    assert!(cli(root, &["fmt", "--check"], false)
-        .to_string()
-        .contains("catalog.yaml"));
+    cli(root, &["fmt", "--check"], true);
+    cli(
+        root,
+        &["fmt", "--resources", "resources.yaml", "--check"],
+        false,
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    assert_eq!(
-        cli(root, &["fmt"], true)["changed"],
-        serde_json::json!(["catalog.yaml"])
-    );
+    cli(root, &["fmt", "--resources", "resources.yaml"], true);
     let formatted = fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        formatted,
-        r#"# Resource Catalog
-schema_version: 12
-revision: abc123 # snapshot
-
-destinations:
-  review:
-    description: "风险 \"复核\"" # keep
-    params: {}
-
-  # Signal only
-  counter:
-    description: "Review counter" # totals
-    params: {}
-
-feature_sources:
-  account_balances:
-    description: "Balance\nin cents"
-    fields:
-      account_id: {type: STRING, description: "账户编号"}
-    lookup:
-      keys:
-        - account_id
-
-  borrower_profiles:
-    description: "Profile"
-    fields: {}
-
-services:
-  records: {}
-"#
-    );
+    assert!(formatted.contains("description: \"账户编号\" # keep\n\n"));
+    assert!(formatted.contains("description: \"User\\nnames\""));
     assert_eq!(
         codel::decode_source(&formatted).unwrap(),
         codel::decode_source(original).unwrap()
     );
-    cli(root, &["fmt", "--check"], true);
+    cli(
+        root,
+        &["fmt", "--resources", "resources.yaml", "--check"],
+        true,
+    );
 }
 
 #[test]
 fn fmt_standalone_runtime_yaml_needs_no_registry_or_provider() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    for (flag, name, src, expected) in [
-        ("--catalog", "flow.yaml",
-         "{lists: {}, revision: abc, schema_version: 12} # snapshot\n",
-         "# snapshot\nschema_version: 12\nrevision: abc\n\nlists: {}\n"),
-        ("--catalog", "snapshot.yml",
-         "revision: v1\nlists: {a: {description: A}, b: {description: B}}\nschema_version: 12\n",
-         "schema_version: 12\nrevision: v1\n\nlists:\n  a:\n    description: \"A\"\n\n  b:\n    description: \"B\"\n"),
-        ("--bindings", "bindings.yaml",
-         "provider:\n  - id: api\n    url: '${UNSET_URL}'\ndestinations:\n  review:\n    description: 'It''s a review'\n    providers: [api]\n    params: {}\n",
-         "provider:\n  - id: api\n    url: '${UNSET_URL}'\ndestinations:\n  review:\n    description: \"It's a review\"\n    providers: [api]\n    params: {}\n"),
-    ] {
-        let path = root.join(name);
-        fs::write(&path, src).unwrap();
-        cli(root, &["fmt", flag, name, "--check"], false);
-        assert_eq!(fs::read_to_string(&path).unwrap(), src);
-        cli(root, &["fmt", flag, name], true);
-        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
-        cli(root, &["fmt", flag, name, "--check"], true);
-    }
+    let name = "resources.yaml";
+    let src = r#"provider:
+  - id: api
+    url: '${UNSET_URL}'
+destinations:
+  review:
+    description: 'It''s a review'
+    providers: [api]
+    params: {}
+"#;
+    let expected = src.replace("'It''s a review'", "\"It's a review\"");
+    let path = root.join(name);
+    fs::write(&path, src).unwrap();
+    cli(root, &["fmt", "--resources", name, "--check"], false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    cli(root, &["fmt", "--resources", name], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    cli(root, &["fmt", "--resources", name, "--check"], true);
 }
 
 #[test]
-fn malformed_bindings_stop_formatting_without_exposing_values() {
+fn malformed_resources_stop_formatting_without_exposing_values() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     cli(root, &["init"], true);
-    let path = root.join("bindings.yaml");
+    let path = root.join("resources.yaml");
     let original = "provider:\n  - id: private_marker\n    id: private_marker\n";
     fs::write(&path, original).unwrap();
     let registry = root.join("registry.yaml");
     let unformatted = format!("{}\n", fs::read_to_string(&registry).unwrap());
     fs::write(&registry, &unformatted).unwrap();
-    let error = cli(root, &["fmt", "--include-bindings"], false).to_string();
-    assert!(error.contains("bindings.yaml"));
+    let error = cli(root, &["fmt", "--include-resources"], false).to_string();
+    assert!(error.contains("resources.yaml"));
     assert!(!error.contains("private_marker"));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     assert_eq!(fs::read_to_string(&registry).unwrap(), unformatted);

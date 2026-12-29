@@ -82,7 +82,7 @@ and diagnostics for the same policy, facts and provider responses.
 | **Codel** | Defines versioned syntax, semantics and conformance cases. |
 | **Codel Compiler** | Parses sources, resolves imports, checks types and control flow, and compiles policies. |
 | **Codel Engine** | Executes compiled policies and implements all semantics of each released version, including external calls and failures. |
-| **[Codel Runtime](runtime/README.md)** | Implements the standard Provider, resolves trusted bindings, runs connectors and verifies data freshness. |
+| **[Codel Runtime](runtime/README.md)** | Implements the standard Provider, loads trusted resource configuration, runs connectors and verifies data freshness. |
 | **Codel SDK** | Lets developers integrate Codel into their applications through language-specific APIs. Use Rust, Java, Python, Go or TypeScript. |
 | **Codel CLI** | Provides a command-line interface to the SDK for policy validation, import resolution, compilation, execution, testing and decision explanations. |
 
@@ -118,12 +118,12 @@ sit outside the Codel development kit.
 flowchart TB
     Client[Service client] -->|API| Custom[Your decision service]
     Client -->|API| Corint[Corint Decision]
-    App[Application] --> Bindings
+    App[Application] --> SDKs
     RustApp[Rust application] --> SDK
     Custom --> SDK
     Corint --> SDK
     subgraph Codel[Codel development kit]
-        Bindings[Java, Python, Go or TypeScript SDK] --> FFI[C ABI] --> SDK[Rust SDK]
+        SDKs[Java, Python, Go or TypeScript SDK] --> FFI[C ABI] --> SDK[Rust SDK]
         CLI[Codel CLI] --> SDK
         SDK --> Compiler[Codel Compiler]
         SDK --> Engine[Codel Engine]
@@ -155,7 +155,7 @@ Only successfully compiled policies reach the engine.
 |---|---|---|
 | Validate and resolve | Policy sources, an import root and any input schema | Diagnostics with source locations and a resolved resource graph when available |
 | Compile | A complete policy and its input contract | A reusable compiled policy or compilation diagnostics |
-| Configure | A compiled policy and application-provided bindings | An engine ready to evaluate requests |
+| Configure | A compiled policy and an application-provided resource configuration | An engine ready to evaluate requests |
 | Execute | Request facts and context | The decision defined by the language version, or a structured error |
 | Test | A policy, sample requests, controlled providers and expected outcomes | Per-case results and differences from the expected decisions |
 | Explain and replay | A trace or the policy, input and recorded provider observations | A decision explanation or a reproduced evaluation |
@@ -180,7 +180,7 @@ multi-file update is complete.
 
 On reload, the SDK checks the entry label, input contract and SHA-256
 fingerprints of every resolved source. Matching programs are reused.
-Native bindings are prepared and validated again even on a cache hit.
+Native providers are prepared and validated again even on a cache hit.
 In Rust, `Engine::open_for_provider(root, entry, input)` opens a policy
 without a runtime. Pin it with `let pinned = engine.snapshot();` and call
 `pinned.policy.execute(facts, as_of, &provider)`. Calling `engine.execute`
@@ -196,7 +196,7 @@ the previous cache and snapshot active. Successful publication switches
 policy and runtime together. An execution, batch or suspended continuation
 keeps its original version. Pin a snapshot to use one version across several
 calls. Close it separately in each non-Rust SDK. Pins survive engine closure.
-A snapshot fixes resource bindings, not the data returned by live services.
+A snapshot fixes the resource configuration. Live services may return different data on each call.
 
 A Rust host can use `Engine::with_loader` to assemble multiple policies,
 resource grants and deployment metadata as a single snapshot. The loader
@@ -245,10 +245,10 @@ codel daemon stop
   Status shows the last compiled revision, the error code, cache hits and
   reload attempts. An earlier request can still finish on its pinned version.
 - Each request reads its own facts, fixtures, expected results and records.
-  A snapshot can reuse its latest live runtime while the binding path and
-  bytes match. A binding edit takes effect on the next live request.
+  A snapshot can reuse its latest live runtime while the resource file path and
+  bytes match. A configuration edit takes effect on the next live request.
   `daemon reload` refreshes cached policies and discards prepared runtimes.
-  Use it after replacing a file referenced by an unchanged binding.
+  Use it after replacing a file referenced by an unchanged configuration.
 - Use the same CLI build, runtime home and environment for successive calls.
   Different builds, homes and environment fingerprints get separate instances.
   Shell bookkeeping variables (`PWD`, `OLDPWD`, `SHLVL`, `_`), `CODEX_TOOL_CALL_ID`
@@ -284,7 +284,7 @@ values are in milliseconds and can be at most one day. A watch registration
 failure fails the open call. Choose `poll` where native events are unavailable.
 
 The worker observes the Registry candidates, input schema, resolved imports
-and applicable bindings file, including an explicit bindings path outside the
+and applicable resource file, including an explicit resource path outside the
 repository. Saving identical bytes or editing an unrelated file does not
 publish a snapshot. Adding a missing import can repair a failed load. Once
 a new snapshot is active, removed imports no longer trigger reloads. Use
@@ -392,10 +392,10 @@ The standard runtime supports all six
 in an embedded application. The host chooses trusted configuration and can register custom
 providers for additional sources. The CLI and native SDK bindings share the
 Rust runtime. The Rust SDK also supports a driver-free build. A policy using only request facts can run locally without a
-network service. A policy that uses external data needs bindings for the
+network service. A policy that uses external data needs configured providers for the
 operations it invokes.
 
-The [provider registry](runtime/bindings.md#named-providers)
+The [provider registry](runtime/resources.md#named-providers)
 resolves a logical asset name and required capability to a connector. The runtime
 builds it for each deployment snapshot. It checks the required operations
 before activation and authorizes live calls, including batch members and
@@ -417,7 +417,7 @@ across callers. Each step still decides when to call and where to branch on a fa
 Features retain the policy's calculation. State IDs distinguish records even when
 two counters share a store and key. Keep endpoints,
 credentials, backend configuration and physical data paths in the host.
-Normalize business units across requests and provider responses. Bindings
+Normalize business units across requests and provider responses. Providers
 must implement the specified aggregation and null behavior.
 
 For example, an embedded application can supply an in-memory blocklist while
@@ -448,11 +448,11 @@ is enabled. Omitting `to` keeps the intent in the result without delivery.
 Output providers cannot supply data to the decision. This keeps the six
 external resource kinds independent of how applications deliver results.
 
-### Resource Bindings
+### Resource configuration
 
-**Resource Bindings** map logical resource IDs to providers. Operators
+**Resource configuration** maps logical resource IDs to providers. Operators
 configure connections, resource contracts and delivery routes in
-`bindings.yaml` or supply the same configuration from a database. For
+`resources.yaml` or supply the same configuration from a database. For
 example, a SQL provider can expose the `profiles` table as
 `borrower_profiles`. The policy refers to `borrower_profiles` in `from`.
 
@@ -462,17 +462,18 @@ The administrator decides which providers a deployment may use. Authors
 and agents need to know which logical IDs and operations are available.
 The **Resource Catalog** is a read-only description of the resources a
 deployment exposes to policies. It lists logical IDs, fields, operations
-and Action destinations. Operators keep control of the binding document.
+and Action destinations. Operators manage the resource configuration.
 Ordinary policy edits and formatting leave that document alone.
 
-A provider publishes logical assets through the [binding contract](runtime/bindings.md#binding-contract).
-Runtime derives the catalog and a private routing index from the same
-Resource Bindings. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
+A provider publishes logical assets through the [binding contract](runtime/resources.md#binding-contract).
+The runtime builds a private routing index and a public `ResourceCatalog`
+from one `ResourceConfig`. The policy's `Resources` collection holds the
+declarations compiled from policy source. A policy uses [`from` and `to`](../spec/0.1/overall.md#external-capabilities)
 to select assets. Its declaration IDs remain local to the policy. For
 example, an agent can add a one-hour count alongside a five-minute count
 using `from: login_attempts`. Both counts use the `aggregate` signature on
 `feature_sources.login_attempts`. The operator publishes that source once
-under the provider’s `feature_sources` in the bindings.
+under the provider’s `feature_sources` in `resources.yaml`.
 Adding a second count requires no binding change.
 
 The [examples](examples.md#domain-policies) name providers after connections
@@ -482,8 +483,9 @@ same meaning if an operator moves the data to another database.
 The [CLI](cli/README.md#runtime-home-and-resource-catalog) reads a
 file. An embedded host such as Decision can select a JSON object and its
 revision from its own database by tenant and environment. Both paths use
-the same typed bindings and generate the catalog in memory. The CLI refreshes its home catalog on
-demand and keeps exported snapshots independent of the bindings. The
+the same `ResourceConfig` type and generate the Catalog in memory. The file convention is
+`resources.yaml`. Trusted agents may read it directly. Only explicit exports
+persist public snapshots for sharing, comparison or replay. The
 [database example](../packages/codel-sdk-python/examples/runtime-home/decision.py) uses one policy
 and two tenants whose device lists disagree.
 
@@ -493,13 +495,13 @@ and two tenants whose device lists disagree.
 2. Compile independently. Optionally check the policy against a frozen
    catalog. This catches a missing provider or a denied operation offline.
    A catalog cannot grant access, prove data freshness or verify a live
-   connection. Activate the candidate with the actual bindings.
+   connection. Activate the candidate with the actual resource configuration.
 3. Publish the policy, runtime, catalog and host revision together. On a
    failed refresh keep serving the previous snapshot. A host with a database
    can use `Engine::with_loader` and `reload` on configuration publication.
    A file watcher cannot observe database updates.
 
-Track the policy revision, catalog revision and host's binding revision
+Track the policy revision, catalog revision and host's resource configuration revision
 separately. A list update can change a decision while leaving the policy and
 catalog unchanged. Preserve the recorded observations for exact replay.
 Use a separate catalog for each distinct set of grants.
@@ -509,12 +511,12 @@ Use a separate catalog for each distinct set of grants.
 The public [Catalog](runtime/catalog.md) omits private routes and credentials.
 One Action contract can serve several subscribers. Policies can check
 parameters without knowing which endpoints receive the intent. See
-[logical contracts](runtime/bindings.md#logical-contracts) and
+[logical contracts](runtime/resources.md#logical-contracts) and
 [activation checks](../spec/0.1/contracts.md).
 
 ### Provider configuration
 
-The host supplies a `provider` list in `bindings.yaml`. Each entry
+The host supplies a `provider` list in `resources.yaml`. Each entry
 defines a connection, its permissions and the assets it publishes.
 Service templates live under `services`, List refresh settings under
 `lists`. The top-level `destinations` map defines the contract and ordered
@@ -543,10 +545,10 @@ separate authorization for reads, writes and deliveries.
 The [naming guide](guides/policy-authoring.md#naming-declarations-and-collections)
 covers the same distinction for `operation`, `step`, `route` and Table `rows`.
 For the binding format and authorization callback, see the
-[runtime contract](runtime/bindings.md#binding-contract).
+[runtime contract](runtime/resources.md#binding-contract).
 
 Keep HTTP authentication headers, connection settings and file parsing
-in those bindings. When moving a List between backends, preserve its
+in `resources.yaml`. When moving a List between backends, preserve its
 [matching rules](../spec/0.1/list.md#matching).
 
 For a policy [migrating a text scanner](guides/policy-authoring.md#inspecting-text-with-a-service-and-a-model),
@@ -574,7 +576,7 @@ scalars and JSON objects with `GET` and hash members with `HGET`.
 The [feature source format](runtime/connectors.md#redis-lookup-keys)
 determines how to read each record. The [lookup contract](../spec/0.1/contracts.md#feature)
 tells an agent which fields it can select. HTTP providers cannot
-publish feature sources. For an HTTP API, publish operations under `services` in the bindings and call
+publish feature sources. For an HTTP API, publish operations under `services` in `resources.yaml` and call
 a [Service](../spec/0.1/service.md) directly from the Pipeline.
 The host owns transport settings, response projection and read-only
 permissions. Each step owns its arguments. A single operation can serve
@@ -649,7 +651,7 @@ Check the compiler and engine against the same language version before
 claiming support. The compiler must accept every valid policy and reject
 invalid ones. The engine must implement all specified operations, including
 external calls. Block the release if a valid policy compiles but cannot run
-with valid bindings. Service integration tests are independent of this check.
+with valid resource configuration. Service integration tests are independent of this check.
 
 ## Revision History
 
@@ -660,7 +662,7 @@ with valid bindings. Service integration tests are independent of this check.
 | 2026-12-18 | Describe direct Catalog calls, State identity and Action routing. |
 | 2026-12-18 | Explain why policy-owned counters use State and ledger balances use Features. |
 | 2026-12-18 | Separate Service contracts from Pipeline calls. |
-| 2026-12-18 | Define Resource Bindings and explain how they map logical resources to providers. |
+| 2026-12-18 | Define resource configuration and explain how it maps logical resources to providers. |
 | 2026-12-18 | Define the Resource Catalog and its role in a deployment. |
 | 2026-12-18 | Describe grouped Catalog v10 publication and effective permissions. |
 | 2026-12-18 | Describe the Catalog v9 result shapes and Redis formats. |
@@ -675,7 +677,7 @@ with valid bindings. Service integration tests are independent of this check.
 | 2026-12-17 | Document resource and column descriptions in the Feature catalog. |
 | 2026-12-17 | Show how multiple Features share a catalog entry. |
 | 2026-12-17 | Clarify which providers support Feature queries. |
-| 2026-12-17 | Describe file and in-memory bindings, catalog visibility and snapshot publication. |
+| 2026-12-17 | Describe file and in-memory resource configuration, catalog visibility and snapshot publication. |
 | 2026-12-17 | Explain when declarative policies help reviewers and agents, and when request facts suffice. |
 | 2026-12-17 | Move remote file access into the Rust connectors and select OpenDAL backends at build time. |
 | 2026-12-17 | Separate provider connections and file locations from resource operations. |

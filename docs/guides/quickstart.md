@@ -116,7 +116,7 @@ that a fresh offline replay of the exported policy matches the record.
 Unzip the archive and run `sh replay.sh` with the matching Codel CLI, or
 follow its [README](playground-export.md) to use an SDK. The example uses the domain's policy files,
 a projected catalog and recorded observations, including responses from
-Docker services. It needs no live bindings, external services or Kafka
+Docker services. It needs no live resources, external services or Kafka
 delivery. If you edit the request in the browser, run it again to update
 the export. A change to the policy on disk can also require a new run.
 
@@ -160,7 +160,7 @@ with each run.
 
 The loopback server builds the CLI on startup and invokes
 `codel explain --no-daemon --response --profile --facts /dev/stdin` with the selected
-example policy and test bindings. It sends the request on stdin and reads
+example policy and test resource configuration. It sends the request on stdin and reads
 the response and recording from stdout or diagnostics from stderr. Each run has a temporary
 Codel home, SQLite files and a local mock.
 Stateful scenarios replay preceding cases in order. Only the edited step
@@ -235,8 +235,8 @@ npm --prefix web run dev
 ```
 
 The command builds the debug CLI from this checkout, starts the built-in
-examples on a free loopback port and opens Vite at `127.0.0.1:5173` or the
-next available port. Standalone `codel playground` defaults to 3200.
+examples on a free loopback port and opens Vite at `127.0.0.1:3200` or the
+next available port. Standalone `codel playground` defaults to 3220.
 Use `npm --prefix web run dev -- --no-open` to print the private development
 link without opening a tab. Use the full link to start a new browser session.
 Press Ctrl+C to stop Vite and the Rust backend.
@@ -299,7 +299,7 @@ The script locks these dedicated files, clears their tables and views before
 and after each group, and starts and stops the loopback Mock for the group. A group selected with
 `--group` automatically uses disposable Docker containers for external SQL
 dependencies unless you specify `--configured`. Neo4j, Redis and ClickHouse groups need Docker in either mode. The CLI receives the prepared
-bindings and evaluates requests. It does not install test data.
+resource configuration and evaluates requests. It does not install test data.
 
 ## Inputs and Outputs
 
@@ -314,7 +314,7 @@ The CLI uses a temporary home, the prepared SQLite files and local Service and M
 It never delivers Actions. Source YAML and sample values retain their
 original language.
 
-## Test database bindings
+## Test database configuration
 
 For `[Docker]` and `[Neo4j]`, choose `d` to start Docker or `s` to skip. Batch runs share one
 disposable graph and replace its data before each group. The fixture loader

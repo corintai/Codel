@@ -19,7 +19,7 @@ kinds](../../../spec/0.1/overall.md#external-capabilities) stay unchanged.
 ## Scope
 
 The compiler resolves `import.actions` and checks arguments. The engine
-computes intents. The Runtime uses trusted provider bindings and a persistent
+computes intents. The Runtime uses trusted provider settings and a persistent
 SQLite journal. The SDK and CLI opt into delivery explicitly. Human case
 management, investigation and final approval remain application responsibilities.
 A successful delivery acknowledges transport only. For example, publishing a
@@ -33,7 +33,7 @@ case request does not certify that an investigator approved it.
 |---|---|
 | `RETURN_ONLY` | Default. Normal evaluation including State commits. Return the decision without invoking Action providers. |
 | `SIMULATE` | Evaluate offline with supplied observations or no providers. Validate the provider references and show the intended destinations. No Action I/O or real State writes. |
-| `DISPATCH` | Require explicit trusted bindings and a journal. Hosts may supply a stable request ID. Prepare the decision once, establish the State outcome, then attempt each destination. |
+| `DISPATCH` | Require a trusted resource configuration and a journal. Hosts may supply a stable request ID. Prepare the decision once, establish the State outcome, then attempt each destination. |
 
 Keep transport responses separate from the engine replay record. Tests, replay,
 diff and [offline backtesting](../backtesting/design.md) never dispatch. Compare
@@ -42,7 +42,7 @@ the ordered intents including typed parameters. Count occurrences by Action ID.
 ### Bind an Action to providers
 
 The [transfer policy](../../../examples/policies/fraud/pipelines/transfer-verification.yaml)
-selects a destination on each intent. The [bindings file](../../../examples/config/fraud/bindings.yaml)
+selects a destination on each intent. The [resource file](../../../examples/config/fraud/resources.yaml)
 defines the parameter contract once for all subscribers. For example, manual
 review needs a queue and a separate audit record. Verification uses its own queue.
 The following decision fragment assumes a successful prediction.
@@ -57,7 +57,7 @@ actions:
       probability: "${model.transfer_fraud_risk.probability}"
 ```
 
-The output portion of `bindings.yaml` is
+The output portion of `resources.yaml` is
 
 ```yaml
 provider:
@@ -98,11 +98,11 @@ destinations:
 The destination lists Kafka first and HTTP second. Reordering the connection
 definitions has no effect on dispatch order. An empty parameter list requires
 `params: {}` on the destination. For example, the
-[identity probe](../../../examples/config/fraud/bindings.yaml) checks the
+[identity probe](../../../examples/config/fraud/resources.yaml) checks the
 service itself. Its Action and intent omit `params`. The receiver gets an
 empty parameter object and no transfer or account details.
 
-The [logical contract](../../runtime/bindings.md#logical-contracts)
+The [logical contract](../../runtime/resources.md#logical-contracts)
 for `open_manual_review` requires the transfer ID, operation name and fraud
 probability. The review queue uses the ID to find the transfer. The audit subscriber
 receives only `operation`. Every destination needs a contract, including a destination with
@@ -124,7 +124,7 @@ Service credentials into an Action.
 The host controls whether to dispatch. An Action without `to` always
 stays in the decision and creates no delivery, even in `DISPATCH`. Before
 evaluation, validate every Action referenced by a decision row, including
-unselected rows. Reject missing bindings, evaluation-only providers,
+unselected rows. Reject missing resources, evaluation-only providers,
 unauthorized pairs and unknown projected fields. One intent can produce
 several deliveries, in the order specified by `providers`, without duplicating the intent.
 
@@ -138,7 +138,7 @@ policy. For example, permission to deliver `open_manual_review` to `transfer_aud
 applies to any Action selecting that destination. Validate which Actions
 may select it before approving a policy. Standalone callers
 using `Runtime::load` or the CLI must trust both the policy and the explicitly
-supplied bindings. Use a host with grants for untrusted repositories.
+supplied resource configuration. Use a host with grants for untrusted repositories.
 
 Configure `fields` per provider to restrict the transmitted
 parameter keys. Omitting it sends all declared arguments. An empty list sends
@@ -171,7 +171,7 @@ original provider configuration until all outstanding deliveries complete.
 Run the [Agent review example](../../examples.md#kafka-webhook-and-sms-delivery)
 to follow two intents to three providers. The [policy](../../../examples/policies/agent-governance/pipelines/agent.yaml)
 evaluates the disclosure model once. At a score of 0.91 the selected row
-requests a review and a notification. The [bindings file](../../../examples/config/agent-governance/bindings.yaml)
+requests a review and a notification. The [resource file](../../../examples/config/agent-governance/resources.yaml)
 uses separate field lists so no destination receives the original text.
 Each envelope has the same `execution_id` and its own stable `delivery_id`.
 The host in this example also supplies a `request_id`.
@@ -205,7 +205,7 @@ receipt. Keep phone numbers and vendor credentials at the gateway.
 
 The [local exercise](../../../tests/runtime/agent_actions.py) supplies temporary
 loopback addresses through environment variables. It invokes Codel directly
-with the original bindings. The gateway records the first
+with the original resource configuration. The gateway records the first
 request and returns HTTP 504 to model an acknowledgment lost at a proxy.
 The first dispatch reports `SUCCEEDED`, `SUCCEEDED`, `UNKNOWN`. Running
 `recover-actions` with the same journal and request ID retries only the
@@ -216,14 +216,15 @@ queued notification.
 
 ### CLI and SDK
 
-Try the offline plan from the repository root. It cannot send even if
-the bindings point to a live broker.
+Try the offline plan from the repository root. `SIMULATE` reads the resource
+contracts and delivery routes from the same file. It cannot send even if
+the routes point to a live broker.
 
 ```sh
 p=examples/policies/fraud
 data="$PWD/examples/test/fraud/transfer-verification"
 codel execute --policy "$p" -f "$data/request.json" --fixture "$data/fixtures.json" --fixture-case "manual review" \
-  --action-mode SIMULATE --bindings "examples/config/fraud/bindings.yaml"
+  --offline --action-mode SIMULATE --resources "examples/config/fraud/resources.yaml"
 ```
 
 The example supplies a model probability of 0.82 and an unavailable identity
@@ -234,7 +235,7 @@ simulation path opens no evaluation connectors. It returns the decision
 and a `dispatch_plan` with Action IDs, provider IDs and projected parameters.
 
 Codel validates provider settings and literal destinations when reading the
-bindings. `RETURN_ONLY` and `SIMULATE` leave outbound endpoint variables
+resource configuration. `RETURN_ONLY` and `SIMULATE` leave outbound endpoint variables
 unresolved. The first live dispatch or recovery that needs destinations
 resolves and validates them, then pins them for that Runtime. A new dispatch
 checks all referenced actions before evaluation and State writes. Credentials
@@ -251,12 +252,12 @@ contact live providers. See also the [Agent example](../../examples.md#dispatch-
 for a standalone CLI deployment with an SMS gateway.
 
 ```sh
-bindings="examples/config/fraud/bindings.yaml"
+resources="examples/config/fraud/resources.yaml"
 db="${CODEL_JOURNAL:?set a journal path}"
-codel execute --policy "$p" --facts "$data/request.json" --as-of 1767225600 --action-mode DISPATCH --bindings "$bindings" --journal "$db" --request-id transfer-17
+codel execute --policy "$p" --facts "$data/request.json" --as-of 1767225600 --action-mode DISPATCH --resources "$resources" --journal "$db" --request-id transfer-17
 codel action-status --journal "$db"
 codel action-status --journal "$db" --request-id transfer-17
-codel recover-actions --bindings "$bindings" --journal "$db" --request-id transfer-17
+codel recover-actions --resources "$resources" --journal "$db" --request-id transfer-17
 ```
 
 ### Request identity
@@ -265,7 +266,7 @@ Standalone Codel and Playground send `execution_id` and `delivery_id`.
 They omit `request_id`. A standalone `execute --action-mode DISPATCH` starts
 a new execution on each invocation. Use `action-status --journal FILE` to
 find pending keys and `recover-actions --execution-id ID --journal FILE
---bindings FILE` to retry an existing execution without evaluating it again.
+--resources FILE` to retry an existing execution without evaluating it again.
 Keep the same identity and journal when resending a committed record.
 Outstanding entries from older journals retain the original message format
 on retry, including any previously supplied request ID.
@@ -301,7 +302,7 @@ the per-target receipts. A committed decision with no writes reports
 The Rust SDK with the `runtime` feature exposes `Policy::dispatch(facts,
 as_of, runtime, request_id, journal)`, `Runtime::recover_actions(journal,
 key)`, `Runtime::action_status(journal, optional_key)` and
-`Policy::simulate_actions(bindings, decision)`. The latter plans deliveries
+`Policy::simulate_actions(resources, decision)`. The latter plans deliveries
 for an already evaluated offline result. Keep the original decision and
 the delivery report separate. Pass `None` as the Rust request ID for standalone
 execution. The lookup key is the execution ID in standalone mode and the
@@ -455,7 +456,7 @@ values. Coordinate the envelope change with receivers before resuming. A
 receiver must still deduplicate an earlier attempt by `delivery_id`.
 
 For deployments upgrading from separate routing tables, stop new submissions
-and finish outstanding work with the original binary, journal and bindings.
+and finish outstanding work with the original binary, journal and resource configuration.
 Archive the journal for status checks with that binary. Use a fresh journal
 and fresh request IDs after cutover. Reusing past IDs in a new journal can
 duplicate effects. Set `to` on each delivery intent and declare that logical name under
@@ -465,7 +466,7 @@ delivery keys are incompatible with the old ones.
 ## Verification
 
 Exercise invalid types, missing imports, failed expressions, lost commit
-acknowledgments, interruptions before and after delivery, changed bindings,
+acknowledgments, interruptions before and after delivery, changed resource configuration,
 duplicate request IDs, partial fan-out and offline isolation. Inspect the
 stored counter and the receiver's deduplicated effects as well as receipts.
 
@@ -492,7 +493,7 @@ of each delivered message.
 | 2026-12-17 | Select broker drivers under MQ and HTTP destinations through Action references. |
 | 2026-12-17 | Use the original request ID throughout dispatch, recovery and delivery. |
 | 2026-12-17 | Select a logical destination with `to` and authorize its subscribers during dispatch and recovery. |
-| 2026-12-17 | Use shared bindings for evaluation and delivery. Resolve output addresses only for live dispatch and recovery. |
+| 2026-12-17 | Use one resource configuration for evaluation and delivery. Resolve output addresses only for live dispatch and recovery. |
 | 2026-12-17 | Add an Agent review example with Kafka, Webhook and SMS recovery. |
 | 2026-12-17 | Align the examples with shared offline provider fixtures. |
 | 2026-12-17 | Define typed intents, receipt-based State recovery and per-destination dispatch. |

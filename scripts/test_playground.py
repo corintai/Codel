@@ -317,7 +317,7 @@ class SimulatorTests(unittest.TestCase):
         changed = self.api("run", dict(payload, draft=draft, preview=True, verify=True))
         self.assertEqual(changed["checks"][-1], {"id": key[2], "passed": False, "outcome": "APPROVE"})
         self.assertEqual(self.api("sets/risk")["files"][file], original)
-        for invalid in ("../registry.yaml", "bindings.yaml", "catalog.yaml", "pipelines/missing.yaml"):
+        for invalid in ("../registry.yaml", "resources.yaml", "catalog.yaml", "pipelines/missing.yaml"):
             self.assertIn("error", self.api("run", dict(payload, draft={invalid: original})))
 
     def test_provider_failure_has_trace_without_a_successful_decision(self):
@@ -470,15 +470,25 @@ class SimulatorTests(unittest.TestCase):
         self.assertNotIn("request_id", message)
         self.assertEqual((events[-1]["service"], events[-1]["state"]), ("kafka", "removed"))
 
+    def test_resource_source_preserves_local_yaml(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "custom.yaml"
+            original = Path("examples/config/risk/resources.yaml").read_bytes()
+            source.write_bytes(b"# Local resources\r\n" + original.replace(b"\n", b"\r\n"))
+            args = ["--policy", str(Path("examples/policies/risk").resolve()), "--resources", str(source)]
+            with patch.dict(os.environ, CORINT_SCENARIO_DB="should-not-appear"):
+                with serve(self.cli, root, *args) as (_, api):
+                    self.assertEqual(api("sets/policy")["files"]["resources.yaml"].encode(), source.read_bytes())
+
     def test_policy_preview(self):
         for domain in self.data["domains"]:
             files = self.api("sets/" + domain["id"])["files"]
             self.assertIn("registry.yaml", files)
             self.assertIn("input-schema.yaml", files)
             self.assertIn("schema_version", self.api("sets/" + domain["id"])["catalog"])
-            bindings = files["bindings.yaml"]
-            self.assertIn("scenario_sqlite", bindings)
-            self.assertNotRegex(bindings, r"(?i)(password|headers|username|url|dsn|credentials|token):|\$\{")
+            source = Path(__file__).resolve().parents[1] / "examples/config" / domain["id"] / "resources.yaml"
+            self.assertEqual(files["resources.yaml"].encode(), source.read_bytes())
         tables = self.api("samples")
         self.assertIn("days_late", tables["repayments"][0])
         self.assertTrue(all(len(rows) <= 20 for rows in tables.values()))
@@ -502,8 +512,8 @@ class SimulatorTests(unittest.TestCase):
         run = self.evaluate("risk", "underwrite", "above-40-percent")
         blob = self.api("export", {"runId": run["runId"]})
         with ZipFile(BytesIO(blob)) as archive, TemporaryDirectory() as tmp:
-            self.assertFalse(any(name.endswith("bindings.yaml") for name in archive.namelist()))
+            self.assertFalse(any(name.endswith(("resources.yaml", "catalog.json")) for name in archive.namelist()))
             archive.extractall(tmp)
             result = subprocess.check_output([self.cli, "replay", "--offline", "-p", "policy",
-                "--catalog", "catalog.json", "--record", "record.json"], cwd=tmp)
+                "--record", "record.json"], cwd=tmp)
             self.assertEqual(json.loads(result), run["record"]["result"]["Ok"])

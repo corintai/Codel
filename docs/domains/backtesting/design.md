@@ -208,9 +208,9 @@ Require `--policy`, `--output` and either `--dataset` or a
 Accept `--output-format sqlite` (default) or `--output-format jsonl` for
 either input. Reject unsupported combinations. Never infer a baseline
 from the first record, a deployed version or the working directory.
-The CLI never resolves live bindings. Supply a frozen `--catalog FILE`
-for offline type resolution. It covers both sides unless a separate
-`--baseline-catalog FILE` is provided. Each supplied Catalog revision
+Use `--resources FILE` for offline type
+resolution. The CLI projects contracts without opening providers. These
+contracts cover both sides unless `--baseline-resources FILE` supplies the baseline separately. Each supplied Catalog revision
 appears in the corresponding manifest identity.
 
 The CLI checks the following independent-mode options after identifying
@@ -478,7 +478,7 @@ needs its method and value. A scalar `8` fails aggregate validation.
 Lookup responses distinguish `{"found":true,"value":8}` from
 `{"found":false}`. Temporal Features require rows. For row responses, preserve the source
 binding with the snapshot, for example `{"timestamp":"at","rows":[{"device_id":"D1","at":99990}]}`.
-Replay reads the recorded field without consulting current Bindings. Preserve observed
+Replay reads the recorded field without consulting the current resource configuration. Preserve observed
 failures as `Err`. The adapter must validate responses against the
 candidate's provider contract before emitting them.
 
@@ -620,7 +620,7 @@ typed response or error the provider would deliver to the engine after
 routing, response mapping, freshness and commit checks. A raw HTTP body,
 SQL row or physical provider name alone cannot establish that result.
 Keep source digests, derivation versions and visibility proofs with the
-export. Never run live bindings to complete missing evidence.
+export. Never query live resources to complete missing evidence.
 
 Resume preparation only after a whole call group resolves. Stop that side
 at the first gap, preserving the verified prefix and available observations.

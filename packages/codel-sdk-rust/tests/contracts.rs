@@ -1,13 +1,13 @@
 #![cfg(feature = "runtime")]
-use codel::{Bindings, Policy, ResourceCatalog, Runtime};
+use codel::{Policy, ResourceCatalog, ResourceConfig, Runtime};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 fn file(domain: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../../examples/config/{domain}/bindings.yaml"))
+        .join(format!("../../examples/config/{domain}/resources.yaml"))
 }
 fn catalog(domain: &str) -> ResourceCatalog {
-    Bindings::from_file(&file(domain)).unwrap().catalog()
+    ResourceConfig::from_file(&file(domain)).unwrap().catalog()
 }
 fn policy(resources: &str, step: &str, result: &str) -> Policy {
     let source = format!(
@@ -209,7 +209,10 @@ fn destination_is_shared_and_intents_can_be_local() {
     );
 }
 fn bad_binding(doc: Value) {
-    assert_eq!(Bindings::from_value(&doc).err().unwrap().code, "E_BINDING");
+    assert_eq!(
+        ResourceConfig::from_value(&doc).err().unwrap().code,
+        "E_BINDING"
+    );
 }
 #[test]
 fn one_source_timestamp_is_required_and_projected_for_both_modes() {
@@ -223,7 +226,7 @@ fn one_source_timestamp_is_required_and_projected_for_both_modes() {
             "timestamp":"at"
         }}
     }]});
-    let original = Bindings::from_value(&doc).unwrap().catalog();
+    let original = ResourceConfig::from_value(&doc).unwrap().catalog();
     rejects(&original, value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, available_at: ok}}]", "feature.count"), "publication timestamp");
     let entry = original.describe("events").unwrap();
     assert_eq!(entry["timestamp"], "at");
@@ -253,7 +256,7 @@ fn one_source_timestamp_is_required_and_projected_for_both_modes() {
     let mut text_time = doc.clone();
     let source = &mut text_time["provider"][0]["feature_sources"]["events"];
     source["fields"]["at"] = json!("STRING");
-    Bindings::from_value(&text_time).unwrap();
+    ResourceConfig::from_value(&text_time).unwrap();
     text_time["provider"][0]["feature_sources"]["events"]
         .as_object_mut()
         .unwrap()
@@ -272,7 +275,7 @@ fn one_source_timestamp_is_required_and_projected_for_both_modes() {
         "E_BINDING"
     );
     doc["provider"][0]["feature_sources"]["events"]["timestamp"] = json!("event_timestamp");
-    let switched = Bindings::from_value(&doc).unwrap().catalog();
+    let switched = ResourceConfig::from_value(&doc).unwrap().catalog();
     assert_ne!(original.revision(), switched.revision());
     let p = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
     let facts = json!({"subject":"x","n":0});
@@ -291,7 +294,7 @@ fn one_source_timestamp_is_required_and_projected_for_both_modes() {
     assert_eq!(run(&switched, &fixture).unwrap_err().code, "E_BINDING");
 
     doc["provider"][0]["access"] = json!({"tables":{"events":{"columns":["uid","at"]}}});
-    let projected = Bindings::from_value(&doc)
+    let projected = ResourceConfig::from_value(&doc)
         .unwrap()
         .catalog()
         .describe("events")
@@ -304,7 +307,7 @@ fn one_source_timestamp_is_required_and_projected_for_both_modes() {
 
 #[test]
 fn declared_number_preserves_result_type_for_whole_values_and_replay() {
-    let catalog = Bindings::from_value(&json!({"provider":[{
+    let catalog = ResourceConfig::from_value(&json!({"provider":[{
         "id":"db","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
         "feature_sources":{"orders":{
             "field":"records","fields":{"uid":"STRING","at":"INTEGER","amount":"NUMBER"},
@@ -397,7 +400,7 @@ fn contracts_cannot_publish_settings_or_exceed_grants() {
             }
         ]
     });
-    let c = Bindings::from_value(&doc).unwrap().catalog();
+    let c = ResourceConfig::from_value(&doc).unwrap().catalog();
     let export = serde_json::to_string(&c).unwrap().to_lowercase();
     for denied in ["private", "secret", "hidden"] {
         assert!(!export.contains(denied), "{export}")
@@ -429,18 +432,18 @@ fn incomplete_metadata_and_live_contract_checks() {
     let list = json!({"description":"Members","key":{"type":"STRING","description":"Member ID"},"match_type":"EXACT"});
     doc["provider"][0]["lists"] = json!({"names":list});
     let runtime =
-        Runtime::from_bindings(Bindings::from_value(&doc).unwrap(), Path::new(".")).unwrap();
+        Runtime::from_resources(ResourceConfig::from_value(&doc).unwrap(), Path::new(".")).unwrap();
     assert_eq!(p.check_runtime(&runtime).unwrap_err().code, "E_BINDING");
     doc["contracts"]["other"] = list;
     bad_binding(doc);
 }
 
-const REDIS_BINDINGS: &[u8] = include_bytes!("../../../tests/bindings/redis-lookup.yaml");
+const REDIS_RESOURCES: &[u8] = include_bytes!("../../../tests/bindings/redis-lookup.yaml");
 
 #[test]
 fn composite_redis_keys_publish_only_logical_names_and_validate_every_operand() {
-    let doc = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
-    let c = Bindings::from_value(&doc).unwrap().catalog();
+    let doc = ResourceConfig::decode_yaml(REDIS_RESOURCES).unwrap();
+    let c = ResourceConfig::from_value(&doc).unwrap().catalog();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/policies/redis-lookup");
     let policy = Policy::load_repository(&path).unwrap();
     let bytes = serde_json::to_vec(&c).unwrap();
@@ -473,12 +476,15 @@ fn composite_redis_keys_publish_only_logical_names_and_validate_every_operand() 
     let mut changed = doc.clone();
     changed["provider"][0]["key_prefix"] = json!("other:");
     assert_eq!(
-        Bindings::from_value(&changed).unwrap().catalog().revision(),
+        ResourceConfig::from_value(&changed)
+            .unwrap()
+            .catalog()
+            .revision(),
         c.revision()
     );
     changed["provider"][0]["feature_sources"]["account_balances"]["lookup"]["keys"] =
         json!(["account_id", "tenant_id"]);
-    let reversed = Bindings::from_value(&changed).unwrap().catalog();
+    let reversed = ResourceConfig::from_value(&changed).unwrap().catalog();
     assert_ne!(reversed.revision(), c.revision());
     policy.check_catalog(&reversed).unwrap();
     for bad in [
@@ -494,8 +500,8 @@ fn composite_redis_keys_publish_only_logical_names_and_validate_every_operand() 
 
 #[test]
 fn feature_source_outputs_are_closed_and_are_checked_in_catalogs() {
-    let doc = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
-    let catalog = Bindings::from_value(&doc).unwrap().catalog();
+    let doc = ResourceConfig::decode_yaml(REDIS_RESOURCES).unwrap();
+    let catalog = ResourceConfig::from_value(&doc).unwrap().catalog();
     let balances = catalog.describe("account_balances").unwrap();
     assert_eq!(balances["format"], "hash");
     assert_eq!(balances["fields"]["outstanding"]["type"], "INTEGER");
@@ -538,7 +544,10 @@ fn feature_source_outputs_are_closed_and_are_checked_in_catalogs() {
     changed["provider"][0]["feature_sources"]["account_balances"]["format"] = json!("json");
     assert_ne!(
         catalog.revision(),
-        Bindings::from_value(&changed).unwrap().catalog().revision()
+        ResourceConfig::from_value(&changed)
+            .unwrap()
+            .catalog()
+            .revision()
     );
     changed["provider"][0]["json"] = json!(false);
     bad_binding(changed);
@@ -564,7 +573,7 @@ fn feature_source_outputs_are_closed_and_are_checked_in_catalogs() {
         changed["provider"][0]["feature_sources"]["account_balances"] = dataset;
         bad_binding(changed);
     }
-    let mut sql = Bindings::decode_yaml(&std::fs::read(file("risk")).unwrap()).unwrap();
+    let mut sql = ResourceConfig::decode_yaml(&std::fs::read(file("risk")).unwrap()).unwrap();
     let profile = &mut sql["provider"][0]["feature_sources"]["borrower_profiles"];
     profile["columns"] = profile.as_object_mut().unwrap().remove("fields").unwrap();
     bad_binding(sql);
@@ -600,7 +609,7 @@ fn redis_members_and_sql_columns_use_declared_keys() {
             }
         ]
     });
-    let c = Bindings::from_value(&doc).unwrap().catalog();
+    let c = ResourceConfig::from_value(&doc).unwrap().catalog();
     assert_eq!(
         c.describe("profiles").unwrap()["fields"]["score"]["nullable"],
         false
@@ -635,7 +644,7 @@ fn redis_members_and_sql_columns_use_declared_keys() {
     let sql = &mut doc["provider"][1]["feature_sources"]["profiles"];
     sql["fields"]["region"] = json!("INTEGER");
     sql["lookup"] = json!({"keys":["id","region"]});
-    let composite = Bindings::from_value(&doc).unwrap().catalog();
+    let composite = ResourceConfig::from_value(&doc).unwrap().catalog();
     let by_id = implicit
         .replace("scores", "profiles")
         .replace("user == 'demo'", "id == facts.subject");
@@ -689,7 +698,7 @@ fn optional_arguments_and_subscriber_projections_must_agree() {
     });
     bad_binding(doc.clone());
     doc["destinations"]["review"]["providers"] = json!(["sink"]);
-    let c = Bindings::from_value(&doc).unwrap().catalog();
+    let c = ResourceConfig::from_value(&doc).unwrap().catalog();
     let p = policy(
         "",
         "",
@@ -709,7 +718,7 @@ fn optional_arguments_and_subscriber_projections_must_agree() {
 
 #[test]
 fn missing_service_contract_inputs_and_unknown_outputs_fail() {
-    let mut doc = Bindings::decode_yaml(&std::fs::read(file("fraud")).unwrap()).unwrap();
+    let mut doc = ResourceConfig::decode_yaml(&std::fs::read(file("fraud")).unwrap()).unwrap();
     doc["provider"]
         .as_array_mut()
         .unwrap()
@@ -739,7 +748,7 @@ fn missing_service_contract_inputs_and_unknown_outputs_fail() {
 #[test]
 fn all_published_assets_require_contracts_before_authorization() {
     for domain in ["risk", "fraud", "security", "agent-governance"] {
-        let doc = Bindings::decode_yaml(&std::fs::read(file(domain)).unwrap()).unwrap();
+        let doc = ResourceConfig::decode_yaml(&std::fs::read(file(domain)).unwrap()).unwrap();
         for id in doc["destinations"].as_object().unwrap().keys() {
             let mut missing = doc.clone();
             missing["destinations"][id] = json!({});
@@ -793,7 +802,7 @@ fn model_paths_are_private_and_independent_of_the_logical_signature() {
         "models":{"risk":{"path":"/v1/predict","description":"Score",
             "inputs":{"a":{"type":"INTEGER","description":"First"},"b":{"type":"NUMBER","description":"Second"}},
             "outputs":{"score":{"type":"NUMBER","description":"Probability"}}}}}]});
-    let snapshot = |v: &Value| Bindings::from_value(v).unwrap().catalog();
+    let snapshot = |v: &Value| ResourceConfig::from_value(v).unwrap().catalog();
     let catalog = snapshot(&doc);
     assert!(!json!(catalog).to_string().contains("/v1/predict"));
     let signature = catalog.describe("risk").unwrap();
@@ -840,7 +849,7 @@ fn destinations_require_explicit_delivery_providers_and_keep_routes_private() {
         {"id":"sink","type":"http","url":"https://unused.test"},
         {"id":"blocked","type":"memory","entries":["x"]}
     ],"destinations":{"review":{"description":"Review","params":{},"providers":["sink","audit"]}}});
-    let snapshot = |v: &Value| Bindings::from_value(v).unwrap().catalog();
+    let snapshot = |v: &Value| ResourceConfig::from_value(v).unwrap().catalog();
     let before = snapshot(&doc);
     assert_eq!(before.search(""), ["review"]);
     doc["provider"].as_array_mut().unwrap().reverse();
@@ -956,7 +965,7 @@ fn state_type_inference_requires_a_unique_store_type() {
     let step = "  step: [{id: bump, state: attempts, operation: INCREMENT, value: 1, next: end}]";
     let p = policy(state, step, "set: {done: true}");
     let binding = |types: Value| {
-        Bindings::from_value(&json!({"provider":[{
+        ResourceConfig::from_value(&json!({"provider":[{
             "id":"counts","type":"sql","driver":"sqlite","path":"counts.sqlite","state_stores":{"risk_counters":{
               "description":"Counters","key_types":["STRING"],"value_types":types
             }}
@@ -986,7 +995,7 @@ fn state_type_inference_requires_a_unique_store_type() {
 }
 
 #[test]
-fn catalog_list_mode_applies_to_offline_snapshots_and_rejects_legacy_bindings() {
+fn catalog_list_mode_applies_to_offline_snapshots_and_rejects_legacy_resources() {
     let p = value("", "facts.subject in list.paused_channels")
         .with_catalog(&catalog("risk"))
         .unwrap();
@@ -1067,13 +1076,13 @@ fn same_source_different_catalog_rechecks_record_calls_and_prepares_supplements(
     use codel::backtest::{self, Plan, Row, Status};
     let p = value("", "facts.subject in list.paused_channels");
     let base = p.with_catalog(&catalog("risk")).unwrap();
-    let exact = Bindings::from_value(&json!({"provider":[{
+    let exact = ResourceConfig::from_value(&json!({"provider":[{
         "id":"memory","type":"memory","entries":["paused/"],"lists":{"paused_channels":{
             "description":"Paused","key":{"type":"STRING","description":"Member"},"match_type":"EXACT"
         }}
     }]})).unwrap();
     let candidate = p.with_catalog(&exact.catalog()).unwrap();
-    let runtime = Runtime::from_bindings(exact, Path::new(".")).unwrap();
+    let runtime = Runtime::from_resources(exact, Path::new(".")).unwrap();
     let live = base.record_runtime(json!({"subject":"paused/web","n":0}), 100, &runtime);
     assert!(live.record.catalog_revision.is_none());
     assert_eq!(
@@ -1165,8 +1174,8 @@ fn historical_event(record: &codel::Record) -> codel::backtest::EventRow {
 fn query_contract_is_part_of_backtest_identity() {
     use codel::backtest::*;
     let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
-    let bindings = |timestamp: &str, description: &str| {
-        Bindings::from_value(&json!({"provider":[{
+    let resources = |timestamp: &str, description: &str| {
+        ResourceConfig::from_value(&json!({"provider":[{
             "id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
             "feature_sources":{"events":{
                 "description":description, "fields":{"uid":"STRING","at":"INTEGER","posted":"INTEGER"},
@@ -1175,7 +1184,7 @@ fn query_contract_is_part_of_backtest_identity() {
         }]})).unwrap()
     };
     let bind = |timestamp: &str, description: &str| {
-        raw.with_catalog(&bindings(timestamp, description).catalog())
+        raw.with_catalog(&resources(timestamp, description).catalog())
             .unwrap()
     };
     for field in ["uid", "absent"] {
@@ -1213,7 +1222,7 @@ fn query_contract_is_part_of_backtest_identity() {
         );
     };
     check_failure(&failed, &baseline, false);
-    let runtime = Runtime::from_bindings(bindings("at", "events"), Path::new(".")).unwrap();
+    let runtime = Runtime::from_resources(resources("at", "events"), Path::new(".")).unwrap();
     let tagged = raw.record_runtime(facts.clone(), 120, &runtime);
     runtime.verify_evidence(&tagged).unwrap();
     let tagged = tagged.record;
@@ -1380,7 +1389,7 @@ fn source_calls_replay_with_a_compatible_catalog_without_relaxing_identity() {
         "  step: [{id: bump, state: attempts, operation: INCREMENT, value: 1, next: end}]",
         "set: {done: true}",
     );
-    let runtime = Runtime::from_bindings(Bindings::from_value(&json!({"provider":[
+    let runtime = Runtime::from_resources(ResourceConfig::from_value(&json!({"provider":[
         {"id":"memory","type":"memory","entries":["paused/"],"lists":{"paused_channels":{
             "description":"Paused","key":{"type":"STRING","description":"Member"},"match_type":"PREFIX"
         }}},
@@ -1461,8 +1470,8 @@ fn source_calls_replay_with_a_compatible_catalog_without_relaxing_identity() {
 #[test]
 fn dotted_list_names_keep_case_and_binding_during_replay() {
     let policy = value("", "facts.subject in list.fraud.emails");
-    let bindings = |name: &str| {
-        Bindings::from_value(&json!({"provider":[{
+    let resources = |name: &str| {
+        ResourceConfig::from_value(&json!({"provider":[{
             "id":"memory","type":"memory","entries":["a@example.org"],
             "lists":{(name):{"description":"Emails","key":{"type":"STRING","description":"Email"},"match_type":"EXACT"}}
         }]})).unwrap()
@@ -1470,15 +1479,15 @@ fn dotted_list_names_keep_case_and_binding_during_replay() {
     for wrong in ["emails", "fraud", "Fraud.emails", "fraud.Emails"] {
         assert_eq!(
             policy
-                .check_catalog(&bindings(wrong).catalog())
+                .check_catalog(&resources(wrong).catalog())
                 .unwrap_err()
                 .code,
             "E_BINDING"
         );
     }
-    let source = bindings("fraud.emails");
+    let source = resources("fraud.emails");
     let bound = policy.with_catalog(&source.catalog()).unwrap();
-    let rt = Runtime::from_bindings(source, Path::new(".")).unwrap();
+    let rt = Runtime::from_resources(source, Path::new(".")).unwrap();
     let saved = policy
         .record_runtime(json!({"subject":"a@example.org","n":0}), 120, &rt)
         .record;
@@ -1683,10 +1692,10 @@ feature:
 #[test]
 fn long_lookup_names_resolve_consistently_in_catalog_execution_and_replay() {
     let id = "x".repeat(64);
-    let mut doc = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
+    let mut doc = ResourceConfig::decode_yaml(REDIS_RESOURCES).unwrap();
     let source = &mut doc["provider"][0]["feature_sources"]["account_balances"];
     source["fields"][&id] = json!({"type":"INTEGER","description":"Long member name"});
-    let catalog = Bindings::from_value(&doc).unwrap().catalog();
+    let catalog = ResourceConfig::from_value(&doc).unwrap().catalog();
     let make = |asset: &str, field: Option<&str>| {
         let suffix = field.map_or(String::new(), |name| format!(", field: {name}"));
         let feature = format!(
@@ -1728,9 +1737,10 @@ fn long_lookup_names_resolve_consistently_in_catalog_execution_and_replay() {
         make("account_limits", Some(&id)),
         "scalar lookup takes no field",
     );
-    let original = Bindings::from_value(&Bindings::decode_yaml(REDIS_BINDINGS).unwrap())
-        .unwrap()
-        .catalog();
+    let original =
+        ResourceConfig::from_value(&ResourceConfig::decode_yaml(REDIS_RESOURCES).unwrap())
+            .unwrap()
+            .catalog();
     for field in [None, Some(id.as_str())] {
         rejects(
             &original,
@@ -1742,7 +1752,7 @@ fn long_lookup_names_resolve_consistently_in_catalog_execution_and_replay() {
 
 fn review_store() -> ResourceCatalog {
     let field = |ty: &str| json!({"type":ty,"description":"test"});
-    Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+    ResourceConfig::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
         "services":{"store":{"description":"test","operations":{
             "primary":{"method":"GET","path":"/one","description":"primary","params":{},"response":{"ok":field("BOOLEAN")}},
             "fallback":{"method":"GET","path":"/two","description":"secondary","params":{},"response":{"ok":field("BOOLEAN"),"v":field("NUMBER")}},
@@ -1867,7 +1877,7 @@ fn live_model_and_redis_contracts_stop_before_dispatch_and_replay_with_catalog()
     - {id: m, model: risk, params: {a: "${round(null)}", z: "${1 / 0}"}, next: end}"#,
         "",
     );
-    let mut redis = Bindings::decode_yaml(REDIS_BINDINGS).unwrap();
+    let mut redis = ResourceConfig::decode_yaml(REDIS_RESOURCES).unwrap();
     for provider in redis["provider"].as_array_mut().unwrap() {
         provider["url"] = json!("redis://127.0.0.1:1");
     }
@@ -1889,7 +1899,7 @@ fn live_model_and_redis_contracts_stop_before_dispatch_and_replay_with_catalog()
 
 fn joined_catalog(second: &str) -> ResourceCatalog {
     let field = |ty: &str| json!({"type":ty,"description":"test"});
-    Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+    ResourceConfig::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
         "models":{"risk":{"path":"/predict","description":"score","inputs":{"n":field("INTEGER")},"outputs":{"score":field("NUMBER")}}},
         "services":{"store":{"description":"test","operations":{
             "primary":{"method":"GET","path":"/one","description":"test","params":{},"response":{"v":field("INTEGER"),"a":field("BOOLEAN")}},
@@ -2141,7 +2151,7 @@ rule:
   - {id: assign, when: "true", set: {vars.v: "${service.res.b}"}}
 "#;
     let field = |t: &str| json!({"type":t,"description":"test"});
-    let catalog=Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+    let catalog=ResourceConfig::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
         "services":{"store":{"description":"test","operations":{
             "primary":{"method":"GET","path":"/one","description":"test","params":{},"response":{"a":field("BOOLEAN")}},
             "fallback":{"method":"GET","path":"/two","description":"test","params":{},"response":{"a":field("INTEGER"),"b":field("NUMBER")}}
@@ -2248,7 +2258,7 @@ fn model_fixture_distinguishes_prediction_fields_from_failure_envelopes() {
         json!({"error":field("STRING"),"score":field("NUMBER")}),
         json!({"error":field("STRING")}),
     ] {
-        let catalog=Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+        let catalog=ResourceConfig::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
             "models":{"risk":{"path":"/predict","description":"score","inputs":{"n":field("INTEGER")},"outputs":outputs}},
             "services":{"store":{"description":"test","operations":{
                 "consume":{"method":"POST","path":"/consume","request_body":"${data}","description":"test",
@@ -2292,7 +2302,7 @@ fn model_fixture_distinguishes_prediction_fields_from_failure_envelopes() {
 #[test]
 fn shared_child_shapes_and_parallel_completion_follow_guarded_paths() {
     let field = |t: &str| json!({"type":t,"description":"test"});
-    let catalog=Bindings::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
+    let catalog=ResourceConfig::from_value(&json!({"provider":[{"id":"web","type":"http","url":"http://127.0.0.1:1",
         "services":{"store":{"description":"test","operations":{
             "primary":{"method":"GET","path":"/one","description":"test","params":{},"response":{"a":field("BOOLEAN")}},
             "fallback":{"method":"GET","path":"/two","description":"test","params":{},"response":{"a":field("INTEGER"),"b":field("NUMBER"),"flag":field("BOOLEAN")}}
@@ -2561,15 +2571,15 @@ pipeline:
 fn backtest_keeps_recorded_list_mode_across_runtime_and_catalog_comparisons() {
     use codel::backtest::{prepare_supplement, Plan, Status};
     let p = value("", "facts.subject in list.paused_channels");
-    let bindings = |mode| {
-        Bindings::from_value(&json!({"provider":[{
+    let resources = |mode| {
+        ResourceConfig::from_value(&json!({"provider":[{
         "id":"memory","type":"memory","entries":["paused/"],"lists":{"paused_channels":{
             "description":"Paused","key":{"type":"STRING","description":"Member"},"match_type":mode
         }}
     }]})).unwrap()
     };
-    let prefix = Runtime::from_bindings(bindings("PREFIX"), Path::new(".")).unwrap();
-    let exact = Runtime::from_bindings(bindings("EXACT"), Path::new(".")).unwrap();
+    let prefix = Runtime::from_resources(resources("PREFIX"), Path::new(".")).unwrap();
+    let exact = Runtime::from_resources(resources("EXACT"), Path::new(".")).unwrap();
     let base = p.with_runtime(&prefix).unwrap();
     let next = p.with_runtime(&exact).unwrap();
     let facts = json!({"subject":"paused/web","n":0});
@@ -2694,10 +2704,10 @@ fn runtime_feature_keys_retain_query_identity_across_replay_and_preparation() {
     use codel::backtest::*;
     let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
     let bind = |ts: &str| {
-        let b = Bindings::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+        let b = ResourceConfig::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
         "feature_sources":{"events":{"description":"Events","fields":{"uid":"STRING","at":"INTEGER","posted":"INTEGER"},
                 "timestamp":ts,"aggregate":{"dimensions":["uid"],"methods":["COUNT"]}}}}]})).unwrap();
-        let rt = Runtime::from_bindings(b, Path::new(".")).unwrap();
+        let rt = Runtime::from_resources(b, Path::new(".")).unwrap();
         raw.with_runtime(&rt).unwrap()
     };
     let a = bind("at");
@@ -2780,10 +2790,10 @@ fn runtime_feature_keys_retain_query_identity_across_replay_and_preparation() {
 #[test]
 fn runtime_temporal_and_sum_evidence_require_compatible_query_metadata() {
     use codel::backtest::*;
-    let b = Bindings::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
+    let b = ResourceConfig::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
         "feature_sources":{"events":{"description":"Log","fields":{"uid":"STRING","at":"INTEGER","amount":"INTEGER"},
                 "timestamp":"at","aggregate":{"dimensions":["uid"],"methods":["SUM"]},"temporal":{"dimensions":["uid"]}}}}]})).unwrap();
-    let rt = Runtime::from_bindings(b, Path::new(".")).unwrap();
+    let rt = Runtime::from_resources(b, Path::new(".")).unwrap();
     let facts = json!({"subject":"x","n":0});
     for (query, input) in [
         (

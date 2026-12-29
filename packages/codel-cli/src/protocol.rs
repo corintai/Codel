@@ -1,4 +1,4 @@
-//! Read-only stdio protocols. The launcher chooses a single policy and optional snapshot.
+//! Read-only stdio protocols. The launcher chooses a single policy and optional resources.yaml.
 //! Requests never supply file paths, credentials, provider settings or shell commands.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,9 +9,9 @@ use url::Url;
 pub struct Options {
     #[command(flatten)]
     policy: PolicyArgs,
-    /// Optional published snapshot, never a bindings file.
-    #[arg(long)]
-    catalog: Option<PathBuf>,
+    /// Derive the effective contracts from resources.yaml without opening connectors.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
 }
 struct Workspace {
     root: PathBuf,
@@ -33,14 +33,7 @@ impl Workspace {
             .entry_in(&root)
             .map_err(io::Error::other)?
             .to_owned();
-        let catalog = opts
-            .catalog
-            .map(fs::read)
-            .transpose()?
-            .as_deref()
-            .map(codel::ResourceCatalog::from_json)
-            .transpose()
-            .map_err(io::Error::other)?;
+        let catalog = catalog::load(opts.resources.as_deref()).map_err(io::Error::other)?;
         Ok(Self {
             root,
             display_root,
@@ -250,7 +243,7 @@ impl Workspace {
                 {"name":"codel_capabilities","description":"Describe this language build","inputSchema":{"type":"object","additionalProperties":false}},
                 {"name":"codel_inspect","description":"List policy symbols or inspect one qualified resource","inputSchema":{"type":"object","properties":{"resource":{"type":"string"}},"additionalProperties":false}},
                 {"name":"codel_lint","description":"Compile the chosen policy offline and list diagnostics","inputSchema":{"type":"object","additionalProperties":false}},
-                {"name":"codel_catalog","description":"Search the configured published snapshot","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"additionalProperties":false}}
+                {"name":"codel_catalog","description":"Search configured resource contracts","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"additionalProperties":false}}
             ]})),
             "tools/call" => {
                 let name = params["name"].as_str()?;
@@ -278,7 +271,7 @@ impl Workspace {
                         Ok(result)
                     }),
                     "codel_lint"=>self.compile().map(|p|tools::lint(&p)),
-                    "codel_catalog"=>self.catalog.as_ref().map(|c|json!({"revision":c.revision(),"resources":c.search(args["query"].as_str().unwrap_or(""))})).ok_or_else(||codel::err("E_BINDING","supply a published catalog")),
+                    "codel_catalog"=>self.catalog.as_ref().map(|c|json!({"revision":c.revision(),"resources":c.search(args["query"].as_str().unwrap_or(""))})).ok_or_else(||codel::err("E_BINDING","supply --resources")),
                     _=>return None
                 };
                 Some(tool_result(result))

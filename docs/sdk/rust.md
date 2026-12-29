@@ -33,25 +33,35 @@ filesystem fallback. `Policy::revision` identifies the source and contract bytes
 After compilation, `policy.warnings()` returns the [authoring suggestions](../guides/policy-authoring.md#advisory-checks)
 for that revision. A clean policy returns an empty slice.
 
-## Database-backed bindings
+## Database-backed resource configuration
 
-With the `runtime` feature, an application can pass an already decoded JSON
-object to `Bindings::from_value(&document)?`. Use `config.catalog()` for a
-static view and `Runtime::from_bindings(config, base)?` for trusted input.
-Call `policy.check_runtime(&runtime)?` before serving requests.
+With the `runtime` feature, use `ResourceConfig` for both files and database
+documents. Inspect the contracts before activating the providers.
+
+```rust
+let config = codel::ResourceConfig::from_value(&document)?;
+let catalog = config.catalog();
+policy.check_catalog(&catalog)?;
+let runtime = codel::Runtime::from_resources(config, base)?;
+policy.check_runtime(&runtime)?;
+```
+
+For a file, use `ResourceConfig::from_file(path)?` and pass its parent
+directory as `base`. For a runtime home, `home.resources_path()` selects
+`resources.yaml` and `home.resources()?` decodes it without connecting.
 
 For an optional [live SQL schema check](../runtime/connectors.md#check-sql-schemas)
 before activation, call `config.check_sql_schema(None)?` for all SQL sources
 or `config.check_sql_schema(Some("scenario_sqlite"))?` for one provider.
 
-For multi-tenant hosts, use `Repository::from_bindings_with` to review the
+For multi-tenant hosts, use `Repository::from_resources_with` to review the
 compiled policy and restrict grants before connector initialization.
 `Runtime::from_value_with` accepts the same indexed host view independently of
 a policy. The callback receives unresolved references and returns the
 tenant's `RuntimeContext`. Its default grants no Action deliveries.
 
 ```rust
-let repo = codel::Repository::from_bindings_with(
+let repo = codel::Repository::from_resources_with(
     policy, base, document,
     |_, config, _| {
         config.restrict_capabilities("device_screening_memory", &[codel::Capability::List])?;
@@ -72,12 +82,12 @@ files use `Engine::open_document`.
 For a separate directory use `Engine::builder().repository(root).home(dir).build()?`.
 To opt into CLI environment defaults, pass `RuntimeHome::resolve(None)?.root()`
 to `home`. Ordinary SDK handles do not discover personal or policy-local
-bindings. The explicit trusted `Repository` APIs below retain their packaged
+resource files. The explicit trusted `Repository` APIs below retain their packaged
 repository behavior.
 
 ## Providing data
 
-Enable the `runtime` feature to use the [standard bindings](../runtime/README.md).
+Enable the `runtime` feature to use the [standard runtime](../runtime/README.md).
 This includes SQLite and HTTP/HTTPS. Select individual
 [connectors](../runtime/connectors.md#build-selection) or `all-connectors`
 to add optional drivers. Every connector feature enables `runtime`.
@@ -88,12 +98,12 @@ and endpoint settings. A build with just `runtime` reads local and HTTPS
 files without pulling in OpenDAL.
 Load an entire trusted directory with `let repo = codel::Repository::load(root)?;`.
 This resolves the unique Registry, input schema, imports and optional
-`bindings.yaml`. Call `repo.policy.execute(facts, now, &repo.runtime)?`.
-Use [`Repository::load_with`](../runtime/bindings.md#trusted-bindings)
+`resources.yaml`. Call `repo.policy.execute(facts, now, &repo.runtime)?`.
+Use [`Repository::load_with`](../runtime/resources.md#trusted-resource-configuration)
 for application authorization before opening resources. Packaged deployments
 can call `Repository::from_sources_with` on the captured files.
 For compilation alone use `Policy::load_repository(root)`. For a separate
-binding file use `policy.runtime(path)?`.
+resource file use `policy.runtime(path)?`.
 Use `record_runtime` for a tape that also includes verified source timestamps.
 
 Pass a synchronous `Provider` or a thread-safe closure to `execute` or `record`.
@@ -163,7 +173,7 @@ None, Some("manual review"))` to inspect one case in the transfer example.
 All three fixture recording methods return a replayable rejection for
 invalid effective fields. Only verification checks the case expectations.
 The offline provider resolves replies by resource and operation. It never
-loads live bindings.
+loads live resources.
 
 `Policy::record` captures facts, evaluation time, ordered provider interactions,
 the execution trace and the decision or error. Protect the entire record as
@@ -397,7 +407,7 @@ shows how the first two decisions affect the third.
 ## Snapshots and hot reload
 
 These examples use the [device policy](../../packages/codel-sdk-python/examples/runtime-home/policy/)
-and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/bindings.yaml).
+and its [in-memory List binding](../../packages/codel-sdk-python/examples/runtime-home/config/resources.yaml).
 Enable the `runtime` feature and run from the checkout root. The engine validates every required resource at load time.
 
 ```rust
@@ -419,8 +429,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Keep one engine per independent deployment. Enable the `runtime` feature for
-repository bindings. Use `Engine::open_files` to select an explicit entry,
-contract or bindings path. To supply a host provider, open with
+repository resources. Use `Engine::open_files` to select an explicit entry,
+contract or resource path. To supply a host provider, open with
 `Engine::open_for_provider(root, entry, input)` and execute through
 `pinned.policy.execute(facts, as_of, &provider)`.
 
@@ -460,7 +470,7 @@ fn main() -> codel::Result<()> {
 }
 ```
 
-For an explicit bindings path or a custom provider, use `open_files` or
+For an explicit resource path or a custom provider, use `open_files` or
 `open_for_provider`, then attach `.with_reload(config, root)?`.
 
 ## Revision History

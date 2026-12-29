@@ -52,14 +52,14 @@ def main():
         worker.start()
         stack.callback(worker.join)
         stack.callback(server.shutdown)
-        # Use the checked-in policy and bindings unchanged. Only addresses vary by deployment.
+        # Use the checked-in policy and resources unchanged. Only addresses vary by deployment.
         url = f"http://127.0.0.1:{server.server_port}"
         env.update(CODEL_AGENT_KAFKA=broker, CODEL_AGENT_WEBHOOK=url, CODEL_AGENT_SMS=url)
-        bindings = ROOT / "examples/config/agent-governance/bindings.yaml"
+        resources = ROOT / "examples/config/agent-governance/resources.yaml"
 
         def run(*args, request_id="agent-review-17"):
             return json.loads(subprocess.check_output(
-                [cli, *args, "--bindings", bindings, "--journal", tmp / "outbox.db",
+                [cli, *args, "--resources", resources, "--journal", tmp / "outbox.db",
                  "--request-id", request_id], env=env, timeout=45))
 
         dispatch = ["execute", "-p", POLICY, "-f", ROOT / "examples/test/agent-governance/actions/review.json",
@@ -93,7 +93,7 @@ def main():
             print(receipt["provider"], json.dumps(message))
         print("Recovered only the SMS provider. One Kafka event, one webhook and one simulated SMS.")
 
-        # The same bindings cover a State write and a second Kafka topic.
+        # The same resources cover a State write and a second Kafka topic.
         quota = "agent.quota.events"
         kafka("topics", "--create", "--topic", quota, "--partitions", "1", "--replication-factor", "1")
         reserve = ["execute", "-p", POLICY, "-f", ROOT / "examples/test/agent-governance/request.json",

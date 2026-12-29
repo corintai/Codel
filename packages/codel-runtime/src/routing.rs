@@ -174,7 +174,7 @@ impl Operation {
         Ok(reply)
     }
 }
-impl RuntimeConfig {
+impl ResourceConfig {
     pub fn provider_for<'a>(&'a self, kind: &str, id: &'a str) -> &'a str {
         if let Some(r) = self.resource(kind, id) {
             return &r.provider;

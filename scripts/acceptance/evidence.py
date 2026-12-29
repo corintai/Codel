@@ -80,7 +80,7 @@ def validate(check, log):
         return f"{len(MARKERS[name])} verified milestones"
     if name == "runtime-home":
         home = json.loads(log)
-        if home["bindings_revision"] != 3 or not home["policy_revision"] or not home["catalog"]["lists"]:
+        if home["resources_revision"] != 3 or not home["policy_revision"] or not home["catalog"]["lists"]:
             raise ValueError("incomplete runtime reload")
     if name == "bindings" and not re.search(
             r"^Python, Node, Java and Go passed shared contracts and 16 numeric replay checks for [a-f0-9]{64}$",

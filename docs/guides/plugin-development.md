@@ -280,7 +280,7 @@ a directory named `purchase/` containing the following files.
 | --- | --- |
 | `resources.json` | Map of relative resource names to YAML strings. The SDK writes them under `policies/drools-purchase/`. Include `registry.yaml` and `input-schema.yaml`. |
 | `snapshot/`, `source-map.json`, optional `review-report.json` | Preserved under `.codel/imports/drools-purchase/` with a sealed `baseline/` copy. |
-| Optional `bindings.yaml` and `cases.json` | `config/drools-purchase/bindings.yaml` and `test/drools-purchase/cases.json` |
+| Optional `resources.yaml` and `cases.json` | `config/drools-purchase/resources.yaml` and `test/drools-purchase/cases.json` |
 
 The host forms each set name from the protocol adapter ID and the source
 ID joined by a hyphen. Use lowercase ASCII letters, digits, hyphens and

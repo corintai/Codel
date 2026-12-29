@@ -393,7 +393,7 @@ fn fixture_timestamp_tags_untagged_results_but_never_overwrites_evidence() {
 #[cfg(feature = "runtime")]
 #[test]
 fn aggregate_fixture_and_response_must_agree_with_the_catalog_timestamp() {
-    let catalog = codel::Bindings::from_value(&json!({"provider":[{
+    let catalog = codel::ResourceConfig::from_value(&json!({"provider":[{
         "id":"db","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
         "feature_sources":{"events":{
             "fields":{"uid":"INTEGER","at":"INTEGER","posted":"INTEGER"},

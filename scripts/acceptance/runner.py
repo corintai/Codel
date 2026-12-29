@@ -79,7 +79,7 @@ def options(argv):
 def environment(home, name):
     env = dict(os.environ, CODEL_HOME=str(home), PYTHONDONTWRITEBYTECODE="1",
                CARGO_TERM_COLOR="never", PYTHONPATH=str(Path("packages/codel-sdk-python").resolve()))
-    for key in (*PROVIDERS, "CODEL_NO_DAEMON", "CODEL_TEST_BINDINGS", "CODEL_VERIFY_TAPES", "PYTHONOPTIMIZE"):
+    for key in (*PROVIDERS, "CODEL_NO_DAEMON", "CODEL_TEST_RESOURCES", "CODEL_VERIFY_TAPES", "PYTHONOPTIMIZE"):
         env.pop(key, None)
     env["CODEL_TEST_NEO4J"] = "1" if name == "neo4j" else "0"
     target = Path(env.get("CARGO_TARGET_DIR", "target")).resolve()
@@ -293,8 +293,8 @@ def main(argv):
     if args.configured:
         job = next(j for j in plan(args, Path("REPORT")) if j.name in ("examples", "example_databases"))
         try:
-            check_tools(job.required_bindings, True)
-            args.test_urls = configuration(job.required_bindings, interactive)
+            check_tools(job.required_database_urls, True)
+            args.test_urls = configuration(job.required_database_urls, interactive)
         except (ValueError, RuntimeError) as error:
             print(error, file=sys.stderr)
             return 2

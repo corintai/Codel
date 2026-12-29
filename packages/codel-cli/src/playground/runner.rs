@@ -177,7 +177,7 @@ pub fn execute(project: &Project, body: &V, base: Option<&Run>) -> Result<(Run, 
         result["error"] = json!(err.to_string());
     } else {
         result["record"] = tape;
-        if let Some((_, doc)) = &set.binding {
+        if let Some((_, doc)) = &set.resource_config {
             plan(&policy, doc, &mut result);
         }
     }
@@ -241,7 +241,7 @@ pub(super) fn matches(record: &Record, decision: &V, example: &V) -> bool {
 }
 
 pub(super) fn plan(policy: &Policy, doc: &V, result: &mut V) {
-    match codel::Bindings::from_value(doc).and_then(|config| {
+    match codel::ResourceConfig::from_value(doc).and_then(|config| {
         policy.simulate_bound_actions(&config, &result["record"]["result"]["Ok"])
     }) {
         Ok(mut plan) => result["plan"] = plan["dispatch_plan"].take(),

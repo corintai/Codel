@@ -18,6 +18,15 @@ If a binding is planned or only a scaffold, describe the integration with
 verified contracts or clearly labeled pseudocode. Avoid invented installation
 commands, imports, method names and dependency versions.
 
+## Resource configuration
+
+For managed providers, load `resources.yaml` explicitly. Rust uses
+`ResourceConfig::from_file` and `Runtime::from_resources`. In Python pass
+`resources=path` to `Policy` or `Engine`. Java and TypeScript accept
+`withResources(root, path)`. Go uses `CompileWithResources` or
+`OpenWithResources`. The C ABI accepts a path or JSON object in `resources`.
+Use `config.catalog()` in Rust to inspect contracts before activation.
+
 ## Integrate a policy
 
 1. Load the Registry entry with its policy import root and the separate

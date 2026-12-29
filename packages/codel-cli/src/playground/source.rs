@@ -1,14 +1,47 @@
 use super::*;
 use std::{fs, io::Cursor};
 
+fn embedded_resources(id: &str) -> Result<String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(Cursor::new(include_bytes!("../../assets/simulator.zip")))?;
+    let mut source = String::new();
+    zip.by_name(&format!("examples/config/{id}/resources.yaml"))?
+        .read_to_string(&mut source)?;
+    Ok(source)
+}
+
+// Only a user-requested offline copy needs a portable public snapshot.
 pub(super) fn extract(path: &Path) -> Result<()> {
+    unpack_examples(path)?;
+    for entry in path.join("policies").read_dir()? {
+        let id = entry?.file_name();
+        let source = embedded_resources(id.to_str().context("invalid policy name")?)?;
+        let catalog = codel::ResourceConfig::from_yaml(source.as_bytes())?.catalog();
+        let config = path.join("config").join(&id);
+        fs::create_dir_all(&config)?;
+        // Preserve all request number tokens when adding the frozen contracts.
+        let file = path.join("test").join(id).join("cases.json");
+        let mut cases: BTreeMap<String, Box<serde_json::value::RawValue>> =
+            serde_json::from_slice(&fs::read(&file)?)?;
+        cases.insert(
+            "resource_contracts".into(),
+            serde_json::value::to_raw_value(&catalog)?,
+        );
+        fs::write(file, serde_json::to_vec_pretty(&cases)?)?;
+    }
+    Ok(())
+}
+
+fn unpack_examples(path: &Path) -> Result<()> {
     ensure!(!path.is_symlink(), "destination is a symbolic link");
     fs::create_dir_all(path)?;
     ensure!(
         path.read_dir()?.next().is_none(),
         "destination must be empty"
     );
-    unpack(path, include_bytes!("../../assets/examples.zip"))
+    unpack(path, include_bytes!("../../assets/examples.zip"))?;
+    fs::create_dir_all(path.join("config"))?;
+    Ok(())
 }
 pub(super) fn unpack(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
@@ -41,9 +74,8 @@ impl Source {
         let single = options.policy.is_some()
             || options.entry.is_some()
             || options.input.is_some()
-            || options.catalog.is_some()
             || options.fixture.is_some()
-            || options.bindings.is_some();
+            || options.resources.is_some();
         let registry = ["registry.yaml", "registry.yml", "registry.cdl"]
             .into_iter()
             .any(exists);
@@ -56,7 +88,7 @@ impl Source {
         } else if options.examples || !(registry || exists("input-schema.yaml") || repo) {
             let dir = tempfile::tempdir()?;
             root = dir.path().to_owned();
-            extract(&root)?;
+            unpack_examples(&root)?;
             temp = Some(dir);
             ("examples", false)
         } else {
@@ -99,16 +131,19 @@ impl Source {
             let paths = codel::PolicySetPaths {
                 directory: root.clone(),
                 entry,
-                bindings: options.bindings.clone(),
+                resources: options.resources.clone(),
                 config: root.clone(),
                 tests: root.clone(),
             };
-            sets.insert("policy".into(), project::Set::load(&paths, options)?);
+            sets.insert("policy".into(), project::Set::load(&paths, options, None)?);
         } else {
             for (id, paths) in codel::PolicyRepository::open(root)?.policy_sets {
+                let resources = (self.origin == "examples")
+                    .then(|| embedded_resources(&id))
+                    .transpose()?;
                 sets.insert(
                     id.clone(),
-                    project::Set::load(&paths, options).with_context(|| id)?,
+                    project::Set::load(&paths, options, resources).with_context(|| id)?,
                 );
             }
         }
@@ -118,8 +153,8 @@ impl Source {
             json!(self.origin == "examples" && !options.offline_only);
         if options.live && self.origin != "examples" {
             ensure!(
-                project.sets.values().all(|s| s.binding.is_some()),
-                "live mode requires --bindings or a repository with bindings for each policy set"
+                project.sets.values().all(|s| s.resource_config.is_some()),
+                "live mode requires --resources or a repository with resources for each policy set"
             );
             project.info["capabilities"]["live"] = json!(true);
             project.info["capabilities"]["delivery"] = json!(options.allow_delivery);

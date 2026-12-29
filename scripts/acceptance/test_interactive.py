@@ -42,14 +42,14 @@ class InteractiveTests(unittest.TestCase):
         self.assertTrue({"node", "go", "javac", "java", "mvn", "docker", "psql"}
                         <= requirements(self.jobs("integration")))
 
-    def test_configured_scenarios_request_only_selected_bindings(self):
+    def test_configured_scenarios_request_only_selected_database_urls(self):
         with patch("builtins.input", side_effect=["2", "2", "5", "c"]), \
                 patch("preflight.problems", return_value=[]), redirect_stdout(io.StringIO()):
             argv = interactive_args()
         self.assertEqual(argv, ["scenario", "--domain", "fraud", "--group", "card_velocity", "--configured"])
         jobs = self.jobs(*argv)
         self.assertEqual(requirements(jobs), {"git", "cargo", "psql"})
-        self.assertEqual(jobs[-1].required_bindings, ("CORINT_SCENARIO_POSTGRES_URL",))
+        self.assertEqual(jobs[-1].required_database_urls, ("CORINT_SCENARIO_POSTGRES_URL",))
         self.assertIn("--configured", jobs[-1].command)
         self.assertEqual(requirements(self.jobs("scenario", "--domain", "risk", "--configured")),
                          {"git", "cargo", "mysql", "docker"})

@@ -70,23 +70,23 @@ def validate(source):
     return _invoke("validate", source=source)
 
 
-def check_sql_schema(bindings, provider=None):
+def check_sql_schema(resources, provider=None):
     """Inspect all configured SQL sources or require one named provider."""
     return _invoke("check_sql_schema", provider_id=provider,
-                   bindings=bindings if isinstance(bindings, dict) else os.fspath(bindings))
+                   resources=resources if isinstance(resources, dict) else os.fspath(resources))
 
 
 class Policy:
     """Fixed policy, optionally pinned from a live engine."""
 
-    def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml", *, bindings=None):
-        self._open("compile", root, provider, entry, input_schema, bindings)
+    def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml", *, resources=None):
+        self._open("compile", root, provider, entry, input_schema, resources)
 
-    def _open(self, op, root, provider, entry, input_schema, bindings, **options):
-        if bindings is not None and provider is not None:
-            raise ValueError("choose bindings or a callback")
-        if bindings is not None:
-            options["bindings"] = bindings if isinstance(bindings, dict) else os.fspath(bindings)
+    def _open(self, op, root, provider, entry, input_schema, resources, **options):
+        if resources is not None and provider is not None:
+            raise ValueError("choose resources or a callback")
+        if resources is not None:
+            options["resources"] = resources if isinstance(resources, dict) else os.fspath(resources)
         result = _invoke(op, root=os.fspath(root), entry=entry, input=input_schema,
                          host_provider=provider is not None, **options)
         self._attach(result, provider)
@@ -139,7 +139,7 @@ class Policy:
         provider = self.provider
         if self._managed:
             if provider is not None:
-                raise ValueError("choose bindings or a callback")
+                raise ValueError("choose resources or a callback")
             handle = self._handle
             run = _invoke("reserve_run", handle=handle)
             try:
@@ -228,9 +228,9 @@ class Engine(Policy):
     """Reloadable repository. Close each pinned Policy independently."""
 
     def __init__(self, root, provider=None, entry="registry.yaml", input_schema="input-schema.yaml", *,
-                 bindings=None, reload="manual", debounce_ms=500, poll_interval_ms=5000):
+                 resources=None, reload="manual", debounce_ms=500, poll_interval_ms=5000):
         config = dict(mode=reload, debounce_ms=debounce_ms, poll_interval_ms=poll_interval_ms)
-        self._open("open", root, provider, entry, input_schema, bindings, reload=config)
+        self._open("open", root, provider, entry, input_schema, resources, reload=config)
 
     def reload_status(self):
         return _invoke("reload_status", handle=self._handle)
