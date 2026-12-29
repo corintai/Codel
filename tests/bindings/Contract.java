@@ -6,6 +6,14 @@ import java.util.*;
 
 public class Contract {
     public static void main(String[] args) throws Exception {
+        try (var windows = new Policy(Path.of("examples/policies/fraud"))) {
+            var minute = windows.inspect("feature.declines_10m").getAsJsonObject("node");
+            var month = windows.inspect("feature.payment_amount_previous_month").getAsJsonObject("node")
+                    .getAsJsonObject("definition").getAsJsonObject("window");
+            if (minute.get("window_seconds").getAsLong() != 600 ||
+                    !month.get("calendar").getAsString().equals("1mo") || month.get("include_current").getAsBoolean())
+                throw new AssertionError("aggregate windows");
+        }
         var policyRoot = Path.of("packages/codel-sdk-python/examples/runtime-home/policy");
         var doc = JsonParser.parseString(Files.readString(Path.of("tests/bindings/devices.json"))).getAsJsonObject();
         try (Policy fixed = Policy.withDocument(policyRoot, doc);
@@ -228,6 +236,12 @@ public class Contract {
             if (attempts.get() != 1) throw new AssertionError("repeated commit");
         }
         String folder = System.getenv("CODEL_TAPES");
+        if (folder != null) try (Policy calendar = new Policy(Path.of("tests/bindings/calendar"))) {
+            var tape = JsonParser.parseString(Files.readString(Path.of(folder, "calendar.json"))).getAsJsonObject();
+            var answer = tape.getAsJsonObject("result").get("Ok");
+            if (!calendar.replay(tape).equals(answer) || !calendar.simulate(tape).equals(answer))
+                throw new AssertionError("cross-zone calendar replay or simulation");
+        }
         if (folder != null) try (Policy p = new Policy(Path.of("tests/bindings/numeric"))) {
             if (System.getenv("CODEL_VERIFY_TAPES") != null) {
                 for (String name : List.of("python","java","node","go")) {

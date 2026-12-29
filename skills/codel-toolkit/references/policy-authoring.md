@@ -94,6 +94,11 @@ and [expression grammar](../../../spec/0.1/expression.md).
 - Keep `service` and `results` local to the current Pipeline invocation.
   Use explicit `output: vars.stock` for a shared Service response. Return
   values needed by a caller through the entry decision's `results.set`.
+- For rolling windows use `10min` or `{type: ROLLING, size: 10, unit: MINUTE}`.
+  Use `3mo` to subtract three months and `90d` for exactly 90 days. Use
+  `{calendar: 3mo}` to count the current partial month plus two previous
+  months. Add `include_current: false` only for completed calendar periods.
+  Use server local time. Never emit `m`, `last_` or a zone field.
 - Use one evaluation instant across historical windows and elapsed times.
   Reuse each Feature observation for the request. Replay only from recorded
   inputs and observations, without live calls or writes.
@@ -167,13 +172,13 @@ and [expression grammar](../../../spec/0.1/expression.md).
   backslashes, e.g. `when: facts.note regex "\\bhold\\b"`.
 - Choose exactly one [Feature operator](../../../spec/0.1/feature.md#field-selection)
   per new item. Use `from` and `where` for history queries and SQL
-  lookups. Write `window: 10m` on a timed aggregate. For a formula, use
+  lookups. Write `window: 10min` on a timed aggregate. For a formula, use
   `expression` directly and omit the deprecated `type` and `method` selectors.
   Use `where.all` for multiple predicates. Separate Features,
   groups and the group's `source` and `feature` sections with a blank line.
 - Share an event source through [Feature groups](../../../spec/0.1/feature.md#feature-groups).
   Read the event time field from the Catalog. Put `from` beside the group ID, `where` in `source`, and
-  durations like `window: 10m` on member aggregates. Reference members as
+  the same window syntax on member aggregates. Reference members as
   `feature.<id>` via `import.features`. Keep expressions outside the group.
 - Use `facts.email in list.blocked_emails` for membership. The Catalog
   specifies the key type and matching mode. Host configuration supplies

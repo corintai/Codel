@@ -34,7 +34,7 @@ feature_group:
           - user_id == facts.user_id
     feature:
       - id: payments
-        aggregate: {method: COUNT, window: 5m}
+        aggregate: {method: COUNT, window: 5min}
       - id: age
         temporal: {method: TIME_SINCE, unit: MINUTES}
 pipeline:

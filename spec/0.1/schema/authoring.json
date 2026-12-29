@@ -158,10 +158,16 @@
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["size"],
+              "required": ["size", "unit"],
               "properties": {
-                "size": {"$ref": "external.json#/definitions/aggregationFeature/properties/window"}
-              }
+                "type": {"enum": ["ROLLING", "CALENDAR"], "default": "ROLLING"},
+                "size": {"type": "integer", "minimum": 1},
+                "unit": {"enum": ["SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR"]},
+                "include_current": {"type": "boolean"}
+              },
+              "if": {"required": ["type"], "properties": {"type": {"const": "CALENDAR"}}},
+              "then": {"properties": {"unit": {"enum": ["DAY", "WEEK", "MONTH", "QUARTER", "YEAR"]}}},
+              "else": {"properties": {"include_current": false}}
             }
           ]
         }
@@ -231,8 +237,7 @@
               "expression": false,
               "aggregate": {
                 "properties": {
-                  "available_at": false,
-                  "window": {"type": "string"}
+                  "available_at": false
                 }
               },
               "temporal": {

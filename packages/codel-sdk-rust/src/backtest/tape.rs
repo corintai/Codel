@@ -39,15 +39,21 @@ pub(super) fn compare(
     let record = tape.as_ref();
     let mut cursor = Cursor::default();
     let mut missing = None;
-    let result = codel_engine::evaluate_tape(&candidate.0, record, true, |calls| {
-        super::check(cancelled)?;
-        cursor
-            .resolve(&record.observations, extra, calls)
-            .map_err(|diagnostic| {
-                missing = Some(*diagnostic);
-                err("E_INCOMPARABLE", "unresolved observation")
-            })
-    });
+    let result = codel_engine::evaluate_tape(
+        &candidate.0,
+        record,
+        extra.into_iter().flatten().map(|s| &s.observation),
+        true,
+        |calls| {
+            super::check(cancelled)?;
+            cursor
+                .resolve(&record.observations, extra, calls)
+                .map_err(|diagnostic| {
+                    missing = Some(*diagnostic);
+                    err("E_INCOMPARABLE", "unresolved observation")
+                })
+        },
+    );
     let mut after = match result {
         Ok(record) => Side::complete(record, cursor.used),
         Err((e, trace)) => Side::failure(trace, cursor.used, missing.ok_or(*e)?),
@@ -111,21 +117,29 @@ impl Policy {
         trace: bool,
     ) -> Result<Record> {
         let mut cursor = Cursor::default();
-        codel_engine::evaluate_event(&self.0, facts, as_of, limits, trace, |calls| {
-            cursor.resolve(observations, None, calls).map_err(|d| {
-                err(
-                    &d.code,
-                    format!(
-                        "{} {} {} at indices {:?}",
-                        d.reason.unwrap_or("missing"),
-                        d.kind,
-                        d.resource_id,
-                        d.candidate_indices
-                    ),
-                )
-                .stage("execute")
-            })
-        })
+        codel_engine::evaluate_event(
+            &self.0,
+            facts,
+            as_of,
+            limits,
+            observations,
+            trace,
+            |calls| {
+                cursor.resolve(observations, None, calls).map_err(|d| {
+                    err(
+                        &d.code,
+                        format!(
+                            "{} {} {} at indices {:?}",
+                            d.reason.unwrap_or("missing"),
+                            d.kind,
+                            d.resource_id,
+                            d.candidate_indices
+                        ),
+                    )
+                    .stage("execute")
+                })
+            },
+        )
         .map_err(|(error, _)| *error)
     }
 

@@ -1,0 +1,52 @@
+codel: "0.1"
+
+registry:
+  - pipeline: history
+    when: "true"
+
+feature_group:
+  - id: payments
+    from: events
+
+    source:
+      where: user_id == facts.user_id
+
+    feature:
+      - id: rolling
+        aggregate:
+          method: COUNT
+          window: 3mo
+
+      - id: current
+        aggregate:
+          method: COUNT
+          window:
+            calendar: 3mo
+
+      - id: completed
+        aggregate:
+          method: COUNT
+          window:
+            type: CALENDAR
+            size: 3
+            unit: MONTH
+            include_current: false
+
+      - id: recent
+        aggregate:
+          method: COUNT
+          window: 10min
+
+pipeline:
+  id: history
+  name: Compare rolling and calendar windows
+
+  decision:
+    - default: true
+      results:
+        outcome: PASS
+        set:
+          rolling: "${feature.rolling}"
+          current: "${feature.current}"
+          completed: "${feature.completed}"
+          recent: "${feature.recent}"

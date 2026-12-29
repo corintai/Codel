@@ -330,6 +330,11 @@ fn language_error(e: &jsonschema::ValidationError<'_>) -> Option<Error> {
     use jsonschema::error::ValidationErrorKind as Kind;
     let mut path = e.instance_path().to_string();
     let schema = e.schema_path().as_str();
+    if path.ends_with("/aggregate/window") && Window::parse(e.instance()).is_err() {
+        let mut error = bad("invalid window: use 10min for minutes, 3mo for months, {calendar: 3mo} or {type: CALENDAR, size: 3, unit: MONTH}");
+        error.field = path;
+        return Some(error);
+    }
     let (code, message) = match e.kind() {
         Kind::OneOfNotValid { context } | Kind::AnyOf { context } => {
             return context.iter().flatten().find_map(language_error)

@@ -201,6 +201,7 @@ enum Slot {
     Constant(V),
     Cutoff,
     Start(i64),
+    Boundary(&'static str),
     Predicate(usize, Type),
 }
 
@@ -348,10 +349,15 @@ impl Template {
         // Push every condition or reject the binding. Partial aggregation
         // cannot be repaired after the database has discarded source rows.
         let window_start = b.predicates.len();
-        if let Some(seconds) = q.window_seconds {
-            b.filter(&e.timestamp, ">=", Type::Integer, Slot::Start(seconds));
+        if q.window.is_some_and(|w| w.is_civil()) {
+            b.filter(&e.timestamp, ">=", Type::Integer, Slot::Boundary("start"));
+            b.filter(&e.timestamp, "<", Type::Integer, Slot::Boundary("end"));
+        } else {
+            if let Some(seconds) = q.window_seconds() {
+                b.filter(&e.timestamp, ">=", Type::Integer, Slot::Start(seconds));
+            }
+            b.filter(&e.timestamp, "<", Type::Integer, Slot::Cutoff);
         }
-        b.filter(&e.timestamp, "<", Type::Integer, Slot::Cutoff);
         // Preserve malformed matching rows through the window filter. A future
         // publication hides even a corrupt event timestamp. SQLite INTEGER
         // affinity alone does not guarantee an integer storage class.
@@ -519,6 +525,9 @@ impl Template {
                 }
                 Slot::Constant(v) => v.clone(),
                 Slot::Cutoff => json!(c.as_of),
+                Slot::Boundary(key) => {
+                    json!(c.args["window_bounds"][*key].as_i64().ok_or_else(invalid)?)
+                }
                 Slot::Start(seconds) => json!(c.as_of.saturating_sub(*seconds)),
                 _ => return Err(invalid()),
             };

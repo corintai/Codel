@@ -500,7 +500,7 @@ impl Code {
                 let mut seen = BTreeSet::new();
                 deps.retain(|d| seen.insert(d.clone()));
                 self.deps.insert(id.into(), deps);
-                let window = v["window"].as_str().map(window_seconds).transpose()?;
+                let window = v.get("window").map(Window::parse).transpose()?;
                 let mut predicates = Vec::new();
                 self.value(g, f, &v["dimension_value"])?;
                 for (_, x) in pairs(&v["lookup"]["equals"]) {
@@ -556,7 +556,7 @@ impl Code {
                         FeatureQuery {
                             entity: text(&v["from"]).into(),
                             dimension: text(&v["dimension"]).into(),
-                            window_seconds: window,
+                            window,
                             method: text(&v["method"]).into(),
                             field: v["field"]
                                 .as_str()

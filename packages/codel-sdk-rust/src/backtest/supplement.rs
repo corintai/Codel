@@ -136,8 +136,14 @@ fn valid_query(policy: &Policy, call: &Call) -> bool {
     let Some(filters) = call.args["filters"].as_array() else {
         return false;
     };
+    let bounds = call.args.get("window_bounds");
+    match (query.window.filter(|w| w.is_civil()), bounds) {
+        (Some(w), Some(value)) if crate::WindowBounds::recorded(w, call.as_of, value).is_ok() => (),
+        (None, None) => (),
+        _ => return false,
+    }
     scalar(&call.args["dimension"])
-        && call.args["window_seconds"] == serde_json::json!(query.window_seconds)
+        && call.args["window_seconds"] == serde_json::json!(query.window_seconds())
         && filters.len() == query.predicates.len()
         && filters.iter().zip(&query.predicates).all(|(f, pred)| {
             f.as_array().is_some_and(|v| v.len() == 3)
@@ -175,9 +181,9 @@ pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
                     .0
                     .bind_query_args(&call.id, &call.binding, &mut contract);
             }
-            args.as_object()
-                .is_some_and(|o| o.len() == 3 + codel_lang::pairs(&contract).count())
-                && codel_lang::pairs(&contract).all(|(k, v)| args.get(k) == Some(v))
+            args.as_object().is_some_and(|o| {
+                o.len() == crate::observation::query_arity(o) + codel_lang::pairs(&contract).count()
+            }) && codel_lang::pairs(&contract).all(|(k, v)| args.get(k) == Some(v))
                 && matches!(d["type"].as_str(), Some("AGGREGATION" | "TEMPORAL"))
                 && valid_query(policy, call)
         }
@@ -383,7 +389,7 @@ pub fn prepare_supplement(
     let record = tape.as_ref();
     let mut cursor = super::tape::Cursor::default();
     let mut gap = false;
-    let outcome = codel_engine::evaluate_tape(&plan.candidate.0, record, false, |calls| {
+    let outcome = codel_engine::evaluate_tape(&plan.candidate.0, record, [], false, |calls| {
         for call in calls {
             if record.observations.iter().any(|o| o.call == *call) {
                 continue;

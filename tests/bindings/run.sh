@@ -65,6 +65,8 @@ if [[ ${1:-} != --contracts-only ]]; then
   PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/actions.py
   python3 -B examples/test/run.py test --codel "$native/codel"
 fi
+TZ=Asia/Shanghai PYTHONPATH=packages/codel-sdk-python python3 -B tests/bindings/window_tape.py
+export TZ=America/New_York
 export CODEL_SLOW_RESOURCES="$out/slow.json"
 PYTHONPATH=packages/codel-sdk-python python3 tests/runtime/slow.py "$CODEL_SLOW_RESOURCES" &
 server=$!
@@ -90,4 +92,4 @@ node tests/bindings/contract.js >/dev/null
 java -cp "$out:$cp" Contract >/dev/null
 "$out/go-test" >/dev/null
 for lang in node java go; do cmp "$out/python" "$out/$lang"; done
-echo "Python, Node, Java and Go passed shared contracts and 16 numeric replay checks for $(cat "$out/python")"
+echo "Python, Node, Java and Go passed calendar simulation, shared contracts and 16 numeric replay checks for $(cat "$out/python")"

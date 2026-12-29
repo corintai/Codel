@@ -383,12 +383,20 @@ impl Run<'_> {
             };
             conditions.push((&filter.path, filter.op, operand, pattern))
         }
-        let window = plan.window_seconds;
+        let window = plan.window_seconds();
+        let bounds = plan
+            .window
+            .filter(|w| w.is_civil())
+            .map(|w| self.windows.bounds(&self.record, id, d, w))
+            .transpose()?;
         let predicates: Vec<_> = conditions
             .iter()
             .map(|(path, op, value, _)| json!([path, format!("{op:?}"), value]))
             .collect();
         let mut args = json!({"dimension":dimension,"window_seconds":window,"filters":predicates});
+        if let Some(range) = bounds {
+            args["window_bounds"] = json!(range);
+        }
         // A live adapter carries this information on the response (or in
         // the failure evidence). Preserve the unbound call for raw replay.
         if self.p.catalog_revision.is_some() {
@@ -448,6 +456,10 @@ impl Run<'_> {
             (conditions[i].0[0].as_str(), &conditions[i].2)
         });
         let cutoff = i128::from(self.record.as_of) * NANOS;
+        let start = bounds
+            .map(|b| i128::from(b.start) * NANOS)
+            .or_else(|| window.map(|w| cutoff - i128::from(w) * NANOS));
+        let end = bounds.map_or(cutoff, |b| i128::from(b.end) * NANOS);
         'rows: for row in rows {
             let key = &row[key_field];
             // Comparison promotes numeric operands, never the stored column.
@@ -525,7 +537,7 @@ impl Run<'_> {
                 earliest = Some(t.min(earliest.unwrap_or(t)));
                 continue;
             }
-            if t >= cutoff || window.is_some_and(|w| t < cutoff - i128::from(w) * NANOS) {
+            if t >= end || start.is_some_and(|s| t < s) {
                 continue;
             }
             selected.push(row)

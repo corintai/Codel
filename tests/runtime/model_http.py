@@ -252,7 +252,7 @@ pipeline:
       method: COUNT
       where: label == facts.label
       available_at: received
-      window: 5m
+      window: 5min
 """)
     db_file = root / "source.sqlite"
     os.environ["CODEL_MODEL_CHAIN_TEST"] = "sqlite://" + str(db_file)

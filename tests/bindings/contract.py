@@ -5,6 +5,12 @@ import asyncio
 from pathlib import Path
 import corint_codel as codel
 
+with codel.Policy("examples/policies/fraud") as windows:
+    assert windows.inspect("feature.declines_10m")["node"]["window_seconds"] == 600
+    assert windows.inspect("feature.payment_amount_previous_month")["node"]["definition"]["window"] == {
+        "calendar": "1mo", "include_current": False
+    }
+
 assert codel.capabilities()["catalog_version"] == 12
 with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy") as inspected:
     assert "registry.0" in inspected.inspect("pipeline.screen")["impact"]
@@ -183,6 +189,9 @@ with codel.Policy("tests/policies/case-review", provider) as policy:
 
 import os
 if folder := os.getenv("CODEL_TAPES"):
+    with codel.Policy("tests/bindings/calendar") as calendar:
+        tape = json.loads((Path(folder) / "calendar.json").read_text())
+        assert calendar.replay(tape) == calendar.simulate(tape) == tape["result"]["Ok"]
     with codel.Policy("tests/bindings/numeric") as p:
         detailed = p.record_detailed({"amount": 650, "label": "审批"}, 0)
         assert detailed["details"]["pipeline"] and not detailed["details"]["truncated"]

@@ -159,7 +159,7 @@ feature_group:
       - id: attempts_10m
         aggregate:
           method: COUNT
-          window: 10m
+          window: 10min
 
       - id: attempts_1h
         aggregate:
@@ -169,7 +169,7 @@ feature_group:
       - id: declines_10m
         aggregate:
           method: COUNT
-          window: 10m
+          window: 10min
           where: status == "declined"
 
 feature:
@@ -180,7 +180,7 @@ feature:
 - Require group-level `from` and `source.where`. Optional `source.available_at`
   names a publication time. All members use the source's [event time](#event-time).
 - Members use `aggregate` or `temporal`. Omit inherited fields and use
-  a duration string for each aggregate window. Reject member overrides
+  the same optional [window](#time-windows) as standalone aggregates. Reject member overrides
   of the feature source, dimensions or time fields.
 - Combine `source.where` and member `where` with AND, preserving predicate
   order within each. Omit the member filter to use only the shared conditions.
@@ -207,7 +207,7 @@ determine the revision.
 | `aggregate`, `temporal`, `lookup`, `expression` | Set `type` to AGGREGATION, TEMPORAL, LOOKUP or EXPRESSION, respectively. For an expression also set `method: EXPRESSION`. |
 | External Feature `from` | Preserve `from` beside `id`. |
 | Aggregate and temporal `where`, `available_at` | `when`, `available_at_field` |
-| Standalone aggregate `window: {size: 10m}` or `window: 10m` | `window: 10m`. The normalized declaration contains no event time selector. |
+| Aggregate `window: {type: ROLLING, size: 10, unit: MINUTE}` or `window: 10min` | `window: 10min`. The normalized declaration contains no event time selector. |
 | Lookup `where` | Map key names to typed operands in `lookup.equals`. |
 
 For aggregate and temporal queries require at least one equality of the
@@ -333,12 +333,53 @@ query keys. Interpolation does not build keys in `where`.
 
 ### Time windows
 
-Omitting `window` removes the lower time bound. Still require event time
-strictly before `as_of`, subject to visibility and the other filters. Otherwise
-supply a positive integer without leading zeros followed by `s`, `m`, `h`, `d`, `w` or `mo`, optionally
-prefixed with `last_`. A day is 24 hours, a week 7 days and a month 30 days.
-Reject malformed windows and durations exceeding signed 64-bit seconds
-during validation and before querying.
+Omitting `window` selects all matching events strictly before `as_of`.
+Otherwise select the half-open event-time interval `[start, end)`, including
+the start and excluding the end. Standalone and grouped aggregates accept
+the same forms.
+
+| Shorthand | Expanded form | Meaning |
+| --- | --- | --- |
+| `window: 10min` | `window: {type: ROLLING, size: 10, unit: MINUTE}` | Previous 600 seconds |
+| `window: 3mo` | `window: {type: ROLLING, size: 3, unit: MONTH}` | Same local time three months ago through the evaluation instant |
+| `window: {calendar: 3mo}` | `window: {type: CALENDAR, size: 3, unit: MONTH}` | Current partial month and two preceding months |
+| `window: {calendar: 3mo, include_current: false}` | `window: {type: CALENDAR, size: 3, unit: MONTH, include_current: false}` | Three completed months before the current month |
+
+Use a positive integer and a case-sensitive suffix without spaces or leading
+zeros. Expanded objects require integer `size` and `unit`. Omitted `type`
+defaults to `ROLLING`. Only calendar windows allow boolean `include_current`
+(default `true`). Normalize rolling windows to a string and calendar windows
+to a mapping with `calendar` and explicit `include_current`. Reject mixed
+forms, unknown keys, `last_` prefixes, `m`, `M` and string-valued `size`.
+
+| Suffix | Unit | Rolling length | Calendar start |
+| --- | --- | --- | --- |
+| `s` | SECOND | 1 second | Unsupported |
+| `min` | MINUTE | 60 seconds | Unsupported |
+| `h` | HOUR | 3600 seconds | Unsupported |
+| `d` | DAY | 24 hours | Midnight |
+| `w` | WEEK | 7 days | Monday |
+| `mo` | MONTH | 1 month | First of month |
+| `q` | QUARTER | 3 months | January, April, July or October 1 |
+| `y` | YEAR | 12 months | January 1 |
+
+- Rolling windows end at `as_of`. Subtract the entire length once. For
+  months, quarters and years preserve local time and clamp an invalid date
+  to the target month's last day. March 31 minus one month falls on
+  February 28 or 29. Use `30d` for exactly 720 hours.
+- Calendar periods begin at local midnight. When including the current
+  period, start `size - 1` periods before its beginning and end at `as_of`.
+  Otherwise end at the current period's beginning and start `size` periods
+  before that. At May 15, 2026 14:00 the three-month calendar examples
+  above select March 1 through evaluation and February 1 through May 1
+  (exclusive), respectively. A current period may be empty at its start.
+- Use the server's local time zone and Gregorian calendar. No policy field
+  sets the zone. A skipped local boundary advances by the gap. For a repeated
+  boundary choose the earlier instant. A calendar day can span 23 or 25 hours.
+- Validate fixed durations against signed 64-bit seconds. Calendar limits
+  are 7,304,484 days or 1,043,497 weeks. Both forms allow at most 239,976
+  months, 79,992 quarters or 19,998 years. Reject invalid windows before
+  querying. If a boundary cannot be represented, fail with `E_AS_OF_UNAVAILABLE`.
 
 For aggregation and temporal rows, an optional `available_at_field`
 names the actual publication timestamp. If the source supplies a
@@ -369,8 +410,7 @@ Never decode an aggregate value from a row retained only to signal a time
 error. Selecting an access key or pushing predicates to a data source must
 preserve these results and errors.
 
-Use the half-open interval `[as_of - window, as_of)`. Include the lower
-boundary and exclude the cutoff itself. The binding specifies deduplication,
+The binding specifies deduplication,
 late-record handling and any separate treatment of the current request.
 
 ### Evaluation time

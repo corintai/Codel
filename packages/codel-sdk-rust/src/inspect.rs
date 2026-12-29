@@ -285,7 +285,7 @@ impl Policy {
                         }
                     }
                     if let Some(q) = p.queries.get(id) {
-                        node["window_seconds"] = json!(q.window_seconds);
+                        node["window_seconds"] = json!(q.window_seconds());
                         let mut fields = BTreeSet::from([q.dimension.as_str()]);
                         fields.extend(q.field.as_deref());
                         fields.extend(

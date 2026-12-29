@@ -7,4 +7,7 @@ feature:
         all:
           - subject == facts.card_token
           - status == "declined"
-      window: 10m
+      window:
+        type: ROLLING
+        size: 10
+        unit: MINUTE

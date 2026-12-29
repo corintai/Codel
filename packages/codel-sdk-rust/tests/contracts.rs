@@ -277,7 +277,7 @@ fn one_source_timestamp_is_required_and_projected_for_both_modes() {
     doc["provider"][0]["feature_sources"]["events"]["timestamp"] = json!("event_timestamp");
     let switched = ResourceConfig::from_value(&doc).unwrap().catalog();
     assert_ne!(original.revision(), switched.revision());
-    let p = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
+    let p = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1min}}]", "feature.count");
     let facts = json!({"subject":"x","n":0});
     let mut fixture = json!({"as_of":120,"calls":["feature.count"],
         "responses":{"feature.count":[{"uid":"x","at":60,"event_timestamp":120}]}});
@@ -1171,9 +1171,81 @@ fn historical_event(record: &codel::Record) -> codel::backtest::EventRow {
 }
 
 #[test]
+fn civil_history_keeps_the_recorded_clock_across_simulation_and_event_matching() {
+    use codel::backtest::*;
+    let feature = "feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: {calendar: 3mo}}}]";
+    let raw = value(feature, "feature.count");
+    let candidate = value(feature, "feature.count + 1");
+    let facts = json!({"subject":"x","n":0});
+    let at = 1778824800;
+    let mut record = raw.record(facts.clone(), at, &|_: &codel::Call| {
+        Ok(json!({"timestamp":"at","aggregate":"COUNT","value":2}))
+    });
+    // A constant aggregate response and a clock different from this host.
+    let bounds = &mut record.observations[0].call.args["window_bounds"];
+    let offset = if bounds["offsets"][0] == 28800 {
+        -18000
+    } else {
+        28800
+    };
+    *bounds = json!({"start":1772323200 - offset, "end":at, "offsets":[offset,offset,offset]});
+    assert_eq!(raw.replay(&record).unwrap(), record);
+    let history = &record.observations;
+    let simulated = candidate
+        .simulate(facts.clone(), at, record.limits.clone(), history, true)
+        .unwrap();
+    assert_eq!(simulated.result.unwrap()["set"]["v"], 3);
+    assert_eq!(
+        raw.compare_record_strict(&candidate, &record)
+            .unwrap()
+            .observations,
+        *history
+    );
+    assert_eq!(
+        raw.compare_record(&candidate, &record)
+            .unwrap()
+            .observations,
+        *history
+    );
+    assert_eq!(
+        candidate
+            .profile_observations(facts, at, history, &codel::Metrics::default())
+            .unwrap()
+            .0
+            .observations,
+        *history
+    );
+    let mut plan = EventPlan::new(&candidate);
+    plan.baseline = Some(&raw);
+    run_events(
+        plan,
+        [Ok(historical_event(&record))],
+        |row| {
+            assert_eq!(row.baseline.as_ref().unwrap().result.status, Status::Ok);
+            assert_eq!(
+                row.candidate.result.decision.as_ref().unwrap()["set"]["v"],
+                3
+            );
+            Ok(())
+        },
+        |_| {},
+        || false,
+    )
+    .unwrap();
+    let changed = value(&feature.replace("3mo", "2mo"), "feature.count");
+    assert_eq!(
+        changed.simulate_record(&record).unwrap_err().code,
+        "E_INCOMPARABLE"
+    );
+    let mut bad = record.clone();
+    bad.observations[0].call.args["window_bounds"]["start"] = json!(0);
+    assert!(candidate.simulate_record(&bad).is_err());
+}
+
+#[test]
 fn query_contract_is_part_of_backtest_identity() {
     use codel::backtest::*;
-    let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
+    let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1min}}]", "feature.count");
     let resources = |timestamp: &str, description: &str| {
         ResourceConfig::from_value(&json!({"provider":[{
             "id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
@@ -2702,7 +2774,7 @@ fn backtest_keeps_recorded_list_mode_across_runtime_and_catalog_comparisons() {
 #[test]
 fn runtime_feature_keys_retain_query_identity_across_replay_and_preparation() {
     use codel::backtest::*;
-    let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1m}}]", "feature.count");
+    let raw = value("feature: [{id: count, from: events, aggregate: {method: COUNT, where: uid == facts.subject, window: 1min}}]", "feature.count");
     let bind = |ts: &str| {
         let b = ResourceConfig::from_value(&json!({"provider":[{"id":"source","type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main",
         "feature_sources":{"events":{"description":"Events","fields":{"uid":"STRING","at":"INTEGER","posted":"INTEGER"},
@@ -2797,7 +2869,7 @@ fn runtime_temporal_and_sum_evidence_require_compatible_query_metadata() {
     let facts = json!({"subject":"x","n":0});
     for (query, input) in [
         (
-            "aggregate: {method: SUM, field: amount, where: uid == facts.subject, window: 1m}",
+            "aggregate: {method: SUM, field: amount, where: uid == facts.subject, window: 1min}",
             Some("INTEGER"),
         ),
         (

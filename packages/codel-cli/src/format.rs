@@ -759,7 +759,7 @@ ruleset:
 
     #[test]
     fn compact_queries_preserve_quotes_and_nested_maps() {
-        let src = r#"feature: [{id: orders, from: orders, name: 订单, aggregate: {method: COUNT, where: id == facts.id, window: {size: 1h}}}, {id: next, dependencies: [orders, count], expression: 'max(1, 2)'}]
+        let src = r#"feature: [{id: orders, from: orders, name: 订单, aggregate: {method: COUNT, where: id == facts.id, window: {size: 1, unit: HOUR}}}, {id: next, dependencies: [orders, count], expression: 'max(1, 2)'}]
 "#;
         let expected = r#"feature:
   - id: orders
@@ -769,7 +769,8 @@ ruleset:
       method: COUNT
       where: id == facts.id
       window:
-        size: 1h
+        size: 1
+        unit: HOUR
 
   - id: next
     dependencies: [orders, count]

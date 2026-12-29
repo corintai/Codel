@@ -12,10 +12,12 @@ pub use driver::{evaluate_event, evaluate_tape, start, Continuation, Progress};
 mod external;
 pub use external::StaticList;
 mod feature;
+mod window;
 pub use feature::{
     feature_rows, integer_average, typed_aggregate_response, validate_aggregate_response,
     NumericAggregate,
 };
+pub use window::WindowBounds;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Call {
     pub kind: String,
@@ -35,6 +37,10 @@ pub trait Provider: Send + Sync {
     /// callbacks already receive a prepared program from their host.
     fn bound_program(&self, _program: &Program) -> Result<Option<std::sync::Arc<Program>>> {
         Ok(None)
+    }
+    /// Offline providers can supply original clocks for civil window calculations.
+    fn recorded_observations(&self) -> &[Observation] {
+        &[]
     }
     fn call(&self, call: &Call) -> Result<V>;
     /// Return a trusted scalar signature without exposing the delivery configuration.
@@ -198,6 +204,7 @@ struct Run<'a> {
     trace: bool,
     collect: bool,
     replay_types: Option<&'a ActionTypes>,
+    windows: window::WindowHistory<'a>,
     remaining: ExecutionLimits,
     vars: V,
     outputs: V,
@@ -410,11 +417,16 @@ fn new_run<'a>(
     trace: bool,
     diagnostics: Option<&'a mut Vec<V>>,
 ) -> Run<'a> {
+    let observations = match &provider {
+        driver::Driver::Inline(host) => host.recorded_observations(),
+        driver::Driver::Deferred(_) => &[],
+    };
     Run {
         details: None,
         diagnostics,
         collect,
         replay_types: None,
+        windows: observations.iter().map(|o| &o.call).collect(),
         remaining: limits.clone(),
         p,
         provider,
@@ -607,7 +619,7 @@ fn verify_record(
             rec.as_of,
             rec.limits.clone(),
             trace,
-            Some(&rec.action_types),
+            window::WindowHistory::Replay(rec),
             |calls| {
                 if cancelled() {
                     return Err(err("E_CANCELLED", "replay cancelled").stage("replay"));

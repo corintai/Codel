@@ -148,9 +148,10 @@ pub fn start(
 /// Drive the same suspended evaluator as `start` from a closed tape. An
 /// outer error stops *before* resumption, preserving the trace prefix and
 /// preventing policy fallback. Inner errors are real recorded replies.
-pub fn evaluate_tape(
+pub fn evaluate_tape<'a>(
     p: &Program,
-    input: &Record,
+    input: &'a Record,
+    extra: impl IntoIterator<Item = &'a Observation>,
     trace: bool,
     answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
@@ -165,6 +166,7 @@ pub fn evaluate_tape(
         input.facts.clone(),
         input.as_of,
         input.limits.clone(),
+        input.observations.iter().chain(extra),
         trace,
         answer,
     )
@@ -176,15 +178,17 @@ pub fn evaluate_tape(
 
 /// Evaluate one independent request with a frozen clock and budget. The
 /// callback resolves an entire pending group before the policy resumes.
-pub fn evaluate_event(
+pub fn evaluate_event<'a>(
     p: &Program,
     facts: V,
     as_of: i64,
     limits: ExecutionLimits,
+    observations: impl IntoIterator<Item = &'a Observation>,
     trace: bool,
     answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
-    evaluate_frozen(p, facts, as_of, limits, trace, None, answer)
+    let windows = observations.into_iter().map(|o| &o.call).collect();
+    evaluate_frozen(p, facts, as_of, limits, trace, windows, answer)
 }
 
 pub(super) fn evaluate_frozen(
@@ -193,7 +197,7 @@ pub(super) fn evaluate_frozen(
     as_of: i64,
     limits: ExecutionLimits,
     trace: bool,
-    replay_types: Option<&ActionTypes>,
+    windows: window::WindowHistory<'_>,
     mut answer: impl FnMut(&[Call]) -> Result<Vec<Result<V>>>,
 ) -> std::result::Result<Record, (Box<Error>, Vec<V>)> {
     let slot = Mutex::new(Exchange::default());
@@ -207,7 +211,10 @@ pub(super) fn evaluate_frozen(
         trace,
         None,
     );
-    run.replay_types = replay_types;
+    if let window::WindowHistory::Replay(record) = &windows {
+        run.replay_types = Some(&record.action_types);
+    }
+    run.windows = windows;
     let result = {
         let mut task = std::pin::pin!(run.decision(None));
         let mut cx = Context::from_waker(Waker::noop());

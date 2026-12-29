@@ -1,6 +1,12 @@
 const { Policy, Engine, checkSqlSchema, capabilities } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
 {
+  const windows = new Policy('examples/policies/fraud')
+  try {
+    assert.equal(windows.inspect('feature.declines_10m').node.window_seconds, 600)
+    assert.deepEqual(windows.inspect('feature.payment_amount_previous_month').node.definition.window,
+      { calendar: '1mo', include_current: false })
+  } finally { windows.close() }
   const resources = require('./devices.json')
   assert.throws(() => new Engine('.', { bindings: resources }), /use resources/)
   assert.throws(() => new Engine('.', null), /expected engine options/)
@@ -99,6 +105,12 @@ try {
 
 if (process.env.CODEL_TAPES) {
   const fs = require('node:fs')
+  const calendar = new Policy('tests/bindings/calendar')
+  try {
+    const tape = JSON.parse(fs.readFileSync(process.env.CODEL_TAPES + '/calendar.json', 'utf8'))
+    assert.deepEqual(calendar.replay(tape), tape.result.Ok)
+    assert.deepEqual(calendar.simulate(tape), tape.result.Ok)
+  } finally { calendar.close() }
   const p = new Policy('tests/bindings/numeric')
   const path = name => process.env.CODEL_TAPES + '/' + name + '.json'
   try {
