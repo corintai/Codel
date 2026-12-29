@@ -97,8 +97,8 @@ impl Target {
             options.baseline.as_ref(),
             options.baseline_run.as_ref(),
             options.dataset.as_ref(),
-            options.catalog.as_ref(),
-            options.baseline_catalog.as_ref(),
+            options.resources.as_ref(),
+            options.baseline_resources.as_ref(),
             options.supplement.as_ref(),
             options.initial_state.as_ref(),
         ];

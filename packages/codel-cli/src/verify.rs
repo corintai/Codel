@@ -14,36 +14,33 @@ pub struct Options {
     /// Optional offline provider replies, never dispatch.
     #[arg(long)]
     fixture: Option<PathBuf>,
-    #[arg(long)]
-    catalog: Option<PathBuf>,
+    /// Derive contracts in memory without opening providers.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
 }
 
 pub fn run(opts: Options) -> Report {
     if opts.candidate.len() > 32 {
         return Err("at most 32 candidates".into());
     }
-    let bytes = fs::read(opts.suite)?;
+    let bytes = fs::read(&opts.suite)?;
     let f = opts.fixture.as_ref().map(fs::read).transpose()?;
-    let cat = opts
-        .catalog
-        .map(fs::read)
-        .transpose()?
-        .as_deref()
-        .map(codel::ResourceCatalog::from_json)
-        .transpose()?;
-    let load = |root: &PathBuf| {
-        let p = opts.policy.load_in(root)?;
-        if let Some(c) = &cat {
-            p.with_catalog(c)
-        } else {
-            Ok(p)
-        }
+    let baseline = opts.policy.load()?;
+    let cat = catalog::for_input(
+        opts.resources.as_deref(),
+        &opts.policy.source.root,
+        Some(&opts.suite),
+        &baseline,
+    )?;
+    let bind = |p: codel::Policy| match &cat {
+        Some(c) => p.with_catalog(c),
+        None => Ok(p),
     };
-    let baseline = load(&opts.policy.source.root)?;
+    let baseline = bind(baseline)?;
     let candidates = opts
         .candidate
         .iter()
-        .map(load)
+        .map(|root| opts.policy.load_in(root).and_then(bind))
         .collect::<codel::Result<Vec<_>>>()?;
     let mut report = baseline.verify_domain(&candidates, &bytes, f.as_deref())?;
     report["catalog_revision"] = json!(cat.map(|c| c.revision().to_owned()));

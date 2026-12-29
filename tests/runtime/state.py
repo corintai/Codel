@@ -11,7 +11,7 @@ from case_contracts import STORE
 
 facts = json.loads(Path("tests/bindings/request.json").read_text())
 with TemporaryDirectory() as directory:
-    config = Path(directory) / "bindings.json"
+    config = Path(directory) / "resources.json"
     for driver in ("sqlite", "postgres", "redis"):
         if driver == "sqlite":
             store = {"path": "state.db"}
@@ -23,11 +23,11 @@ with TemporaryDirectory() as directory:
             store = dict(url="${" + key + "}", namespace=uuid4().hex)
         typed = dict(store, type="kv" if driver == "redis" else "sql", driver=driver)
         config.write_text(json.dumps({"provider": [{"id": "case_store", "state_stores": {"case_state": STORE}, **typed}]}))
-        with Policy("tests/policies/case-review", bindings=config) as policy:
+        with Policy("tests/policies/case-review", resources=config) as policy:
             tape = policy.record(facts, 120)
             assert policy.replay(tape)["outcome"] == "APPROVE"
             assert policy.execute(facts, 120)["outcome"] == "APPROVE"
-        with Policy("tests/policies/case-review", bindings=config) as policy:
+        with Policy("tests/policies/case-review", resources=config) as policy:
             assert policy.execute(facts, 120)["outcome"] == "REVIEW"
             # Count only confirmed commits. Conflicting writers must leave
             # both keys untouched and replay must never submit a second write.

@@ -73,7 +73,7 @@ pub fn serve(source: source::Source, project: project::Project) -> Result<()> {
     let (socket, token) = if let Some(fd) = source.options.resume_listener {
         restart::resume(fd, &mut session)?
     } else {
-        let socket = match TcpListener::bind(("127.0.0.1", port.unwrap_or(3200))) {
+        let socket = match TcpListener::bind(("127.0.0.1", port.unwrap_or(3220))) {
             Err(e) if port.is_none() && e.kind() == std::io::ErrorKind::AddrInUse => {
                 TcpListener::bind(("127.0.0.1", 0))?
             }
@@ -281,10 +281,8 @@ async fn dispatch(server: Arc<Server>, request: Request) -> Response {
             .and_then(|id| project.sets.get(id))
         {
             let mut files = set.files.clone();
-            if simulation {
-                if let Ok(source) = server.simulator.as_ref().unwrap().preview(&api[5..]) {
-                    files.insert("bindings.yaml".into(), source);
-                }
+            if let Some(source) = &set.resource_source {
+                files.insert("resources.yaml".into(), source.clone());
             }
             return json_response(
                 Status::OK,

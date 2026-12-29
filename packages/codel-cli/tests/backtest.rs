@@ -320,7 +320,7 @@ fn c4_preflight_rejects_malformed_last_row_before_replay() {
     for args in [
         ["--mode", "continuous"],
         ["--initial-state", "empty"],
-        ["--bindings", "bindings.yaml"],
+        ["--bindings", "resources.yaml"],
     ] {
         assert_eq!(
             check(cmd(root, example(), "out").args(args).output().unwrap(), 2)["code"],
@@ -609,14 +609,13 @@ pipeline:
                 "timestamp":timestamp,"aggregate":{"dimensions":["uid"],"methods":["SUM"]}
             }}
         }]});
-        fs::write(root.join("bindings.json"), binding.to_string()).unwrap();
-        let catalog = format!("{timestamp}.json");
-        cli(&["catalog", "refresh", "--bindings", "bindings.json"]);
-        cli(&["catalog", "export", "--output", &catalog]);
+        fs::write(root.join("resources.json"), binding.to_string()).unwrap();
+        let resources = format!("{timestamp}.json");
+        fs::write(root.join(&resources), binding.to_string()).unwrap();
         let record = cli(&[
             "explain",
-            "--bindings",
-            "bindings.json",
+            "--resources",
+            "resources.json",
             "--record",
             "record.json",
         ]);
@@ -627,8 +626,8 @@ pipeline:
         let replay = cli(&[
             "replay",
             "--offline",
-            "--catalog",
-            &catalog,
+            "--resources",
+            &resources,
             "--record",
             "record.json",
         ]);
@@ -651,9 +650,9 @@ pipeline:
         ".",
         "-p",
         ".",
-        "--baseline-catalog",
+        "--baseline-resources",
         "occurred.json",
-        "--catalog",
+        "--resources",
         "posted.json",
         "--dataset",
         "input",

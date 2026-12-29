@@ -1,4 +1,4 @@
-"""Exercise file bindings and verify omitted drivers fail before contacting storage."""
+"""Exercise file resources and verify omitted drivers fail before contacting storage."""
 import hashlib
 import json
 import os
@@ -26,7 +26,7 @@ pipeline:
 """)
     path = root / "bucket" / "data.json"
     path.parent.mkdir()
-    bindings = root / "runtime.json"
+    resources = root / "runtime.json"
     source = b"[1]"
     pin = hashlib.sha256(source).hexdigest()
 
@@ -35,8 +35,8 @@ pipeline:
 
     def load(uri, **settings):
         provider = dict(id="local", type="file", driver="json", path=uri, **settings)
-        bindings.write_text(json.dumps({"provider": [dict(provider, lists={"nums": dict(contracts["nums"], reload_interval=60)})]}))
-        return Policy(root, bindings=bindings)
+        resources.write_text(json.dumps({"provider": [dict(provider, lists={"nums": dict(contracts["nums"], reload_interval=60)})]}))
+        return Policy(root, resources=resources)
 
     disabled = capabilities()["connectors"]["disabled"]
     auth = {"file-s3": "AWS4-HMAC-SHA256", "file-gcs": "Bearer", "file-oss": "OSS"}

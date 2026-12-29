@@ -125,9 +125,9 @@ fn readers_continue_while_a_single_writer_prepares() {
 
 #[cfg(feature = "runtime")]
 #[test]
-fn bindings_are_prepared_again_on_cache_hit() {
+fn resources_are_prepared_again_on_cache_hit() {
     let fixture = Fixture::new();
-    let path = fixture.0.join("bindings.yaml");
+    let path = fixture.0.join("resources.yaml");
     fs::write(&path, "{}").unwrap();
     let engine = Engine::builder()
         .repository(&fixture.0)
@@ -153,7 +153,7 @@ fn removing_a_required_binding_fails_before_publication() {
         include_str!("../../../../tests/bindings/history/registry.yaml"),
     )
     .unwrap();
-    let path = fixture.0.join("bindings.yaml");
+    let path = fixture.0.join("resources.yaml");
     fs::write(
         &path,
         r#"provider:
@@ -273,22 +273,22 @@ fn manual_never_watches_and_invalid_timing_is_rejected() {
 
 #[cfg(feature = "runtime")]
 #[test]
-fn external_bindings_are_watched_without_recompiling_the_program() {
+fn external_resources_are_watched_without_recompiling_the_program() {
     let root = Fixture::new();
-    let bindings = root.0.with_extension("json");
+    let resources = root.0.with_extension("json");
     struct Cleanup(PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let _ = fs::remove_file(&self.0);
         }
     }
-    let _cleanup = Cleanup(bindings.clone());
-    fs::write(&bindings, "{}").unwrap();
+    let _cleanup = Cleanup(resources.clone());
+    fs::write(&resources, "{}").unwrap();
     let engine = Engine::open_files(
         &root.0,
         "registry.yaml",
         "input-schema.yaml",
-        Some(&bindings),
+        Some(&resources),
     )
     .unwrap()
     .with_reload(
@@ -301,10 +301,10 @@ fn external_bindings_are_watched_without_recompiling_the_program() {
     )
     .unwrap();
     let first = engine.snapshot();
-    fs::write(&bindings, "{").unwrap();
+    fs::write(&resources, "{").unwrap();
     wait_until(|| engine.reload_status().last_reload_success == Some(false));
     assert!(Arc::ptr_eq(&first, &engine.snapshot()));
-    fs::write(&bindings, "{ }").unwrap();
+    fs::write(&resources, "{ }").unwrap();
     wait_until(|| engine.reload_status().last_reload_success == Some(true));
     let current = engine.snapshot();
     assert!(!Arc::ptr_eq(&first, &current));
@@ -319,7 +319,7 @@ fn watch_optional_input_before_its_directory_exists() {
     let config = root.join("config");
     fs::create_dir(&source).unwrap();
     fs::create_dir(&config).unwrap();
-    let binding = config.join("demo/bindings.yaml");
+    let binding = config.join("demo/resources.yaml");
     let file = binding.clone();
     let engine = Engine::with_loader(move |cache| {
         cache.track_file(&file);

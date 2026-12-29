@@ -1,6 +1,5 @@
 //! Offline candidate analysis. Patches operate on an immutable, explicitly scoped source set.
 use super::*;
-use codel::ResourceCatalog;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,9 +82,9 @@ pub struct Query {
     /// Qualified ID such as feature.used_tokens or asset.inference_usage.
     #[arg(long)]
     resource: Option<String>,
-    /// Exported snapshot. Never loads a live provider.
-    #[arg(long)]
-    catalog: Option<PathBuf>,
+    /// Derive the effective contracts from resources.yaml without opening connectors.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
     #[arg(conflicts_with = "resource")]
     id: Option<String>,
 }
@@ -95,13 +94,7 @@ pub fn query(q: Query, kind: &str) -> Report {
         return Err("specify a qualified resource".into());
     }
     let mut p = q.policy.load()?;
-    let snapshot = q
-        .catalog
-        .as_ref()
-        .map(|f| -> Result<_, Box<dyn std::error::Error>> {
-            Ok(ResourceCatalog::from_json(&fs::read(f)?)?)
-        })
-        .transpose()?;
+    let snapshot = catalog::load(q.resources.as_deref())?;
     if let Some(c) = &snapshot {
         p = p.with_catalog(c)?;
     }
@@ -124,8 +117,9 @@ pub struct Patch {
     dry_run: bool,
     /// JSON with revision and edits containing file, before and after.
     edits: PathBuf,
-    #[arg(long)]
-    catalog: Option<PathBuf>,
+    /// Derive the effective contracts from resources.yaml without opening connectors.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -211,8 +205,7 @@ pub fn patch(args: Patch) -> Report {
         return Err("patch leaves revision unchanged".into());
     }
     let mut report = delta(&before, &next);
-    if let Some(file) = args.catalog {
-        let c = ResourceCatalog::from_json(&fs::read(file)?)?;
+    if let Some(c) = catalog::load(args.resources.as_deref())? {
         next.check_catalog(&c)?;
         report["catalog_revision"] = json!(c.revision());
     }
@@ -285,7 +278,7 @@ fn probe_boundaries(base: &Policy, candidate: &Policy, path: &Path, as_of: i64) 
     if !seed.is_object() {
         return Err("boundary probe seed must be a JSON object".into());
     }
-    if base.needs_bindings() || candidate.needs_bindings() {
+    if base.needs_resources() || candidate.needs_resources() {
         return Err(
             "boundary probes require self-contained policies. Use backtest for frozen observations"
                 .into(),
@@ -338,6 +331,9 @@ pub fn changes(args: Compare) -> Report {
         "expected.json".into(),
         "fixtures.json".into(),
         "request.json".into(),
+        "resources.yaml".into(),
+        "resources.yml".into(),
+        "resources.json".into(),
         "bindings.yaml".into(),
         "bindings.yml".into(),
         "bindings.json".into(),
@@ -451,7 +447,7 @@ pub fn migrate(args: Migration) -> Report {
             let hint=match e.code.as_str(){
                 "E_INVALID_VERSION"=>"Check the originating release. Historical language 0.2 cannot be relabelled as 0.1.",
                 _ if e.field.contains("actions")=>"Replace string intents with {action: ID}. Review each delivery destination.",
-                _=>"Check singular declarations, step and route lists, move external resources to Catalog, review null branches and Bindings event time."
+                _=>"Check singular declarations, step and route lists, define external resources in resources.yaml, review null branches and ResourceConfig event time."
             };
             result["diagnostic"] = json!(e);
             result["hint"] = json!(hint);

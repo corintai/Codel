@@ -117,8 +117,8 @@ func Spec() (map[string]string, error) {
 }
 
 // CheckSQLSchema checks a named SQL provider, or all configured SQL providers when provider is empty.
-func CheckSQLSchema(bindings, provider string) (json.RawMessage, error) {
-	args := map[string]any{"op": "check_sql_schema", "bindings": bindings}
+func CheckSQLSchema(resources, provider string) (json.RawMessage, error) {
+	args := map[string]any{"op": "check_sql_schema", "resources": resources}
 	if provider != "" {
 		args["provider_id"] = provider
 	}
@@ -141,17 +141,17 @@ func CompileFiles(root, entry, input string, provider Provider) (*Policy, error)
 	return compile(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input}, provider)
 }
 
-// CompileWithBindings loads a trusted runtime configuration outside the policy root.
-func CompileWithBindings(root, bindings string) (*Policy, error) {
-	return CompileFilesWithBindings(root, "registry.yaml", "input-schema.yaml", bindings)
+// CompileWithResources loads a trusted runtime configuration outside the policy root.
+func CompileWithResources(root, resources string) (*Policy, error) {
+	return CompileFilesWithResources(root, "registry.yaml", "input-schema.yaml", resources)
 }
 
 // CompileWithDocument uses an in-memory provider configuration.
-func CompileWithDocument(root string, bindings map[string]any) (*Policy, error) {
-	if bindings == nil {
-		return nil, errors.New("expected a bindings object")
+func CompileWithDocument(root string, resources map[string]any) (*Policy, error) {
+	if resources == nil {
+		return nil, errors.New("expected a resource configuration object")
 	}
-	return compile(map[string]any{"op": "compile", "root": root, "bindings": bindings}, nil)
+	return compile(map[string]any{"op": "compile", "root": root, "resources": resources}, nil)
 }
 
 // Capabilities describes the native library loaded by this binding.
@@ -173,8 +173,8 @@ func (p *runner) Catalog() (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "catalog", "handle": p.handle}, nil)
 }
 
-func CompileFilesWithBindings(root, entry, input, bindings string) (*Policy, error) {
-	return compile(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input, "bindings": bindings}, nil)
+func CompileFilesWithResources(root, entry, input, resources string) (*Policy, error) {
+	return compile(map[string]any{"op": "compile", "root": root, "entry": entry, "input": input, "resources": resources}, nil)
 }
 
 func compile(request map[string]any, provider Provider) (*Policy, error) {
@@ -225,20 +225,20 @@ func Open(root string, provider Provider, config ...ReloadConfig) (*Engine, erro
 func OpenFiles(root, entry, input string, provider Provider, config ...ReloadConfig) (*Engine, error) {
 	return openEngine(map[string]any{"op": "open", "root": root, "entry": entry, "input": input}, provider, config...)
 }
-func OpenWithBindings(root, bindings string, config ...ReloadConfig) (*Engine, error) {
-	return OpenFilesWithBindings(root, "registry.yaml", "input-schema.yaml", bindings, config...)
+func OpenWithResources(root, resources string, config ...ReloadConfig) (*Engine, error) {
+	return OpenFilesWithResources(root, "registry.yaml", "input-schema.yaml", resources, config...)
 }
 
 // OpenWithDocument retains the supplied configuration across policy reloads.
-func OpenWithDocument(root string, bindings map[string]any, config ...ReloadConfig) (*Engine, error) {
-	if bindings == nil {
-		return nil, errors.New("expected a bindings object")
+func OpenWithDocument(root string, resources map[string]any, config ...ReloadConfig) (*Engine, error) {
+	if resources == nil {
+		return nil, errors.New("expected a resource configuration object")
 	}
-	return openEngine(map[string]any{"op": "open", "root": root, "bindings": bindings}, nil, config...)
+	return openEngine(map[string]any{"op": "open", "root": root, "resources": resources}, nil, config...)
 }
 
-func OpenFilesWithBindings(root, entry, input, bindings string, config ...ReloadConfig) (*Engine, error) {
-	return openEngine(map[string]any{"op": "open", "root": root, "entry": entry, "input": input, "bindings": bindings}, nil, config...)
+func OpenFilesWithResources(root, entry, input, resources string, config ...ReloadConfig) (*Engine, error) {
+	return openEngine(map[string]any{"op": "open", "root": root, "entry": entry, "input": input, "resources": resources}, nil, config...)
 }
 func openEngine(command map[string]any, provider Provider, config ...ReloadConfig) (*Engine, error) {
 	if len(config) > 1 {
@@ -449,6 +449,7 @@ func (p *runner) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, er
 func (p *runner) Record(facts any, asOf int64) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "record", "handle": p.handle, "facts": facts, "as_of": asOf}, p.provider)
 }
+
 // ExecuteResponse returns the execution ID, public decision and optional trusted diagnostics.
 func (p *runner) ExecuteResponse(facts any, asOf int64, trace bool) (json.RawMessage, error) {
 	return invoke(map[string]any{"op": "execute_response", "handle": p.handle, "facts": facts, "as_of": asOf, "trace": trace}, p.provider)

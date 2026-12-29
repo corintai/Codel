@@ -235,7 +235,7 @@ feature:
 
 Check `feature_sources.card_attempts.timestamp` in the Catalog to see
 which column counts as [event time](../../spec/0.1/feature.md#event-time).
-If the table has several time columns, the provider selects one in Bindings.
+If the table has several time columns, the provider selects one in `resources.yaml`.
 
 To add the second count, replace that declaration with a group. Move the
 shared row selection into `source`. Keep
@@ -271,7 +271,7 @@ five minutes ago and one success twenty minutes ago, expect counts of
 one and two. Check a different subject too.
 
 Run `codel format --policy ./policy` on the complete policy. It formats the
-Registry, imported resources and input schema. It leaves bindings alone.
+Registry, imported resources and input schema. It leaves the resource configuration unchanged.
 It separates sections, resource declarations, steps and decision rows
 with a blank line. It keeps each call and its parameters together.
 

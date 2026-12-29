@@ -24,8 +24,8 @@ header .page-nav { font-weight: 600; white-space: nowrap; height: 32px; overflow
 .resource-section { padding: 16px 20px; gap: 10px }
 .resource-section h2 { font-size: 15px }
 .resource-section .tools, .what-if .tools, .samples { flex-wrap: wrap }
-.binding-row, .fixture, .check-row { border-top: 1px solid var(--cc-border); padding-top: 12px; font-size: 13px }
-.binding-row details { margin: 6px 0 0; color: var(--cc-muted) }
+.resource-row, .fixture, .check-row { border-top: 1px solid var(--cc-border); padding-top: 12px; font-size: 13px }
+.resource-row details { margin: 6px 0 0; color: var(--cc-muted) }
 .fixture { display: grid; grid-template-columns: 1fr auto minmax(88px, 132px); gap: 10px; align-items: center }
 .fixture span { display: grid; min-width: 0; gap: 2px }
 .numeric-field { padding: 6px 10px; font: 13px var(--mono); width: 100% }

@@ -73,19 +73,19 @@ fn runtime(driver: &str, schema: &str, env: &str, show: bool) -> Runtime {
             }
         ]
     });
-    let bindings = Bindings::from_value(&doc).unwrap();
+    let resources = ResourceConfig::from_value(&doc).unwrap();
     assert_eq!(
-        bindings.check_sql_schema(None).unwrap(),
+        resources.check_sql_schema(None).unwrap(),
         json!({"checked":["source"],"unverified":[]})
     );
     doc["provider"][0]["feature_sources"]["attempts"]["fields"]["amount"] = json!("STRING");
-    let e = Bindings::from_value(&doc)
+    let e = ResourceConfig::from_value(&doc)
         .unwrap()
         .check_sql_schema(Some("source"))
         .unwrap_err();
     assert_eq!(e.code, "E_BINDING");
     assert!(e.message.contains("amount"), "{e}");
-    Runtime::from_bindings(bindings, Path::new(".")).unwrap()
+    Runtime::from_resources(resources, Path::new(".")).unwrap()
 }
 
 // The seed is shared with every SQL driver. SQLite reads only the scoped
@@ -492,14 +492,14 @@ fn binding_selects_both_sql_bounds_on_one_table() {
     let windowed = program("COUNT", "status", "status == facts.status");
     let all = aggregate_program("metric", "COUNT", "status", "status == facts.status", "");
     for (field, recent, total) in [("occurred", 2, 3), ("event_timestamp", 1, 1)] {
-        let bindings = Bindings::from_value(&json!({"provider":[{
+        let resources = ResourceConfig::from_value(&json!({"provider":[{
             "id":"source","type":"sql","driver":"sqlite","default_schema":"main","url":"${CODEL_SOURCE_CLOCK}",
             "feature_sources":{"attempts":{
                 "fields":{"uid":"STRING","status":"STRING","occurred":"INTEGER","event_timestamp":"INTEGER"},
                 "timestamp":field, "aggregate":{"dimensions":["uid"],"methods":["COUNT"]}
             }}
         }]})).unwrap();
-        let rt = Runtime::from_bindings(bindings, Path::new(".")).unwrap();
+        let rt = Runtime::from_resources(resources, Path::new(".")).unwrap();
         assert_eq!(
             rt.catalog().describe("attempts").unwrap()["timestamp"],
             field
@@ -766,10 +766,10 @@ fn live_schema_checks_never_run_implicitly_or_create_a_database() {
             }
         ]
     });
-    let bindings = Bindings::from_value(&doc).unwrap();
-    let runtime = Runtime::from_bindings(bindings, tmp.path()).unwrap();
+    let resources = ResourceConfig::from_value(&doc).unwrap();
+    let runtime = Runtime::from_resources(resources, tmp.path()).unwrap();
     assert!(runtime.catalog().describe("profiles").is_some());
-    let err = Bindings::from_value(&doc)
+    let err = ResourceConfig::from_value(&doc)
         .unwrap()
         .check_sql_schema(None)
         .unwrap_err();
@@ -805,8 +805,8 @@ fn prepared_sql_resolves_on_first_read_and_reuses_the_pool() {
             }
         ]
     });
-    let bindings = Bindings::from_value(&doc).unwrap();
-    let rt = Runtime::from_bindings(bindings, tmp.path()).unwrap();
+    let resources = ResourceConfig::from_value(&doc).unwrap();
+    let rt = Runtime::from_resources(resources, tmp.path()).unwrap();
     let p = program("SUM", "amount", "status == facts.status");
     check(&rt, &p).unwrap();
     let eval = rt.evaluation(

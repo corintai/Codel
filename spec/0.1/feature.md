@@ -87,7 +87,7 @@ take no `field`. Reject `by` and `key` on all three operators and group sources.
 
 The provider declares exactly one `timestamp` on each logical source that
 supports `aggregate` or `temporal`. The [Catalog](contracts.md#reading-a-resource-catalog-entry)
-inherits this field from Bindings. All queries on that source use it, even
+inherits this field from the resource configuration. All queries on that source use it, even
 when the same table has several time columns. Never infer a time field
 from a name or a row. A missing binding fails with `E_BINDING` before
 evaluating rows, even for an empty result.

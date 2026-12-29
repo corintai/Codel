@@ -1,10 +1,6 @@
 {
   "api": 1,
   "examples": {
-    "config/agent-governance/catalog.json": "844ae5c0e25cbd021bd0b73107f9f3bba98b1a7ee569858211feb05f790c0850",
-    "config/fraud/catalog.json": "1d512b004459bc981d54d02561bb394950035b5d9226f99f80bed4d6b03a969e",
-    "config/risk/catalog.json": "5ee4e401f0338abfb4b402e869620e897879b9dc87d564054fab1a6e880c54ee",
-    "config/security/catalog.json": "9bea792ea98538e4b1782ca0b8ca6972cbc3d640ac9e48a275d8ccf5edfcd513",
     "policies/agent-governance/actions/inference.yaml": "82c6da1e5e2f2d25daf43af9a28af937fcb88a3fdab00ecc3024ed1e5f62d2ff",
     "policies/agent-governance/features/inference.yaml": "f3f3c0716e5d72e36ec68e17c10e7d50c4bb7931fba9f83369a7a576c0f2ccbe",
     "policies/agent-governance/features/purchase-balance.yaml": "be345086e80c9ded656ce5dec77663a419cc2b6b56e86511ab83c7e8280098a1",
@@ -317,10 +313,10 @@
     }
   },
   "simulator": {
-    "examples/config/agent-governance/bindings.yaml": "e9822946ac1ca870d907d83dda8f604d1330330acb63ab73380149d869e2eeda",
-    "examples/config/fraud/bindings.yaml": "3849560c6f3c6e32994dd1857768552914e125a6b334dffaae54ad5d323233b7",
-    "examples/config/risk/bindings.yaml": "9738a6d4e473b64d39a25df1b5c71529104fb4ab28c47921f581913fec7fe330",
-    "examples/config/security/bindings.yaml": "80e39d9a71a5b34b12d7cb6d2e4542ee0c213cac497e8e63144c9737ff6690cb",
+    "examples/config/agent-governance/resources.yaml": "94eb20fde5e38dd8b1b3f86a3614217644fc951c4212443c5bdc987f63281d14",
+    "examples/config/fraud/resources.yaml": "719665ba4c2eed8318c3a27506f021e892d0182e5e608fb40234ed055aec274b",
+    "examples/config/risk/resources.yaml": "68cd7cd527f3350d400b76d2968a9691b63b47a508a1fb20ec54dd9d75dac2ad",
+    "examples/config/security/resources.yaml": "c7022eec7ebb55d97fcfae24c380bad474272d70052b4515344cbab4961b783d",
     "examples/test/agent-governance/neo4j/author_network.cypher": "2b7e3fd337e00112b8e3bca12217da4c853e2b39e7ede2253e52aba98ac2b3b2",
     "examples/test/fraud/neo4j/fraud_account_links.cypher": "2e06851d32a1c0b7a7780bd1d43fd30be3960849d67dc90e876b2dab89e365ee",
     "examples/test/fraud/neo4j/restricted_account_links.cypher": "370f02a8c9c0bb8f63fd8fa265e19c55fd198179ea3cd33fbf7780d964c1d911",
@@ -329,18 +325,18 @@
     "examples/test/security/neo4j/session_links.cypher": "6733720c0a1297e06ada39a02027c42b1edda7a671e65a1b266a94641a72d713"
   },
   "web": {
-    "assets/Editor-X5WREJBi.js": "7e28ea6603f95c3041dfc74bbe7a81e4637b526b5ef61f679e6c629682091d79",
-    "assets/PlaygroundGuide-CUwf7siB.js": "35e96419dbf6df7ec0baa3b0eee4d583e5e98d1c6a17cdd02684ce53c5ad4d8d",
-    "assets/PolicyDrawer-BzDqHSlc.js": "03cf02fd406e97b612c1dfe126352f84192a1e846b1b28501f35fe48f5095696",
-    "assets/PolicyDrawer-Cv32yIM0.css": "52c229f39a04466b91165294ec8bc8efe6ded6a0edac25430282746ff0393592",
-    "assets/ResourcesPage-CLy2l9Lo.js": "174f8937edca76aa01851dd74d2bceeb282cadf8543b9730d646a81f541b9b1f",
-    "assets/WhatIf-BAlKP65X.js": "8df253630506b1e728190b68bf9b9c0bc1847a3304cf72f8064687a7e5e5addf",
+    "assets/Editor-C667uDrZ.js": "63597cac4269c2d1d3ad6c848fe36d0a0120d2a3a1fe5662546e039d2a221b28",
+    "assets/PlaygroundGuide-DqHnV-Mj.js": "c78538525d8ca78eb12a137a1118878989a3a7c552ee6b85e6669a628842b0ae",
+    "assets/PolicyDrawer-Bs421mVi.js": "c1387c14850f12b74c8418a4420efe16e961ce466a177467797efbef178bb179",
+    "assets/PolicyDrawer-CZbzsrA8.css": "a7c94c1c9254fcf613545485e9e4a905e92b223034dbafa16b8ffffbc75001b5",
+    "assets/ResourcesPage-BEv4ErXL.js": "52e1fee112dd97ffa4152c39091d00f0002fa617dbf7bd897df5205aa94254f6",
+    "assets/WhatIf-Di0tvO5d.js": "1874445de6dd74acbe1941cd5fa5f0ac93032a43936388e94cd4de8163ae677d",
     "assets/codel-icon-BYrcbIUL.png": "36bdc77f6168cec13debac4cf1f29f6255cb28b19239144d67c9552b35123699",
     "assets/codel-logo-B6kJYmNn.png": "42b6ba508104fcdc13b453af4342aa13752f20901738c7bdbb35846357b95b5f",
-    "assets/index-BadMV_ts.js": "9686431d32f13e5130fca0fd30e1ee108dc03bcfd8b572ce188dc47870860256",
-    "assets/index-DdZDkFGE.css": "9a0ca83a3cda6488cdb51f55e579e15071db7b64b56483c374b9521da8799a72",
-    "assets/index-z8qOmLFH.js": "83dda2132f9d4611043b8636d37b6e8629554e94e2a45714b56b887cab578f6f",
-    "assets/reference-DVNIyw6g.js": "e48cb54454cabbc712816bc567781948a76fe748b3748027f540789122b11341",
-    "index.html": "98f3c62d342a089440da81c78d17e0c72290f3ce17f95207ed9ccb7011b42733"
+    "assets/index-D1PcBs5n.js": "f4b8b7b3bcfaf99f2815dd6564fcf9e15bb6c1e6c43af8c1039d40b99d7ae590",
+    "assets/index-DGp7HRCM.js": "f5d71734f5e7b58bd69f0f3fe1824d7b3f2b75970846a3a6cca1e760525c19fc",
+    "assets/index-DgPEEt5b.css": "33ccdd53f4c0fdca589a5903a58d8f2d0b2b2cd469d60ed2cf571b29747d6247",
+    "assets/reference-CoZGV_6t.js": "d9960ea90f5d4f007e6a72f5302619db0a3a7976000c1655ff2678cd0fe3805c",
+    "index.html": "ddcdb058a1a227cbfa953e3cd1142719b18ec3fade4c36b79baa4d954c38c657"
   }
 }

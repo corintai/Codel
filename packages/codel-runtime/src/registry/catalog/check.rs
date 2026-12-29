@@ -12,7 +12,7 @@ impl ResourceCatalog {
     pub(crate) fn project_program(
         &self,
         original: &Program,
-        live: Option<&RuntimeConfig>,
+        live: Option<&ResourceConfig>,
     ) -> Result<Program> {
         let (features, types) = self.validate_for(original, &original.requirements(), live)?;
         let skip = |id: &str| live.is_some_and(|cfg| cfg.registry.is_custom(id));
@@ -167,7 +167,7 @@ impl ResourceCatalog {
         &self,
         p: &Program,
         required: &BTreeMap<(String, String), bool>,
-        live: Option<&RuntimeConfig>,
+        live: Option<&ResourceConfig>,
     ) -> Result<(codel_lang::FieldTypes, codel_lang::ExecutionTypes)> {
         let mut string_lookups = std::collections::BTreeSet::new();
         let mut types = ContractTypes::default();
@@ -302,7 +302,7 @@ fn assign(id: &str, actual: &str, want: &str) -> Result<()> {
         Err(mismatch(id, &format!("expected {want}, found {actual}")))
     }
 }
-impl RuntimeConfig {
+impl ResourceConfig {
     pub(crate) fn validate_intent(&self, to: &str, intent: &V) -> Result<()> {
         self.check_destination(to, intent)?;
         let fields = &self.contracts[to]["params"];
@@ -545,7 +545,7 @@ fn check_resource(
 
 // Expressions whose value is unavailable during analysis still cross a
 // typed boundary before a request leaves the process.
-impl RuntimeConfig {
+impl ResourceConfig {
     pub(crate) fn model_signature(&self, id: &str) -> Result<V> {
         let c = self.contracts.get(id).ok_or_else(invalid)?;
         Ok(

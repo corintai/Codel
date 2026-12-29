@@ -245,19 +245,19 @@ fn offline_catalog_and_group_impact() {
     let ex = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let args = |name: &str| ex.join(name).to_str().unwrap().to_string();
     let root = args("policies/agent-governance");
-    let bindings = args("config/agent-governance/bindings.yaml");
+    let resources = args("config/agent-governance/resources.yaml");
     let f = args("test/agent-governance/inference/request.json");
     let fixture = args("test/agent-governance/inference/fixtures.json");
-    cli(p, &["catalog", "refresh", "--bindings", &bindings], true);
-    fs::copy(p.join("home/catalog.json"), p.join("old.json")).unwrap();
+    cli(p, &["catalog", "refresh", "--resources", &resources], true);
+    cli(p, &["catalog", "export", "--output", "old.json"], true);
     let mut suite: Value = serde_json::from_slice(&fs::read(fixture).unwrap()).unwrap();
     suite.as_object_mut().unwrap().remove("timestamps");
     fs::write(p.join("test.json"), suite.to_string()).unwrap();
     let common = [
         "-p",
         &root,
-        "--catalog",
-        "old.json",
+        "--resources",
+        &resources,
         "-f",
         &f,
         "--fixture",
@@ -283,8 +283,8 @@ fn offline_catalog_and_group_impact() {
         &[
             "test",
             "--offline",
-            "--catalog",
-            "old.json",
+            "--resources",
+            &resources,
             "-p",
             &root,
             "-f",
@@ -310,8 +310,8 @@ fn offline_catalog_and_group_impact() {
             "-p",
             &root,
             "feature.used_tokens",
-            "--catalog",
-            "old.json",
+            "--resources",
+            &resources,
         ],
         true,
     );
@@ -320,13 +320,24 @@ fn offline_catalog_and_group_impact() {
         .as_array()
         .unwrap()
         .contains(&json!("pipeline.inference")));
-    let s = fs::read_to_string(bindings).unwrap().replacen(
+    let s = fs::read_to_string(resources).unwrap().replacen(
         "timestamp: occurred_at",
         "timestamp: posted_at",
         1,
     );
     fs::write(p.join("next.yaml"), s).unwrap();
-    cli(p, &["catalog", "refresh", "--bindings", "next.yaml"], true);
+    cli(
+        p,
+        &[
+            "catalog",
+            "export",
+            "--resources",
+            "next.yaml",
+            "--output",
+            "next.json",
+        ],
+        true,
+    );
     let diff = cli(
         p,
         &[
@@ -335,7 +346,7 @@ fn offline_catalog_and_group_impact() {
             "--before",
             "old.json",
             "--after",
-            "home/catalog.json",
+            "next.json",
             "-p",
             &root,
             "--gate",
@@ -461,6 +472,28 @@ fn lsp_compiles_unsaved_buffers_and_clears_diagnostics() {
 }
 
 #[test]
+fn offline_evaluation_checks_explicit_resources_without_a_fixture() {
+    let dir = demo();
+    let root = dir.path();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/config/fraud/resources.yaml"
+    );
+    let revision =
+        cli(root, &["compile", "--offline", "--resources", path], true)["catalog_revision"].clone();
+    assert!(revision.is_string());
+    for command in ["execute", "explain"] {
+        let report = cli(
+            root,
+            &[command, "--offline", "--resources", path, "--evidence"],
+            true,
+        );
+        assert_eq!(report["mode"], "unbound");
+        assert_eq!(report["catalog_revision"], revision);
+    }
+}
+
+#[test]
 fn frozen_inputs_and_scoped_edits_fail_closed() {
     let a = demo();
     let b = demo();
@@ -485,7 +518,7 @@ fn frozen_inputs_and_scoped_edits_fail_closed() {
         .to_string()
         .contains("digest"));
     fs::create_dir(p.join("home")).unwrap();
-    fs::write(p.join("home/bindings.yaml"), "invalid").unwrap();
+    fs::write(p.join("home/resources.yaml"), "invalid").unwrap();
     let r = cli(
         p,
         &["execute", "--offline", "--evidence", "--as-of", "123"],
@@ -496,10 +529,10 @@ fn frozen_inputs_and_scoped_edits_fail_closed() {
     assert_eq!(
         cli(
             p,
-            &["execute", "--offline", "--bindings", "home/bindings.yaml"],
+            &["execute", "--offline", "--resources", "home/resources.yaml"],
             false
         )["code"],
-        "E_USAGE"
+        "E_BINDING"
     );
     for name in ["fixture", "expected", "patch", "verify"] {
         let schema = cli(p, &["schema", name], true);
@@ -578,18 +611,8 @@ fn frozen_catalog_round_trips_every_example_and_preserves_legacy_records() {
     for domain in ["agent-governance", "risk", "security"] {
         let root = examples.join("policies").join(domain);
         let root = root.to_str().unwrap();
-        let bindings = examples.join("config").join(domain).join("bindings.yaml");
-        cli(
-            p,
-            &[
-                "catalog",
-                "refresh",
-                "--bindings",
-                bindings.to_str().unwrap(),
-            ],
-            true,
-        );
-        let cat = "home/catalog.json";
+        let resources = examples.join("config").join(domain).join("resources.yaml");
+        let cat = resources.to_str().unwrap();
         let tests = examples.join("test").join(domain);
         let mut dirs = vec![tests.clone()];
         dirs.extend(
@@ -608,7 +631,7 @@ fn frozen_catalog_round_trips_every_example_and_preserves_legacy_records() {
                     "--offline",
                     "-p",
                     root,
-                    "--catalog",
+                    "--resources",
                     cat,
                     "-f",
                     facts.to_str().unwrap(),
@@ -639,7 +662,7 @@ fn frozen_catalog_round_trips_every_example_and_preserves_legacy_records() {
                 "row.json",
                 "--check-effects",
             ];
-            let pinned = |args: &[&str], ok| cli(p, &[args, &["--catalog", cat]].concat(), ok);
+            let pinned = |args: &[&str], ok| cli(p, &[args, &["--resources", cat]].concat(), ok);
             let out = pinned(&replay, true);
             assert!(rec["catalog_revision"].is_string());
             assert_eq!(out["catalog_revision"], rec["catalog_revision"]);
@@ -679,7 +702,7 @@ fn frozen_catalog_round_trips_every_example_and_preserves_legacy_records() {
 }
 
 #[test]
-fn frozen_state_type_cannot_satisfy_the_target_bindings_gate() {
+fn frozen_state_type_cannot_satisfy_the_target_resources_gate() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
     fs::write(
@@ -708,18 +731,14 @@ pipeline:
         fs::write(p.join("target.json"), config.to_string()).unwrap();
     };
     target(json!(["INTEGER"]));
-    cli(
-        p,
-        &["catalog", "refresh", "--bindings", "target.json"],
-        true,
-    );
+    fs::copy(p.join("target.json"), p.join("frozen.json")).unwrap();
     cli(
         p,
         &[
             "explain",
             "--offline",
-            "--catalog",
-            "home/catalog.json",
+            "--resources",
+            "frozen.json",
             "--fixture",
             "fixtures.json",
             "--record",
@@ -731,15 +750,15 @@ pipeline:
         "diff",
         "--records",
         "row.json",
-        "--catalog",
-        "home/catalog.json",
+        "--resources",
+        "frozen.json",
         "--against",
         ".",
-        "--target-bindings",
+        "--target-resources",
         "target.json",
         "--check-effects",
     ];
-    assert_eq!(cli(p, &args, true)["target_bindings_validated"], true);
+    assert_eq!(cli(p, &args, true)["target_resources_validated"], true);
     target(json!(["INTEGER", "STRING"]));
     let error = cli(p, &args, false);
     assert_eq!(error["code"], "E_BINDING");

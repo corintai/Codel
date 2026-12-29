@@ -85,7 +85,7 @@ impl ModelContract {
     }
 }
 
-impl RuntimeConfig {
+impl ResourceConfig {
     /// Publish only the authorized logical signature. Connections, physical
     /// mappings and the number of destination subscribers stay private.
     pub fn catalog(&self) -> ResourceCatalog {
@@ -287,7 +287,7 @@ impl ResourceCatalog {
 fn invalid_catalog() -> Error {
     err(
         "E_BINDING",
-        "invalid resource catalog, regenerate from bindings",
+        "invalid resource catalog, regenerate from resources",
     )
 }
 
@@ -297,7 +297,7 @@ impl TryFrom<V> for ResourceCatalog {
         if data["schema_version"] != VERSION {
             return Err(err(
                 "E_BINDING",
-                format!("expected catalog version {VERSION}, regenerate from bindings"),
+                format!("expected catalog version {VERSION}, regenerate from resources"),
             ));
         }
         contracts::validate_catalog(&data)?;

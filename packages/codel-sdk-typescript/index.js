@@ -98,11 +98,14 @@ class CodelRecord {
   get limits() { return JSON.parse(this.raw).limits }
   toJSON() { return this.raw }
 }
+function requireResources(resources) {
+  if (resources == null) throw new TypeError('expected a resource path or configuration object')
+}
 class Policy {
-  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml', bindings, reload) {
-    if (provider && bindings !== undefined) throw new TypeError('choose bindings or a callback')
+  constructor(root, provider, entry = 'registry.yaml', input = 'input-schema.yaml', resources, reload) {
+    if (provider && resources !== undefined) throw new TypeError('choose resources or a callback')
     const op = this instanceof Engine ? 'open' : 'compile'
-    const result = request({ op, root, entry, input, bindings, reload, host_provider: provider != null })
+    const result = request({ op, root, entry, input, resources, reload, host_provider: provider != null })
     this._attach(result, provider)
   }
   _attach(result, provider) {
@@ -115,8 +118,9 @@ class Policy {
   get revision() { return this._revision }
   inspect(resource) { return request({ op: 'inspect', handle: this.handle, resource }) }
   catalog() { return request({ op: 'catalog', handle: this.handle }) }
-  static withBindings(root, bindings, entry, input) {
-    return new this(root, undefined, entry, input, bindings)
+  static withResources(root, resources, entry, input) {
+    requireResources(resources)
+    return new this(root, undefined, entry, input, resources)
   }
   executeResponse(facts, asOf, trace = false) {
     return request({ op: 'execute_response', handle: this.handle, facts, as_of: asOf, trace }, this.provider)
@@ -193,12 +197,17 @@ class Policy {
 class Engine extends Policy {
   constructor(root, options = {}, entry, input) {
     if (typeof options === 'function') options = { provider: options }
-    const { provider, bindings, reload = 'manual', debounceMs, pollIntervalMs } = options
-    super(root, provider, options.entry ?? entry, options.input ?? input, bindings,
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('expected engine options or a provider callback')
+    }
+    if ('resources' in options) requireResources(options.resources)
+    if ('bindings' in options) throw new TypeError('use resources for resource configuration')
+    const { provider, resources, reload = 'manual', debounceMs, pollIntervalMs } = options
+    super(root, provider, options.entry ?? entry, options.input ?? input, resources,
       { mode: reload, debounce_ms: debounceMs, poll_interval_ms: pollIntervalMs })
   }
-  static withBindings(root, bindings, entry, input, options) {
-    return new Engine(root, { ...options, bindings, entry, input })
+  static withResources(root, resources, entry, input, options) {
+    return new Engine(root, { ...options, resources, entry, input })
   }
   reloadStatus() { return request({ op: 'reload_status', handle: this.handle }) }
   get revision() { return request({ op: 'revision', handle: this.handle }) }
@@ -209,7 +218,8 @@ class Engine extends Policy {
     return pinned
   }
 }
-function checkSqlSchema(bindings, provider) {
-  return request({ op: 'check_sql_schema', bindings, provider_id: provider })
+function checkSqlSchema(resources, provider) {
+  requireResources(resources)
+  return request({ op: 'check_sql_schema', resources, provider_id: provider })
 }
 module.exports = { capabilities: () => request({ op: 'capabilities' }), Engine, Policy, CodelRecord, CodelError, StateConflict, checkSqlSchema, validate: source => request({ op: 'validate', source }) }

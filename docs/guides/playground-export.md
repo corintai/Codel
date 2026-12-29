@@ -13,7 +13,16 @@ Replay the saved decision offline or change the facts to try another case.
 In `codel playground`, run a request and open **Compare**. **Replay project**
 includes the policy as evaluated, original request text, an ordered record
 and a replay command. Run `sh replay.sh` after extracting the ZIP. The CLI
-checks replay before download. A Catalog is included when the run used one.
+checks replay before download. When the run used resource contracts, the package stores their public
+definitions in `scenario.json`. Keep that file beside `record.json` and
+the `policy/` directory. The CLI checks the policy and contract revisions
+during replay. The package omits provider settings and credentials.
+A workspace created with `codel playground --export-examples DIR` stores
+public contracts in `test/<id>/cases.json` under `resource_contracts`.
+The explorer renders `cases.json#resource_contracts` as read-only YAML.
+Use `codel repo validate DIR` to check the export. For live providers,
+supply a separate trusted `resources.yaml` with `--resources`.
+
 Use the SDK examples below only when their files are included.
 
 **Regression test** and **Strict test** add a verification suite and fixture
@@ -59,7 +68,7 @@ To explore the decision, open the pipeline named in `scenario.json`.
 Change a value in `facts.json` and evaluate it with the saved responses.
 
 ```sh
-codel explain --offline --no-daemon --policy policy --catalog catalog.json --as-of "$(cat as-of.txt)" --facts "$PWD/facts.json" --fixture "$PWD/observations.json"
+codel explain --offline --no-daemon --policy policy --as-of "$(cat as-of.txt)" --facts "$PWD/facts.json" --fixture "$PWD/observations.json"
 ```
 
 ## FAQ
@@ -74,7 +83,7 @@ Playground and export a new example to capture those responses.
 在解压后的目录中选择上表中的一种方式运行，版本与 `version.txt` 保持一致。
 使用 CLI 时，在 macOS 或 Linux（glibc）上用 Bash 运行上方的 [curl 安装命令](#cli)，
 即可自动读取并安装示例对应的正式版本。
-回放使用 `record.json` 中的原始请求和资源响应，检查策略版本，不连接外部服务，
+回放会自动从 `scenario.json` 加载冻结的公开资源契约，使用 `record.json` 中的原始请求和资源响应，检查策略和资源版本，不连接外部服务，
 也不投递动作。可以将结果与 `expected.json` 对比。压缩包含有输入数据，请妥善保管。
 
 根据 `scenario.json` 打开对应的策略文件。修改 `facts.json` 后，可用上面的
@@ -87,12 +96,12 @@ Playground and export a new example to capture those responses.
 In the Codel workspace, choose **Import** and select the original ZIP.
 Studio replays the recorded case offline and asks before replacing your
 draft. Run the imported case again after editing the draft. A changed
-provider call may require a new recording. Studio keeps its own runtime
-bindings and ignores the bundled scripts.
+provider call may require a new recording. Studio keeps its own resource
+configuration and ignores the bundled scripts.
 
 在 Decision Studio 的 Codel 工作区选择“导入”，直接选择 ZIP。离线回放
 通过并确认后，原草稿会备份。编辑策略后，可点击“离线验证当前草稿”。
-如果新策略需要未记录的资源调用，请重新导出。导入不会替换运行时绑定，
+如果新策略需要未记录的资源调用，请重新导出。导入不会替换资源配置，
 也不会执行压缩包里的脚本。
 
 ## Revision History

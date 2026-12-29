@@ -20,7 +20,7 @@ def bundle(name, root, patterns, check):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         for path in files:
-            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or (name != "simulator" and path.name == "bindings.yaml"):
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()) or (name != "simulator" and path.name in {"resources.yaml", "bindings.yaml"}):
                 raise SystemExit(f"link in bundle: {path}")
             entry = zipfile.ZipInfo(path.relative_to(root).as_posix())
             entry.create_system = 3
@@ -53,7 +53,7 @@ if __name__ == "__main__":
     ], args.check)
     examples = bundle("examples", ROOT / "examples", [
         "policies/**/*.yaml", "policies/**/*.yml", "policies/**/*.cdl",
-        "config/*/catalog.json", "test/*/cases.json", "test/*/records/*.json",
+        "test/*/cases.json", "test/*/records/*.json",
     ], args.check)
     # Simulator data files are never served as web assets or exported.
     sys.dont_write_bytecode = True
@@ -62,7 +62,7 @@ if __name__ == "__main__":
     fields = json.loads((ROOT / "examples/test/playground/fields.json").read_text())
     helpers = bundle("simulator", ROOT, [
         "examples/test/scenario.sql",
-        "examples/test/*/neo4j/*.cypher", "examples/config/*/bindings.yaml",
+        "examples/test/*/neo4j/*.cypher", "examples/config/*/resources.yaml",
     ], args.check)
     meta = ASSETS / "simulator.json"
     config = json.dumps({

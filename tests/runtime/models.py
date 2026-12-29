@@ -62,15 +62,15 @@ pipeline:
         model.save_model(str(artifact))
         config = dict(signature, path=artifact.name, input_order=["x", "a"],
                       sha256=hashlib.sha256(artifact.read_bytes()).hexdigest())
-        bindings = root / "runtime.json"
+        resources = root / "runtime.json"
 
         def publish(settings, python=sys.executable):
             provider = dict(id="predictor", type="file", python=python, driver=driver,
                             models={"risk": settings})
-            bindings.write_text(json.dumps({"provider": [provider]}))
+            resources.write_text(json.dumps({"provider": [provider]}))
 
         publish(config)
-        with Policy(root, bindings=bindings) as policy:
+        with Policy(root, resources=resources) as policy:
             for i in (0, 39, 2):
                 actual = policy.execute({"x": i, "a": 0}, 0)["set"]["p"]
                 assert abs(actual - expected[i]) < 1e-6, (actual, expected[i])
@@ -78,21 +78,21 @@ pipeline:
         with object_store(root) as requests:
             unpinned["path"] = f"s3://bucket/{artifact.name}"
             publish(unpinned)
-            with Policy(root, bindings=bindings) as policy:
+            with Policy(root, resources=resources) as policy:
                 assert abs(policy.execute({"x": 39, "a": 0}, 0)["set"]["p"] - expected[39]) < 1e-6
             assert requests == [(f"/bucket/{artifact.name}", "AWS4-HMAC-SHA256")], requests
         for patch in ({"revision": "v1"}, {"input_order": ["x", "extra"]}, {"python": str(root / "missing")}):
             python = patch.pop("python", sys.executable)
             publish(dict(config, **patch), python)
             try:
-                with Policy(root, bindings=bindings):
+                with Policy(root, resources=resources):
                     raise AssertionError("invalid worker accepted")
             except CodelError as failure:
                 assert failure.diagnostic["code"] == "E_BINDING"
         publish(config)
         artifact.write_bytes(b"changed")
         try:
-            with Policy(root, bindings=bindings):
+            with Policy(root, resources=resources):
                 raise AssertionError("artifact changed")
         except CodelError as failure:
             assert failure.diagnostic["code"] == "E_BINDING"

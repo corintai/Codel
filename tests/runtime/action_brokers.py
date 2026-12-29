@@ -56,8 +56,8 @@ def test_delivery():
         directory = Path(stack.enter_context(TemporaryDirectory()))
         broker, kafka = kafka_broker(stack)
         url, auth, queue = rabbit_broker(stack)
-        bindings = directory / "bindings.json"
-        bindings.write_text(json.dumps({
+        resources = directory / "resources.json"
+        resources.write_text(json.dumps({
             "destinations": {
                 "QUEUE_REVIEW": dict(CONTRACTS["QUEUE_REVIEW"], providers=["cases", "audit"]),
                 "NOTIFY_SUPERVISOR": dict(CONTRACTS["NOTIFY_SUPERVISOR"], providers=["alerts"]),
@@ -74,7 +74,7 @@ def test_delivery():
 
         def run(*args):
             return json.loads(subprocess.check_output([
-                cli, *args, "--bindings", bindings, "--request-id", "review-17",
+                cli, *args, "--resources", resources, "--request-id", "review-17",
                 "--journal", directory / "delivery.db",
             ], env={**os.environ, "CODEL_TEST_ACTION_AUTH": auth}, timeout=45))
 

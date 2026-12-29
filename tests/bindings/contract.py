@@ -10,7 +10,7 @@ with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy") as i
     assert "registry.0" in inspected.inspect("pipeline.screen")["impact"]
 
 with codel.Policy("packages/codel-sdk-python/examples/runtime-home/policy",
-                  bindings=json.loads(Path("tests/bindings/devices.json").read_text())) as managed:
+                  resources=json.loads(Path("tests/bindings/devices.json").read_text())) as managed:
     catalog = managed.catalog()
     assert catalog["lists"]["flagged_devices"]["match_type"] == "EXACT"
     assert managed.check_catalog(catalog) == catalog["revision"]
@@ -73,12 +73,12 @@ if root := os.getenv("CODEL_RELOAD"):
 expected = json.loads(Path("tests/bindings/expected.json").read_text())
 calls = []
 
-if os.getenv("CODEL_TEST_BINDINGS"):
-    path = Path(os.environ["CODEL_TEST_BINDINGS"])
+if os.getenv("CODEL_TEST_RESOURCES"):
+    path = Path(os.environ["CODEL_TEST_RESOURCES"])
     provider, = codel.check_sql_schema(path)["checked"]
     assert provider in ("velocity_sqlite", "velocity_risingwave")
     assert codel.check_sql_schema(path, provider)["checked"] == [provider]
-    with codel.Engine("tests/bindings/runtime", bindings=os.environ["CODEL_TEST_BINDINGS"]) as native:
+    with codel.Engine("tests/bindings/runtime", resources=os.environ["CODEL_TEST_RESOURCES"]) as native:
         assert native.reload() == native.revision
         info = native.inspect("feature.transaction_count_5m")
         assert info["catalog_revision"] == native.catalog()["revision"]

@@ -164,41 +164,32 @@ impl Cache {
             resolve(home);
         }
         match &mut cli.command {
-            Command::Compile { catalog, .. } | Command::Lint { catalog, .. } => {
-                catalog.iter_mut().for_each(resolve)
+            Command::Compile { resources, .. } | Command::Lint { resources, .. } => {
+                resources.iter_mut().for_each(resolve)
             }
             Command::Test {
-                fixture, catalog, ..
-            } => fixture.iter_mut().chain(catalog).for_each(resolve),
+                fixture, resources, ..
+            } => fixture.iter_mut().chain(resources).for_each(resolve),
             Command::Execute {
-                fixture,
-                bindings,
-                catalog,
-                ..
-            } => fixture
-                .iter_mut()
-                .chain(bindings)
-                .chain(catalog)
-                .for_each(resolve),
+                fixture, resources, ..
+            } => fixture.iter_mut().chain(resources).for_each(resolve),
             Command::Explain {
                 failure_profile,
                 fixture,
-                bindings,
                 record,
-                catalog,
+                resources,
                 ..
             } => fixture
                 .iter_mut()
-                .chain(bindings)
                 .chain(failure_profile)
                 .chain(record)
-                .chain(catalog)
+                .chain(resources)
                 .for_each(resolve),
             Command::Replay {
-                record, catalog, ..
+                record, resources, ..
             } => {
                 resolve(record);
-                catalog.iter_mut().for_each(resolve);
+                resources.iter_mut().for_each(resolve);
             }
             _ => {}
         }

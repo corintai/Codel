@@ -69,8 +69,8 @@ pub const VERSION_JSON: &str = include_str!("../version.json");
 
 #[cfg(feature = "runtime")]
 pub use codel_runtime::{
-    config_env_key, resolve_config_value, Bindings, Capability, CommittedDeliveries, ManagedList,
-    Proofs, QueryTrace, ResourceCatalog, Runtime, RuntimeConfig, RuntimeContext, RuntimeHome,
+    config_env_key, resolve_config_value, Capability, CommittedDeliveries, ManagedList, Proofs,
+    QueryTrace, ResourceCatalog, ResourceConfig, Runtime, RuntimeContext, RuntimeHome,
     RuntimeRecord,
 };
 
@@ -125,7 +125,7 @@ impl Policy {
         self.1.as_ref().unwrap_or(&self.0)
     }
 
-    /// Load trusted bindings separately from the policy and validate required resources.
+    /// Load a trusted resource file and validate the policy requirements.
     #[cfg(feature = "runtime")]
     pub fn runtime(&self, path: &Path) -> Result<Runtime> {
         let runtime = Runtime::load(path)?;
@@ -163,7 +163,7 @@ impl Policy {
     }
 
     /// Whether evaluation (excluding optional Action delivery) requires providers.
-    pub fn needs_bindings(&self) -> bool {
+    pub fn needs_resources(&self) -> bool {
         self.requirements().keys().any(|(kind, id)| {
             kind != "feature"
                 || self
@@ -227,13 +227,17 @@ impl Policy {
 
     /// Plan routes for an offline result. No provider is opened or invoked.
     #[cfg(feature = "runtime")]
-    pub fn simulate_actions(&self, bindings: &Path, decision: &Value) -> Result<Value> {
-        RuntimeConfig::simulate_actions(bindings, self.original(), decision)
+    pub fn simulate_actions(&self, resources: &Path, decision: &Value) -> Result<Value> {
+        ResourceConfig::simulate_actions(resources, self.original(), decision)
     }
-    /// Plan routes from an already validated binding snapshot without opening providers.
+    /// Plan routes from a validated resource configuration without opening providers.
     #[cfg(feature = "runtime")]
-    pub fn simulate_bound_actions(&self, bindings: &Bindings, decision: &Value) -> Result<Value> {
-        bindings.simulate_bound_actions(self.original(), decision)
+    pub fn simulate_bound_actions(
+        &self,
+        resources: &ResourceConfig,
+        decision: &Value,
+    ) -> Result<Value> {
+        resources.simulate_bound_actions(self.original(), decision)
     }
     /// Locate the unique entry in a policy repository.
     pub fn repository_entry(root: &Path) -> Result<&'static str> {

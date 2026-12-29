@@ -2,7 +2,7 @@
 mod reload;
 use crate::{Error, Policy, Result, Value};
 #[cfg(feature = "runtime")]
-use crate::{Repository, Runtime, RuntimeConfig, RuntimeContext};
+use crate::{Repository, ResourceConfig, Runtime, RuntimeContext};
 use codel_compiler::{compile_with_dependencies, read, source_digest};
 use reload::{changes, Inputs, Stamp, Worker};
 pub use reload::{ReloadConfig, ReloadMode, ReloadStatus};
@@ -158,12 +158,12 @@ impl CompilationCache<'_> {
     pub fn load_with(
         &mut self,
         root: &Path,
-        validate: impl FnOnce(&Policy, &RuntimeConfig, Option<&Value>) -> Result<RuntimeContext>,
+        validate: impl FnOnce(&Policy, &ResourceConfig, Option<&Value>) -> Result<RuntimeContext>,
     ) -> Result<Repository> {
         let entry = self.entry(root, "registry.yaml", "input-schema.yaml")?;
         let policy = self.load(root, entry, "input-schema.yaml")?;
-        self.track_file(&root.join("bindings.yaml"));
-        let document = Repository::bindings(root)?;
+        self.track_file(&root.join("resources.yaml"));
+        let document = Repository::resources(root)?;
         Repository::prepare(root, policy, document.as_deref(), validate)
     }
 
@@ -174,7 +174,7 @@ impl CompilationCache<'_> {
         entry: &str,
         input: &str,
         files: &BTreeMap<String, String>,
-        validate: impl FnOnce(&Policy, &RuntimeConfig, Option<&Value>) -> Result<RuntimeContext>,
+        validate: impl FnOnce(&Policy, &ResourceConfig, Option<&Value>) -> Result<RuntimeContext>,
     ) -> Result<Repository> {
         let policy = self.compile(entry, input, |name| {
             files
@@ -185,7 +185,7 @@ impl CompilationCache<'_> {
         Repository::prepare(
             base,
             policy,
-            files.get("bindings.yaml").map(String::as_str),
+            files.get("resources.yaml").map(String::as_str),
             validate,
         )
     }
@@ -205,10 +205,10 @@ impl Snapshot {
         root: &Path,
         entry: &str,
         input: &str,
-        bindings: Option<&Path>,
+        resources: Option<&Path>,
     ) -> Result<Self> {
         let policy = Policy::load(root, Policy::entry_for_files(root, entry, input)?, input)?;
-        let runtime = bindings.map(|path| policy.runtime(path)).transpose()?;
+        let runtime = resources.map(|path| policy.runtime(path)).transpose()?;
         let policy = match &runtime {
             Some(rt) => policy.with_runtime_types(rt)?,
             None => policy,
@@ -392,7 +392,7 @@ pub struct EngineBuilder {
     home: Option<crate::RuntimeHome>,
 }
 impl EngineBuilder {
-    /// Explicit opt-in to a separate, operator-controlled bindings directory.
+    /// Explicit opt-in to a separate, operator-controlled resource directory.
     #[cfg(feature = "runtime")]
     pub fn home(mut self, root: impl Into<PathBuf>) -> Self {
         self.home = Some(crate::RuntimeHome::new(root));
@@ -432,7 +432,7 @@ impl EngineBuilder {
                 &root,
                 "registry.yaml",
                 "input-schema.yaml",
-                Some(&home.bindings_path()),
+                Some(&home.resources_path()),
             )?
             .with_reload(self.config, &root);
         }
@@ -476,17 +476,17 @@ impl Engine {
         root: &Path,
         entry: &str,
         input: &str,
-        bindings: Option<&Path>,
+        resources: Option<&Path>,
     ) -> Result<Self> {
-        let bindings = bindings.map(absolute).transpose()?;
+        let resources = resources.map(absolute).transpose()?;
         #[cfg(not(feature = "runtime"))]
-        if bindings.is_some() {
+        if resources.is_some() {
             return Err(crate::err("E_BINDING", "enable the runtime feature"));
         }
-        let binding_source = bindings.clone();
-        Self::open_using(root, entry, input, binding_source, move |_root, policy| {
+        let resource_path = resources.clone();
+        Self::open_using(root, entry, input, resource_path, move |_root, policy| {
             #[cfg(feature = "runtime")]
-            let runtime = match &bindings {
+            let runtime = match &resources {
                 Some(path) => policy.runtime(path)?,
                 None => {
                     let runtime = Runtime::default();
@@ -522,14 +522,14 @@ impl Engine {
         root: &Path,
         entry: &str,
         input: &str,
-        bindings: Value,
+        resources: Value,
         base: &Path,
     ) -> Result<Self> {
         let base = std::path::absolute(base)
-            .map_err(|_| crate::err("E_BINDING", "invalid bindings base"))?;
+            .map_err(|_| crate::err("E_BINDING", "invalid resource base"))?;
         Self::open_using(root, entry, input, None, move |_, policy| {
-            let bindings = crate::Bindings::from_value(&bindings)?;
-            let runtime = Runtime::from_bindings(bindings, &base)?;
+            let config = ResourceConfig::from_value(&resources)?;
+            let runtime = Runtime::from_resources(config, &base)?;
             policy.check_runtime(&runtime)?;
             Ok(Snapshot {
                 policy: policy.with_runtime_types(&runtime)?,
@@ -542,7 +542,7 @@ impl Engine {
         root: &Path,
         entry: &str,
         input: &str,
-        binding_source: Option<PathBuf>,
+        resource_path: Option<PathBuf>,
         prepare: impl Fn(&Path, Policy) -> Result<Snapshot> + Send + Sync + 'static,
     ) -> Result<Self> {
         let root = absolute(root)?;
@@ -550,7 +550,7 @@ impl Engine {
         let input = input.to_owned();
         Self::with_loader(move |cache| {
             let name = cache.entry(&root, &entry, &input)?;
-            if let Some(path) = binding_source.as_deref() {
+            if let Some(path) = resource_path.as_deref() {
                 cache.track_file(path);
             }
             prepare(&root, cache.load(&root, name, &input)?)

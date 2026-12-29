@@ -40,8 +40,8 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     Thread(target=server.serve_forever, daemon=True).start()
     path = Path(temp)
     journal = path / "delivery.db"
-    bindings = path / "bindings.json"
-    bindings.write_text(json.dumps({
+    resources = path / "resources.json"
+    resources.write_text(json.dumps({
         "destinations": {
             "QUEUE_REVIEW": dict(CONTRACTS["QUEUE_REVIEW"], providers=["cases", "audit"]),
             "NOTIFY_SUPERVISOR": dict(CONTRACTS["NOTIFY_SUPERVISOR"], providers=["alerts"]),
@@ -57,7 +57,7 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
     common = ["--request-id", "request-1", "--journal", journal]
     dispatch = [cli, "execute", "--policy", policy, "--facts",
                 Path("tests/bindings/request.json").resolve(), "--as-of", "7",
-                "--action-mode", "DISPATCH", "--bindings", bindings, *common]
+                "--action-mode", "DISPATCH", "--resources", resources, *common]
     with subprocess.Popen(dispatch) as child:
         try:
             assert accepted.wait(timeout=15), "receiver never got the audit event"
@@ -79,7 +79,7 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
         db.execute("UPDATE codel_dispatch SET data=json_set(json_remove(data,'$.request_id'),'$.id',id)")
     original = report
     assert [r["status"] for r in report["dispatch_receipts"]] == ["SUCCEEDED", "IN_FLIGHT"]
-    report = json.loads(subprocess.check_output([cli, "recover-actions", "--bindings", bindings, *common]))
+    report = json.loads(subprocess.check_output([cli, "recover-actions", "--resources", resources, *common]))
     assert report["complete"] and report["state_committed"]
     assert report["request_id"] == original["request_id"]
     assert report["execution_id"] == original["execution_id"]
@@ -89,7 +89,7 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
         assert db.execute("SELECT request_id, json_extract(data,'$.request_id') FROM codel_dispatch").fetchall() == [
             ("request-1", "request-1")]
     assert [r["attempts"] for r in report["dispatch_receipts"]] == [1, 2]
-    with Policy(policy, bindings=bindings) as sdk:
+    with Policy(policy, resources=resources) as sdk:
         assert sdk.dispatch(facts, 7, request_id="request-1", journal=journal) == report
         assert sdk.recover_actions(request_id="request-1", journal=journal) == report
         assert sdk.action_status(journal, request_id="request-1") == report
@@ -110,8 +110,8 @@ with TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Receive
         assert message["execution_id"] == key and "request_id" not in message
     lookup = ["--execution-id", key, "--journal", journal]
     assert json.loads(subprocess.check_output([cli, "action-status", *lookup])) == standalone
-    assert json.loads(subprocess.check_output([cli, "recover-actions", "--bindings", bindings, *lookup])) == standalone
-    with Policy(policy, bindings=bindings) as sdk:
+    assert json.loads(subprocess.check_output([cli, "recover-actions", "--resources", resources, *lookup])) == standalone
+    with Policy(policy, resources=resources) as sdk:
         assert sdk.action_status(journal, execution_id=key) == standalone
         assert sdk.recover_actions(journal=journal, execution_id=key) == standalone
         fresh = sdk.dispatch(facts, 7, journal=journal)

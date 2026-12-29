@@ -235,7 +235,7 @@ fn catalog_gate_distinguishes_field_names_from_metadata() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
     let snapshot = |name: &str, field: &str| {
-        let source = p.join("bindings.yaml");
+        let source = p.join("resources.yaml");
         fs::write(
             &source,
             format!(
@@ -255,7 +255,7 @@ provider:
             ),
         )
         .unwrap();
-        let catalog = codel::Bindings::from_file(&source).unwrap().catalog();
+        let catalog = codel::ResourceConfig::from_file(&source).unwrap().catalog();
         fs::write(p.join(name), serde_json::to_vec(&catalog).unwrap()).unwrap();
     };
     let gate = |old, new, ok| cli(p, &["catalog", "diff", old, new, "--gate"], ok);
@@ -300,12 +300,14 @@ fn service_parameter_named_description_is_a_contract_change() {
             json!({"description":{"type":"STRING","description":"Product label"}}),
         ),
     ] {
-        let bindings = json!({"provider":[{"type":"http","id":"api","url":"https://example.invalid",
+        let resources = json!({"provider":[{"type":"http","id":"api","url":"https://example.invalid",
         "services":{"products":{"description":"Products","operations":{"search":{
             "method":"GET","path":path,"description":"Search","params":params,
             "response":{"active":{"type":"BOOLEAN","description":"Status"}}
         }}}}}]});
-        let catalog = codel::Bindings::from_value(&bindings).unwrap().catalog();
+        let catalog = codel::ResourceConfig::from_value(&resources)
+            .unwrap()
+            .catalog();
         fs::write(p.join(name), serde_json::to_vec(&catalog).unwrap()).unwrap();
     }
     let report = cli(

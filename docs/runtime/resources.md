@@ -1,6 +1,12 @@
-# Resource Bindings
+# Resource configuration
 
-Operators map assets to [connectors](connectors.md). Share just the [Catalog](catalog.md) with authors.
+The runtime decodes `resources.yaml` into a single `ResourceConfig`. Its
+`catalog()` method exposes the logical contracts. `Runtime::from_resources`
+activates a trusted configuration for execution.
+
+Operators map assets to [connectors](connectors.md). Keep resource definitions and provider mappings together in `resources.yaml`.
+Trusted authors can read that file. For a narrower view, share the
+[public contracts](catalog.md) using an explicit export.
 
 ## Named providers
 
@@ -28,8 +34,8 @@ pipeline:
       results: {outcome: REVIEW}
 ```
 
-Configure connections and permissions in a trusted Resource Bindings file
-(`bindings.yaml`).
+Configure connections and permissions in a trusted resource configuration file
+(`resources.yaml`).
 The examples give each provider a driver or type suffix. For instance,
 `history_postgres` publishes `customer_risk_scores` from the `profiles`
 table. Only the business ID appears in the policy.
@@ -108,7 +114,7 @@ parallel reads, model batches and every member of a State commit.
 
 `type` selects the connection family. Supply `driver` only for SQL, KV, Graph,
 file and MQ. The referenced resource or Action selects the operation.
-Bindings reject `protocol`, unknown drivers and unsupported combinations.
+Resource configurations reject `protocol`, unknown drivers and unsupported combinations.
 
 | Type | Driver | Capabilities and settings |
 |---|---|---|
@@ -151,7 +157,7 @@ provider when State needs different credentials.
   in a runtime snapshot. A model batch consumes one slot. A full provider
   returns `E_EXECUTION_LIMIT` immediately. Driver timeouts, connection
   pools, HTTP transport limits and decision deadlines still apply.
-- Hosts can inspect `RuntimeConfig::capabilities(name)` and the original
+- Hosts can inspect `ResourceConfig::capabilities(name)` and the original
   document before opening resources. In `Runtime::load_with`, call
   `config.restrict_capabilities(name, allowed)` to intersect the configured
   grants with a host allowlist. Use `register_with_capabilities` for
@@ -160,7 +166,7 @@ provider when State needs different credentials.
 
 ### Binding contract
 
-Resource Bindings map logical resources to providers. Use the same object
+Each binding maps a logical resource to a provider. Use the same object
 for a YAML file and a database JSON document.
 
 | Key | Operator configuration |
@@ -190,6 +196,11 @@ feature source to SQL and keep the same `from`. For SQL or Redis lookups, match
 the keys in `lookup.keys` using `lookup.where`. To call an HTTP API
 from a Pipeline, bind a Service operation under `services`.
 
+For SQL, `feature_sources.<id>.table` names the database table or view.
+If omitted, the connector uses the feature source ID. The
+[examples](../examples.md) always spell out the mapping, even when the
+names match. Redis lookups use keys and do not need a SQL table.
+
 Each destination selects its output providers. The dispatcher visits them
 in the order set by `destinations.<id>.providers`. See [Action delivery](../domains/actions/design.md).
 
@@ -218,7 +229,7 @@ checks the complete batch before attempting any write.
 ## Logical contracts
 
 Use a map keyed by logical ID for each resource group in
-[bindings.yaml](../../packages/codel-runtime/schema/bindings.json). The group determines the resource type.
+[resources.yaml](../../packages/codel-runtime/schema/resources.json). The group determines the resource type.
 Declare the [logical signature](../../spec/0.1/contracts.md) alongside its physical
 settings. The runtime validates all signatures and routes before activation,
 including unused assets. It rejects the old top-level `contracts` key, lists
@@ -231,7 +242,7 @@ Each ID must identify a distinct delivery-capable provider. The runtime rejects
 that used the same destination and list them in their original delivery order.
 See [the two-provider example](../domains/actions/design.md).
 A contract cannot create a route, add a capability
-or override a grant. The bindings schema covers the document envelope and
+or override a grant. The resource schema covers the document envelope and
 logical contracts. The runtime checks driver settings and cross-references.
 
 ```yaml
@@ -283,17 +294,17 @@ Every non-Feature contract includes a public `description`. Typed fields use
 `type` and `description`. Service and Action parameters default to required.
 Use `required: false` for an optional parameter. Service inputs can also
 use `ARRAY` and `OBJECT`. Those types check the container only. See the
-[Risk](../../examples/config/risk/bindings.yaml),
-[Fraud](../../examples/config/fraud/bindings.yaml),
-[Security](../../examples/config/security/bindings.yaml) and
-[Agent governance](../../examples/config/agent-governance/bindings.yaml)
+[Risk](../../examples/config/risk/resources.yaml),
+[Fraud](../../examples/config/fraud/resources.yaml),
+[Security](../../examples/config/security/resources.yaml) and
+[Agent governance](../../examples/config/agent-governance/resources.yaml)
 configurations for complete examples.
 
-## Trusted bindings
+## Trusted resource configuration
 
-Store `bindings.yaml` in a [runtime home](../cli/README.md#runtime-home-and-resource-catalog).
+Store `resources.yaml` in a [runtime home](../cli/README.md#runtime-home-and-resource-catalog).
 Use one mapping in Codel's restricted YAML syntax. Duplicate keys, aliases,
-anchors and tags are rejected. An explicit `--bindings` path accepts YAML
+anchors and tags are rejected. An explicit `--resources` path accepts YAML
 or JSON. Keep production access decisions under
 operator control. In configuration fields such as `url`, `status_url`, `token`
 and `path`, use a literal or a quoted whole-field reference like `"${DEMO_URL}"`.
@@ -361,7 +372,7 @@ let result = repo.policy.execute(facts, now, &repo.runtime)?;
 
 The host owns the headers sent to HTTP providers, services and remote models.
 The state namespace separates keys and transaction receipts independently of
-request headers. Neither field is accepted in a binding file. SQL `scope` adds
+request headers. Neither field is accepted in a resource file. SQL `scope` adds
 constant predicates to queries. Redis `key_prefix` prefixes all lookup keys.
 Use 1–256 ASCII letters, digits, underscores or hyphens followed by a colon. The State prefix `codel:` is reserved.
 

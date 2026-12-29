@@ -668,7 +668,10 @@ fn repository_authorization_and_projection_checked_before_evaluation() {
         .unwrap_err();
     assert!(err.message.contains("not authorized"));
     cfg["provider"][2]["fields"] = json!(["missing"]);
-    assert_eq!(Bindings::from_value(&cfg).err().unwrap().code, "E_BINDING");
+    assert_eq!(
+        ResourceConfig::from_value(&cfg).err().unwrap().code,
+        "E_BINDING"
+    );
     // A valid route still checks every declaration, including unreachable rows.
     cfg["destinations"]["open_case"]["params"]["missing"] =
         json!({"type":"INTEGER","description":"Required field"});
@@ -769,12 +772,12 @@ fn delivery_addresses_are_required_only_for_live_dispatch() {
     let mut cfg = config("${CODEL_TEST_MISSING_ACTION_ADDRESS_61F2}");
     // The bare URL and the dedicated destination must both defer secrets.
     cfg["provider"][1].as_object_mut().unwrap().remove("path");
-    let path = dir.path().join("bindings.json");
+    let path = dir.path().join("resources.json");
     std::fs::write(&path, cfg.to_string()).unwrap();
     let rt = Runtime::load(&path).unwrap();
     let facts = json!({"id":"A"});
     let (decision, _) = codel_engine::prepare(&p, &rt, facts.clone(), 7).unwrap();
-    let plan = RuntimeConfig::simulate_actions(&path, &p, &decision).unwrap();
+    let plan = ResourceConfig::simulate_actions(&path, &p, &decision).unwrap();
     assert_eq!(plan["dispatch_plan"].as_array().unwrap().len(), 2);
     assert!(rt.config.actions["web"].resolved.get().is_none());
     assert!(rt.config.providers["web"].check("web").is_err());

@@ -19,13 +19,61 @@ fn cli(root: &Path, args: &[&str], ok: bool) -> Value {
 }
 
 #[test]
+fn offline_resource_queries_are_one_shot_and_exports_are_public() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path();
+    let path = Path::new(EXAMPLE).join("config/resources.yaml");
+    let source = path.to_str().unwrap();
+    let query = |verb: &str| {
+        cli(
+            root,
+            &["catalog", verb, "--offline", "--resources", source],
+            true,
+        )
+    };
+    assert_eq!(query("list"), json!(["flagged_devices"]));
+    let snapshot = query("export");
+    assert!(!snapshot.to_string().contains("device-7"));
+    assert!(snapshot.get("provider").is_none());
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    let policy = Path::new(EXAMPLE).join("policy");
+    let mut args = [
+        "compile",
+        "--offline",
+        "-p",
+        policy.to_str().unwrap(),
+        "--resources",
+        source,
+    ];
+    assert_eq!(
+        cli(root, &args, true)["catalog_revision"],
+        snapshot["revision"]
+    );
+    let removed = Command::new(env!("CARGO_BIN_EXE_codel"))
+        .current_dir(root)
+        .args(["compile", "--catalog", "snapshot.json"])
+        .output()
+        .unwrap();
+    assert_eq!(removed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&removed.stderr).contains("--catalog"));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+
+    fs::write(root.join("snapshot.json"), snapshot.to_string()).unwrap();
+    args[5] = "snapshot.json";
+    assert_eq!(cli(root, &args, false)["code"], "E_BINDING");
+}
+
+#[test]
 fn home_and_explicit_override_never_trust_a_policy_file() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
     let home = dir.join(".corint/codel");
-    cli(dir, &["catalog", "init"], true);
-    let source = home.join("bindings.yaml");
-    fs::copy(Path::new(EXAMPLE).join("config/bindings.yaml"), &source).unwrap();
+    let source = home.join("resources.yaml");
+    assert_eq!(
+        cli(dir, &["catalog", "init"], true)["resources"],
+        json!(source)
+    );
+    fs::copy(Path::new(EXAMPLE).join("config/resources.yaml"), &source).unwrap();
     cli(dir, &["catalog", "init"], false);
     for file in [
         "registry.yaml",
@@ -36,12 +84,12 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
     ] {
         fs::copy(Path::new(EXAMPLE).join("policy").join(file), dir.join(file)).unwrap();
     }
-    fs::write(dir.join("bindings.yaml"), "broken: [").unwrap();
+    fs::write(dir.join("resources.yaml"), "broken: [").unwrap();
     assert_eq!(cli(dir, &["execute"], true)["outcome"], "REVIEW");
     let alternate = dir.join("alternate");
     fs::create_dir(&alternate).unwrap();
     fs::write(
-        alternate.join("bindings.yaml"),
+        alternate.join("resources.yaml"),
         r#"provider:
   - id: device_screening_memory
     lists:
@@ -64,7 +112,7 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
                 "--home",
                 "alternate",
                 "execute",
-                "--bindings",
+                "--resources",
                 source.to_str().unwrap()
             ],
             true
@@ -86,21 +134,37 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
 
     let first = cli(
         dir,
-        &["compile", "--catalog", ".corint/codel/catalog.json"],
+        &[
+            "compile",
+            "--offline",
+            "--resources",
+            ".corint/codel/resources.yaml",
+        ],
         true,
     );
     let revision = cli(dir, &["catalog", "refresh"], true)["revision"].clone();
     assert_eq!(first["catalog_revision"], revision);
-    fs::write(home.join("catalog.json"), "broken").unwrap();
     assert_eq!(
         cli(
             dir,
-            &["test", "--catalog", ".corint/codel/catalog.json"],
+            &["test", "--resources", ".corint/codel/resources.yaml"],
             true
         )["catalog_revision"],
         revision
     );
     let path = home.join("catalog.json");
+    assert!(!path.exists());
+    // Even an export under runtime home is a frozen snapshot.
+    cli(
+        dir,
+        &[
+            "catalog",
+            "export",
+            "--output",
+            ".corint/codel/catalog.json",
+        ],
+        true,
+    );
     let original = fs::read(&path).unwrap();
     fs::write(&source, "invalid: [").unwrap();
     cli(dir, &["catalog", "refresh"], false);
@@ -109,7 +173,7 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
     assert_eq!(cli(dir, &["test"], true)["cases"], 2);
     cli(dir, &["catalog", "list"], false);
     assert_eq!(fs::read(&path).unwrap(), original);
-    fs::copy(Path::new(EXAMPLE).join("config/bindings.yaml"), &source).unwrap();
+    fs::copy(Path::new(EXAMPLE).join("config/resources.yaml"), &source).unwrap();
     assert_eq!(
         cli(dir, &["catalog", "list"], true),
         json!(["flagged_devices"])
@@ -133,9 +197,10 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         &["catalog", "export", "--output", "snapshot.json"],
         false,
     );
-    let compiled = cli(dir, &["compile", "--catalog", "snapshot.json"], true);
+    let file = source.to_str().unwrap();
+    let compiled = cli(dir, &["compile", "--resources", file], true);
     assert!(compiled.get("incomplete_contracts").is_none());
-    let tested = cli(dir, &["test", "--catalog", "snapshot.json"], true);
+    let tested = cli(dir, &["test", "--resources", file], true);
     assert!(tested.get("incomplete_contracts").is_none());
     assert_eq!(tested["cases"], 2);
     assert_eq!(tested["catalog_revision"], revision);
@@ -151,7 +216,10 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         text.replace("flagged_devices", "other"),
     )
     .unwrap();
-    cli(dir, &["compile", "--catalog", "snapshot.json"], false);
+    assert!(
+        codel::ResourceCatalog::from_json(&fs::read(dir.join("snapshot.json")).unwrap()).is_err()
+    );
+    cli(dir, &["compile", "--resources", "snapshot.json"], false);
     fs::write(
         &source,
         "provider: [{id: devices, lists: {flagged_devices: {}}, type: memory, entries: []}]",
@@ -164,17 +232,13 @@ fn home_and_explicit_override_never_trust_a_policy_file() {
         .unwrap()
         .contains("flagged_devices"));
     cli(dir, &["catalog", "export"], false);
-    fs::write(dir.join("snapshot.json"), &text).unwrap();
-    assert_eq!(
-        cli(dir, &["compile", "--catalog", "snapshot.json"], true)["catalog_revision"],
-        revision
-    );
     fs::write(&source, "{}").unwrap();
     cli(dir, &["catalog", "refresh"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
     assert_eq!(
         cli(
             dir,
-            &["compile", "--catalog", path.to_str().unwrap()],
+            &["compile", "--resources", source.to_str().unwrap()],
             false
         )["code"],
         "E_BINDING"
@@ -186,15 +250,15 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let bindings = examples.join("config/risk/bindings.yaml");
+    let resources = examples.join("config/risk/resources.yaml");
     let policy = examples.join("policies/risk");
     cli(
         dir,
         &[
             "catalog",
             "refresh",
-            "--bindings",
-            bindings.to_str().unwrap(),
+            "--resources",
+            resources.to_str().unwrap(),
         ],
         true,
     );
@@ -227,35 +291,32 @@ fn risk_catalog_publishes_feature_sources_and_checks_the_export() {
         "compile",
         "-p",
         policy.to_str().unwrap(),
-        "--catalog",
-        "risk.json",
+        "--resources",
+        resources.to_str().unwrap(),
     ];
-    let path = dir.join("risk.json");
-    fs::write(&path, snapshot.to_string()).unwrap();
     assert_eq!(
         cli(dir, &compile, true)["catalog_revision"],
         snapshot["revision"]
     );
 
     snapshot["schema_version"] = json!(9);
-    fs::write(&path, snapshot.to_string()).unwrap();
-    let error = cli(dir, &compile, false);
-    assert_eq!(error["code"], "E_BINDING");
-    assert!(error["message"].as_str().unwrap().contains("regenerate"));
+    let error = codel::ResourceCatalog::from_json(snapshot.to_string().as_bytes()).unwrap_err();
+    assert_eq!(error.code, "E_BINDING");
+    assert!(error.message.contains("regenerate"));
 }
 
 #[test]
-fn facts_only_execution_ignores_invalid_ambient_bindings() {
+fn facts_only_execution_ignores_invalid_ambient_resources() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
     cli(dir, &["init"], true);
     cli(dir, &["catalog", "init"], true);
-    fs::write(dir.join(".corint/codel/bindings.yaml"), "bad: [").unwrap();
+    fs::write(dir.join(".corint/codel/resources.yaml"), "bad: [").unwrap();
     cli(dir, &["execute"], true);
     cli(dir, &["explain"], true);
     cli(
         dir,
-        &["execute", "--bindings", ".corint/codel/bindings.yaml"],
+        &["execute", "--resources", ".corint/codel/resources.yaml"],
         false,
     );
 }
@@ -266,7 +327,7 @@ fn schema_check_is_explicit_selective_and_read_only() {
     let dir = tmp.path();
     let db = rusqlite::Connection::open(dir.join("local.sqlite")).unwrap();
     db.execute_batch("CREATE TABLE credit (subject VARCHAR(32), score BIGINT, ratio REAL, enabled INTEGER, region TEXT, extra BLOB);").unwrap();
-    let source = dir.join("bindings.yaml");
+    let source = dir.join("resources.yaml");
     let yaml = r#"
 provider:
   - id: local
@@ -305,8 +366,8 @@ provider:
         .args([
             "catalog",
             "check",
-            "--bindings",
-            "bindings.yaml",
+            "--resources",
+            "resources.yaml",
             "--provider",
             "local",
         ])
@@ -319,8 +380,8 @@ provider:
             &[
                 "catalog",
                 "check",
-                "--bindings",
-                "bindings.yaml",
+                "--resources",
+                "resources.yaml",
                 "--provider",
                 provider,
             ],
@@ -380,12 +441,12 @@ provider:
         fs::write(&source, yaml.replace(from, to)).unwrap();
         // Refresh is always offline, even when the physical schema is wrong.
         cli(dir, &["catalog", "refresh", "--home", "."], true);
-        let snapshot = fs::read(dir.join("catalog.json")).unwrap();
+        assert!(!dir.join("catalog.json").exists());
         let e = one("local", false);
         assert_eq!(e["code"], "E_BINDING");
         assert_eq!(e["source"], "local");
         assert!(e["message"].as_str().unwrap().contains(expected), "{e}");
-        assert_eq!(fs::read(dir.join("catalog.json")).unwrap(), snapshot);
+        assert!(!dir.join("catalog.json").exists());
     }
 }
 
@@ -400,7 +461,7 @@ fn check_distinguishes_snapshot_fields_and_view_expressions_from_physical_column
         CREATE TABLE blocked(members TEXT);",
     )
     .unwrap();
-    let source = dir.join("bindings.yaml");
+    let source = dir.join("resources.yaml");
     let yaml = r#"
 provider:
   - id: db
@@ -435,47 +496,31 @@ provider:
 }
 
 #[test]
-fn catalog_tracks_public_changes_and_rebuilds_invalid_caches() {
+fn catalog_tracks_public_changes_without_creating_or_overwriting_snapshots() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
     let source = dir.join("custom.yaml");
     let path = dir.join(".corint/codel/catalog.json");
-    let settings = fs::read_to_string(Path::new(EXAMPLE).join("config/bindings.yaml")).unwrap();
+    let settings = fs::read_to_string(Path::new(EXAMPLE).join("config/resources.yaml")).unwrap();
     fs::write(&source, &settings).unwrap();
     cli(
         dir,
-        &["catalog", "refresh", "--bindings", "custom.yaml"],
+        &["catalog", "refresh", "--resources", "custom.yaml"],
         true,
     );
     let export = || cli(dir, &["catalog", "export"], true);
     let snapshot = export();
-    let old = dir.join("linked.json");
-    fs::hard_link(&path, &old).unwrap();
+    assert!(!path.exists());
     fs::write(&source, settings.replace("device-7", "private-id")).unwrap();
     assert_eq!(export(), snapshot);
-    // Same inode means a private-only change did not replace the file.
-    fs::write(old, "invalid").unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), "invalid");
+    fs::write(&path, "manual").unwrap();
     assert_eq!(export(), snapshot);
-    for key in ["schema_version", "catalog"] {
-        let mut invalid = snapshot.clone();
-        invalid[key] = if key == "catalog" {
-            json!([])
-        } else {
-            json!(7)
-        };
-        fs::write(&path, invalid.to_string()).unwrap();
-        assert_eq!(export(), snapshot);
-        assert_eq!(
-            serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
-            snapshot
-        );
-    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "manual");
     fs::write(&source, settings.replace("flagged_devices", "new_devices")).unwrap();
     assert_eq!(cli(dir, &["catalog", "list"], true), json!(["new_devices"]));
     fs::remove_file(source).unwrap();
     cli(dir, &["catalog", "list"], false);
-    fs::write(path.with_file_name("bindings.yaml"), "{}").unwrap();
+    fs::write(path.with_file_name("resources.yaml"), "{}").unwrap();
     cli(dir, &["catalog", "refresh"], true);
     assert_eq!(cli(dir, &["catalog", "list"], true), json!([]));
 }
@@ -485,15 +530,21 @@ fn endpoint_plan_never_resolves_or_publishes_connection_values() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
     let input =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config/fraud/bindings.yaml");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config/fraud/resources.yaml");
     let source = fs::read_to_string(input)
         .unwrap()
         .replace("${CORINT_SCENARIO_DB}", "sqlite:///test-private-path");
-    fs::write(dir.join("bindings.yaml"), source).unwrap();
+    fs::write(dir.join("resources.yaml"), source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_codel"))
         .current_dir(dir)
         .env("CORINT_SCENARIO_POSTGRES_URL", "private-endpoint-value")
-        .args(["catalog", "check", "--plan", "--bindings", "bindings.yaml"])
+        .args([
+            "catalog",
+            "check",
+            "--plan",
+            "--resources",
+            "resources.yaml",
+        ])
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");

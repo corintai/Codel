@@ -181,7 +181,7 @@ and a Ruleset lists the IDs of existing Rules.
 
 Use `step` for a Pipeline's steps and `route` for a router's branches.
 Use `import.rules` to import files and `rules` to list Rule IDs. Keep
-provider mappings in [Bindings](../runtime/bindings.md#binding-contract).
+provider mappings in [Resource configuration](../runtime/resources.md#binding-contract).
 
 Call a [Service](../../spec/0.1/service.md) directly. Move any default
 arguments used by a former declaration into each step that needs them.
@@ -239,15 +239,38 @@ provider:
 
 See [provider configuration](../architecture.md#provider-configuration). Keep
 `operation: SET` and `operation: INCREMENT` as scalar values on State steps.
-Run `codel fmt` on the policy. Use `codel compile --catalog catalog.json`
-and `codel test --catalog catalog.json` with an exported snapshot if available.
+Run `codel fmt` on the policy. Use `codel compile --resources FILE` and
+`codel test --resources FILE` to check the selected resource definitions.
+Playground replay packages load the frozen contracts automatically.
 
 ## Generate from a Resource Catalog
 
 Give the agent the business rules, the input schema, the versioned
-specification and a Resource Catalog for the intended deployment. Operators
-maintain the [Resource Bindings](../architecture.md#resource-bindings) that
-connect each logical ID to its provider. Start with the [matching rules](../../spec/0.1/contracts.md). For each external read
+specification and read access to the intended deployment's `resources.yaml`.
+Keep this file outside the policy's write permissions. Use environment
+references for secrets. If an agent should see only public signatures,
+supply an export or a host-filtered Catalog. Operators
+maintain the [resource configuration](../architecture.md#resource-configuration) that
+connects each logical ID to its provider.
+
+With read access to the configuration, inspect the effective contracts and
+compile offline. Anyone who can read the file can also see literal URLs,
+paths and database names.
+
+```sh
+resources=examples/config/risk/resources.yaml
+codel catalog list --offline --resources "$resources"
+codel catalog describe --offline --resources "$resources" borrower_profiles
+codel compile --offline -p examples/policies/risk --resources "$resources"
+```
+
+With only a public export, look up resource IDs and signatures directly in
+the JSON. The `--resources` option requires a trusted configuration file,
+so ask the host to run the compile check. A Rust host can also load the
+export with `ResourceCatalog::from_json` and call `policy.check_catalog(&catalog)`
+without opening providers.
+
+Start with the [matching rules](../../spec/0.1/contracts.md). For each external read
 or delivery, select the group for that declaration and read the entry
 under its exact logical ID. Inspect `state_stores` for write access and
 `destinations` for Action parameters. Check column
@@ -257,8 +280,7 @@ before writing expressions. Declare only parameterized return intents. Delivery 
 For example, `borrower_profiles` in the [Risk Resource Catalog](../examples.md#domain-policies)
 expects `where: subject == facts.subject` with a string `subject`. Read `credit_points` with an
 explicit `field` when the local Feature has a different ID. Use
-`loan_repayments` for a maximum over a history window. Run
-`codel compile -p POLICY --catalog SNAPSHOT`. Treat `E_BINDING` as a failed check. Report the affected asset ID and
+`loan_repayments` for a maximum over a history window. Treat `E_BINDING` as a failed check. Report the affected asset ID and
 the missing or incompatible constraint to the operator.
 Do not guess at missing names or units.
 
@@ -294,7 +316,7 @@ Use one decision policy per example. Put business request fields in
 `facts`, declare external resources in their own files and import them
 where referenced. Put synthetic replies, call assertions and named cases
 in the [offline suite](../examples.md#run-the-examples-locally).
-Use trusted bindings for real providers. Keep the same Registry, Pipeline
+Use trusted resource configuration for real providers. Keep the same Registry, Pipeline
 and input contract in both environments. A policy using only request
 facts needs no mock providers.
 
@@ -342,7 +364,7 @@ Match components by name. For [Redis lookups](../runtime/connectors.md#redis-loo
 the order in `lookup.keys` determines the stored key even when predicates appear
 in a different order.
 Check types and units in the entry’s `fields` or `value`. Keep physical table
-names, Redis prefixes and connections in bindings.
+names, Redis prefixes and connections in `resources.yaml`.
 
 ```yaml
 feature:
@@ -373,7 +395,7 @@ selects the mode. Use separate published names for different matching modes.
 For a prediction or graph traversal, add a Pipeline step with a local ID.
 Each executed step issues a call. Put expensive calls after eligibility checks
 and use a parallel group only for independent reads. For example, this
-fragment uses two entries in the [risk bindings](../../examples/config/risk/bindings.yaml).
+fragment uses two entries in the [Risk resources](../../examples/config/risk/resources.yaml).
 
 ```yaml
 - id: assess
@@ -594,7 +616,7 @@ with a conforming implementation. Use the expected results above to trace each e
 | 2026-12-18 | Show direct Model and Graph calls and explain when State and Action declarations are needed. |
 | 2026-12-18 | Choose State by ownership and commit timing. Read purchase funds from the ledger. |
 | 2026-12-18 | Use Catalog operations and guard nullable responses. |
-| 2026-12-18 | Distinguish Resource Bindings from the Resource Catalog used for authoring. |
+| 2026-12-18 | Distinguish resource configuration from the Resource Catalog used for authoring. |
 | 2026-12-18 | Use Resource Catalog for the deployment contract available to policy authors. |
 | 2026-12-18 | Separate decision values from Action arguments and delivery choices. |
 | 2026-12-18 | Resolve logical IDs by catalog group and inspect inline signatures. |

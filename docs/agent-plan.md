@@ -20,7 +20,7 @@ business choice. No migration tool may invent that choice or rank policies.
   disabled Features and empty windows. Retain hard errors for unsafe external
   result access. Preserve existing Service failure behavior.
 - Pin offline Catalog, source revision, input contract and evaluation time.
-  Disable implicit Bindings in offline mode. Preserve historical Record replay.
+  Disable implicit resource discovery in offline mode. Preserve historical Record replay.
 - Keep historical release fixtures, retire language 0.2 and preserve explicit
   expression declarations with migration warnings. Use a fresh identifier
   such as 0.3 for a future incompatible release.

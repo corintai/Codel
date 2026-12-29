@@ -1,14 +1,36 @@
-# Publish a Resource Catalog
+# Inspect and export resource contracts
 
-[Bindings](bindings.md#binding-contract) · [CLI](../cli/README.md#runtime-home-and-resource-catalog) · [Policy checks](../../spec/0.1/contracts.md)
+[Resource configuration](resources.md#binding-contract) · [CLI](../cli/README.md#runtime-home-and-resource-catalog) · [Policy checks](../../spec/0.1/contracts.md)
 
 ## Resource Catalog
 
-The Rust type `Bindings` represents Resource Bindings and is an alias for
-`RuntimeConfig`. Construct it from
-a YAML or JSON file with `Bindings::from_file`, from bytes with `from_yaml`
-or `from_json`, or from a database JSON object with `from_value`. Calling
-`bindings.catalog()` projects logical metadata without resolving secrets,
+Each policy set has one resource configuration, `config/<id>/resources.yaml`.
+The engine derives a read-only Catalog in memory when it loads resources.
+It includes logical contracts such as Feature sources, Lists, Models, Services,
+Graphs, State stores and Action destinations. Provider credentials, connection
+URLs and physical routing stay in the configuration. Use environment references
+for secrets and keep descriptions and logical names safe to share.
+
+From a checkout, inspect current resources or export a public JSON snapshot
+for a consumer without access to the YAML.
+
+```sh
+resources=examples/config/risk/resources.yaml
+codel catalog describe --offline --resources "$resources" borrower_profiles
+codel compile --offline -p examples/policies/risk --resources "$resources"
+codel catalog export --offline --resources "$resources" --output risk-snapshot.json
+```
+
+Omit `--output` for stdout. A snapshot captures a revision for comparison,
+sharing or SDK replay. Normal compilation, queries and tests write no Catalog.
+The CLI accepts a YAML or JSON `ResourceConfig` file with `--resources`.
+An exported `ResourceCatalog` contains public contracts and cannot be passed
+to that option. Use `catalog diff` or `catalog impact` to compare snapshots.
+
+In Rust, `ResourceConfig` holds the trusted configuration. Load a YAML or
+JSON file with `ResourceConfig::from_file`, read bytes with `from_yaml`
+or `from_json`, or pass a database JSON object to `from_value`. Calling
+`config.catalog()` projects logical metadata without resolving secrets,
 opening connections or scanning databases. Apply any host restrictions first.
 After activation, `runtime.catalog()` projects the authorized assets.
 The [v12 snapshot](../../packages/codel-runtime/schema/catalog.json) contains `schema_version: 12`,
@@ -25,12 +47,20 @@ either `[read]` or `[read, write]`. Provider-level capability allowlists
 still restrict what the host may expose. See the
 [matching rules](../../spec/0.1/contracts.md) for each resource kind.
 
-### Migrate bindings and snapshots
+### Migrate resource configuration and snapshots
+
+Rename `bindings.yaml` to `resources.yaml` in each configuration directory
+and runtime home. Keep relative paths intact. Update launch scripts and
+any saved source override. Keep the matching configuration revision for
+standalone records. Pass its path with `--resources FILE`. The CLI derives
+contracts from that configuration. Public JSON exports are for inspection,
+comparison and SDK consumers. Playground replay packages load their own
+frozen contracts from `scenario.json`.
 
 For v12 move `aggregate.timestamp` and `temporal.timestamp` to one
-`feature_sources.<name>.timestamp` in Bindings. Choose the column that
+`feature_sources.<name>.timestamp` in `resources.yaml`. Choose the column that
 represents [event time](../../spec/0.1/feature.md#event-time) for the source.
-Remove time selectors from policies and regenerate the Catalog. Keep
+Remove time selectors from policies and re-export any shared snapshots. Keep
 `available_at` for publication visibility. A missing event time binding
 fails with `E_BINDING`, even if a column is named `event_timestamp`.
 Refresh older snapshots of SQL event sources that use a binding-level
@@ -52,8 +82,8 @@ belong to the corresponding Catalog entries. Use `Policy::with_catalog`
 to run an offline fixture with resolved List modes and output types.
 
 Rename the old provider keys `datasets` and `stores` to `feature_sources`
-and `state_stores`. Rebuild exported snapshots from the migrated bindings.
-Older snapshots and bindings are rejected.
+and `state_stores`. Rebuild exported snapshots from the migrated resource configuration.
+Older snapshots and configurations are rejected.
 See [describing Feature sources](#describing-feature-sources)
 for the binding formats and visibility rules.
 
@@ -70,18 +100,18 @@ HTTP paths. Live authorization applies to every call and delivery.
 
 | SDK | Supply an in-memory object | Read the active catalog |
 |---|---|---|
-| Rust | `Runtime::from_bindings(config, base)?` | `runtime.catalog()` |
-| Python | `Policy(root, bindings=document)` or `Engine(root, bindings=document)` | `policy.catalog()` |
-| TypeScript | `Policy.withBindings(root, document)` or `Engine.withBindings(root, document)` | `policy.catalog()` |
+| Rust | `Runtime::from_resources(config, base)?` | `runtime.catalog()` |
+| Python | `Policy(root, resources=document)` or `Engine(root, resources=document)` | `policy.catalog()` |
+| TypeScript | `Policy.withResources(root, document)` or `Engine.withResources(root, document)` | `policy.catalog()` |
 | Java | `Policy.withDocument(root, jsonObject)` or `Engine.withDocument(root, jsonObject)` | `policy.catalog()` |
 | Go | `CompileWithDocument(root, doc)` or `OpenWithDocument(root, doc)` | `policy.Catalog()` |
-| C ABI | Pass a JSON object as `bindings` to `compile` or `open` | Request `catalog` with the handle |
+| C ABI | Pass a JSON object as `resources` to `compile` or `open` | Request `catalog` with the handle |
 
 Use trusted documents. The C ABI resolves relative paths in a supplied
 object from the working directory captured when the handle opens. Prefer
 absolute paths for external assets. A live handle retains that object across
 policy reloads. To change the document, prepare a new handle or use a
-[Rust host loader](../sdk/rust.md#database-backed-bindings).
+[Rust host loader](../sdk/rust.md#database-backed-resource-configuration).
 Resource Catalog access requires a managed runtime.
 
 ## Describing Feature sources
@@ -91,7 +121,7 @@ view, describe the result of the join or aggregation. A feature source descripti
 takes precedence over the provider description. If both are absent, the
 catalog omits the description.
 
-Use double quotes around every `description` value in `bindings.yaml`,
+Use double quotes around every `description` value in `resources.yaml`,
 including provider, resource and column descriptions. This keeps text
 such as `"Status: pending #1"` intact. Escape embedded double quotes
 as `\"`. Existing unquoted YAML strings remain valid.
@@ -126,7 +156,7 @@ per logical source. The Catalog publishes that choice with the source.
 Other time columns can stay on the same table. Changing the selection
 changes the Catalog revision without rewriting any policy.
 
-Use the same logical types in bindings and the catalog. Declare all columns the policy needs,
+Use the same logical types in the resource configuration and the catalog. Declare all columns the policy needs,
 including lookup keys, grouping dimensions, filters and window timestamps.
 For a JSON snapshot, describe the fields of each logical record. The
 runtime reads these declarations without inspecting the database.

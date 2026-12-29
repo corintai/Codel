@@ -9,7 +9,7 @@ authentication, publication and its own recovery mechanisms.
 
 | Task | Reference |
 |---|---|
-| Configure providers, permissions and credentials | [Resource Bindings](bindings.md) |
+| Configure providers, permissions and credentials | [Resource configuration](resources.md) |
 | Share contracts or migrate a snapshot | [Resource Catalog](catalog.md) |
 | Configure SQL, Redis, files, HTTP or models | [Connectors](connectors.md) |
 | Test a frozen Catalog | [CLI commands](../cli/README.md#runtime-home-and-resource-catalog) |
@@ -27,9 +27,9 @@ with `VELOCITY_DB` set to a disposable RisingWave PostgreSQL URL.
 psql -X "$VELOCITY_DB" -v ON_ERROR_STOP=1 -f tests/bindings/velocity.sql
 cargo build --locked -p codel-cli -p codel-ffi --features risingwave
 target/debug/codel execute --policy tests/bindings/runtime --as-of 120 \
-  --bindings tests/bindings/velocity.json
+  --resources tests/bindings/velocity.json
 target/debug/codel explain --policy tests/bindings/runtime --as-of 120 \
-  --bindings tests/bindings/velocity.json --record /tmp/velocity-record.json
+  --resources tests/bindings/velocity.json --record /tmp/velocity-record.json
 target/debug/codel replay --policy tests/bindings/runtime --record /tmp/velocity-record.json
 ```
 
@@ -63,16 +63,16 @@ fn decide() -> Result<Value> {
 ```python
 from corint_codel import Policy
 
-with Policy("tests/bindings/runtime", bindings="tests/bindings/velocity.json") as policy:
+with Policy("tests/bindings/runtime", resources="tests/bindings/velocity.json") as policy:
     print(policy.execute({"user_id": "alice"}, 120))
 ```
 
-| SDK | Load an operator-supplied bindings file |
+| SDK | Load an operator-supplied resource file |
 |---|---|
-| TypeScript | `Policy.withBindings(root, path)` |
-| Go | `codel.CompileWithBindings(root, path)` |
-| Java | `Policy.withBindings(rootPath, bindingsPath)` |
-| C ABI | Supply the file path as `bindings` in the `compile` request |
+| TypeScript | `Policy.withResources(root, path)` |
+| Go | `codel.CompileWithResources(root, path)` |
+| Java | `Policy.withResources(rootPath, resourcesPath)` |
+| C ABI | Supply the file path as `resources` in the `compile` request |
 
 Reuse each runtime for its deployment scope. In Rust use `Runtime::from_json`
 to construct one from configuration bytes, optionally `register` an application

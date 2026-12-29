@@ -14,7 +14,7 @@
 - [Try Codel Playground](guides/quickstart.md#codel-playground) with local example policies or [replay an exported project](guides/playground-export.md).
 - [Use policy plugins](cli/plugins.md) or [develop a plugin with the Drools example](guides/plugin-development.md).
 - [Install the CLI](cli/README.md#installation), [reuse the daemon](cli/README.md#reuse-a-policy-across-shell-calls) or [embed an SDK](sdk/README.md).
-- [Bind providers](runtime/bindings.md), [choose a connector](runtime/connectors.md) and [publish a Catalog](runtime/catalog.md).
+- [Bind providers](runtime/resources.md), [choose a connector](runtime/connectors.md) and [inspect or export a Catalog](runtime/catalog.md).
 - [Deliver Actions and recover pending requests](domains/actions/design.md).
 - [Backtest policies](cli/backtesting.md) · [中文回测示例](cli/backtesting-zh.md) · [Interpret the results](domains/backtesting/design.md#result-files).
 
@@ -38,7 +38,7 @@
 | 2026-12-21 | Index the Rust packages and release README sources. |
 | 2026-12-20 | Link language rules to their regression tests. |
 | 2026-12-19 | Organize documentation by task. |
-| 2026-12-18 | Link the Resource Bindings definition and its relationship to the Resource Catalog. |
+| 2026-12-18 | Link the resource configuration definition and its relationship to the Resource Catalog. |
 | 2026-12-18 | Index Resource Catalog generation and policy authoring. |
 | 2026-12-18 | Index policy generation from required external contracts. |
 | 2026-12-17 | Link the payment walkthrough. |

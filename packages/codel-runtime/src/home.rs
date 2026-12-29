@@ -34,19 +34,17 @@ impl RuntimeHome {
         &self.0
     }
 
-    pub fn bindings_path(&self) -> PathBuf {
-        self.0.join("bindings.yaml")
+    /// Location of the trusted resource configuration in this home.
+    pub fn resources_path(&self) -> PathBuf {
+        self.0.join("resources.yaml")
     }
 
-    pub fn catalog_path(&self) -> PathBuf {
-        self.0.join("catalog.json")
-    }
-
-    pub fn bindings(&self) -> Result<Bindings> {
-        Bindings::from_file(&self.bindings_path())
+    /// Decode resources.yaml without activating providers.
+    pub fn resources(&self) -> Result<ResourceConfig> {
+        ResourceConfig::from_file(&self.resources_path())
     }
 
     pub fn load(&self) -> Result<Runtime> {
-        Runtime::load(&self.bindings_path())
+        Runtime::load(&self.resources_path())
     }
 }

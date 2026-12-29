@@ -9,7 +9,7 @@ import sys
 from examples.test import scenario_graph
 from examples.test.inventory import ROOT, DOMAINS, START, groups, plan
 from examples.test.contracts import verify
-from examples.test.run import check_bindings, select_groups
+from examples.test.run import check_resources, select_groups
 from examples.test.scenario_databases import (DOCKER_ONLY, NEO4J, check_tools, configuration, fixture_label,
                                               handle_termination, prerequisites, required)
 from .engine import build, explain, session, source
@@ -60,7 +60,7 @@ def setup(selection, args):
         check_tools(keys, True)
         return True, configuration(keys, interactive=not (args.all or args.group))
     if not args.all and sys.stdin.isatty():
-        print("External bindings for this selection: " + ", ".join(keys))
+        print("External resources for this selection: " + ", ".join(keys))
         if DOCKER_ONLY.intersection(keys):
             print("Neo4j, Redis and ClickHouse always use disposable Docker containers.")
             if DOCKER_ONLY.issuperset(keys):
@@ -197,7 +197,7 @@ def main():
                     cli = build(external)
                     built_for_local = not external
                 for domain in active:
-                    check_bindings(cli, domain)
+                    check_resources(cli, domain)
                 failed, quit_requested = run(cli, selection, external, configured, interactive)
                 if failed:
                     status = 1

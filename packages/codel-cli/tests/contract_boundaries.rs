@@ -33,7 +33,7 @@ fn invalid_first_parameter_stops_live_and_offline_before_other_reads() {
         )
         .unwrap();
     fs::write(
-        root.join("bindings.yaml"),
+        root.join("resources.yaml"),
         format!(
             r#"provider:
   - id: web
@@ -74,18 +74,6 @@ fn invalid_first_parameter_stops_live_and_offline_before_other_reads() {
         r#"{"as_of":100,"responses":{},"calls":[]}"#,
     )
     .unwrap();
-    cli(
-        root,
-        &[
-            "catalog",
-            "refresh",
-            "--bindings",
-            "bindings.yaml",
-            "--home",
-            root.to_str().unwrap(),
-        ],
-        true,
-    );
     for (i, expr) in ["1 / 0", "feature.cost"].iter().enumerate() {
         fs::write(
             root.join("registry.yaml"),
@@ -104,7 +92,13 @@ pipeline:
         let file = format!("{i}.json");
         let live = cli(
             root,
-            &["explain", "--bindings", "bindings.yaml", "--record", &file],
+            &[
+                "explain",
+                "--resources",
+                "resources.yaml",
+                "--record",
+                &file,
+            ],
             false,
         );
         assert_eq!(live["code"], "E_BINDING");
@@ -114,8 +108,8 @@ pipeline:
             &[
                 "execute",
                 "--offline",
-                "--catalog",
-                "catalog.json",
+                "--resources",
+                "resources.yaml",
                 "--fixture",
                 "fixtures.json",
             ],
@@ -129,8 +123,8 @@ pipeline:
                 "--offline",
                 "--record",
                 &file,
-                "--catalog",
-                "catalog.json",
+                "--resources",
+                "resources.yaml",
             ],
             false,
         );

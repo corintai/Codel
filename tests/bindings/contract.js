@@ -1,9 +1,18 @@
 const { Policy, Engine, checkSqlSchema, capabilities } = require(process.env.CODEL_TEST_INSTALLED ? '@corint/codel' : '../../packages/codel-sdk-typescript')
 const assert = require('node:assert/strict')
 {
-  const bindings = require('./devices.json')
+  const resources = require('./devices.json')
+  assert.throws(() => new Engine('.', { bindings: resources }), /use resources/)
+  assert.throws(() => new Engine('.', null), /expected engine options/)
+  for (const value of [undefined, null]) {
+    for (const cls of [Policy, Engine]) {
+      assert.throws(() => cls.withResources('.', value), /expected a resource path/)
+    }
+    assert.throws(() => new Engine('.', { resources: value }), /expected a resource path/)
+    assert.throws(() => checkSqlSchema(value), /expected a resource path/)
+  }
   for (const cls of [Policy, Engine]) {
-    const p = cls.withBindings('packages/codel-sdk-python/examples/runtime-home/policy', bindings)
+    const p = cls.withResources('packages/codel-sdk-python/examples/runtime-home/policy', resources)
     try {
       assert.equal(p.execute({ device: 'device-7' }, 0).outcome, 'REVIEW')
       assert.equal(capabilities().catalog_version, 12)
@@ -26,7 +35,7 @@ const assert = require('node:assert/strict')
       tape.observations.push({ ...tape.observations[0], response: { Ok: false } })
       assert.throws(() => p.simulate(tape, catalog), e =>
         e.diagnostic.code === 'E_INCOMPARABLE' && e.diagnostic.message.includes('ambiguous_observation'))
-      assert.deepEqual(catalog.lists.flagged_devices, bindings.provider[0].lists.flagged_devices)
+      assert.deepEqual(catalog.lists.flagged_devices, resources.provider[0].lists.flagged_devices)
     } finally { p.close() }
   }
 }
@@ -126,8 +135,8 @@ try {
 } finally { lostAck.close() }
 
 async function checkAsync() {
-  if (process.env.CODEL_SLOW_BINDINGS) {
-    const slow = Policy.withBindings('tests/policies/parallel-table', process.env.CODEL_SLOW_BINDINGS)
+  if (process.env.CODEL_SLOW_RESOURCES) {
+    const slow = Policy.withResources('tests/policies/parallel-table', process.env.CODEL_SLOW_RESOURCES)
     try {
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), 50)
@@ -135,11 +144,11 @@ async function checkAsync() {
       clearTimeout(timer)
     } finally { slow.close() }
   }
-  if (process.env.CODEL_TEST_BINDINGS) {
-    const { checked } = checkSqlSchema(process.env.CODEL_TEST_BINDINGS)
+  if (process.env.CODEL_TEST_RESOURCES) {
+    const { checked } = checkSqlSchema(process.env.CODEL_TEST_RESOURCES)
     assert.equal(checked.length, 1)
-    assert.deepEqual(checkSqlSchema(process.env.CODEL_TEST_BINDINGS, checked[0]).checked, checked)
-    const bound = Engine.withBindings('tests/bindings/runtime', process.env.CODEL_TEST_BINDINGS)
+    assert.deepEqual(checkSqlSchema(process.env.CODEL_TEST_RESOURCES, checked[0]).checked, checked)
+    const bound = Engine.withResources('tests/bindings/runtime', process.env.CODEL_TEST_RESOURCES)
     try {
       assert.equal(bound.reload(), bound.revision)
       const input = {user_id: 'alice'}

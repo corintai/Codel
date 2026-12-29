@@ -47,7 +47,7 @@ See [Action delivery](../domains/actions/design.md#request-identity).
 | Go | `Capabilities()` | `policy.Inspect(resource)` |
 
 Use the actual handle. Omit the resource to list identifiers (empty
-string in Go). These calls use the compiled snapshot. With managed Bindings,
+string in Go). These calls use the compiled snapshot. With managed resources,
 `inspect` resolves types, event time and field dependencies against the same
 snapshot's Catalog and returns its `catalog_revision`. Inspection is static
 and does not query providers. The engine
@@ -63,9 +63,13 @@ provider callback JSON reject duplicates recursively.
 The request `{"op":"spec"}` needs no handle or provider. Its `ok` object
 maps paths relative to `spec/` to the UTF-8 content bundled with the library.
 
-A `compile` request with `bindings` loads the [standard runtime](../runtime/README.md)
+A `compile` or `open` request with `resources` loads the [standard runtime](../runtime/README.md)
 before allocating a handle. Pass a trusted path or an in-memory JSON object
-and a null callback. The ABI never searches the policy directory for bindings.
+and a null callback. The ABI never searches the policy directory for resource files.
+For example, `{"op":"open","root":"policy","resources":"config/resources.yaml"}`
+loads a managed engine. Omit `resources` to compile or open without managed
+resources. For `compile`, `open` and `check_sql_schema`, both explicit
+`"resources": null` and the obsolete `bindings` key fail with `E_BINDING`.
 An object stays fixed across reloads. Request `catalog` to inspect the active
 [logical contract](../runtime/catalog.md#resource-catalog). On such handles `start` completes
 through the runtime and returns `result` directly. For cancellable calls,
@@ -88,8 +92,8 @@ Both yield null in the policy.
 | Operation | Input | Successful value |
 |---|---|---|
 | validate | source | Number of documents validated locally |
-| compile | root, optional entry and input filenames, optional trusted bindings path or JSON object | handle and revision |
-| check_sql_schema | trusted bindings path or object, optional provider_id | [Live SQL schema report](../runtime/connectors.md#check-sql-schemas) without a policy handle |
+| compile | root, optional entry and input filenames, optional `resources` path or JSON object | handle and revision |
+| check_sql_schema | trusted `resources` path or object, optional provider_id | [Live SQL schema report](../runtime/connectors.md#check-sql-schemas) without a policy handle |
 | catalog | managed handle | Resource Catalog and its revision |
 | open | Same inputs as compile, optional reload configuration | Reloadable engine handle and revision |
 | snapshot | handle | Independent fixed policy handle and revision |
@@ -160,7 +164,7 @@ the working directory of the host process.
 
 The `open`, `compile` and `snapshot` replies include `managed`, which is true
 when the handle uses the native runtime. For `open`, pass `host_provider: true`
-to use host callbacks. Native mode validates required bindings on each
+to use host callbacks. Native mode validates required resources on each
 reload. Callback mode rejects an explicit binding path or document.
 Both handle types support execution, recording and replay. Close each handle
 independently. A failed `reload` preserves the active snapshot. A concurrent

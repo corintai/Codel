@@ -1,3 +1,5 @@
+import { contractsView } from "./resourceFiles"
+import { stringify } from "yaml"
 import { formatJson } from "./request"
 
 // Every view uses the same authenticated, snapshot-scoped Rust API.
@@ -40,7 +42,10 @@ export async function api(path: string, options: RequestInit = {}) {
   }
   if (response.ok && route.startsWith("/api/v1/sets/")) {
     const { files, catalog } = await response.json()
-    if (catalog && !Object.hasOwn(files, "catalog.yaml")) files["catalog.yaml"] = JSON.stringify(catalog, null, 2)
+    // Offline exports only carry frozen contracts. Preserve any actual source verbatim.
+    if (catalog && !Object.hasOwn(files, "resources.yaml")) {
+      files[contractsView] = stringify(catalog)
+    }
     return Response.json(files)
   }
   return response

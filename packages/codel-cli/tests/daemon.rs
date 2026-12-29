@@ -201,14 +201,23 @@ fn replay_uses_the_callers_catalog_without_changing_the_cached_policy() {
     t.run(&["compile"]);
     let sub = t.root().join("client");
     fs::create_dir(&sub).unwrap();
-    let save_catalog = |description: &str| {
-        let bindings = json!({"provider":[{"type":"sql","driver":"sqlite","id":"data",
-            "path":"counts.sqlite","state_stores":{"counts":{
-                "description":description,"key_types":["STRING"],"value_types":["INTEGER"]}}}]});
-        let cat = codel::Bindings::from_value(&bindings).unwrap().catalog();
-        fs::write(sub.join("snapshot.json"), serde_json::to_vec(&cat).unwrap()).unwrap();
+    let save_resources = |description: &str| {
+        let resources = format!(
+            "provider:
+  - id: data
+    type: sql
+    driver: sqlite
+    path: counts.sqlite
+    state_stores:
+      counts:
+        description: {description}
+        key_types: [STRING]
+        value_types: [INTEGER]
+"
+        );
+        fs::write(sub.join("resources.yaml"), resources).unwrap();
     };
-    save_catalog("Original");
+    save_resources("Original");
     fs::write(
         sub.join("fixture.json"),
         r#"{"as_of":10,"calls":[],"responses":{}}"#,
@@ -222,8 +231,8 @@ fn replay_uses_the_callers_catalog_without_changing_the_cached_policy() {
                     cmd,
                     "-p",
                     "..",
-                    "--catalog",
-                    "snapshot.json",
+                    "--resources",
+                    "resources.yaml",
                     "--record",
                     "row.json",
                 ])
@@ -235,7 +244,7 @@ fn replay_uses_the_callers_catalog_without_changing_the_cached_policy() {
     let replay = invoke_client("replay", &["--evidence"], true);
     assert_eq!(saved["catalog_revision"], replay["catalog_revision"]);
     assert_eq!(replay["result"]["outcome"], "PASS");
-    save_catalog("Different");
+    save_resources("Different");
     assert_eq!(invoke_client("replay", &[], false)["code"], "E_REPLAY");
     assert!(t.run(&["explain"]).get("catalog_revision").is_none());
 }
@@ -278,10 +287,10 @@ fn runtime_changes_are_checked_separately_from_policy_and_fixtures() {
     let example =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../codel-sdk-python/examples/runtime-home");
     let p = example.join("policy");
-    let bindings = t.root().join("runtime/bindings.yaml");
-    fs::create_dir(bindings.parent().unwrap()).unwrap();
-    let original = fs::read_to_string(example.join("config/bindings.yaml")).unwrap();
-    fs::write(&bindings, &original).unwrap();
+    let resources = t.root().join("runtime/resources.yaml");
+    fs::create_dir(resources.parent().unwrap()).unwrap();
+    let original = fs::read_to_string(example.join("config/resources.yaml")).unwrap();
+    fs::write(&resources, &original).unwrap();
     let run = || {
         invoke(
             t.cli().current_dir(&p).args(["execute", "--with-revision"]),
@@ -290,10 +299,10 @@ fn runtime_changes_are_checked_separately_from_policy_and_fixtures() {
     };
     let first = run();
     assert_eq!(first["result"]["outcome"], "REVIEW");
-    fs::write(&bindings, "invalid: [").unwrap();
+    fs::write(&resources, "invalid: [").unwrap();
     invoke(t.cli().current_dir(&p).arg("execute"), false);
     invoke(t.cli().current_dir(&p).arg("test"), true);
-    fs::write(&bindings, original.replace("[device-7]", "[]")).unwrap();
+    fs::write(&resources, original.replace("[device-7]", "[]")).unwrap();
     let second = run();
     assert_eq!(second["result"]["outcome"], "PASS");
     assert_eq!(second["revision"], first["revision"]);

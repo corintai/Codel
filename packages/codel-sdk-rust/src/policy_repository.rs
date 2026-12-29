@@ -1,5 +1,5 @@
 //! Discovery and offline integrity checks for one policy repository.
-use crate::{err, Bindings, Error, Policy, Result};
+use crate::{err, strict_json, Error, Policy, ResourceCatalog, ResourceConfig, Result};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -17,7 +17,7 @@ pub struct PolicyRepository {
 pub struct PolicySetPaths {
     pub directory: PathBuf,
     pub entry: String,
-    pub bindings: Option<PathBuf>,
+    pub resources: Option<PathBuf>,
     pub config: PathBuf,
     pub tests: PathBuf,
 }
@@ -106,8 +106,8 @@ impl PolicyRepository {
         Ok(path)
     }
 
-    /// Return the expected location even if a binding has yet to be created.
-    pub fn bindings_path(directory: &Path) -> Result<PathBuf> {
+    /// Return the expected location even if the resource file has yet to be created.
+    pub fn resources_path(directory: &Path) -> Result<PathBuf> {
         let parent = directory
             .parent()
             .filter(|p| p.ends_with("policies"))
@@ -116,7 +116,7 @@ impl PolicyRepository {
         let id = directory
             .file_name()
             .ok_or_else(|| invalid(directory, "missing policy name"))?;
-        Ok(parent.join("config").join(id).join("bindings.yaml"))
+        Ok(parent.join("config").join(id).join("resources.yaml"))
     }
 
     /// Validate every policy and local resource catalog without connecting to providers.
@@ -138,12 +138,12 @@ impl PolicyRepository {
                     "expected a policy set directory with a valid identifier",
                 ));
             }
-            for misplaced in ["bindings.yaml", "cases.json"] {
+            for misplaced in ["resources.yaml", "bindings.yaml", "cases.json"] {
                 let path = directory.join(misplaced);
                 if path.try_exists().map_err(|e| invalid(&path, e))? {
                     return Err(invalid(
                         &path,
-                        "store bindings under config and cases under test",
+                        "store resources under config and cases under test",
                     ));
                 }
             }
@@ -157,21 +157,33 @@ impl PolicyRepository {
                     return Err(invalid(dir, "expected directory"));
                 }
             }
-            let binding = Self::bindings_path(&directory)?;
-            if binding.exists() {
-                let data = document(&binding)?;
-                let catalog = Bindings::from_yaml(&data)
-                    .map_err(|_| invalid(&binding, "invalid resource bindings"))?
+            let resource_path = Self::resources_path(&directory)?;
+            let legacy = resource_path.with_file_name("bindings.yaml");
+            if legacy.try_exists().map_err(|e| invalid(&legacy, e))? {
+                return Err(invalid(&legacy, "migrate bindings.yaml to resources.yaml"));
+            }
+            if resource_path.exists() {
+                let data = document(&resource_path)?;
+                let catalog = ResourceConfig::from_yaml(&data)
+                    .map_err(|_| invalid(&resource_path, "invalid resource configuration"))?
                     .catalog();
                 policy
                     .check_catalog(&catalog)
-                    .map_err(|e| invalid(&binding, e))?;
+                    .map_err(|e| invalid(&resource_path, e))?;
             }
             let cases = test.join("cases.json");
             if cases.exists() {
                 let data = document(&cases)?;
-                let doc: serde_json::Value =
-                    serde_json::from_slice(&data).map_err(|e| invalid(&cases, e))?;
+                let mut doc: serde_json::Value =
+                    strict_json(&data).map_err(|e| invalid(&cases, e))?;
+                // Frozen cases must be valid independently of any local provider configuration.
+                if let Some(contracts) = doc.get_mut("resource_contracts") {
+                    let catalog = ResourceCatalog::try_from(contracts.take())
+                        .map_err(|e| invalid(&cases, format!("resource_contracts: {e}")))?;
+                    policy
+                        .check_catalog(&catalog)
+                        .map_err(|e| invalid(&cases, format!("resource_contracts: {e}")))?;
+                }
                 if !doc["groups"].as_array().is_some_and(|groups| {
                     !groups.is_empty()
                         && groups.iter().all(|g| {
@@ -190,7 +202,7 @@ impl PolicyRepository {
                 PolicySetPaths {
                     directory,
                     entry: entry.into(),
-                    bindings: binding.is_file().then_some(binding),
+                    resources: resource_path.is_file().then_some(resource_path),
                     config,
                     tests: test,
                 },

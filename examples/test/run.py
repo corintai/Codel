@@ -67,11 +67,11 @@ def select_groups(suite, names, case=None):
     return [dict(selected[0], examples=steps[:positions[0] + 1])]
 
 
-def check_bindings(cli, domain):
+def check_resources(cli, domain):
     """Validate fixture declarations using Codel's own decoder before creating resources."""
-    path = bindings(domain)
+    path = resources_path(domain)
     plan = json.loads(subprocess.check_output(
-        [cli, "catalog", "check", "--plan", "--bindings", path, "--no-daemon"]))
+        [cli, "catalog", "check", "--plan", "--resources", path, "--no-daemon"]))
     suite = groups(domain)
     found = {g["pipeline"]: set() for g in suite}
     for endpoint in plan["endpoints"]:
@@ -104,16 +104,16 @@ def check_bindings(cli, domain):
         pipeline = group["pipeline"]
         mismatch = found[pipeline] ^ set(db.required([group]))
         if mismatch:
-            raise ValueError(f"{domain}/{pipeline}: cases.json and bindings.yaml disagree on {sorted(mismatch)}.")
+            raise ValueError(f"{domain}/{pipeline}: cases.json and resources.yaml disagree on {sorted(mismatch)}.")
 
 
-def bindings(domain):
-    return str(ROOT / "config" / domain / "bindings.yaml")
+def resources_path(domain):
+    return str(ROOT / "config" / domain / "resources.yaml")
 
 
 def policy_command(cli, command, domain):
     return [cli, command, "--policy", str(ROOT / "policies" / domain),
-            "--bindings", bindings(domain)]
+            "--resources", resources_path(domain)]
 
 
 def run(args, policy, tmp, env, suite, graph=None):
@@ -126,7 +126,7 @@ def run(args, policy, tmp, env, suite, graph=None):
     # Verify the actual providers in use, including aliases not read by a request.
     sql = [key for key in db.required(suite) if key not in (db.NEO4J, db.REDIS)]
     checks = ["scenario_sqlite"] + [db.PROVIDERS[key] for key in sql if key in env]
-    catalog = [args.codel, "catalog", "check", "--bindings", bindings(policy.name)]
+    catalog = [args.codel, "catalog", "check", "--resources", resources_path(policy.name)]
     if not args.group and len(checks) == 1 + len(sql):
         checked = json.loads(subprocess.check_output(catalog, env=env))["checked"]
     else:
@@ -236,7 +236,7 @@ def main(docker=False):
         needs_graph = external and db.NEO4J in selected
         keys = [key for key in selected if key != db.NEO4J] if external else []
         for domain in domains:
-            check_bindings(args.codel, domain)
+            check_resources(args.codel, domain)
         db.check_tools(keys + ([db.NEO4J] if needs_graph else []), args.configured)
         configured = db.configuration(keys, interactive=True) if args.configured else None
         with db.handle_termination(), tempfile.TemporaryDirectory(prefix="codel-examples-") as tmp, \

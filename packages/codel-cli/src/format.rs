@@ -13,8 +13,7 @@ use yaml_rust2::{
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
     Root,
-    Catalog,
-    Bindings,
+    ResourceConfig,
     Provider,
     Assets,
     Contract,
@@ -41,10 +40,10 @@ impl Section {
             (Root, "registry") => Entries,
             (Root, "rule") => CompactResource,
             (Resource | CompactResource | Entry, "when") | (Guard, "all" | "any" | "not") => Guard,
-            (Bindings, "provider") => Provider,
-            (Bindings | Catalog, "destinations") => Assets,
+            (ResourceConfig, "provider") => Provider,
+            (ResourceConfig, "destinations") => Assets,
             (
-                Catalog | Provider,
+                Provider,
                 "feature_sources" | "lists" | "models" | "graphs" | "services" | "state_stores",
             ) => Assets,
             (Assets | Contract | Provider, _) => Contract,
@@ -72,7 +71,6 @@ impl Section {
         use Section::*;
         match self {
             Root => !matches!(key, "name" | "description" | "version"),
-            Catalog => key != "revision",
             Assets => true,
             Resource => matches!(
                 key,
@@ -152,9 +150,6 @@ impl Layout {
                         break;
                     };
                     let child = section.child(&key);
-                    if section == Catalog {
-                        self.runtime.root_key(&key, pos.line() - 1);
-                    }
                     if matches!(section, Provider | Contract) && key == "description" {
                         self.runtime.description(pos, parser.peek().ok()?);
                     }
@@ -164,7 +159,6 @@ impl Layout {
                     if section == Provider && previous_assets && child == Assets {
                         self.gaps.insert(pos.line() - 1);
                     } else if (!first && matches!(section, CompactResource | Provider))
-                        || (section == Catalog && key == "revision")
                         || (section == Assets && first)
                         || (section == Contract && !first)
                         || (identity && previous_identity)
@@ -234,10 +228,7 @@ impl Layout {
             }
             _ => return Some(()),
         }
-        if !matches!(
-            section,
-            Root | Other | Guard | Catalog | Bindings | Contract
-        ) {
+        if !matches!(section, Root | Other | Guard | ResourceConfig | Contract) {
             self.expand.insert(start.line() - 1);
         }
         Some(())

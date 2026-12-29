@@ -19,7 +19,9 @@ pub struct Set {
     pub groups: Vec<V>,
     pub records: Files,
     pub fixture: Option<V>,
-    pub binding: Option<(PathBuf, V)>,
+    // Keep the original YAML out of editable policy files and replay exports.
+    pub resource_source: Option<String>,
+    pub resource_config: Option<(PathBuf, V)>,
     display: V,
 }
 
@@ -35,11 +37,11 @@ impl Project {
                 "hasFixture":set.fixture.is_some(),"entry":set.entry,"input":set.input,"revision":set.policy.revision(),
                 "catalogRevision":set.catalog.as_ref().map(ResourceCatalog::revision)});
             let bytes = serde_json::to_vec(&(&domain, &set.files, &set.records, &set.fixture))?;
-            size += bytes.len();
+            size += bytes.len() + set.resource_source.as_ref().map_or(0, String::len);
             ensure!(size <= 64 << 20, "project exceeds 64 MiB");
             digest.update(bytes);
-            if let Some((_, doc)) = &set.binding {
-                digest.update(serde_json::to_vec(doc)?);
+            if let Some(source) = &set.resource_source {
+                digest.update(source.as_bytes());
             }
             domains.push(domain);
         }
@@ -63,44 +65,52 @@ impl Set {
         compile(files, &self.entry, &self.input, self.catalog.as_ref())
     }
 
-    pub fn load(paths: &codel::PolicySetPaths, options: &Options) -> Result<Self> {
+    pub fn load(
+        paths: &codel::PolicySetPaths,
+        options: &Options,
+        embedded: Option<String>,
+    ) -> Result<Self> {
         let input = options.input.as_deref().unwrap_or("input-schema.yaml");
         let entry = &paths.entry;
         let mut files = codel::resolve_for_format(&paths.directory, entry)?;
         ensure!(
-            !files.contains_key("bindings.yaml") && input != "bindings.yaml",
-            "bindings cannot be served as policy files"
+            ["resources.yaml", "bindings.yaml"]
+                .iter()
+                .all(|&name| !files.contains_key(name) && input != name),
+            "resource configuration cannot be served as a policy file"
         );
         ensure!(!files.contains_key(input), "input schema overlaps policy");
         files.insert(input.into(), codel::read_source(&paths.directory, input)?);
-        let cat = paths.config.join("catalog.json");
-        let mut catalog = read(
-            options.catalog.as_ref().unwrap_or(&cat),
-            options.catalog.is_some(),
-        )?
-        .map(|b| ResourceCatalog::from_json(&b))
-        .transpose()?;
-        let mut binding = None;
-        if let Some(path) = &paths.bindings {
-            let doc = codel::Bindings::decode_yaml(&read(path, true)?.unwrap())?;
-            let projection = codel::Bindings::from_value(&doc)?.catalog();
-            binding = Some((path.parent().unwrap_or(Path::new(".")).to_owned(), doc));
-            ensure!(
-                catalog
-                    .as_ref()
-                    .is_none_or(|c| c.revision() == projection.revision()),
-                "catalog.json conflicts with bindings.yaml"
-            );
-            catalog = Some(projection);
-        }
+        let tests = &paths.tests;
+        let cases = read(&tests.join("cases.json"), false)?;
+        let mut suite = cases.as_deref().map(codel::strict_json::<V>).transpose()?;
+        let resource_source = match &paths.resources {
+            Some(path) => Some(String::from_utf8(read(path, true)?.unwrap())?),
+            None => embedded,
+        };
+        let mut resource_config = None;
+        let catalog = if let Some(source) = &resource_source {
+            let doc = codel::ResourceConfig::decode_yaml(source.as_bytes())?;
+            let projection = codel::ResourceConfig::from_value(&doc)?.catalog();
+            if let Some(path) = &paths.resources {
+                // Offline action planning also needs the routing map.
+                resource_config = Some((path.parent().unwrap_or(Path::new(".")).to_owned(), doc));
+            }
+            Some(projection)
+        } else {
+            suite
+                .as_mut()
+                .and_then(V::as_object_mut)
+                .and_then(|doc| doc.remove("resource_contracts"))
+                .map(ResourceCatalog::try_from)
+                .transpose()?
+        };
         let policy = compile(&files, entry, input, catalog.as_ref())?;
         let mut pipelines: BTreeSet<_> = policy
             .resources("pipeline")
             .map(|(id, _)| id.clone())
             .collect();
         let first = pipelines.first().context("no pipeline")?.clone();
-        let tests = &paths.tests;
-        let cases = read(&tests.join("cases.json"), false)?;
         let fixture = {
             read(
                 options
@@ -117,7 +127,7 @@ impl Set {
         };
         let mut display = V::Null;
         let mut groups = if let Some(raw) = &cases {
-            let mut doc: V = codel::strict_json(raw)?;
+            let mut doc = suite.take().context("missing cases")?;
             ensure!(doc.is_object(), "invalid cases.json");
             display = doc["display"].take();
             let rows = doc["groups"]
@@ -237,7 +247,8 @@ impl Set {
             groups,
             records,
             fixture,
-            binding,
+            resource_source,
+            resource_config,
             display,
         })
     }

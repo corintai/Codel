@@ -136,7 +136,8 @@ async function main() {
       transformIndexHtml: html => html.replace("../assets/brand/", "/@fs/" + normalizePath(brand) + "/"),
     }],
     server: {
-      host: "127.0.0.1", port: 5173, cors: false,
+      host: "127.0.0.1", port: 3200, cors: false,
+      strictPort: process.argv.includes("--strict-port"),
       open: process.argv.includes("--no-open") ? false : link,
       fs: { allow: [root, brand] },
       proxy: {

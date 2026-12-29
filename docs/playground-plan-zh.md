@@ -6,7 +6,7 @@
 
 以下保留最初的设计目标和实施前的验证结果。当前命令见 [CLI 指南](cli/README.md#offline-playground)。内置包已录制 118 条用例。内置场景默认实时模拟，按用例选择本地执行或 Docker。点击**回放用例**使用录制数据，点击**运行历史**中的**回放**复现当时的决策。启动时指定 `--offline` 可禁用实时模拟。
 
-维护示例时先更新公开 Catalog，运行 `python3 scripts/bundle_playground.py` 和 `cargo build -p codel-cli --features all-connectors` 将当前示例嵌入 CLI。再运行 `python3 -m scripts.record_playground --docker`，使用本地测试依赖重新录制并逐条检查回放。审查合成数据后执行 `npm --prefix web ci`、`npm --prefix web run build` 和 `python3 scripts/bundle_playground.py`。提交源文件、公开 Catalog、记录和 CLI 资源包。使用 `python3 scripts/bundle_playground.py --check` 检查一致性，使用 `python3 scripts/check_playground.py --cli target/debug/codel` 验证独立命令。
+维护示例时先更新 `resources.yaml`，运行 `python3 scripts/bundle_playground.py` 和 `cargo build -p codel-cli --features all-connectors` 将当前示例嵌入 CLI。再运行 `python3 -m scripts.record_playground --docker`，使用本地测试依赖重新录制并逐条检查回放。审查合成数据后执行 `npm --prefix web ci`、`npm --prefix web run build` 和 `python3 scripts/bundle_playground.py`。提交源文件、公开 Catalog、记录和 CLI 资源包。使用 `python3 scripts/bundle_playground.py --check` 检查一致性，使用 `python3 scripts/check_playground.py --cli target/debug/codel` 验证独立命令。
 
 ## 1. 用户体验
 
@@ -26,7 +26,7 @@
 | `codel playground --export-examples ./my-lab` | 将内置的离线示例仓库复制到新目录或空目录后退出，不启动服务 |
 | `codel playground --port 0 --no-open` | 由系统分配端口，只打印地址，适合测试和无图形环境 |
 
-四个显式来源选项互斥。导出与服务参数互斥。单策略允许沿用 `--entry`、`--input`、`--catalog` 和 `--fixture` 进行显式选择。CLI 接收的项目路径相对于调用目录解析，浏览器不能提交服务器文件路径。
+四个显式来源选项互斥。导出与服务参数互斥。单策略允许沿用 `--entry`、`--input`、`--resources` 和 `--fixture` 进行显式选择。CLI 接收的项目路径相对于调用目录解析，浏览器不能提交服务器文件路径。
 
 | 当前目录内容 | 无参数时的处理 |
 | --- | --- |
@@ -36,7 +36,7 @@
 | 有项目结构但不完整，或显式路径无效 | 显示具体错误，保留诊断，不回退到示例 |
 | 没有上述项目特征 | 内置示例，终端和页面均标明来源 |
 
-自动发现不向上查找、不扫描任意子目录。Codel 源码仓库根目录中的 `examples/` 也遵循显式路径规则。默认监听 `127.0.0.1:3200`，默认端口忙时由系统分配空闲端口。显式指定的非零端口忙时返回错误。监听成功后打印实际地址并尝试打开浏览器，打开失败仍保持服务。Ctrl+C 停止接收请求、取消任务、清理临时文件。参数错误退出 2，项目或启动错误退出 1。
+自动发现不向上查找、不扫描任意子目录。Codel 源码仓库根目录中的 `examples/` 也遵循显式路径规则。默认监听 `127.0.0.1:3220`，默认端口忙时由系统分配空闲端口。显式指定的非零端口忙时返回错误。监听成功后打印实际地址并尝试打开浏览器，打开失败仍保持服务。Ctrl+C 停止接收请求、取消任务、清理临时文件。参数错误退出 2，项目或启动错误退出 1。
 
 ### 三条首发旅程
 
@@ -64,7 +64,7 @@
 | 输入契约 | 沿用 CLI 的 `input-schema.yaml` 及显式参数 | `policies/<id>/input-schema.yaml` |
 | 默认请求与预期 | `request.json`、`expected.json` | `test/<id>/request.json`、`expected.json` |
 | 测试用例 | `cases.json`、`fixtures.json` | `test/<id>/cases.json`、`fixtures.json` |
-| 资源目录 | `catalog.json` 或指定的 Catalog | `config/<id>/catalog.json`，缺失时可从现有绑定离线投影 |
+| 资源配置 | `--resources FILE` | `config/<id>/resources.yaml`，离线导出包可使用公开快照 |
 | 每条用例的可选记录（新增约定） | `records/<case-id>.json` | `test/<id>/records/<case-id>.json` |
 
 **示例仓库的形状**。团队可以使用任意符合现有规则的策略集 ID。
@@ -75,7 +75,7 @@ my-lab/
 │   ├── registry.yaml
 │   ├── input-schema.yaml
 │   └── pipelines/review.yaml
-├── config/loan/catalog.json
+├── config/loan/resources.yaml
 └── test/loan/
     ├── cases.json
     └── records/at-limit.json
@@ -86,13 +86,13 @@ my-lab/
 1. 固定根目录，校验入口、路径、文件类型和大小。仓库模式沿用 SDK 的完整校验。单策略只读取入口、实际导入文件、输入契约和约定的测试文件。工作目录内的其他文件不提供下载。
 2. 从编译结果和 `inspect` 建立资源索引，包含没有测试的 Pipeline。Registry 决定实际路由。选择某条用例不会绕过 Registry，修改请求后若命中另一条 Pipeline，展示真实命中路径。
 3. 有 `cases.json` 时以 `groups[].examples[]` 为命名用例。没有时，沿用 `codel test` 的默认请求、对应预期、数组和 fixture 命名变体。不要把同目录两套来源重复展开。缺少请求时提供空白编辑器。缺少预期时标为「未设预期」，不得显示通过。
-4. 复用现有 Registry、Catalog、fixture、Record 解析和重复键检查。绑定文件只在服务端读取以离线投影公开 Catalog，不解析实际端点。若显式快照与本地绑定投影不一致，先提示版本冲突，不静默切换。资源声明不等于运行所需的响应。
+4. 复用现有 Registry、Catalog、fixture、Record 解析和重复键检查。浏览器只读展示内置示例和本地项目的资源文件原文，不展开环境变量。文件中的明文值在页面上可见，敏感信息请使用环境变量占位符。导出的离线示例从 `cases.json` 读取公开契约，回放包从 `scenario.json` 自动加载冻结的公开契约。资源声明不等于运行所需的响应。
 5. 用例身份以策略集、组、用例 ID 组合。仅对安全且在该策略集内唯一的显式用例 ID 自动关联同名 Record，重名时要求消除歧义。没有 ID 的旧用例可按组与顺序显示，不自动拼接磁盘路径。Record 必须核对策略版本、Catalog 版本、请求、时间及回放结果。未匹配时标明原因，不能据此显示测试通过。
 6. 生成不可变快照，区分策略版本、Catalog 版本和覆盖所有输入文件的项目快照 ID。刷新时先在后台构建完整新快照，校验成功再一次性切换。磁盘改动后保留未导出的草稿并提示冲突，禁止用旧草稿覆盖新版本。
 
 前端接收项目、策略集、资源、场景、用例、可用能力和诊断。官方的图标、排序、双语标题及提示可作为可选展示数据随项目分发。缺失时回退到策略名称、用例名和 ID。用户恰好用了同名 ID 也不能收到官方业务说明。
 
-**工作树与内置示例如何保持一致**。录制工具把审核过的合成记录写在 `examples/test/<id>/records/`，公开 Catalog 放在 `examples/config/<id>/catalog.json`，与策略一起版本管理。打包从这里取同一份数据。CI 发现策略或 Catalog 改动使记录失效时，要求更新受影响用例。打开本地仓库时不会按名称从内置包借用缺失的记录。用户修改了策略后可以显式选用旧记录作为比较基线，不能将它当成新版本的通过凭证。
+**工作树与内置示例如何保持一致**。录制工具把审核过的合成记录写在 `examples/test/<id>/records/`，资源只维护 `examples/config/<id>/resources.yaml`。引擎加载时在内存中生成 Catalog，浏览器只读展示 `resources.yaml` 原文。显式导出离线示例时才写入公开快照。CI 发现策略或 Catalog 改动使记录失效时，要求更新受影响用例。打开本地仓库时不会按名称从内置包借用缺失的记录。用户修改了策略后可以显式选用旧记录作为比较基线，不能将它当成新版本的通过凭证。
 
 ## 3. 执行语义和界面
 
@@ -119,7 +119,7 @@ my-lab/
 
 | 位置（拟议） | 职责 |
 | --- | --- |
-| `packages/codel-cli/src/main.rs` | 注册子命令，在默认运行目录、守护进程与在线 Bindings 解析前分流 |
+| `packages/codel-cli/src/main.rs` | 注册子命令，在默认运行目录、守护进程与在线资源配置解析前分流 |
 | `packages/codel-cli/src/playground/source.rs` | 选择项目来源、展开内置包、按单策略或仓库得到统一路径列表 |
 | `playground/project.rs` | 编译和索引、关联用例与证据、快照、重载、能力声明 |
 | `playground/runner.rs` | 调用已有 Rust SDK 和提取出的 CLI 离线函数，复用严格解析、验证、比较和回放 |
@@ -136,7 +136,7 @@ my-lab/
 | 接口 | 主要内容 |
 | --- | --- |
 | `GET /api/v1/project` | API 版本、来源、快照 ID、策略集、场景、样例、可用操作和诊断 |
-| `GET /api/v1/sets/{id}` | 资源索引、允许查看的源文件及公开 Catalog，绝不返回原始绑定 |
+| `GET /api/v1/sets/{id}` | 资源索引、策略源文件、可用的资源文件原文及公开 Catalog |
 | `POST /api/v1/run` | 快照 ID、策略集 ID、可选用例、请求原文、临时草稿、数据方式。返回运行 ID、决策、Trace、校验与诊断 |
 | `POST /api/v1/compare` | 引用当前会话的基线运行 ID 和候选改动。返回可比性、差异和缺失证据 |
 | `POST /api/v1/export` | 按运行 ID、草稿版本和导出种类生成下载文件 |

@@ -1,3 +1,4 @@
+import { contractsView, isResourceView } from "./resourceFiles"
 import { api, offline } from "./api"
 import { ReloadProject } from "./Offline"
 import { PolicyEdit } from "./PolicyEdit"
@@ -9,7 +10,7 @@ import { formatDateTime } from "./utils/dateTimeFormat"
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, Database, FileCode2,
-  Folder, FolderOpen, Link2, PanelLeft, Play, RefreshCw, X,
+  Folder, FolderOpen, FoldVertical, Link2, PanelLeft, Play, RefreshCw, UnfoldVertical, X,
 } from "lucide-react"
 import { Reference, referenceTopic } from "./reference"
 import { PolicyContext } from "./links"
@@ -72,7 +73,7 @@ function Directory({ index, current, select }: {
           </button>}
           {expanded && paths.map(path => <button className={dir ? "nested" : ""} title={path} key={path}
             onClick={() => openFile(path)} aria-current={path === current ? "page" : undefined}>
-            {path === "bindings.yaml" || path === "catalog.yaml" ? <Database/> : <FileCode2/>}
+            {isResourceView(path) ? <Database/> : <FileCode2/>}
             <span>{path.split("/").at(-1)}</span>
           </button>)}
         </div>
@@ -117,9 +118,10 @@ function Sample({ table, close }: { table: string; close: () => void }) {
   </div>
 }
 
-function SourceView({ index, file, current, jump, references, preview, request }: {
+function SourceView({ index, file, current, jump, references, preview, request, folded, toggle }: {
   index: PolicyIndex; file: FileInfo; current: Visit; jump: (where: Place, origin?: Token) => void
   references: (symbol: string) => void; preview: (name: string) => void; request?: unknown
+  folded: ReadonlySet<number>; toggle: (line: number) => void
 }) {
   const { t } = useLabels()
   const host = useRef<HTMLDivElement>(null)
@@ -133,18 +135,21 @@ function SourceView({ index, file, current, jump, references, preview, request }
       return { text, offset, tokens }
     })
   }, [file])
-  // The parent calls showModal in a layout effect. Wait for its real height.
+  // Wait for the dialog to open and for navigation to reveal any folded ancestors.
   useEffect(() => {
-    const pane = host.current!
-    pane.focus({ preventScroll: true })
-    const selected = pane.querySelector<HTMLElement>(".located")
-    pane.scrollTop = current.scroll ?? Math.max(0, (selected?.offsetTop ?? 0) - pane.clientHeight * 0.3)
+    const frame = requestAnimationFrame(() => {
+      const pane = host.current!
+      pane.focus({ preventScroll: true })
+      const selected = pane.querySelector<HTMLElement>(".located")
+      pane.scrollTop = current.scroll ?? Math.max(0, (selected?.offsetTop ?? 0) - pane.clientHeight * 0.3)
+    })
+    return () => cancelAnimationFrame(frame)
   }, [current, file])
 
   function render(token: Token) {
     const { offset, end, symbol, target, sample } = token
     const value = file.source.slice(offset, end)
-    const link = target ?? (symbol && index.symbols.has("binding." + symbol) ? "binding." + symbol : undefined)
+    const link = target
     const destination = link && index.symbols.get(link)
     const uses = symbol && index.refs.get(symbol)
     const title = destination && link.startsWith("row.pipeline.")
@@ -162,12 +167,23 @@ function SourceView({ index, file, current, jump, references, preview, request }
         onClick={() => references(symbol!)}><Link2 size={11}/>{uses.length}</button>}
     </span>
   }
+  let hiddenThrough = 0
   return <div ref={host} className="source-scroll" tabIndex={0} aria-label={t("YAML source", "YAML 源码")}>
     {lines.map(({ text, offset, tokens }, i) => {
+      const line = i + 1
+      if (line <= hiddenThrough) return null
+      const last = file.folds.get(line)
+      const collapsed = last !== undefined && folded.has(line)
+      if (collapsed) hiddenThrough = last
+      const label = !last ? "" : collapsed ? t(`Expand lines ${line}–${last}`, `展开第 ${line}–${last} 行`)
+        : t(`Collapse lines ${line}–${last}`, `折叠第 ${line}–${last} 行`)
       let end = offset
       const highlight = current.offset >= offset && current.offset <= offset + text.length
       return <div key={offset} className={"code-line" + (highlight ? " located" : "")}>
-        <span className="line-number">{i + 1}</span>
+        <span className="line-number">{line}
+          {last && <button className="fold-toggle" aria-expanded={!collapsed} aria-label={label}
+            title={label} onClick={() => toggle(line)}>{collapsed ? <ChevronRight/> : <ChevronDown/>}</button>}
+        </span>
         <code className={text.trimStart().startsWith("#") ? "comment" : ""}>
           {tokens.flatMap(token => {
             if (token.end > offset + text.length || token.offset < end) return []
@@ -176,6 +192,8 @@ function SourceView({ index, file, current, jump, references, preview, request }
             return [before, render(token)]
           })}
           {text.slice(end - offset)}
+          {collapsed && <button className="fold-summary" title={label}
+            onClick={() => toggle(line)}>… {t(last === line + 1 ? "1 line" : `${last - line} lines`, `${last - line} 行`)}</button>}
         </code>
       </div>
     })}
@@ -216,6 +234,32 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
     }
   }, [visit, current])
   const file = current && index?.files.get(current.file)
+  const [folds, setFolds] = useState(new Map<string, Set<number>>())
+  const folded = (current && folds.get(current.file)) ?? new Set<number>()
+  function setFolded(lines: Set<number>) {
+    if (current) setFolds(prev => new Map(prev).set(current.file, lines))
+  }
+  function toggleFold(line: number) {
+    const next = new Set(folded)
+    if (!next.delete(line)) next.add(line)
+    setFolded(next)
+  }
+  useLayoutEffect(() => setFolds(new Map()), [index])
+  useLayoutEffect(() => {
+    if (!file || !current) return
+    const line = lineNumber(file, current)
+    // A symbol jump should expose its definition. Opening a file keeps its first block folded.
+    setFolds(prev => {
+      const old = prev.get(current.file)
+      if (!old?.size) return prev
+      const next = new Set(old)
+      for (const start of old) {
+        const end = file.folds.get(start)
+        if (end && line <= end && (start < line || (start === line && current.end > current.offset))) next.delete(start)
+      }
+      return next.size === old.size ? prev : new Map(prev).set(current.file, next)
+    })
+  }, [file, current])
   const scenario = domain.groups.find(s => s.source === current?.file)
   const incoming = useMemo(() => {
     if (!index || !current) return []
@@ -278,7 +322,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
     return () => window.removeEventListener("keydown", navigateByKey)
   }, [history, position])
   const treeLabel = visible ? t("Hide files", "隐藏目录") : t("Show files", "显示目录")
-  const version = file?.source.match(/^revision: (.+)$/m)?.[1]
+  const version = isResourceView(current?.file) ? domain.catalogRevision : undefined
   const isEditing = !!tryDraft && editing === current?.file
   return <DesignDialog className="source-drawer" dialogRef={dialog} close={close}
     title={t("Policy explorer", "策略浏览器") + " · " + domainName(domain)} style={{ width }}>
@@ -300,7 +344,13 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
           <DesignIconButton label={t("Back", "返回上一处")} disabled={position === 0} onClick={() => move(-1)}><ArrowLeft/></DesignIconButton>
           <DesignIconButton label={t("Forward", "前进")} disabled={position >= history.length - 1} onClick={() => move(1)}><ArrowRight/></DesignIconButton>
           <code title={current.file}>{current.file}</code>
-          {tryDraft && !isEditing && !["bindings.yaml", "catalog.yaml"].includes(current.file) && <DesignButton disabled={busy}
+          {!isEditing && file.folds.size > 0 && <>
+            <DesignIconButton label={t("Collapse all", "全部折叠")} disabled={folded.size === file.folds.size}
+              onClick={() => setFolded(new Set(file.folds.keys()))}><FoldVertical/></DesignIconButton>
+            <DesignIconButton label={t("Expand all", "全部展开")} disabled={!folded.size}
+              onClick={() => setFolded(new Set())}><UnfoldVertical/></DesignIconButton>
+          </>}
+          {tryDraft && !isEditing && !isResourceView(current.file) && <DesignButton disabled={busy}
             onClick={() => edit(current.file)}>{t("Edit", "编辑")}</DesignButton>}
           <DesignIconButton label={t("Find references", "查看引用")} disabled={!incoming.length} aria-expanded={!!backlinks}
             onClick={() => change({ references: backlinks ? "" : "*", sample: undefined })}><Link2/>{incoming.length}</DesignIconButton>
@@ -310,21 +360,20 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
         </div>
         <div className="source-status">
           <Reference topic={referenceTopic(current.file)}>{t("Syntax", "语法文档")}</Reference>
-          {!isEditing && <span>{t("Read only", "只读")}</span>}
+          {!isEditing && <span>{current.file === contractsView ? t("Public contracts · Read only", "公开契约 · 只读") : t("Read only", "只读")}</span>}
           <span>{t("Line", "行")} {lineNumber(file, current)}</span>
           {copied !== undefined && <span role="status">{copied ? <><Check size={12}/>{t("Copied", "已复制")}</> : t("Copy failed", "复制失败")}</span>}
           {scenario && <button disabled={busy} onClick={() => choose(scenario)}><Play size={13}/>{title(scenario)}</button>}
           {version && <button title={t("Copy catalog revision", "复制资源目录版本") + " · " + version} onClick={() => copy(version)}>
             <code>{t("Revision", "版本")} {version.slice(0, 10)}</code>
           </button>}
-          {["bindings.yaml","catalog.yaml"].includes(current.file) && <span>{t("Read-only projection", "只读投影")}</span>}
           {run?.record && <button className="run-version" title={t("Copy policy revision", "复制策略版本") + " · " + run.record.revision}
             onClick={() => copy(run.record!.revision)}><code>{t("Run", "执行版本")} {run.record.revision.slice(0, 8)}</code></button>}
         </div>
-        {(!initial || file.invalid || (!offline && !index.files.has("bindings.yaml"))) && <p className="drawer-warning" role="status">
+        {(!initial || file.invalid || (!offline && !index.files.has("resources.yaml") && !index.files.has(contractsView))) && <p className="drawer-warning" role="status">
           {file.invalid ? t("Invalid YAML. Some links are unavailable.", "YAML 格式有误，部分链接不可用。")
             : !initial ? t("Definition not found in current files.", "在当前文件中未找到定义。")
-            : t("Binding preview unavailable.", "无法预览绑定信息。")}
+            : t("Resource file unavailable.", "资源文件不可用。")}
         </p>}
         {backlinks && <div className="references">
           <div>{t("References", "引用位置")} · {backlinks === "*" ? current.file : backlinks}
@@ -341,6 +390,7 @@ export default function PolicyDrawer({ preview, change, domain, failed, refresh,
         {isEditing ? <PolicyEdit key={current.file} file={current.file} busy={busy}
           cancel={() => edit(undefined)} original={original?.files.get(current.file)?.source ?? file.source}
           source={file.source} run={value => tryDraft(current.file, value)}/> : <SourceView index={index} current={current} file={file} jump={navigate} request={request}
+          folded={folded} toggle={toggleFold}
           preview={sample => change({ sample, references: "" })}
           references={references => change({ references, sample: "" })}/>}
       </section>

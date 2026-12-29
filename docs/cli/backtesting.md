@@ -18,7 +18,7 @@ The [sample CSV](../../examples/test/risk/underwrite/samples.csv) contains three
 applications. Each row has a unique `id`, an `as_of` time in Unix seconds,
 request fields and two resource responses (`feature.credit_points` and
 `feature.max_days_late`). Codel reads them offline, so this example needs
-no external services or `--catalog`.
+no external services or `--resources`.
 
 **1. Save the baseline.** Codel archives the original policy, samples and
 results together. Keep this directory private when using real data.
@@ -97,12 +97,12 @@ Expect three comparable decisions and two missing responses. The saved
 directory contains the original bytes in `inputs/samples.csv`. Changing
 the original CSV after saving cannot change the comparison.
 
-The optional `--catalog FILE` supplies an offline snapshot of resource
-contracts. Use it to check policy references and types against the intended
+Use `--resources FILE` to derive the contracts in memory from `resources.yaml`.
+This checks policy references and types against the intended
 deployment. The CSV supplies the actual responses. For example, Risk's
 `credit.apply` can run with `feature.credit_points` and
 `feature.max_days_late` in the CSV alone. Add
-`--catalog examples/config/risk/catalog.json` to check the example contracts.
+`--resources examples/config/risk/resources.yaml` to check the example contracts.
 The saved baseline includes any Catalog supplied, so replay can reuse it.
 
 | Column | Meaning |
@@ -209,7 +209,7 @@ Omit `--dataset`, `--baseline`, `--mode`, `--project-facts` and
 `--initial-state` with `--baseline-run`. The candidate inherits the saved
 registry and input schema paths relative to the new `--policy` directory
 and uses the saved Catalog. Override any of these independently with
-`--entry`, `--input` or `--catalog`. The baseline always uses its archived files.
+`--entry`, `--input` or `--resources`. The baseline always uses its archived files.
 If a report file fails its checksum, validation stops with `E_DATASET`
 before either policy runs. If the recomputed baseline differs from a saved
 decision, `E_REPLAY` identifies the first mismatched line.
@@ -290,8 +290,8 @@ at the original policy and `--policy` at the candidate. Each JSONL line
 requires `schema_version: 1`, `kind: "record"`, a unique nonblank string
 `id` and the complete original Codel `record`. Preserve numeric types.
 Split datasets by original policy revision and recorded Catalog revision.
-Use `--catalog FILE` for both policies or supply `--baseline-catalog FILE`
-to replay the original snapshot against a different candidate Catalog.
+Use `--resources FILE` for both policies or add `--baseline-resources FILE` for
+a different baseline.
 If the resolved calls change, the candidate needs matching observations
 even when both policies have identical source. Changing a Feature
 source's timestamp or projected input type requires evidence for the
@@ -333,7 +333,7 @@ array, scalar or null fails before recording with or without fixtures.
 Use an existing parent for the output directory. The command validates
 and spools the dataset privately, verifies each baseline by strict replay,
 then compares the candidate on that request's frozen inputs. It never
-loads bindings, dispatches Actions or writes production State. A missing
+loads resource configuration, dispatches Actions or writes production State. A missing
 call or ambiguous reply excludes the pair even if the policy handles a Service failure.
 A verified baseline rejection counts as a row error, including a numeric
 `E_INPUT_SCHEMA` with no observations. Continue with later rows. Reject an
@@ -450,9 +450,9 @@ Use one worker. Each history retains the latest value and revision per
 distinct State key in memory. Size runs by the number of keys, including
 the initial snapshot. Add `--baseline DIR` to run two isolated histories. Replace
 `empty` with a [complete snapshot](../domains/backtesting/roadmap.md#continuous-simulation)
-to start with known values. Supply a frozen `--catalog FILE` when the policy
+to start with known values. Supply `--resources FILE` when the policy
 omits State value types. It applies to both policies unless overridden by
-`--baseline-catalog FILE`. The manifest records the Catalog revision, initial
+`--baseline-resources FILE`. The manifest records the Catalog revision, initial
 state choice or snapshot hash, and the assumed file order. Both manifest
 and summary mark `history=assumed_scenario`. Check `denominator` and
 `excluded` in the summary before interpreting results. A paired denominator
@@ -488,11 +488,11 @@ reply. The same flag works with observation arrays passed to
 `execute --fixture` and `explain --fixture`. Named fixture cases use their
 own call expectations.
 
-For a Record with `catalog_revision`, supply the original snapshot with
-`--catalog FILE` to `replay` and `diff --records`. Group records by revision.
-Missing or mismatched snapshots prevent replay. Older records without
+For a standalone Record with `catalog_revision`, supply the original configuration with
+`--resources FILE` to `replay` and `diff --records`. Group records by revision.
+Playground exports load the matching contracts automatically. Missing or mismatched contracts prevent replay. Older records without
 this field still require exact call and result matches. Supply the original
-snapshot if it was used to resolve those declarations.
+configuration if it was used to resolve those declarations.
 
 Inspect `comparable`, `incomparable`, `missing` and `errors` before interpreting
 transitions. Only successful pairs contribute to distributions. The report
@@ -552,14 +552,14 @@ with the original Catalog and `--as-of` time. A missing call makes the
 comparison inconclusive. This mode never fetches data or commits State.
 
 To inspect outbound payloads, add `--plan-actions` to a live
-`explain --response --profile --bindings FILE` invocation. The private
+`explain --response --profile --resources FILE` invocation. The private
 envelope contains the execution ID and projected parameters. The CLI does
 not allocate a request ID. A trusted host can supply its own `request_id`
 before first delivery.
 Check for `plan_error` before delivery. A decision can already have committed
 State even if projection failed.
 
-`codel deliver-record --policy POLICY --bindings FILE --record PRIVATE_JSON --journal JOURNAL`
+`codel deliver-record --policy POLICY --resources FILE --record PRIVATE_JSON --journal JOURNAL`
 **sends real actions**. Supply only a trusted, committed envelope generated
 by your host. A revision check cannot authenticate a record. Keep the
 same envelope and journal for retries to preserve the original delivery
@@ -577,10 +577,10 @@ calls of the corresponding type.
 ### Model verification and candidate checks
 
 ```sh
-codel explain --policy baseline --bindings bindings.json --profile --record decision.json
+codel explain --policy baseline --resources resources.yaml --profile --record decision.json
 codel replay --policy baseline --record decision.json
-codel reverify --policy baseline --record decision.json --bindings bindings.json --atol 0.000001
-codel diff --policy baseline --against candidate --records history --target-bindings next.json --gate --report comparison.json
+codel reverify --policy baseline --record decision.json --resources resources.yaml --atol 0.000001
+codel diff --policy baseline --against candidate --records history --target-resources candidate/resources.yaml --gate --report comparison.json
 ```
 
 Use `--profile` only where sensitive operand values can be shown. The CLI
@@ -605,9 +605,12 @@ journal record. Keep the original record in the trusted journal.
 Use the original request ID from the journal. Each supplied ID must be unique across the run. The report separates
 unlabelled and incomparable records from directly comparable feedback.
 The compatibility section flags changes to the input schema and required
-resources for review. Use `--target-bindings` for actual candidate binding
-validation, including any HTTP activation cases. The comparison itself uses
-recorded observations. With `--gate`, errors, incomparable cases and changes
+resources for review. Use `--resources FILE` to check recorded contracts
+offline. Add `--target-resources FILE` to validate a candidate deployment.
+This can run live HTTP activation cases and is incompatible with `--offline`.
+Successful activation sets `target_resources_validated` to `true` in the report.
+The comparison itself uses recorded observations. With `--gate`, errors,
+incomparable cases and changes
 from a correct to an incorrect labelled decision cause a nonzero exit. An
 unlabelled decision change alone does not fail the gate.
 

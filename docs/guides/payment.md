@@ -1,7 +1,7 @@
 # Payment fraud screening with Codel
 
 The [Codel 0.1 example](../../spec/0.1/overall.md) uses two requests. The first
-prepares facts through Feature, List and Service bindings. The second applies
+prepares facts through Feature, List and Service resources. The second applies
 the payment policy to immutable facts. With the supplied data, the Ruleset
 scores **50 locally**. The final decision is **`REVIEW`** with the internal
 reason `PAYMENT_PATTERN_REVIEW` and the intent `OPEN_REVIEW`.
@@ -39,7 +39,7 @@ Feature filters compare row columns with bare fact paths, for example
 
 [preparation_markers](../../examples/policies/fraud/rulesets/payment-markers.yaml) runs two unscored Rules in order.
 The [blocklist Rule](../../examples/policies/fraud/rules/check-email-membership.yaml) checks email membership.
-The [loyalty Rule](../../examples/policies/fraud/rules/loyal-customer.yaml) checks the [Lists](../../examples/config/fraud/bindings.yaml)
+The [loyalty Rule](../../examples/policies/fraud/rules/loyal-customer.yaml) checks the [Lists](../../examples/config/fraud/resources.yaml)
 and [Features](../../examples/policies/fraud/features/payment.yaml). Each match writes a Boolean flag.
 The selected row returns both flags as explicit Booleans via `results.set`,
 alongside provider availability, score, payment count and any non-null
@@ -47,7 +47,7 @@ average. A missing flag means the Rule missed. A failed List lookup
 aborts evaluation.
 
 The [settled_payments group](../../examples/policies/fraud/features/payment.yaml) shares the customer,
-status and currency filters. The [payment_history binding](../../examples/config/fraud/bindings.yaml)
+status and currency filters. The [payment_history binding](../../examples/config/fraud/resources.yaml)
 selects `occurred_at` for [event time](../../spec/0.1/feature.md#event-time). The two members count
 payments and sum their amounts over the same hour. The average uses both
 members by their Feature IDs. Both history queries bind the
@@ -112,7 +112,7 @@ The example host supplies the following synthetic data to make results reproduci
 - The projected assess fixture is `{"score":20,"available":true,"reference":"assessment/001"}`.
   The projected explain fixture includes `text: "Synthetic provider explanation"`.
 - The host supplies the request ID, score limit, review note and accepted statuses in the [preparation request](../../examples/test/fraud/payment/online/request.json).
-  The [Fraud bindings](../../examples/config/fraud/bindings.yaml) route `customer_risk`
+  The [Fraud resources](../../examples/config/fraud/resources.yaml) route `customer_risk`
   through `CORINT_SCENARIO_CHECKS`. The local runner sets it to the mock server.
 
 This yields count = 3, sum = 240000, average = 80000, account_age_days = 400 and trust_score = 90.
@@ -176,7 +176,7 @@ These failures stop evaluation before a business outcome can be returned.
 - Passing the amount as a string or explicitly supplying `average_amount_cents: null`: `E_INPUT_SCHEMA`.
 - Selecting the payment Pipeline with an amount of 0: `E_PIPELINE_SKIPPED`; the Registry does not reselect the fallback.
 - A live HTTP 200 response missing a required assessment field raises `E_PROVIDER`.
-- Missing lists, missing Feature data-source bindings, invalid references or import errors: errors as specified by the respective definitions.
+- Missing lists, missing Feature sources, invalid references or import errors: errors as specified by the respective definitions.
 
 ## 7. Validation scope
 
@@ -184,7 +184,7 @@ Validate the [sources](../../spec/0.1/schema/authoring.json), [normalized
 resources](../../spec/0.1/schema/language.json) and [request contract](../../spec/0.1/schema/input.json)
 separately. The table gives expected outcomes for Codel 0.1. Runtime
 verification requires a compatible compiler, engine and controlled
-provider bindings.
+providers.
 
 ## Revision History
 

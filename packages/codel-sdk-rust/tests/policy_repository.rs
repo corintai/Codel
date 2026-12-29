@@ -52,13 +52,73 @@ pipeline:
     assert!(open().unwrap_err().to_string().contains("another"));
     fs::remove_dir(other).unwrap();
     fs::create_dir_all(root.join("config/risk")).unwrap();
-    let bindings = root.join("config/risk/bindings.yaml");
-    fs::write(&bindings, "provider: [").unwrap();
+    let resources = root.join("config/risk/resources.yaml");
+    let legacy = resources.with_file_name("bindings.yaml");
+    fs::write(&legacy, "{}").unwrap();
+    assert!(open().unwrap_err().to_string().contains("resources.yaml"));
+    fs::rename(&legacy, &resources).unwrap();
+    assert_eq!(
+        open().unwrap().policy_sets["risk"].resources.as_ref(),
+        Some(&resources.canonicalize().unwrap())
+    );
+    fs::write(&resources, "provider: [").unwrap();
     assert!(open().is_err());
-    fs::remove_file(bindings).unwrap();
+    fs::remove_file(&resources).unwrap();
     fs::create_dir_all(root.join("test/risk")).unwrap();
     let cases = root.join("test/risk/cases.json");
     fs::write(&cases, "{}").unwrap();
+    assert!(open().is_err());
+    let mut suite = serde_json::json!({
+        "groups": [{"title":"Check", "pipeline":"p", "examples":[{"request":{}}]}]
+    });
+    fs::write(&cases, suite.to_string()).unwrap();
+    open().unwrap();
+    let empty = codel::ResourceConfig::default().catalog();
+    suite["resource_contracts"] = serde_json::json!(empty);
+    fs::write(&cases, suite.to_string()).unwrap();
+    open().unwrap();
+    let mut bad_revision = suite["resource_contracts"].clone();
+    bad_revision["revision"] = serde_json::json!("0".repeat(64));
+    for corrupt in [
+        serde_json::Value::Null,
+        serde_json::json!({"schema_version":-1}),
+        bad_revision.clone(),
+    ] {
+        suite["resource_contracts"] = corrupt;
+        fs::write(&cases, suite.to_string()).unwrap();
+        assert!(open()
+            .unwrap_err()
+            .to_string()
+            .contains("resource_contracts"));
+    }
+    // A valid deployment configuration must not mask a damaged frozen revision.
+    fs::write(&resources, "{}").unwrap();
+    suite["resource_contracts"] = bad_revision;
+    fs::write(&cases, suite.to_string()).unwrap();
+    assert!(open()
+        .unwrap_err()
+        .to_string()
+        .contains("resource_contracts"));
+    fs::remove_file(&resources).unwrap();
+    // A valid catalog can still omit an asset required by this policy.
+    suite["resource_contracts"] = serde_json::json!(empty);
+    fs::write(&cases, suite.to_string()).unwrap();
+    let registry = set.join("registry.cdl");
+    let original = fs::read_to_string(&registry).unwrap();
+    fs::write(
+        &registry,
+        include_str!("../../../tests/bindings/history/registry.yaml"),
+    )
+    .unwrap();
+    assert!(open()
+        .unwrap_err()
+        .to_string()
+        .contains("resource_contracts"));
+    fs::write(&registry, original).unwrap();
+    let duplicate = suite
+        .to_string()
+        .replacen('{', r#"{"resource_contracts":null,"#, 1);
+    fs::write(&cases, duplicate).unwrap();
     assert!(open().is_err());
     fs::remove_file(cases).unwrap();
     assert!(open().is_ok());

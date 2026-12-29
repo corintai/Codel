@@ -6,6 +6,7 @@ provider:
     default_schema: main
     feature_sources:
       payroll_deposits:
+        table: payroll_deposits
         description: "Payroll deposits in cents"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -19,6 +20,7 @@ provider:
           methods: [AVG, DISTINCT, STDDEV, PERCENTILE]
 
       payroll_deposits_history:
+        table: payroll_deposits_history
         description: "Payroll deposit times grouped by subject"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -77,6 +79,7 @@ provider:
     url: '${CORINT_SCENARIO_MYSQL_URL}'
     feature_sources:
       credit_bureau_reports:
+        table: credit_bureau_reports
         description: "Credit bureau report for the applicant on a loan application."
         fields:
           application_id: {type: INTEGER, description: "Application ID"}
@@ -201,6 +204,7 @@ destinations:
     params:
       applicant_id: {type: STRING, description: "Applicant ID"}
       debt_ratio: {type: NUMBER, description: "Ratio of monthly debt payments to monthly income, where 0.4 means 40%"}
+
   renewal_review_counter:
     description: "Count renewal applications referred for review without sending contract or income details."
     providers: [renewal_review_counter_http]

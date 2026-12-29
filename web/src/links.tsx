@@ -65,12 +65,11 @@ export function Binding({ id }: { id: string }) {
   const { index, manage } = useContext(PolicyContext)
   const { t } = useLabels()
   return <div className="binding-path">
-    <Source to={["binding." + id, id]}><code>{id}</code></Source>
+    <Source to={id}><code>{id}</code></Source>
     {index?.providers.get(id)?.map(provider =>
       <Source key={provider} to={provider}><code>{provider}</code></Source>)}
     {manage && index?.providers.get(id)?.map(key => <DesignButton key={key} variant="ghost"
       onClick={() => manage(key)}>{t("Manage", "管理资源")}</DesignButton>)}
-    {index?.symbols.has(id) && <Source to={id}>{t("Catalog", "资源目录")}</Source>}
   </div>
 }
 

@@ -21,16 +21,16 @@ def publish(db, tenant, revision, entries):
             }},
         }],
     }
-    db.execute("INSERT INTO bindings VALUES (?,?,?)", (tenant, revision, json.dumps(document)))
+    db.execute("INSERT INTO resources VALUES (?,?,?)", (tenant, revision, json.dumps(document)))
 
 
 def load(db, handles, tenant):
     # Fetch an immutable revision and its document together. Only use trusted rows.
     revision, document = db.execute(
-        "SELECT revision, document FROM bindings WHERE tenant=? ORDER BY revision DESC LIMIT 1",
+        "SELECT revision, document FROM resources WHERE tenant=? ORDER BY revision DESC LIMIT 1",
         (tenant,),
     ).fetchone()
-    policy = handles.enter_context(Policy(POLICY, bindings=json.loads(document)))
+    policy = handles.enter_context(Policy(POLICY, resources=json.loads(document)))
     return revision, policy, policy.catalog()
 
 
@@ -38,7 +38,7 @@ def main():
     with ExitStack() as handles:
         db = sqlite3.connect(":memory:")
         handles.callback(db.close)
-        db.execute("CREATE TABLE bindings(tenant TEXT, revision INTEGER, document TEXT,"
+        db.execute("CREATE TABLE resources(tenant TEXT, revision INTEGER, document TEXT,"
                    " PRIMARY KEY(tenant,revision))")
         publish(db, "north", 1, ["device-7"])
         publish(db, "south", 1, [])
@@ -64,7 +64,7 @@ def main():
         assert pinned[1].execute(facts, 0)["outcome"] == "REVIEW"
         # List contents are private. Changing only the data leaves the contract unchanged.
         assert catalog == pinned[2] and "device-7" not in json.dumps(catalog)
-        print(json.dumps({"bindings_revision": revision, "policy_revision": current.revision,
+        print(json.dumps({"resources_revision": revision, "policy_revision": current.revision,
                           "catalog": catalog}, indent=2))
 
 

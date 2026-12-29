@@ -96,7 +96,7 @@ function CodeExamples({ version, run, stale, selected, set }: {
         <small>{t("Run the current request to enable export.", "请先成功运行当前请求，再导出示例。")}</small>}
     </div>
     {error != null && <DesignAlert danger>{error === 409 ? t("Replay did not match. Run the case again and retry.", "回放不匹配，请重新运行用例后重试。")
-      : error === "catalog" ? t("Could not build the offline catalog. Check the example bindings.", "离线资源目录生成失败，请检查示例绑定。")
+      : error === "catalog" ? t("Could not build the offline catalog. Check the example resources.yaml file.", "离线资源目录生成失败，请检查示例的 resources.yaml 文件。")
       : error === 413 ? t("The record exceeds the export size limit.", "执行记录超过导出大小限制。") :
         t("Could not build the project. Check the local server and retry.", "生成项目失败，请检查本地服务后重试。")}</DesignAlert>}
     <h3>{t("2. Choose a runtime", "2. 选择运行方式")}</h3>

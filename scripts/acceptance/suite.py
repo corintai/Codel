@@ -17,7 +17,7 @@ class Check:
     artifact: str = ""
     optional_env: str = ""
     expected_cases: dict | None = None
-    required_bindings: tuple = ()
+    required_database_urls: tuple = ()
 
 
 MODES = {
@@ -60,7 +60,7 @@ def business_cases(args, out):
     if external and args.configured:
         filters.insert(0, "--configured")
     return Check("example_databases" if external else "examples",
-                 [sys.executable, "-B", script, "--coverage", out / "scenarios.json", *filters], ("build",), expected_cases=counts, required_bindings=tuple(dict.fromkeys(keys)))
+                 [sys.executable, "-B", script, "--coverage", out / "scenarios.json", *filters], ("build",), expected_cases=counts, required_database_urls=tuple(dict.fromkeys(keys)))
 
 
 def plan(args, out):

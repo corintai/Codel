@@ -7,7 +7,7 @@
 
 Codel 是一门开源决策语言，配套的执行引擎由 Rust 编写。你和 AI 智能体都可以用 YAML 编写策略，指定要获取哪些数据、应用哪些规则，以及请求执行哪些动作。同一份策略可以在命令行和应用中运行，用来判断是否批准贷款、登录时是否需要额外验证，或是否允许智能体动用预算。
 
-[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 测试用例](#在终端体验-codel) · [策略回测](../cli/backtesting-zh.md) · [Web 体验](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
+[安装 CLI](#安装-cli) · [首次决策](#运行第一次决策) · [CLI 示例](#在终端体验-codel) · [策略回测](../cli/backtesting-zh.md) · [体验区](#体验-codel-playground) · [插件](#用-codel-修改-drools-规则) · [文档](../README.md) · [语言规范](../../spec/README.md) · [English](../../README.md)
 
 <a id="为什么选择-codel"></a>
 
@@ -159,7 +159,7 @@ cd Codel
 | 这台设备可以导出客户数据吗？ | `./quickstart.sh --cli codel -p security --group export_data` |
 | 智能体可以预留第三次调用的额度吗？ | `./quickstart.sh --cli codel -p agent-governance --group quota` |
 
-入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --cli codel --all` 可执行 80 个本地用例，无需 Docker。使用完整版并安装 Docker 和 `psql` 后，运行 `./quickstart.sh --cli codel --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-bindings)介绍了环境配置和自动清理流程。
+入门脚本使用合成数据，只展示策略返回的动作，不会实际发送动作请求。运行 `./quickstart.sh --cli codel --all` 可执行 80 个本地用例，无需 Docker。使用完整版并安装 Docker 和 `psql` 后，运行 `./quickstart.sh --cli codel --all --docker` 可执行全部 118 个用例。[数据库测试指南](quickstart.md#test-database-configuration)介绍了环境配置和自动清理流程。
 
 ## 体验 Codel Playground
 
@@ -169,7 +169,7 @@ cd Codel
 codel playground --examples
 ```
 
-服务默认监听 `127.0.0.1:3200`。如果 3200 已被占用，CLI 会自动选择一个空闲端口。也可以用 `codel playground --examples --port 4180` 指定端口。如果浏览器没有自动打开，请使用终端打印的完整地址，不要分享这个会话链接。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止服务。如果当前发行版尚不支持此命令，请[从 GitHub 源码安装](#从-github-源码安装)。
+服务默认监听 `127.0.0.1:3220`。如果 3220 已被占用，CLI 会自动选择一个空闲端口。也可以用 `codel playground --examples --port 4180` 指定端口。如果浏览器没有自动打开，请使用终端打印的完整地址，不要分享这个会话链接。界面默认为英文，可在语言菜单中选择**简体中文**。按 Ctrl+C 停止服务。如果当前发行版尚不支持此命令，请[从 GitHub 源码安装](#从-github-源码安装)。
 
 ### 选择策略
 
@@ -210,7 +210,7 @@ codel playground --repo my-lab
 
 在完整版中选择带 Docker 标记的用例，点击**用 Docker 运行**。仅选择用例不会启动容器。点击**全部回放**可以使用录制数据验证整个 Docker 场景。安装 Docker CLI 并启动本机 Docker 引擎。在 macOS 上，Playground 也可以按需启动 Colima。CLI 会初始化各个容器并显示运行状态，无需在宿主机安装数据库客户端。
 
-打开**资源管理**查看绑定并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。选择**项目进度发给外部收件人**，点击**测试本地投递**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
+打开**资源管理**查看资源并修改测试数据。搜索 **Redis** 可体验设备风险评分，搜索 **ClickHouse** 可统计近期退款申请。选择**项目进度发给外部收件人**，点击**测试本地投递**，再打开**动作**，查看从临时 Kafka 实例回读的消息。
 
 默认启用**标签页内复用**。点击**结束会话**或会话空闲十分钟后，容器会被清理。若想每次运行后立即移除容器，选择**运行后清理**。更多示例请参阅 [Playground 指南](quickstart.md#codel-playground)。
 
@@ -223,7 +223,7 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-Vite 使用 5173 或下一个可用端口打开内置示例。开发命令会自动编译 Rust 后端，并在另一个空闲端口启动它。修改 React 组件或 CSS 后，浏览器会自动更新。保存 Rust 代码会触发重新编译，成功后页面自动刷新。无需重新安装全局 CLI。更新内置示例和在重启前保存运行记录的方法见[开发指南](quickstart.md#develop-the-playground)。
+Vite 使用 3200 或下一个可用端口打开内置示例。开发命令会自动编译 Rust 后端，并在另一个空闲端口启动它。修改 React 组件或 CSS 后，浏览器会自动更新。保存 Rust 代码会触发重新编译，成功后页面自动刷新。无需重新安装全局 CLI。更新内置示例和在重启前保存运行记录的方法见[开发指南](quickstart.md#develop-the-playground)。
 
 ## 使用 SDK
 
@@ -240,7 +240,9 @@ with Policy("demo") as policy:
 # 100 REVIEW
 ```
 
-参阅 [Python、TypeScript 和 Rust 示例](../sdk/README.md)，或查看 [Java](../sdk/java.md) 和 [Go](../sdk/go.md) 绑定。
+参阅 [Python、TypeScript 和 Rust 示例](../sdk/README.md)，或查看 [Java](../sdk/java.md) 和 [Go](../sdk/go.md) SDK。
+
+策略需要访问外部服务时，可以从文件或内存文档[加载资源配置](../sdk/README.md#resource-configuration)。Python 的 `Policy` 和 `Engine` 接受 `resources=path`，Rust 使用 `ResourceConfig::from_file(path)?`。
 
 ## 与智能体一起审查策略变更
 
@@ -252,6 +254,16 @@ target/debug/codel impact --offline -p examples/policies/risk rule.high_utilizat
 ```
 
 结果会列出 `repayment_risk` 规则集和 `credit_scoring` 流程。信用额度使用率达到 80% 时，这条规则会加 35 分。[示例申请人](../../examples/test/risk/credit-scoring/request.json)有两次逾期还款记录，总分为 80，审批结果为 `DECLINE`。当使用率降至 79.99% 时，总分降至 45，审批结果变为 `REVIEW`。可以用已记录的请求进行回测，比较调整阈值前后的决策结果。
+
+智能体可以直接读取[风控资源配置](../../examples/config/risk/resources.yaml)，离线检查策略引用。引擎在内存中生成 Catalog。需要共享或比较公开契约时，再执行最后一条命令导出 JSON 快照。`--resources` 接受资源配置文件，不能传入导出的 JSON 快照。Playground 回放包会自动携带所需的契约。
+
+`execute` 和 `explain` 也使用 `--resources FILE`，默认可访问配置中的实际服务。加上 `--offline` 或指定 `--fixture` 后，只在本地校验资源契约，不连接外部服务。
+
+```sh
+resources=examples/config/risk/resources.yaml
+target/debug/codel compile --offline -p examples/policies/risk --resources "$resources"
+target/debug/codel catalog export --offline --resources "$resources" --output risk-snapshot.json
+```
 
 ## 用 Codel 修改 Drools 规则
 

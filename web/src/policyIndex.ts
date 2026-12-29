@@ -1,8 +1,9 @@
-import { isMap, isNode, isScalar, isSeq, parseAllDocuments } from "yaml"
+import { isResourceView } from "./resourceFiles.ts"
+import { isMap, isNode, isScalar, isSeq, LineCounter, parseAllDocuments } from "yaml"
 
 export type Place = { file: string; offset: number; end: number }
 export type Token = Place & { style: string; symbol?: string; target?: string; sample?: string }
-export type FileInfo = { source: string; tokens: Token[]; names: string[]; invalid: boolean }
+export type FileInfo = { source: string; tokens: Token[]; names: string[]; invalid: boolean; folds: Map<number, number> }
 export type Dependency = { kind: string; driver?: string; provider?: string }
 const sections: Record<string, string> = {
   feature_sources: "asset", state_stores: "store", graphs: "graph",
@@ -54,11 +55,20 @@ export function indexPolicy(sources: Record<string, string>) {
   for (const [file, source] of Object.entries(sources)) {
     const tokens: Token[] = []
     const names: string[] = []
-    const docs = parseAllDocuments(source, { logLevel: "silent" })
-    files.set(file, { source, tokens, names, invalid: docs.some(d => d.errors.length > 0) })
+    const lineCounter = new LineCounter()
+    const docs = parseAllDocuments(source, { logLevel: "silent", lineCounter })
+    const folds = new Map<number, number>()
+    files.set(file, { source, tokens, names, folds, invalid: docs.some(d => d.errors.length > 0) })
+    // YAML allows a sequence to start in the same column as its parent key.
+    // Use inclusive source lines, keeping the outermost range on a shared header.
+    function fold(header: unknown, body: unknown) {
+      if (!isNode(header) || !header.range || !isNode(body) || !body.range) return
+      const start = lineCounter.linePos(header.range[0]).line
+      const end = lineCounter.linePos(body.range[1] - 1).line
+      if (end > (folds.get(start) ?? start)) folds.set(start, end)
+    }
     define("file." + file, { file, offset: 0, end: 0 })
-    const binding = file === "bindings.yaml"
-    const catalog = file === "catalog.yaml"
+    const resourceView = isResourceView(file)
     function mark(node: unknown, style: string, symbol?: string) {
       if (!isScalar(node) || !node.range) return
       const [offset, end] = node.range
@@ -80,6 +90,7 @@ export function indexPolicy(sources: Record<string, string>) {
       const root = path[0]
       if (isSeq(node)) {
         node.items.forEach((child, i) => {
+          fold(child, child)
           const isRow = row === -1 && path.length === 2 && ["decision", "conclusion", "rows"].includes(field)
           if ((isRow || field === "registry") && isNode(child) && child.range) {
             const offset = child.range[0]
@@ -98,7 +109,7 @@ export function indexPolicy(sources: Record<string, string>) {
           if (field === "pipeline") pipeline = id
           if (parent) edge(owner, parent)
           names.push(value("name"))
-        } else if (id && binding && path.length === 1 && field === "provider") {
+        } else if (id && resourceView && path.length === 1 && field === "provider") {
           owner = "provider." + id
           drivers.set(owner, value("driver") || value("type"))
         }
@@ -121,6 +132,7 @@ export function indexPolicy(sources: Record<string, string>) {
           edge(owner, action)
         }
         for (const pair of node.items) {
+          fold(pair.key, pair.value)
           const key = String(pair.key)
           const keyToken = mark(pair.key, "key")
           let childOwner = owner
@@ -139,21 +151,18 @@ export function indexPolicy(sources: Record<string, string>) {
             const parts = path.filter((_, i) => i % 2 === 1)
             keyToken.symbol = ["facts", ...parts, key].join(".")
           }
-          if (keyToken && (catalog || binding)) {
+          if (keyToken && resourceView) {
             const kind = sections[field]
-            if (kind && (path.length === 1 || (binding && path.length === 2))) {
+            if (kind && (path.length === 1 || path.length === 2)) {
               const resource = kind + "." + key
-              childOwner = binding ? "binding." + resource : resource
-              keyToken.symbol = childOwner
-              if (catalog && isNode(pair.value)) schemas.set(resource, pair.value.toJSON())
-              if (binding) {
-                follow(keyToken, childOwner, resource)
-                if (owner) providers.set(resource, [owner])
-              }
-            } else if (catalog && field === "operations") {
+              childOwner = resource
+              keyToken.symbol = resource
+              if (isNode(pair.value)) schemas.set(resource, pair.value.toJSON())
+              if (owner) providers.set(resource, [owner])
+            } else if (field === "operations") {
               keyToken.symbol = owner + "." + key
               edge(keyToken.symbol, owner)
-            } else if (catalog && field === "fields") {
+            } else if (field === "fields") {
               keyToken.symbol = owner + "." + key
             }
           }
@@ -170,10 +179,10 @@ export function indexPolicy(sources: Record<string, string>) {
             follow(at, symbol, "action." + value(key))
           } else if (step && key === "output" && value(key).startsWith("vars.")) {
             mark(pair.value, "id", "output." + pipeline + "." + value(key).slice(5))
-          } else if (binding && key === "table") {
+          } else if (resourceView && key === "table") {
             const token = mark(pair.value, "value")
             if (token) token.sample = value(key)
-            tables.set(owner.slice("binding.".length), value(key))
+            tables.set(owner, value(key))
           } else {
             visit(pair.value, [...path, key], childOwner, pipeline, row)
           }
@@ -187,13 +196,12 @@ export function indexPolicy(sources: Record<string, string>) {
       const ref = (target: string) => follow(token, owner, target)
       if (root === "table" && field === "outputs" && value.startsWith("vars.")) writes.set(token, owner)
       else if (root === "import") ref("file." + value)
-      else if (binding && field === "providers") {
-        const dest = owner.slice("binding.".length)
+      else if (resourceView && field === "providers") {
+        const dest = owner
         const id = "provider." + value
         providers.set(dest, [...(providers.get(dest) ?? []), id])
         ref(id)
-      } else if (binding && field === "operations") ref(owner.slice("binding.".length) + "." + value)
-      else if (binding || catalog) return
+      } else if (resourceView) return
       else if (root === "registry" && field === "pipeline") ref("pipeline." + value)
       else if (root === "ruleset" && field === "rules") ref("rule." + value)
       else if (field === "dependencies") ref("feature." + value)
@@ -277,7 +285,7 @@ export function indexPolicy(sources: Record<string, string>) {
           token.target = symbols.get(trigger)?.file === token.file ? trigger : undefined
           continue
         }
-        token.target = "binding.destination." + dest
+        token.target = "destination." + dest
       }
       if (!token.target || !symbols.has(token.target)) continue
       if (!refs.has(token.target)) refs.set(token.target, [])

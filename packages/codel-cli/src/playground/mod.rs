@@ -16,6 +16,48 @@ use std::{
 };
 
 type Files = BTreeMap<String, String>;
+const REPLAY_FORMAT: &str = "codel.playground.v1";
+
+// Only an explicitly selected bundle input can opt into its adjacent manifest.
+// Never use paths supplied by the manifest or search a runtime home.
+pub(super) fn replay_contracts(
+    root: &Path,
+    input: &Path,
+    revision: &str,
+) -> Result<Option<ResourceCatalog>> {
+    if !matches!(
+        input.file_name().and_then(|n| n.to_str()),
+        Some("record.json" | "suite.json" | "fixture.json" | "observations.json")
+    ) {
+        return Ok(None);
+    }
+    let dir = input.parent().unwrap_or(Path::new("."));
+    let Ok(policy_dir) = dir.join("policy").canonicalize() else {
+        return Ok(None);
+    };
+    if root.canonicalize()? != policy_dir {
+        return Ok(None);
+    }
+    let Some(bytes) = source::read(&dir.join("scenario.json"), false)? else {
+        return Ok(None);
+    };
+    let mut manifest: V = codel::strict_json(&bytes)?;
+    if manifest["format"] != REPLAY_FORMAT {
+        return Ok(None);
+    }
+    ensure!(
+        manifest["policy_revision"] == revision,
+        "replay package policy revision mismatch"
+    );
+    let contracts = manifest
+        .as_object_mut()
+        .and_then(|m| m.remove("resource_contracts"))
+        .context("missing replay resource contracts")?;
+    if contracts.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(ResourceCatalog::try_from(contracts)?))
+}
 
 #[derive(clap::Args, Debug, Default)]
 #[command(group(clap::ArgGroup::new("source").args(["policy","repo","examples","export_examples"])))]
@@ -40,24 +82,21 @@ pub struct Options {
     /// Input schema relative to the policy root.
     #[arg(long, conflicts_with_all=["repo","examples","export_examples"])]
     input: Option<String>,
-    /// Public resource catalog for a single policy.
-    #[arg(long, conflicts_with_all=["repo","examples","export_examples"])]
-    catalog: Option<PathBuf>,
     /// Offline fixture suite for a single policy.
     #[arg(long, conflicts_with_all=["repo","examples","export_examples"])]
     fixture: Option<PathBuf>,
-    /// Activate trusted project bindings. Built-in examples already simulate by default.
+    /// Activate trusted project resources. Built-in examples already simulate by default.
     #[arg(long, conflicts_with_all = ["export_examples","offline"])]
     live: bool,
-    /// Trusted bindings for a single live policy.
-    #[arg(long,requires="live",conflicts_with_all=["examples","repo","export_examples"])]
-    bindings: Option<PathBuf>,
+    /// Resource file for a single policy. Only --live activates providers.
+    #[arg(long, value_name="FILE", conflicts_with_all=["examples","repo","export_examples"])]
+    resources: Option<PathBuf>,
     /// Permit explicit action delivery for a trusted live project.
     #[arg(long, requires = "live", conflicts_with = "examples")]
     allow_delivery: bool,
     #[arg(long, hide = true, requires = "examples", conflicts_with_all = ["offline", "port", "export_examples"])]
     resume_listener: Option<i32>,
-    /// Bind 127.0.0.1 on this port (0 for an ephemeral port).
+    /// Bind 127.0.0.1 on this port (default 3220, 0 for an ephemeral port).
     #[arg(long)]
     port: Option<u16>,
     /// Print the launch URL without opening a browser.
@@ -79,6 +118,33 @@ pub fn start(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn example_sql_feature_sources_name_their_tables() -> Result<()> {
+        let project = source::Source::discover(Options {
+            examples: true,
+            ..Default::default()
+        })?
+        .load()?;
+        for (domain, set) in &project.sets {
+            let yaml = set
+                .resource_source
+                .as_ref()
+                .context("missing resources.yaml")?;
+            let doc = codel::ResourceConfig::decode_yaml(yaml.as_bytes())?;
+            for provider in codel_lang::items(&doc["provider"]) {
+                if provider["type"] == "sql" {
+                    for (name, source) in codel_lang::pairs(&provider["feature_sources"]) {
+                        assert!(
+                            source["table"].as_str().is_some_and(|s| !s.is_empty()),
+                            "{domain}/{name} must name its SQL table or view"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn all_examples_replay_from_embedded_and_renamed_sources() -> Result<()> {

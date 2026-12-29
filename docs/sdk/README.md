@@ -21,6 +21,26 @@ Java and Go bindings are available as source. Run these examples from the
 two requests. The second argument is the evaluation timestamp in Unix
 seconds. Expect approval for 99 and review for 100.
 
+## Resource configuration
+
+For policies that use external providers, supply a trusted `resources.yaml`
+or a decoded configuration object. The runtime derives a [Resource Catalog](../runtime/catalog.md#resource-catalog)
+from the same configuration.
+
+| SDK | Resource file | In-memory document |
+| --- | --- | --- |
+| Rust | `ResourceConfig::from_file(path)?` | `ResourceConfig::from_value(&document)?` |
+| Python | `Policy(root, resources=path)` | `Policy(root, resources=document)` |
+| TypeScript | `Policy.withResources(root, path)` | `Policy.withResources(root, document)` |
+| Java | `Policy.withResources(root, path)` | `Policy.withDocument(root, document)` |
+| Go | `codel.CompileWithResources(root, path)` | `codel.CompileWithDocument(root, document)` |
+
+In Rust, activate a trusted configuration with `Runtime::from_resources(config, base)?`.
+The [C ABI](ffi.md#bundled-resources) accepts either form in the `resources`
+field. Update clients and the native library together.
+
+## Policy examples
+
 ### Python
 
 Install with `python3 -m pip install corint-codel` in a virtual environment.

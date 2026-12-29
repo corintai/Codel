@@ -1,11 +1,13 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type Data = { [key: string]: Json }
+/** Decoded contents of a resources.yaml file. */
+export type ResourceConfig = Data
 export type Provider = (call: Data, signal?: AbortSignal) => Json | Promise<Json>
 export class CodelError extends Error { readonly diagnostic: Data }
 export class StateConflict extends Error {}
 export function capabilities(): Data
 export function validate(source: string): number
-export function checkSqlSchema(bindings: string | Data, provider?: string): {
+export function checkSqlSchema(resources: string | ResourceConfig, provider?: string): {
   checked: string[], unverified: string[]
 }
 export class CodelRecord {
@@ -24,7 +26,7 @@ export class CodelRecord {
 }
 export class Policy {
   constructor(root: string, provider?: Provider, entry?: string, input?: string)
-  static withBindings(root: string, bindings: string | Data, entry?: string, input?: string): Policy
+  static withResources(root: string, resources: string | ResourceConfig, entry?: string, input?: string): Policy
   inspect(resource?: string): Data
   catalog(): Data
   readonly revision: string
@@ -52,7 +54,7 @@ export interface ReloadOptions {
 }
 export interface EngineOptions extends ReloadOptions {
   provider?: Provider
-  bindings?: string | Data
+  resources?: string | ResourceConfig
   entry?: string
   input?: string
 }
@@ -67,7 +69,7 @@ export interface ReloadStatus {
 }
 export class Engine extends Policy {
   constructor(root: string, options?: EngineOptions | Provider, entry?: string, input?: string)
-  static withBindings(root: string, bindings: string | Data, entry?: string, input?: string, options?: ReloadOptions): Engine
+  static withResources(root: string, resources: string | ResourceConfig, entry?: string, input?: string, options?: ReloadOptions): Engine
   reloadStatus(): ReloadStatus
   reload(): string
   snapshot(): Policy

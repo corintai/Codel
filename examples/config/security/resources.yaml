@@ -85,6 +85,7 @@ provider:
     default_schema: main
     feature_sources:
       download_log:
+        table: download_log
         description: "Download volume in MB"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -98,6 +99,7 @@ provider:
           methods: [COUNT, DISTINCT, SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE, STDDEV]
 
       download_log_history:
+        table: download_log_history
         description: "Download times grouped by subject"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -108,6 +110,7 @@ provider:
           dimensions: [subject]
 
       download_log_limits:
+        table: download_log_limits
         description: "Rolling 24-hour download limit in MB"
         fields:
           subject: {type: STRING, description: "Subject ID"}
@@ -186,6 +189,7 @@ destinations:
       subject: {type: STRING, description: "Account requesting the download"}
       size_mb: {type: INTEGER, description: "Requested download size in MB"}
       escalate: {type: BOOLEAN, description: "Whether to escalate after two or more consecutive alerts for the same account"}
+
   isolated_download_counter:
     description: "Count downloads blocked by session isolation without sending subject or device details."
     providers: [isolated_download_counter_http]

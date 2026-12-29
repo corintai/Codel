@@ -28,9 +28,11 @@ fn no_arguments_show_help_and_succeed() {
     assert!(help.contains("Resource Catalog"));
     assert!(stdout(&["catalog", "--help"]).contains("refresh"));
     let fmt = stdout(&["fmt", "--help"]);
-    assert!(fmt.contains("Resource Catalog YAML"));
-    assert!(fmt.contains("Resource Bindings YAML"));
-    assert!(stdout(&["execute", "--help"]).contains("Resource Bindings"));
+    assert!(!fmt.contains("Resource Catalog YAML"));
+    assert!(fmt.contains("--include-resources"));
+    assert!(fmt.contains("--resources"));
+    assert!(stdout(&["compile", "--help"]).contains("--resources <FILE>"));
+    assert!(stdout(&["execute", "--help"]).contains("--resources <FILE>"));
     for command in ["init", "test", "execute"] {
         assert!(help.contains(&format!("codel {command} --policy demo")));
     }
@@ -80,6 +82,18 @@ fn usage_errors_are_reported_before_loading_files() {
     for (args, flag) in [
         (&["init", "-p", "one", "--policy", "two"][..], "--policy"),
         (&["execute", "--root", "."], "--root"),
+        (&["execute", "--bindings", "x"], "--bindings"),
+        (&["explain", "--bindings", "x"], "--bindings"),
+        (&["deliver-record", "--bindings", "x"], "--bindings"),
+        (&["recover-actions", "--bindings", "x"], "--bindings"),
+        (&["reverify", "--bindings", "x"], "--bindings"),
+        (&["catalog", "list", "--bindings", "x"], "--bindings"),
+        (&["catalog", "refresh", "--bindings", "x"], "--bindings"),
+        (&["catalog", "check", "--bindings", "x"], "--bindings"),
+        (&["playground", "--bindings", "x"], "--bindings"),
+        (&["fmt", "--bindings", "x"], "--bindings"),
+        (&["fmt", "--include-bindings"], "--include-bindings"),
+        (&["diff", "--target-bindings", "x"], "--target-bindings"),
         (&["diff"], "--against"),
         (&["replay"], "--record"),
         (&["execute", "--coverage"], "--coverage"),

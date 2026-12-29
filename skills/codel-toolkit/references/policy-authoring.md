@@ -63,10 +63,10 @@ the storage contract. Never infer a Redis key or SQL predicate from `id`.
 
 - Put `from` beside `id`. Find the source in `feature_sources`. Match every `lookup.keys` entry once in
   `lookup.where` using `column == facts.path` or a scalar literal.
-- Read `fields` on the catalog entry for SQL, hash and JSON results. Default
+- Read `fields` in `resources.yaml` or on the catalog entry for SQL, hash and JSON results. Default
   to the Feature ID or set `field` to a declared name. JSON members must be
   top-level. A scalar entry declares `value` and takes no `field`.
-- Keep connection settings and prefixes in bindings. Check one concrete
+- Keep connection settings and prefixes in `resources.yaml`. Check one concrete
   request against the expected result.
 
 ## Choose a policy form
@@ -148,7 +148,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   Pipeline selectors such as `service: catalog.stock` and `state: attempts`
   stay scalar.
 - Verify `from` on external Features and State and `to` on delivered Action intents against the host’s Catalog. Keep providers, transport
-  details and physical delivery endpoints in operator-managed bindings.
+  details and physical delivery endpoints in the operator’s `resources.yaml`.
 - Call a [Service](../../../spec/0.1/service.md) directly with
   `service: catalog.stock` and step-level `params`. Its Catalog operation
   owns the signature. Omit Service declarations, imports and recovery settings.
@@ -204,7 +204,7 @@ and [expression grammar](../../../spec/0.1/expression.md).
   files through `import.actions`. Put `to` on delivery intents. Use
   `results.actions` on entry decisions only, once per ID. Omit `params`
   for no arguments.
-  Keep routes and credentials in trusted runtime bindings. Use `SIMULATE`
+  Keep routes and credentials in trusted resource configuration. Use `SIMULATE`
   for offline route checks.
 - End each `route`, `decision` and `conclusion` list with one `default: true` row.
   Each route needs `next`, including the default. A Router has no step-level
@@ -220,7 +220,7 @@ Maintain one decision policy per example. Declare external providers through
 the appropriate typed resources and import them directly from the files
 that use them. Keep request data in `facts`. Put synthetic provider replies,
 ordered calls and named boundary cases in an adjacent `fixtures.json`.
-Use the same policy and input schema with live bindings. Keep examples
+Use the same policy and input schema with live resources. Keep examples
 that only require request data free of unnecessary provider declarations.
 
 Follow the existing layout. For a new multi-file policy, a useful convention

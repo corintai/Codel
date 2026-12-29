@@ -170,7 +170,7 @@ impl StepPlan {
     }
 }
 /// Logical row query. Physical tables, SQL dialects and request values are
-/// resolved separately, so a compiled policy can run with different bindings.
+/// resolved separately, so a compiled policy can run with different resource configurations.
 #[derive(Debug, Clone)]
 pub struct FeatureQuery {
     pub entity: String,
@@ -251,7 +251,7 @@ pub struct Program {
     /// Effective journal declarations for live calls whose wire request uses
     /// the original source declaration. Contains no provider configuration.
     pub runtime_declarations: Resources,
-    /// Logical bindings from a resolved Catalog, independent of policy declarations.
+    /// Logical resource contracts from a resolved Catalog, independent of policy declarations.
     pub source_timestamps: BTreeMap<String, String>,
     pub source_publications: BTreeMap<String, String>,
     /// Types of dimension, filter and time columns consumed by each query.

@@ -7,6 +7,54 @@ import { strFromU8, unzipSync } from "fflate"
 import { downloadRun, fixture, suite, testCaseZip } from "./src/regression.ts"
 
 const loaded = new Map()
+
+test("the explorer preserves resource YAML and labels exported public contracts separately", async t => {
+  const vite = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => vite.close())
+  const { api } = await vite.ssrLoadModule("/src/api.ts")
+  const catalog = { revision: "abc", feature_sources: { scores: {} } }
+  const source = "# operator notes\nprovider: []\n"
+  const files = { "resources.yaml": source }
+  t.mock.method(globalThis, "fetch", async () => Response.json({ files, catalog }))
+  const read = async () => (await api("/api/v1/sets/risk")).json()
+  assert.deepEqual(await read(), files)
+  delete files["resources.yaml"]
+  const view = await read()
+  assert.deepEqual(Object.keys(view), ["cases.json#resource_contracts"])
+  assert.match(view["cases.json#resource_contracts"], /^revision: abc/m)
+  assert.equal(indexPolicy(view).symbols.get("asset.scores").file, "cases.json#resource_contracts")
+})
+
+test("YAML folds cover nested values and unindented lists without hiding siblings", () => {
+  const source = [
+    "provider:",
+    "- driver: sqlite",
+    "  feature_sources:",
+    "    accounts: {}",
+    "  id: primary",
+    "- id: secondary",
+    "  description: |",
+    "    a: literal text",
+    "    more text",
+    "",
+    "# Next section",
+    "destinations: {}",
+    "",
+  ].join("\r\n")
+  const file = indexPolicy({ "resources.yaml": source }).files.get("resources.yaml")
+  assert.equal(file.source, source)
+  assert.deepEqual([...file.folds], [[1, 9], [2, 5], [3, 4], [6, 9], [7, 9]])
+})
+
+test("folds keep the widest range for a list item and never span YAML documents", () => {
+  const source = "step:\n  - parallel:\n      - id: read\n    next: end\n---\nrule: {id: other}\n"
+  const index = indexPolicy({ "policy.yaml": source, "invalid.yaml": "x:\n  y: [" })
+  assert.deepEqual([...index.files.get("policy.yaml").folds], [[1, 4], [2, 4]])
+  assert.equal(index.files.get("invalid.yaml").folds.size, 0)
+})
+
 function domainIndex(domain) {
   if (loaded.has(domain)) return loaded.get(domain)
   const root = "../examples/policies/" + domain + "/"
@@ -14,8 +62,7 @@ function domainIndex(domain) {
     .filter(f => f.endsWith(".yaml")).map(f => [f, readFileSync(root + f, "utf8")]))
   const config = "../examples/config/" + domain + "/"
   const extra = {
-    "bindings.yaml": readFileSync(config + "bindings.yaml", "utf8"),
-    "catalog.yaml": readFileSync(config + "catalog.json", "utf8"),
+    "resources.yaml": readFileSync(config + "resources.yaml", "utf8"),
   }
   const index = indexPolicy({ ...files, ...extra })
   loaded.set(domain, index)
@@ -29,6 +76,8 @@ test("example definitions, references, rows, nested steps and driver filters", (
     assert.ok(pos, id)
     return idx.files.get(pos.file).source.slice(pos.offset).split("\n")[0]
   }
+  assert.equal(idx.symbols.get("asset.borrower_profiles").file, "resources.yaml")
+  assert.equal(idx.symbols.get("service.borrower_records.credit").file, "resources.yaml")
   assert.match(excerpt("row.table.limits.0"), /^\[/)
   assert.match(excerpt("row.table.limits.2"), /^default:/)
   assert.match(excerpt("row.pipeline.underwrite.4"), /^default:/)
@@ -62,7 +111,7 @@ test("action links use the declaration, delivery binding or triggering decision 
   assert.equal(target("PREPARE_OFFER"), "row.pipeline.underwrite.4")
   assert.equal(idx.refs.has("row.pipeline.underwrite.0"), false)
   assert.equal(target("REQUEST_PAYSLIPS"), "action.REQUEST_PAYSLIPS")
-  assert.equal(target("COUNT_RENEWAL_REVIEW"), "binding.destination.renewal_review_counter")
+  assert.equal(target("COUNT_RENEWAL_REVIEW"), "destination.renewal_review_counter")
 })
 
 test("Unified library shows all providers, including nested Docker dependencies", async t => {
@@ -164,7 +213,7 @@ test("test case ZIP uses preview facts, the selected checks and ordered replay w
   assert.match(replay["README.md"], /codel explain --as-of 123/)
 })
 
-test("provider inventory resolves bindings, schema, tables and nested calls", () => {
+test("provider inventory resolves resources, schema, tables and nested calls", () => {
   const idx = domainIndex("risk")
   assert.equal(idx.drivers.get("provider.scenario_neo4j"), "neo4j")
   assert.ok(idx.schemas.has("asset.borrower_profiles"))

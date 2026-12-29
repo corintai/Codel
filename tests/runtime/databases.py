@@ -61,9 +61,9 @@ def run(driver):
         source.update(id="velocity_" + driver, driver=driver, default_schema=schema)
         source["feature_sources"]["user_transaction_counts"]["found"] = "present"
         with TemporaryDirectory() as folder:
-            path = Path(folder) / "bindings.json"
+            path = Path(folder) / "resources.json"
             path.write_text(json.dumps(config))
-            with Policy("tests/bindings/runtime", bindings=path) as p:
+            with Policy("tests/bindings/runtime", resources=path) as p:
                 for key, count in [("alice", 12), ("a\\b\tc\nd", 15)]:
                     result = p.execute({"user_id": key}, 120)
                     assert result == {"outcome": "DECLINE", "set": {"count": count}}, result
@@ -97,7 +97,7 @@ def redis_lookup():
             raise TimeoutError("redis")
         root = Path("tests/policies/redis-lookup")
         facts = json.loads((root / "request.json").read_text())
-        with Policy(root, bindings=Path("tests/bindings/redis-lookup.yaml")) as policy:
+        with Policy(root, resources=Path("tests/bindings/redis-lookup.yaml")) as policy:
             def current(request):
                 # Redis reads live data. Retry only if the second changed before execution.
                 now = int(time.time())

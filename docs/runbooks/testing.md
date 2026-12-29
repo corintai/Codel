@@ -75,7 +75,7 @@ Use temporary databases only. The integration runner creates and removes
 its own containers. Both business scenarios and SQL consistency tests run
 disposable RisingWave instances in memory to avoid starting a disk compactor
 on small Docker VMs. For the optional live SFTP and HDFS probes, follow
-[File bindings](#file-bindings) and pass `--require-live-files` to make both
+[File resources](#file-resources) and pass `--require-live-files` to make both
 mandatory. Release checks need npm, pip and Python venv support, plus
 auditwheel and patchelf on Linux. The [acceptance workflow](../../.github/workflows/acceptance.yml)
 runs the integration and stress suites daily. Manual runs also rehearse
@@ -161,7 +161,7 @@ Stage removals as well as additions. The checker matches GitHub file,
 directory and raw links for this repository's `main` or `HEAD` against
 case-sensitive paths in the Git index. It rejects online links in offline
 exports, checks distribution links in their installed layout, compares commands with CLI
-help and validates Bindings examples and the risk Catalog snapshot.
+help and validates resource configuration examples and equivalence between Risk resources and their on-demand export.
 No live provider credentials are required.
 
 ## Focused regression tests
@@ -213,7 +213,7 @@ The client has a 60-second deadline including up to five seconds to connect
 or start a daemon. Losing a reply leaves the execution outcome unknown.
 Check for committed State before retrying.
 
-### File bindings
+### File resources
 
 The binding suite builds the full native library by default. Its
 [file checks](../../tests/runtime/files.py) use temporary files and a loopback HTTP
@@ -241,7 +241,7 @@ including with `--configured`. The integration suite separately tests graph
 traversal, data replacement, interruption and cleanup.
 
 To use your own test servers, press `c` at the command preview. The menu
-prompts for missing [test database bindings](../guides/quickstart.md#test-database-bindings)
+prompts for missing [test database configuration](../guides/quickstart.md#test-database-configuration)
 with hidden input. The runner creates a separate database, loads the
 fixtures and removes the database on exit. For automation, supply the
 variables in the environment and use `./scripts/test.sh scenario --configured`.
@@ -315,7 +315,7 @@ distinguish a budget without holds from a missing budget. The
 [SDK tests](../../packages/codel-sdk-rust/tests/scenarios.rs) replay the provider
 cases, including the separate payment preparation stage. The
 [CLI tests](../../packages/codel-cli/tests/fixtures.rs) exercise all 31 scenarios
-without live bindings. They resolve each domain independently and check
+without live resources. They resolve each domain independently and check
 the resource kinds, step types, Feature methods, List and Ruleset modes,
 State writes, outcomes, reason visibility and all four combinations of
 Action destinations and arguments. Simulations check that parameterless

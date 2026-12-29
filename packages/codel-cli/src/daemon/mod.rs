@@ -15,7 +15,7 @@ pub enum Action {
     Start,
     /// Show the process, cached revisions, hits and reload errors.
     Status,
-    /// Refresh cached policies and invalidate prepared bindings.
+    /// Refresh cached policies and invalidate prepared resources.
     Reload,
     /// Stop accepting new work and finish outstanding requests.
     Stop,
@@ -48,19 +48,19 @@ impl Prepared {
     pub fn runtime(&self, path: &Path) -> codel::Result<Arc<codel::Runtime>> {
         let mut live = self.live.lock().unwrap();
         let bytes = std::fs::read(path)
-            .map_err(|_| codel::err("E_BINDING", "cannot read bindings file"))?;
+            .map_err(|_| codel::err("E_BINDING", "cannot read resource file"))?;
         let digest = Sha256::digest(&bytes).into();
         if let Some(cached) = live.as_ref() {
             if cached.path == path && cached.digest == digest {
                 return Ok(cached.runtime.clone());
             }
         }
-        let bindings = match path.extension().and_then(|s| s.to_str()) {
-            Some("yaml" | "yml") => codel::Bindings::from_yaml(&bytes)?,
-            _ => codel::Bindings::from_json(&bytes)?,
+        let resources = match path.extension().and_then(|s| s.to_str()) {
+            Some("yaml" | "yml") => codel::ResourceConfig::from_yaml(&bytes)?,
+            _ => codel::ResourceConfig::from_json(&bytes)?,
         };
-        let runtime = Arc::new(codel::Runtime::from_bindings(
-            bindings,
+        let runtime = Arc::new(codel::Runtime::from_resources(
+            resources,
             path.parent().unwrap_or(Path::new(".")),
         )?);
         self.policy.check_runtime(&runtime)?;

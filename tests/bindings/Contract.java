@@ -54,7 +54,7 @@ public class Contract {
             if (!fixed.checkCatalog(live.catalog()).equals(fixed.catalog().get("revision").getAsString()) ||
                     !fixed.catalog().equals(live.catalog()) ||
                     !"REVIEW".equals(live.execute(request, 0).get("outcome").getAsString()))
-                throw new AssertionError("in-memory bindings");
+                throw new AssertionError("in-memory resources");
         }
         try (var manifest = Contract.class.getResourceAsStream("/spec/versions.json")) {
             if (manifest == null || !Arrays.equals(manifest.readAllBytes(),
@@ -104,13 +104,13 @@ public class Contract {
                 Files.writeString(source, original);
             }
         }
-        if (System.getenv("CODEL_TEST_BINDINGS") != null) {
-            var path = Path.of(System.getenv("CODEL_TEST_BINDINGS"));
+        if (System.getenv("CODEL_TEST_RESOURCES") != null) {
+            var path = Path.of(System.getenv("CODEL_TEST_RESOURCES"));
             var schema = Policy.checkSqlSchema(path);
             var provider = schema.getAsJsonArray("checked").get(0).getAsString();
             if (!schema.equals(Policy.checkSqlSchema(path, provider)))
                 throw new AssertionError("SQL schema selection");
-            try (Engine bound = Engine.withBindings(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_BINDINGS")))) {
+            try (Engine bound = Engine.withResources(Path.of("tests/bindings/runtime"), Path.of(System.getenv("CODEL_TEST_RESOURCES")))) {
                 if (!bound.reload().equals(bound.revision())) throw new AssertionError("bound reload");
                 JsonObject input = new JsonObject();
                 input.addProperty("user_id", "alice");

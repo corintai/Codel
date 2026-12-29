@@ -49,11 +49,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     settings = {"provider": [endpoint]}
     config = path.with_suffix(".tmp")
     config.write_text(json.dumps(settings))
-    with Policy("tests/policies/parallel-table", bindings=config) as policy:
+    with Policy("tests/policies/parallel-table", resources=config) as policy:
         assert policy.execute({"amount": 10}, 120)["outcome"] == "REVIEW"
     del endpoint["timeout_ms"]
     config.write_text(json.dumps(settings))
-    with Policy("tests/policies/parallel-table", bindings=config) as policy:
+    with Policy("tests/policies/parallel-table", resources=config) as policy:
         asyncio.run(cancel(policy))
     config.replace(path)
     threading.Event().wait()

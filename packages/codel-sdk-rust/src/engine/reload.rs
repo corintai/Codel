@@ -212,7 +212,7 @@ impl<T: Send + Sync + 'static, E: 'static> Engine<T, E> {
                     .ok_or_else(|| err("E_RELOAD_WATCH", "missing parent"))?
             };
             // An optional input can be absent together with its parent (e.g.
-            // config/<set>/bindings.yaml). Keep tracking the file's digest, but
+            // config/<set>/resources.yaml). Keep tracking the file's digest, but
             // subscribe to its nearest existing ancestor so a later creation
             // and subsequent edits are visible even between polling intervals.
             let mut roots = BTreeMap::from([(root, recursive)]);

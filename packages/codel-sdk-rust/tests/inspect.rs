@@ -99,7 +99,7 @@ fn catalog_refines_a_chain_of_formulas_without_mutating_the_cached_program() {
         r#"set: {result: "${feature.doubled}"}"#,
     );
     let catalog = |ty: &str| {
-        codel::Bindings::from_value(&json!({"provider":[{
+        codel::ResourceConfig::from_value(&json!({"provider":[{
             "type":"sql","driver":"sqlite","url":"sqlite::memory:","default_schema":"main","id":"events",
             "feature_sources":{"usage_events":{
                 "field":"records","fields":{"subject":"STRING","tokens":ty,"at":"INTEGER"},"timestamp":"at",
@@ -134,7 +134,7 @@ fn catalog_refines_a_chain_of_formulas_without_mutating_the_cached_program() {
 fn inherited_state_type_is_not_an_explicit_type_on_rebind() {
     let p = compile(STATE, INCREMENT, "");
     let catalog = |types: &[&str]| {
-        codel::Bindings::from_value(&json!({"provider":[{
+        codel::ResourceConfig::from_value(&json!({"provider":[{
             "id":"counts","type":"sql","driver":"sqlite","path":"counts.sqlite",
             "state_stores":{"agent_counters":{"description":"Counts","key_types":["STRING"],"value_types":types}}
         }]})).unwrap().catalog()

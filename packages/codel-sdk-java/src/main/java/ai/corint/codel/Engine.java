@@ -32,24 +32,24 @@ public final class Engine extends Policy {
         super(provider, Map.of("op", "open", "root", root.toString(), "entry", entry, "input", input,
             "host_provider", provider != null, "reload", config));
     }
-    private Engine(Path root, Path bindings, String entry, String input, ReloadConfig config) {
+    private Engine(Path root, Path resources, String entry, String input, ReloadConfig config) {
         super(null, Map.of("op", "open", "root", root.toString(), "entry", entry,
-            "input", input, "bindings", bindings.toString(), "reload", config));
+            "input", input, "resources", resources.toString(), "reload", config));
     }
-    public static Engine withBindings(Path root, Path bindings) {
-        return withBindings(root, bindings, "registry.yaml", "input-schema.yaml");
+    public static Engine withResources(Path root, Path resources) {
+        return withResources(root, resources, "registry.yaml", "input-schema.yaml");
     }
-    private Engine(Path root, JsonObject bindings) {
-        super(null, Map.of("op", "open", "root", root.toString(), "bindings", bindings));
+    private Engine(Path root, JsonObject resources) {
+        super(null, Map.of("op", "open", "root", root.toString(), "resources", resources));
     }
-    public static Engine withDocument(Path root, JsonObject bindings) {
-        return new Engine(root, bindings);
+    public static Engine withDocument(Path root, JsonObject resources) {
+        return new Engine(root, resources);
     }
-    public static Engine withBindings(Path root, Path bindings, String entry, String input) {
-        return withBindings(root, bindings, entry, input, new ReloadConfig("manual"));
+    public static Engine withResources(Path root, Path resources, String entry, String input) {
+        return withResources(root, resources, entry, input, new ReloadConfig("manual"));
     }
-    public static Engine withBindings(Path root, Path bindings, String entry, String input, ReloadConfig config) {
-        return new Engine(root, bindings, entry, input, config);
+    public static Engine withResources(Path root, Path resources, String entry, String input, ReloadConfig config) {
+        return new Engine(root, resources, entry, input, config);
     }
     public JsonObject reloadStatus() { return operation("reload_status").getAsJsonObject(); }
     public String reload() { return operation("reload").getAsString(); }

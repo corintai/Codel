@@ -2,7 +2,7 @@
 
 把信用分门槛从 700 提高到 720，哪些贷款申请会转入人工复核？在仓库根目录，用同一个终端依次运行下面两组命令。每组命令都会执行一次 `codel backtest`。
 
-[示例 CSV 宽表](../../examples/test/risk/underwrite/samples.csv)包含三笔申请。每行都有唯一的 `id`、以 Unix 时间戳（秒）表示的决策时点 `as_of`、请求字段和两项外部资源响应（信用分 `feature.credit_points` 和最长逾期天数 `feature.max_days_late`）。Codel 从本地读取这些数据，回测时不会调用外部服务，这个示例也无需指定 `--catalog`。
+[示例 CSV 宽表](../../examples/test/risk/underwrite/samples.csv)包含三笔申请。每行都有唯一的 `id`、以 Unix 时间戳（秒）表示的决策时点 `as_of`、请求字段和两项外部资源响应（信用分 `feature.credit_points` 和最长逾期天数 `feature.max_days_late`）。Codel 从本地读取这些数据，回测时不会调用外部服务，这个示例也无需指定 `--resources`。
 
 **第一步，保存基线。** Codel 将原策略、样本和执行结果一起保存在基线目录中。使用真实数据时，请妥善保管该目录。
 

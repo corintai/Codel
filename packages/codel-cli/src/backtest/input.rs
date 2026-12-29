@@ -15,12 +15,6 @@ use std::{
     path::Path,
 };
 
-pub(super) fn catalog(path: &Path) -> Result<ResourceCatalog> {
-    let bytes = std::fs::read(path)
-        .map_err(|_| err("E_BINDING", "unreadable Catalog").stage("validate"))?;
-    ResourceCatalog::from_json(&bytes)
-}
-
 pub(super) fn snapshot(path: &Path, archive: Option<&Path>) -> Result<(InitialState, Value)> {
     if path == Path::new("empty") {
         return Ok((InitialState::empty(), json!({"kind":"empty"})));
@@ -44,7 +38,7 @@ pub(super) fn snapshot(path: &Path, archive: Option<&Path>) -> Result<(InitialSt
 }
 
 /// Hash exactly the bytes supplied to the compiler. No second filesystem
-/// traversal or discovery of bindings, even for provider-bound actions.
+/// traversal or discovery of resources, even for provider-bound actions.
 pub(super) fn compile(
     root: &Path,
     entry: Option<&str>,
