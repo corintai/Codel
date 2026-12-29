@@ -22,6 +22,10 @@
     "- Run `codel playground` on its new default port 3220. The policy browser supports YAML folding and shows the original resource file, including literal values. Use environment variable placeholders for secrets.",
     "- The bundled SQL examples name every feature source's table or view explicitly. See the [resource configuration guide](https://github.com/corintai/Codel/blob/v0.1.8/docs/runtime/bindings.md).",
     "",
-    "This release provides Standard and Full CLI archives for Linux and macOS on x64 and ARM64 through GitHub Releases only."
+    "## Upgrade the SDKs",
+    "",
+    "- Pass resource configuration explicitly with `ResourceConfig` in Rust, `resources=` in Python, or `Policy.withResources` and `Engine.withResources` in TypeScript. The Python and TypeScript SDKs no longer load a sibling resource file automatically.",
+    "- See the [Rust](https://github.com/corintai/Codel/blob/v0.1.8/docs/sdk/rust.md), [Python](https://github.com/corintai/Codel/blob/v0.1.8/docs/sdk/python.md) and [TypeScript](https://github.com/corintai/Codel/blob/v0.1.8/docs/sdk/typescript.md) migration examples.",
+    "- Upgrading from 0.1.5? The CLI now supports [backtesting with CSV samples](https://github.com/corintai/Codel/blob/v0.1.8/docs/cli/backtesting.md). Backtest results default to SQLite. Use `--output-format jsonl` for scripts that expect JSONL."
   ]
 }
