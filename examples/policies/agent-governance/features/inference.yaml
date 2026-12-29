@@ -10,7 +10,7 @@ feature_group:
       - id: request_count
         aggregate:
           method: COUNT
-          window: 3m
+          window: 7d
 
       - id: model_count
         aggregate:
