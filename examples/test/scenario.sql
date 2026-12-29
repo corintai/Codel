@@ -13,12 +13,12 @@ CREATE VIEW IF NOT EXISTS download_log AS
 CREATE VIEW IF NOT EXISTS download_log_limits AS
   SELECT 'staff' AS subject, 1200 AS daily_mb UNION ALL SELECT 'second-staff', 1200;
 CREATE VIEW IF NOT EXISTS inference_usage AS
-  WITH calls(age_hours, tokens, model_id) AS (
-    VALUES (1080,500,'text-small'), (24,1000,'text-small'),
-           (12,2000,'text-large'), (1,3000,'text-small'))
+  WITH calls(age_minutes, tokens, model_id) AS (
+    VALUES (64800,500,'text-small'), (1440,1000,'text-small'),
+           (720,2000,'text-large'), (2,3000,'text-small'))
   SELECT 'assistant' AS subject, tokens, model_id,
-         CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 AS occurred_at,
-         CAST(strftime('%s','now') AS INTEGER) - age_hours * 3600 + 30 AS posted_at FROM calls;
+         CAST(strftime('%s','now') AS INTEGER) - age_minutes * 60 AS occurred_at,
+         CAST(strftime('%s','now') AS INTEGER) - age_minutes * 60 + 30 AS posted_at FROM calls;
 CREATE VIEW IF NOT EXISTS inference_usage_limits AS
   SELECT 'assistant' AS subject, 10000 AS weekly_tokens;
 -- One ledger snapshot. Only open holds reduce the remaining budget.

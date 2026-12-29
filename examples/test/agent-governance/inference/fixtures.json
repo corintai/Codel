@@ -7,7 +7,7 @@
     "service.compute_pool.health": {"status": 200, "body": {"online": true}},
     "service.compute_pool.capacity": {"status": 200, "body": {"free": 4000}},
     "feature.request_count": [
-      {"subject": "assistant", "tokens": 6000, "occurred_at": 1767175200, "posted_at": 1767175230}
+      {"subject": "assistant", "tokens": 6000, "occurred_at": 1767225480, "posted_at": 1767225510}
     ],
     "feature.usage_days": [
       {"subject": "assistant", "tokens": 6000, "occurred_at": "2025-12-31T10:00:00Z", "posted_at": "2025-12-31T10:00:30Z"}
@@ -154,7 +154,7 @@
       "responses": {
         "lookup.weekly_tokens": {"found": true, "value": 7000},
         "feature.request_count": [
-          {"subject": "assistant", "tokens": null, "occurred_at": 1767175200, "posted_at": 1767175230}
+          {"subject": "assistant", "tokens": null, "occurred_at": 1767225480, "posted_at": 1767225510}
         ],
         "feature.used_tokens": [
           {"subject": "assistant", "tokens": null, "occurred_at": 1767175200, "posted_at": 1767175230}
@@ -251,7 +251,7 @@
         "feature.request_count": [
           {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
           {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
-          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767225480, "posted_at": 1767225510}
         ],
         "feature.used_tokens": [
           {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
@@ -280,7 +280,7 @@
         "feature.request_count": [
           {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
           {"subject": "assistant", "tokens": 2000, "model_id": "text-small", "occurred_at": 1767178800, "posted_at": 1767178830},
-          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767182400, "posted_at": 1767182430}
+          {"subject": "assistant", "tokens": 3000, "model_id": "text-small", "occurred_at": 1767225480, "posted_at": 1767225510}
         ],
         "feature.used_tokens": [
           {"subject": "assistant", "tokens": 1000, "model_id": "text-small", "occurred_at": 1767175200, "posted_at": 1767175230},
