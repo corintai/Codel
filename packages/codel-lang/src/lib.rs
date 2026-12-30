@@ -90,6 +90,7 @@ pub fn integer(n: i128) -> Result<V> {
     }
 }
 pub fn number(n: f64) -> Result<V> {
+    let n = if n == 0.0 { 0.0 } else { n };
     serde_json::Number::from_f64(n)
         .map(V::Number)
         .ok_or_else(|| err("E_NUMBER_OVERFLOW", "nonfinite number"))

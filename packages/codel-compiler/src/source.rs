@@ -32,6 +32,9 @@ fn scalar(s: String, style: TScalarStyle) -> Result<V> {
             }
             return Err(bad("integer out of range"));
         }
+        if v.is_f64() && v.as_f64() == Some(0.0) {
+            return codel_lang::number(0.0);
+        }
         return Ok(v);
     }
     let digits = s.trim_start_matches('-');
@@ -210,6 +213,7 @@ fn parse(
                 }
             }
         }
+        let plain_scalar = matches!(ev, Event::Scalar(_, TScalarStyle::Plain, 0, None));
         let node = match ev {
             Event::StreamEnd => break,
             Event::StreamStart | Event::DocumentStart | Event::DocumentEnd => continue,
@@ -280,7 +284,7 @@ fn parse(
                     }
                 } else {
                     let k = node.as_str().ok_or_else(|| bad("string key required"))?;
-                    if k == "<<" {
+                    if k == "<<" && plain_scalar {
                         return Err(bad("merge key forbidden"));
                     }
                     *key = Some(k.into())

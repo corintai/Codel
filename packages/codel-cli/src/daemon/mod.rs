@@ -56,7 +56,9 @@ impl Prepared {
             }
         }
         let resources = match path.extension().and_then(|s| s.to_str()) {
-            Some("yaml" | "yml") => codel::ResourceConfig::from_yaml(&bytes)?,
+            Some(ext) if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") => {
+                codel::ResourceConfig::from_yaml(&bytes)?
+            }
             _ => codel::ResourceConfig::from_json(&bytes)?,
         };
         let runtime = Arc::new(codel::Runtime::from_resources(

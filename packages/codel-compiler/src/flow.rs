@@ -17,8 +17,9 @@ struct Previous {
 #[derive(Clone, Default)]
 struct Proof {
     known: BTreeSet<String>,
-    // Keys guaranteed by every possible mapped writer of a Service output.
-    mappings: BTreeMap<String, BTreeMap<String, String>>,
+    // No entry means no writer. A writer without a contract leaves its
+    // fields dynamic until a guard selects a known response.
+    mappings: BTreeMap<String, Option<codel_lang::FieldTypes>>,
     // Response shapes outlive child-local call IDs. Their marker follows
     // the same guards and overwrite invalidation as the shared root.
     shapes: BTreeMap<String, (String, std::sync::Arc<BTreeMap<String, String>>)>,
@@ -207,7 +208,8 @@ impl Proof {
         }
         for (marker, (key, fields)) in &self.shapes {
             if self.known.contains(marker) {
-                self.mappings.insert(key.clone(), fields.as_ref().clone());
+                self.mappings
+                    .insert(key.clone(), Some(fields.as_ref().clone()));
             }
         }
         self.known.len() != before
@@ -415,6 +417,10 @@ fn intersect(a: &mut Proof, b: &Proof) {
         a.mappings
             .entry(key.clone())
             .and_modify(|common| {
+                let (Some(common), Some(fields)) = (common.as_mut(), fields.as_ref()) else {
+                    *common = None;
+                    return;
+                };
                 common.retain(|field, ty| {
                     let Some(other) = fields.get(field) else {
                         return false;
@@ -692,7 +698,7 @@ impl Check<'_> {
                 b.insert(format!("{key}.#nonnull"));
             }
             if let Some(fields) = self.responses.get(step) {
-                b.mappings.insert(key.clone(), fields.clone());
+                b.mappings.insert(key.clone(), Some(fields.clone()));
                 b.extend(fields.keys().map(|field| format!("{key}.{field}")));
             }
         }
@@ -884,7 +890,7 @@ impl Check<'_> {
             if kind == "model" && a.len() != 3 {
                 return Err(issue());
             }
-            if let Some(map) = b.mappings.get(&root) {
+            if let Some(Some(map)) = b.mappings.get(&root) {
                 if let Some(ty) = map.get(&a[2]) {
                     if ty == "#conflict" {
                         return Err(err(
@@ -1765,9 +1771,9 @@ impl Check<'_> {
                                 env.insert(marker);
                             }
                             self.responses.insert(text(&s["id"]).into(), fields.clone());
-                            env.mappings.insert(key.clone(), fields.clone());
+                            env.mappings.insert(key.clone(), Some(fields.clone()));
                         } else {
-                            env.mappings.remove(&key);
+                            env.mappings.insert(key.clone(), None);
                         }
                         let member = text(&s["id"]);
                         self.calls.insert(member.into(), (kind.into(), key.clone()));

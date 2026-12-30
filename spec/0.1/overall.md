@@ -652,6 +652,7 @@ and the external calls made during evaluation.
 | A Service call is bypassed | Reject an unproven output or status read, even inside a null comparison. |
 | Parent and child each write `service.lookup` | Preserve the parent's response after return. A child write to `vars.shared` is visible to the parent. |
 | An INTEGER request contains `100000`, `100000.0` or `1e5` | All three inputs evaluate to the same integer. A fractional value fails before routing. |
+| A literal, arithmetic expression, aggregate or interpolation produces `-0` or `-0.0` | `-0` evaluates as integer `0`; floating `-0.0` normalizes to `0.0` (including when rendered in string interpolation). |
 | A Feature declares `fallback`, even with a null value | Reject the declaration. |
 | A Lookup or Temporal query times out or fails | Propagate the error and stop evaluation. |
 | A Temporal query succeeds without a match | Return null. An invalid timestamp on a matching row raises `E_PROVIDER`. |

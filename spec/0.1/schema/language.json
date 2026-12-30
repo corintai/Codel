@@ -238,7 +238,7 @@
       "properties": {
         "id": {"$ref": "common.json#/definitions/id"},
         "model": {"$ref": "common.json#/definitions/asset"},
-        "params": {"$ref": "common.json#/definitions/params"}
+        "params": {"$ref": "common.json#/definitions/scalarParams"}
       }
     },
     "graphCall": {
@@ -349,7 +349,7 @@
           "properties": {
             "id": {"$ref": "common.json#/definitions/id"},
             "model": {"$ref": "common.json#/definitions/asset"},
-            "params": {"$ref": "common.json#/definitions/params"},
+            "params": {"$ref": "common.json#/definitions/scalarParams"},
             "name": {"$ref": "common.json#/definitions/text"},
             "when": {"$ref": "common.json#/definitions/condition"},
             "next": {"$ref": "common.json#/definitions/identifier"}

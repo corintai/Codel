@@ -143,7 +143,9 @@ fn current(root: Option<PathBuf>, read: Read) -> CatalogResult {
 fn endpoint_plan(source: &Path) -> Report {
     let bytes = fs::read(source)?;
     let value = match source.extension().and_then(|x| x.to_str()) {
-        Some("yaml" | "yml") => ResourceConfig::decode_yaml(&bytes)?,
+        Some(ext) if ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml") => {
+            ResourceConfig::decode_yaml(&bytes)?
+        }
         _ => serde_json::from_slice(&bytes).map_err(|_| "invalid resources JSON")?,
     };
     ResourceConfig::from_value(&value)?;

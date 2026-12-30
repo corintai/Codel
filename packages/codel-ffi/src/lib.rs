@@ -65,6 +65,10 @@ fn answer(mut data: Value, commit: bool) -> Result<Value> {
     }
     match data["error"].as_str() {
         Some("E_STATE_CONFLICT") if commit => Err(err("E_STATE_CONFLICT", "state conflict")),
+        Some("E_STATE_ROUTE") if commit => {
+            Err(err("E_STATE_ROUTE", "State writes span multiple providers"))
+        }
+        Some("E_PROVIDER_BUSY") => Err(err("E_PROVIDER_BUSY", "provider busy")),
         Some("E_FEATURE_FRESHNESS") => Err(err(
             "E_FEATURE_FRESHNESS",
             "cannot verify feature freshness",
@@ -287,7 +291,11 @@ fn dispatch(
             return Err(bad());
         }
         if op == "reserve_run" {
-            let token = table.next_token.checked_add(1).ok_or_else(bad)?;
+            let token = table
+                .next_token
+                .checked_add(1)
+                .filter(|v| *v < (1_u64 << 53))
+                .ok_or_else(bad)?;
             table.next_token = token;
             table.runs.insert(
                 token,
@@ -340,7 +348,7 @@ fn dispatch(
     }
     if matches!(
         op.as_str(),
-        "dispatch" | "recover_actions" | "action_status"
+        "dispatch" | "recover_actions" | "action_status" | "abandon_action"
     ) {
         if cb.is_some() {
             return Err(bad());
@@ -358,6 +366,9 @@ fn dispatch(
             return Err(bad());
         }
         let key = request_id.or(execution_id);
+        if op == "abandon_action" {
+            return codel::Runtime::abandon_action(journal, key.ok_or_else(bad)?);
+        }
         if op == "action_status" {
             return codel::Runtime::action_status(journal, key);
         }
@@ -423,10 +434,8 @@ fn dispatch(
             input.as_ptr(),
             std::ptr::from_mut(&mut reply).cast(),
         );
-        answer(
-            reply.ok_or_else(|| err("E_PROVIDER", "missing provider reply"))?,
-            call.kind == "commit",
-        )
+        let data = reply.ok_or_else(|| err("E_PROVIDER", "missing provider reply"))?;
+        resume_answer(data, call.kind == "commit")?
     };
     let callback = codel::OrderedProvider(provider);
     let provider: &dyn codel::Provider = match runtime.as_ref() {
@@ -469,18 +478,34 @@ fn dispatch(
     };
     match op.as_str() {
         "start" if runtime.is_some() => {
+            struct Guarded<'a, P: codel::Provider> {
+                inner: &'a P,
+                flag: Option<&'a std::sync::atomic::AtomicBool>,
+            }
+            impl<P: codel::Provider> codel::Provider for Guarded<'_, P> {
+                fn call(&self, c: &Call) -> Result<Value> {
+                    if self
+                        .flag
+                        .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
+                    {
+                        return Err(err("E_EXECUTION_LIMIT", "request cancelled"));
+                    }
+                    self.inner.call(c)
+                }
+                fn prepare_call(&self, c: &Call) -> Result<()> {
+                    self.inner.prepare_call(c)
+                }
+                fn validate_action(&self, to: &str, intent: &Value) -> Result<()> {
+                    self.inner.validate_action(to, intent)
+                }
+            }
             let rt = runtime.as_ref().ok_or_else(bad)?;
             let ms = req["timeout_ms"].as_u64().unwrap_or(30000).min(30000);
             let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
             let request = rt.evaluation(std::time::SystemTime::now(), until, None);
-            let guarded = |c: &Call| {
-                if run_flag
-                    .as_ref()
-                    .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
-                {
-                    return Err(err("E_EXECUTION_LIMIT", "request cancelled"));
-                }
-                codel::Provider::call(&request, c)
+            let guarded = Guarded {
+                inner: &request,
+                flag: run_flag.as_deref(),
             };
             Ok(json!({"result":policy.execute(facts,as_of,&guarded)?}))
         }

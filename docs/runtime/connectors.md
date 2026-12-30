@@ -238,8 +238,9 @@ still applies. For indexed reads, index scope, dimension, equality filters
 and timestamp in that order.
 
 The [precision and rounding rules](../../spec/0.1/feature.md#precision-and-rounding)
-apply to every database. SQL computes counts, exact distinct counts and
-integer minima and maxima. The query checks every selected value before
+apply to every database. SQL computes counts, integer minima and maxima,
+and distinct counts for INTEGER, STRING and BOOLEAN. For NUMBER, Codel
+counts distinct binary64 values after conversion from database numbers. The query checks every selected value before
 returning an extreme. For other numeric aggregates, SQL filters rows and
 projects the input column with a validation flag. Streaming and scalar
 queries share the [error priority](../../spec/0.1/feature.md#time-windows). Codel

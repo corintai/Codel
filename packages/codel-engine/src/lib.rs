@@ -51,6 +51,10 @@ pub trait Provider: Send + Sync {
     fn validate_action(&self, _destination: &str, _intent: &V) -> Result<()> {
         Ok(())
     }
+    /// Validate a parallel member without issuing any provider I/O.
+    fn prepare_call(&self, _call: &Call) -> Result<()> {
+        Ok(())
+    }
     /// Bind clocks and other per-request resources once, before any provider I/O.
     fn begin_request(&self) -> Option<Box<dyn Provider + '_>> {
         None
@@ -831,7 +835,9 @@ impl<'a> Run<'a> {
                 {
                     Err(e)
                 }
-                Err(e) if e.code == "E_STATE_ROUTE" => Err(err("E_STATE_COMMIT", e.message)),
+                Err(e) if matches!(e.code.as_str(), "E_STATE_ROUTE" | "E_PROVIDER_BUSY") => {
+                    Err(err("E_STATE_COMMIT", e.message))
+                }
                 Err(e) => Err(err(
                     "E_STATE_COMMIT",
                     format!("commit outcome unknown: {}", e.message),

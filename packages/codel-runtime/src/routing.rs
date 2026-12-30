@@ -295,12 +295,14 @@ fn check_path(path: &str) -> Result<()> {
     if placeholder.replace_all(path, "").contains(['{', '}']) {
         return Err(failure("invalid Service placeholder"));
     }
-    if path.contains(['?', '#', '\\'])
+    let lower = path.to_ascii_lowercase();
+    if lower.contains("%2f")
+        || lower.contains("%5c")
+        || path.contains(['?', '#', '\\'])
         || path.contains("://")
         || path.starts_with("//")
         || path.chars().any(char::is_control)
-        || path
-            .to_ascii_lowercase()
+        || lower
             .replace("%2e", ".")
             .split('/')
             .any(|v| matches!(v, "." | ".."))

@@ -67,6 +67,11 @@
       "propertyNames": {"$ref": "#/definitions/identifier"},
       "additionalProperties": {"$ref": "#/definitions/parameter"}
     },
+    "scalarParams": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/identifier"},
+      "additionalProperties": {"$ref": "#/definitions/value"}
+    },
     "parameter": {
       "oneOf": [
         {"$ref": "#/definitions/value"},

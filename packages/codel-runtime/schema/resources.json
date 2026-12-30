@@ -15,7 +15,19 @@
       "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
       "additionalProperties": {"$ref": "#/definitions/destination"}
     },
-    "freshness": {"type": "object"}
+    "freshness": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z_0-9]*(\\.[A-Za-z_][A-Za-z_0-9]*)*$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_revision", "max_lag_seconds"],
+        "properties": {
+          "source_revision": {"$ref": "contract.json#/definitions/description"},
+          "max_lag_seconds": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
   },
   "definitions": {
     "provider": {

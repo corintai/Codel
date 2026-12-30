@@ -105,6 +105,18 @@ impl ResourceCatalog {
                 }
             }
         }
+        // A graph count is only valid for this traversal. Hops are added by
+        // the calling step. Keep the logical relation and target on the call.
+        for d in p
+            .resources
+            .get_mut("graph")
+            .into_iter()
+            .flat_map(|defs| defs.values_mut())
+        {
+            if !skip(text(&d["from"])) {
+                self.bind_declaration("graph", d);
+            }
+        }
         // Raw live calls retain their source identity for positional replay.
         // Runtime::attach_evidence projects the journal before hashing it.
         p.runtime_declarations.clear();

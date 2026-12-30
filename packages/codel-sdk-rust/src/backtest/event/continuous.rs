@@ -72,7 +72,10 @@ impl InitialState {
                 }
             }
         }
-        let mut store = Store::default();
+        let mut store = Store {
+            state_groups: plan.state_groups.clone().unwrap_or_default(),
+            ..Store::default()
+        };
         for entry in &self.entries {
             let &(provider, _, key, value) = defs.get(&entry.state).ok_or_else(invalid)?;
             if entry.provider != provider
@@ -168,6 +171,7 @@ impl Revision {
 #[derive(Default, Clone)]
 pub(super) struct Store {
     cells: HashMap<(String, String), HashMap<Value, Cell>>,
+    state_groups: BTreeMap<String, String>,
     pub(super) blocked: Option<String>,
 }
 
@@ -214,8 +218,14 @@ impl Store {
             .ok_or_else(fault)?;
         let mut pending = HashMap::new();
         tx.report.commit = Commit::Rejected;
+        // Explicit groups and ungrouped names occupy separate namespaces.
+        fn group<'a>(groups: &'a BTreeMap<String, String>, row: &'a Value) -> (bool, &'a str) {
+            let name = text(&row["from"]);
+            groups.get(name).map_or((false, name), |g| (true, g))
+        }
+        let first = group(&self.state_groups, &batch[0]);
         for write in batch {
-            if write["from"] != batch[0]["from"] {
+            if group(&self.state_groups, write) != first {
                 return Ok(Err(err(
                     "E_STATE_ROUTE",
                     "State writes span multiple providers",

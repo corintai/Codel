@@ -70,11 +70,14 @@ fn equality(predicate: &V, allow_index: bool) -> Result<Option<(String, V)>> {
             let E::Literal(value) = *n else {
                 return Ok(None);
             };
-            if !value.is_number() {
+            if let Some(i) = value.as_i64() {
+                codel_lang::integer(-i128::from(i))
+                    .map_err(|_| super::check::bad("invalid negative literal"))?
+            } else if let Some(f) = value.as_f64() {
+                codel_lang::number(-f).map_err(|_| super::check::bad("invalid negative literal"))?
+            } else {
                 return Ok(None);
             }
-            serde_json::from_str(&format!("-{value}"))
-                .map_err(|_| super::check::bad("invalid negative literal"))?
         }
         _ => return Ok(None),
     };
@@ -212,7 +215,7 @@ pub(super) fn expand(doc: &mut V, expansion: &mut Expansion) -> Result<()> {
         let V::Array(members) = group["feature"].take() else {
             unreachable!("validated group")
         };
-        let size = group["source"].to_string().len() + text(&group["from"]).len();
+        let size = group["source"].to_string().len();
         expansion.repeated_bytes = expansion
             .repeated_bytes
             .saturating_add(size.saturating_mul(members.len() - 1));

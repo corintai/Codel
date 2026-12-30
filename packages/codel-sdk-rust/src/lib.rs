@@ -186,8 +186,29 @@ impl Policy {
         request_id: impl Into<Option<&'a str>>,
         journal: &Path,
     ) -> Result<Value> {
+        self.dispatch_at(
+            facts,
+            as_of,
+            std::time::SystemTime::now(),
+            runtime,
+            request_id,
+            journal,
+        )
+    }
+
+    /// Use the host's request start instant when initialization can cross a UTC second.
+    #[cfg(feature = "runtime")]
+    pub fn dispatch_at<'a>(
+        &self,
+        facts: Value,
+        as_of: i64,
+        started: std::time::SystemTime,
+        runtime: &Runtime,
+        request_id: impl Into<Option<&'a str>>,
+        journal: &Path,
+    ) -> Result<Value> {
         self.check_runtime(runtime)?;
-        runtime.dispatch_actions(self.original(), facts, as_of, request_id, journal)
+        runtime.dispatch_actions_at(self.original(), facts, as_of, started, request_id, journal)
     }
     /// Deliver once per journal, keyed by the host request ID or standalone execution ID.
     #[cfg(feature = "runtime")]

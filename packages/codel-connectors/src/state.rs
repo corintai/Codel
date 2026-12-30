@@ -49,7 +49,7 @@ fn key(name: &str, v: &V) -> String {
 #[cfg(any(feature = "postgres", feature = "redis"))]
 struct Batch {
     // Each key appears once. A missing value is represented by the empty string.
-    changes: BTreeMap<String, (String, String)>,
+    changes: BTreeMap<String, (String, String, String)>,
     receipt: String,
     fingerprint: String,
 }
@@ -65,17 +65,33 @@ impl Batch {
         {
             let name = row["id"].as_str().ok_or_else(invalid)?;
             let baseline = &row["baseline"];
-            let (expected, revision) = match baseline["found"].as_bool() {
-                Some(false) => (String::new(), 0),
-                Some(true) => (
-                    baseline.to_string(),
-                    baseline["revision"].as_u64().ok_or_else(invalid)?,
-                ),
+            let (expected, legacy, revision) = match baseline["found"].as_bool() {
+                Some(false) => (String::new(), String::new(), 0),
+                Some(true) => {
+                    let revision = baseline["revision"].as_u64().ok_or_else(invalid)?;
+                    // Older preserve_order builds emitted found, value, revision.
+                    // Compare either spelling as bytes so Redis never rounds a number.
+                    let mut sorted = baseline.clone();
+                    sorted.sort_all_objects();
+                    let legacy = if baseline
+                        .as_object()
+                        .is_some_and(|m| m.len() == 3 && m.contains_key("value"))
+                    {
+                        format!(
+                            r#"{{"found":true,"value":{},"revision":{revision}}}"#,
+                            baseline["value"]
+                        )
+                    } else {
+                        sorted.to_string()
+                    };
+                    (sorted.to_string(), legacy, revision)
+                }
                 _ => return Err(invalid()),
             };
-            let next = json!({"found":true,"value":row["value"],"revision":revision.checked_add(1).ok_or_else(invalid)?});
+            let mut next = json!({"found":true,"value":row["value"],"revision":revision.checked_add(1).ok_or_else(invalid)?});
+            next.sort_all_objects();
             if changes
-                .insert(key(name, &row["key"]), (expected, next.to_string()))
+                .insert(key(name, &row["key"]), (expected, legacy, next.to_string()))
                 .is_some()
             {
                 return Err(conflict());
@@ -121,14 +137,15 @@ end
 if ARGV[3] == 'status' then return '' end
 local updates = {}
 local result = 'committed:' .. ARGV[2]
-for i=4,#ARGV,3 do
-  if (redis.call('HGET', KEYS[1], ARGV[i]) or '') ~= ARGV[i+1] then
+for i=4,#ARGV,4 do
+  local value = redis.call('HGET', KEYS[1], ARGV[i]) or ''
+  if value ~= ARGV[i+1] and value ~= ARGV[i+2] then
     result = 'rejected:' .. ARGV[2]
     updates = {}
     break
   end
   table.insert(updates, ARGV[i])
-  table.insert(updates, ARGV[i+2])
+  table.insert(updates, ARGV[i+3])
 end
 if receipt ~= '' then
   table.insert(updates, receipt)
@@ -299,8 +316,8 @@ impl RemoteStore {
                     .arg(&batch.receipt)
                     .arg(&batch.fingerprint)
                     .arg(if status { "status" } else { "commit" });
-                for (k, (old, new)) in &batch.changes {
-                    script.arg(k).arg(old).arg(new);
+                for (k, (old, legacy, new)) in &batch.changes {
+                    script.arg(k).arg(old).arg(legacy).arg(new);
                 }
                 script
                     .query_async::<String>(&mut conn)
@@ -328,20 +345,21 @@ impl RemoteStore {
                     }
                 }
                 let mut success = true;
-                for (k, (expected, _)) in &batch.changes {
+                for (k, (expected, legacy, _)) in &batch.changes {
                     let current: Option<String> = sqlx::query_scalar(GET)
                         .bind(&scope)
                         .bind(k)
                         .fetch_optional(&mut *tx)
                         .await
                         .map_err(|_| failure())?;
-                    if &current.unwrap_or_default() != expected {
+                    let current = current.unwrap_or_default();
+                    if &current != expected && &current != legacy {
                         success = false;
                         break;
                     }
                 }
                 if success {
-                    for (k, (_, next)) in &batch.changes {
+                    for (k, (_, _, next)) in &batch.changes {
                         sqlx::query(PUT)
                             .bind(&scope)
                             .bind(k)

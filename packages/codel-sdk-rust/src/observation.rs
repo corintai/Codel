@@ -48,6 +48,33 @@ impl Policy {
     ) -> Cow<'a, Call> {
         let c = &observation.call;
         let mut key = Cow::Borrowed(c);
+        if c.kind == "graph" {
+            let Ok(bound) = self.0.get("graph", &c.id) else {
+                return key;
+            };
+            let d = &c.declaration;
+            if d["from"] != bound["from"] || !d.is_object() {
+                return key;
+            }
+            // Old calls carry only the source and step-specific hops. A
+            // partial or conflicting projection must never be repaired.
+            let fields = ["relation", "target"];
+            if fields.iter().all(|k| d.get(*k).is_none()) && bound.get("relation").is_some() {
+                for k in fields {
+                    key.to_mut().declaration[k] = bound[k].clone();
+                }
+            } else if !pinned
+                && bound.get("relation").is_none()
+                && fields
+                    .iter()
+                    .all(|k| d[*k].as_str().is_some_and(|v| !v.trim().is_empty()))
+            {
+                for k in fields {
+                    key.to_mut().declaration.as_object_mut().unwrap().remove(k);
+                }
+            }
+            return key;
+        }
         if !pinned && self.0.catalog_revision.is_none() {
             if let Some(field) = projection(c) {
                 if let Ok(raw) = self.0.get(&c.kind, &c.id) {
@@ -202,6 +229,20 @@ impl Policy {
         }
         for (i, obs) in wire.observations.iter().enumerate() {
             let call = &obs.call;
+            if call.kind == "graph" {
+                // Preserve a recorded traversal even if the raw baseline
+                // stripped it for positional replay. Only the baseline may
+                // supply missing metadata for an older recording.
+                if call.declaration.get("relation").is_some()
+                    && candidate
+                        .0
+                        .get("graph", &call.id)
+                        .is_ok_and(|d| d.get("relation").is_some())
+                {
+                    verified.to_mut().observations[i].call.clone_from(call);
+                }
+                continue;
+            }
             if !matches!(call.kind.as_str(), "list" | "model" | "state" | "feature") {
                 continue;
             }

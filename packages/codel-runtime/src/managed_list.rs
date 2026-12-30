@@ -36,9 +36,13 @@ impl ManagedList {
     pub fn remove(&self, value: &V, at: i64) -> Result<bool> {
         let mut rows = self.0.write().map_err(|_| invalid())?;
         let key = StaticList::new(vec![value.clone()])?;
-        for row in rows.iter_mut() {
+        for (idx, row) in rows.iter_mut().enumerate() {
             if row.visible(at) && key.matches("EXACT", &row.value)? {
-                row.end = Some(at);
+                if at == row.start {
+                    rows.remove(idx);
+                } else {
+                    row.end = Some(at);
+                }
                 return Ok(true);
             }
         }

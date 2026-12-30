@@ -245,8 +245,9 @@ Each non-null argument must be an `INTEGER` or a finite `NUMBER`. A null
 argument makes the result null, including for `min` and `max`. For `min` and
 `max` both integer operands give an integer. Any `NUMBER` operand gives
 a `NUMBER`, even when the selected operand is an integer or the two
-values compare equal. The sign of floating zero is normalized to positive
-zero in numeric function results.
+values compare equal. Integer `-0` evaluates as `0`. The sign of floating
+zero (`-0.0`) is normalized to positive zero (`0.0`) across literals,
+arithmetic, aggregates, numeric function results and string interpolation.
 
 | Call | Result type | Value | Example |
 |---|---|---|---|

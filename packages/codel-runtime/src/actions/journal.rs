@@ -88,15 +88,30 @@ impl Journal {
         {
             return Err(invalid());
         }
+        let canonical = {
+            let abs = std::path::absolute(path).map_err(unavailable)?;
+            let parent = abs
+                .parent()
+                .ok_or_else(|| unavailable("missing journal parent"))?;
+            let name = abs
+                .file_name()
+                .ok_or_else(|| unavailable("missing journal filename"))?;
+            let dir = parent.canonicalize().map_err(unavailable)?;
+            let candidate = dir.join(name);
+            candidate.canonicalize().unwrap_or(candidate)
+        };
+        let path = canonical.as_path();
         let lock = if write {
             let mut lock_path = path.as_os_str().to_owned();
             lock_path.push(".lock");
-            let f = File::options()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(lock_path)
-                .map_err(unavailable)?;
+            let mut options = File::options();
+            options.create(true).truncate(false).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let f = options.open(lock_path).map_err(unavailable)?;
             f.try_lock()
                 .map_err(|_| err("E_ACTION_BUSY", "delivery journal already in use"))?;
             Some(f)
@@ -113,6 +128,8 @@ impl Journal {
             }
             options.open(path).map_err(unavailable)?;
             let mut db = Connection::open(path).map_err(unavailable)?;
+            db.busy_timeout(Duration::from_millis(5000))
+                .map_err(unavailable)?;
             db.execute_batch(
                 "PRAGMA synchronous=FULL;
                 CREATE TABLE IF NOT EXISTS codel_dispatch (
@@ -126,7 +143,9 @@ impl Journal {
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('codel_dispatch') WHERE name='id')",
                 [], |row| row.get::<_, bool>(0),
             ).map_err(unavailable)? {
-                let tx = db.transaction().map_err(unavailable)?;
+                let tx = db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(unavailable)?;
                 let invalid_rows: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM codel_dispatch
                        WHERE json_extract(data,'$.id') IS NOT id
@@ -150,17 +169,20 @@ impl Journal {
             .map_err(unavailable)?;
             db
         } else {
-            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(unavailable)?
+            let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(unavailable)?;
+            db.busy_timeout(Duration::from_millis(5000))
+                .map_err(unavailable)?;
+            db
         };
         Ok(Self { db, _lock: lock })
     }
-    pub fn save(&self, entry: &Entry) -> Result<()> {
+    pub fn insert_new(&self, entry: &Entry) -> Result<()> {
         let data = serde_json::to_string(entry).map_err(unavailable)?;
-        self.db
+        let changed = self
+            .db
             .execute(
-                "INSERT INTO codel_dispatch VALUES (?1,?2,?3)
-           ON CONFLICT(request_id) DO UPDATE SET pending=excluded.pending,data=excluded.data",
+                "INSERT INTO codel_dispatch VALUES (?1,?2,?3)",
                 params![
                     entry.key()?,
                     !entry.done() && entry.phase != Phase::Rejected,
@@ -168,6 +190,31 @@ impl Journal {
                 ],
             )
             .map_err(unavailable)?;
+        if changed != 1 {
+            return Err(unavailable("journal row already exists"));
+        }
+        Ok(())
+    }
+    pub fn save_expected(&self, entry: &Entry, expected: Phase) -> Result<()> {
+        let data = serde_json::to_string(entry).map_err(unavailable)?;
+        let expected = serde_json::to_value(expected).map_err(unavailable)?;
+        let expected = expected.as_str().ok_or_else(invalid)?;
+        let changed = self
+            .db
+            .execute(
+                "UPDATE codel_dispatch SET pending=?2, data=?3
+                 WHERE request_id=?1 AND json_extract(data,'$.phase')=?4",
+                params![
+                    entry.key()?,
+                    !entry.done() && entry.phase != Phase::Rejected,
+                    data,
+                    expected
+                ],
+            )
+            .map_err(unavailable)?;
+        if changed != 1 {
+            return Err(unavailable("journal phase changed concurrently"));
+        }
         Ok(())
     }
     pub fn contains_execution(&self, execution_id: &str) -> Result<bool> {

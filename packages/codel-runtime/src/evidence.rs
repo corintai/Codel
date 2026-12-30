@@ -73,7 +73,7 @@ impl Runtime {
                         call.args["input_type"] = json!(ty);
                     }
                 }
-            } else if matches!(call.kind.as_str(), "list" | "model" | "state")
+            } else if matches!(call.kind.as_str(), "list" | "model" | "state" | "graph")
                 && call.declaration.is_object()
             {
                 ResourceCatalog::project_declaration(&call.kind, &mut call.declaration, contract);

@@ -705,3 +705,104 @@ fn matrix_headers_determine_row_positions_and_default_variables() {
         assert!(validate(invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn quoted_merge_key_negative_zero_and_indexed_feature_where_validation() {
+    let docs = decode("{\"a\": {\"<<\": \"val\", \"z\": -0.0}}").unwrap();
+    assert_eq!(docs[0]["a"]["<<"], "val");
+    assert_eq!(docs[0]["a"]["z"].to_string(), "0.0");
+    assert!(decode("{\"a\": {<<: \"val\"}}").is_err());
+
+    let neg_zero =
+        "feature:\n  - id: f\n    from: users\n    lookup:\n      where: 'bucket == -0'\n";
+    let docs = validate(neg_zero).unwrap();
+    assert_eq!(
+        docs[0]["feature"][0]["lookup"]["equals"]["bucket"],
+        json!(0)
+    );
+    assert!(docs[0]["feature"][0]["lookup"]["equals"]["bucket"].is_i64());
+
+    let indexed =
+        "feature:\n  - id: f\n    from: users\n    lookup:\n      where: 'id == facts.ids[0]'\n";
+    assert!(validate(indexed).is_err());
+}
+
+#[test]
+fn contract_types_responses_only_and_untyped_service_merge_symmetry() {
+    let mut types = codel_compiler::ContractTypes::default();
+    types.responses.insert(
+        ("api".into(), "as_int".into()),
+        [("v".into(), "INTEGER".into())].into_iter().collect(),
+    );
+    let schema = "name: req\nfields: {flag: {type: BOOLEAN, required: true}}";
+
+    // A response-only contract still constrains field types.
+    let single = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Single
+  step:
+    - id: call
+      service: api.as_int
+      output: service.out
+      next: chk
+    - id: chk
+      when: "service.out.v != null"
+      rule: check
+      next: end
+  decision: [{default: true, results: {outcome: PASS}}]
+---
+rule:
+  id: check
+  when: "length(service.out.v) > 0"
+  score: 1
+"#;
+    let program = compile(&["registry.yaml"], schema, |_| Ok(single.into())).unwrap();
+    assert_eq!(
+        types.checked_feature_types(&program).unwrap_err().code,
+        "E_BINDING"
+    );
+
+    // An untyped Service writer keeps the join dynamic in both branch orders.
+    for (first, second) in [("custom.any", "api.as_int"), ("api.as_int", "custom.any")] {
+        let merged = format!(
+            r#"codel: "0.1"
+registry: [{{when: "true", pipeline: main}}]
+pipeline:
+  id: main
+  name: Merged
+  step:
+    - id: pick
+      route:
+        - when: "facts.flag"
+          next: a
+        - default: true
+          next: b
+    - id: a
+      service: {first}
+      output: service.out
+      next: chk
+    - id: b
+      service: {second}
+      output: service.out
+      next: chk
+    - id: chk
+      when: "service.out.extra != null"
+      rule: pass_extra
+      next: end
+  decision: [{{default: true, results: {{outcome: PASS}}}}]
+---
+rule:
+  id: pass_extra
+  when: "true"
+  score: 1
+"#
+        );
+        let program = compile(&["registry.yaml"], schema, |_| Ok(merged.clone())).unwrap();
+        assert!(
+            types.checked_feature_types(&program).is_ok(),
+            "order ({first}, {second}) should treat merged shape as untyped"
+        );
+    }
+}

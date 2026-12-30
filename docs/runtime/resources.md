@@ -123,7 +123,7 @@ Resource configurations reject `protocol`, unknown drivers and unsupported combi
 | `sql`, `kv` | `sqlite`, `postgres`, `redis` | `state.read` and `state.write`. Use SQLite with `path`, or PostgreSQL or Redis with `url` and `namespace`. |
 | `http` | Omit | Supply `url` for Service, [List, Graph, Model or State](connectors.md#http-data-requests), or Action. Add `model` for the [model service](connectors.md#http-model-service) with identity checks and batching. |
 | `file` | `json` | `list.contains` from an array at `path` or a local `root` containing `<list-id>.json` for each List. |
-| `file` | `lightgbm`, `xgboost` | `model.predict` with `path`, `inputs`, `output` and optional `python` and `sha256`. See [local models](connectors.md#local-models). |
+| `file` | `lightgbm`, `xgboost` | `model.predict` under `models.<id>` with `path`, `input_order` (required when the model has multiple inputs) and optional `python` and `sha256`. Signatures (`inputs`, `outputs`) come from the resource contract. See [local models](connectors.md#local-models). |
 | `mq` | `kafka`, `rabbitmq` | `action.deliver` with a Kafka topic or a RabbitMQ exchange and routing key. See [delivery](../domains/actions/design.md). |
 | `graph` | `neo4j` | Use a [Bolt connection and physical mappings](connectors.md#neo4j) for `graph.traverse`. |
 | `memory` | Omit | Supply `entries` for `list.contains`, `graph` for `graph.traverse`, or both. See [other resources](connectors.md#other-resources). |

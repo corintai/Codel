@@ -29,6 +29,7 @@ pub struct Plan<'a> {
 fn same_policy(baseline: &Policy, candidate: &Policy, record: &Record) -> bool {
     baseline.revision() == candidate.revision()
         && baseline.0.catalog_revision == candidate.0.catalog_revision
+        && baseline.0.resources.get("graph") == candidate.0.resources.get("graph")
         && baseline.0.resources.get("action") == candidate.0.resources.get("action")
         && baseline.0.runtime_declarations == candidate.0.runtime_declarations
         && baseline.0.types == candidate.0.types

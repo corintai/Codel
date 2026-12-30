@@ -1,5 +1,16 @@
 use super::*;
 use eval::{equal, scalar};
+fn check_numeric_bounds(value: &V) -> Result<()> {
+    match value {
+        V::Number(_) if !matches_type(value, "NUMBER") => {
+            Err(provider_error("invalid numeric Service response"))
+        }
+        V::Array(items) => items.iter().try_for_each(check_numeric_bounds),
+        V::Object(map) => map.values().try_for_each(check_numeric_bounds),
+        _ => Ok(()),
+    }
+}
+
 impl Run<'_> {
     async fn external_call(&mut self, s: &V) -> Result<Call> {
         let kind = step_kind(s)?;
@@ -60,7 +71,11 @@ impl Run<'_> {
     pub(super) async fn parallel(&mut self, members: &[V]) -> Result<()> {
         let mut calls = Vec::with_capacity(members.len());
         for member in members {
-            calls.push(self.external_call(member).await?);
+            let call = self.external_call(member).await?;
+            if let driver::Driver::Inline(provider) = &self.provider {
+                provider.prepare_call(&call)?;
+            }
+            calls.push(call);
         }
         self.reserve_calls(calls.len() as u64)?;
         let mut replies = match (&self.provider, &mut self.details) {
@@ -162,11 +177,7 @@ impl Run<'_> {
                         }
                         wire["body"] = projected;
                     }
-                    if pairs(&wire["body"])
-                        .any(|(_, x)| x.is_number() && !matches_type(x, "NUMBER"))
-                    {
-                        return Err(provider_error("invalid numeric Service response"));
-                    }
+                    check_numeric_bounds(&wire["body"])?;
                     Ok(wire["body"].take())
                 }
                 Some(200..=299) => return Err(provider_error("invalid Service response body")),

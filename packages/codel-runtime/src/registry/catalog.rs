@@ -243,6 +243,13 @@ impl ResourceCatalog {
                     .map(|(k, v)| (k.clone(), v["type"].clone()))
                     .collect();
             }
+            "graph" => {
+                for key in ["relation", "target"] {
+                    if !contract[key].is_null() {
+                        declaration[key] = contract[key].clone();
+                    }
+                }
+            }
             _ => {}
         }
     }

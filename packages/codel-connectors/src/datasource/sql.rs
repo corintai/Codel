@@ -333,6 +333,12 @@ impl Template {
             let field = q.field.as_deref().ok_or_else(invalid)?;
             let ty = *e.columns.get(field).ok_or_else(invalid)?;
             match q.method.as_str() {
+                // DECIMAL values can be distinct in SQL but equal after
+                // conversion to the binary64 values observed by Codel.
+                "DISTINCT" if ty == Type::Number => {
+                    reduce = Some(ty);
+                    b.dialect.quote(field)
+                }
                 "DISTINCT" => b.dialect.aggregate("DISTINCT", field, ty)?,
                 "MIN" | "MAX" if ty == Type::Integer => {
                     b.dialect.aggregate(&q.method, field, ty)?

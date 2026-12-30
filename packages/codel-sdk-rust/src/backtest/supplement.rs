@@ -217,13 +217,10 @@ pub(super) fn eligible(policy: &Policy, call: &Call) -> bool {
 }
 
 pub(super) fn valid_model(d: &Value, v: &Value) -> bool {
-    v.as_object().is_some_and(|obj| {
-        !obj.is_empty()
-            && obj
-                .values()
-                .all(|x| !x.is_null() && !x.is_object() && !x.is_array())
-    }) && codel_lang::pairs(&d["fields"])
-        .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t)))
+    v.as_object()
+        .is_some_and(|obj| !obj.is_empty() && obj.values().all(scalar))
+        && codel_lang::pairs(&d["fields"])
+            .all(|(k, t)| codel_lang::matches_type(&v[k], codel_lang::text(t)))
 }
 
 pub(super) fn valid_reply(policy: &Policy, call: &Call, observation: &Observation) -> bool {
@@ -252,9 +249,24 @@ pub(super) fn valid_reply(policy: &Policy, call: &Call, observation: &Observatio
             Some(false) => v.get("value").is_none(),
             None => false,
         },
-        "service" => v["status"]
-            .as_u64()
-            .is_some_and(|n| (100..=599).contains(&n)),
+        "service" => match v["status"].as_u64() {
+            Some(200..=299) => {
+                let operation = text(&call.args["operation"]);
+                let fields = policy
+                    .0
+                    .types
+                    .responses
+                    .get(&(call.id.clone(), operation.to_owned()));
+                v["body"].is_object()
+                    && fields.is_none_or(|fields| {
+                        fields
+                            .iter()
+                            .all(|(name, ty)| matches_type(&v["body"][name], ty))
+                    })
+            }
+            Some(100..=599) => true,
+            _ => false,
+        },
         "model" => valid_model(d, v),
         "list" => {
             v.is_boolean()
@@ -280,11 +292,19 @@ pub(super) fn projection_field(call: &Call) -> Option<&'static str> {
         "list" => Some("match_type"),
         "model" => Some("fields"),
         "state" => Some("value_type"),
+        "graph" => Some("relation"),
         _ => None,
     }
 }
 
 pub(super) fn ambiguous_projection<'a>(plan: Plan<'a>, call: &Call) -> bool {
+    if call.kind == "graph" && call.declaration.get("relation").is_none() {
+        let traversal = |policy: &'a Policy| {
+            let d = policy.0.get("graph", &call.id).ok()?;
+            Some((d.get("relation")?, d.get("target")?))
+        };
+        return matches!((traversal(plan.baseline), traversal(plan.candidate)), (Some(a), Some(b)) if a != b);
+    }
     let Some(field) = projection_field(call) else {
         return false;
     };

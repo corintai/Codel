@@ -314,6 +314,10 @@ request ID when supplied by a host. The managed bindings expose these operations
 | TypeScript and Java | `dispatch(facts, asOf, requestId, journal)` | `recoverActions(requestId, journal)` | `actionStatus(journal, requestId)` |
 | Go | `Dispatch(facts, asOf, requestID, journal)` | `RecoverActions(requestID, journal)` | `ActionStatus(journal, requestID)` |
 
+After reconciling an interrupted evaluation, call `Runtime::abandon_action(journal, key)`
+in Rust, `abandon_action(journal, key)` in Python, `abandonAction(journal, key)`
+in TypeScript or Java, or `AbandonAction(journal, key)` in Go.
+
 For standalone Python dispatch, use `dispatch(facts, as_of, journal=path)`.
 Pass `journal=path, execution_id=report["execution_id"]` to `action_status`
 or `recover_actions` for that execution.
@@ -393,8 +397,11 @@ cover the full retry and audit horizon. There is no automatic purge.
 1. Poll `action-status` without an ID for outstanding work. Inspect each
    ID separately. `EVALUATING` means no State commit has been submitted.
    If the original process is gone, reconcile earlier Service calls.
-   Recovery refuses to repeat them with `E_ACTION_INTERRUPTED`. Use a
-   fresh ID only after reconciliation.
+   Recovery refuses to repeat them with `E_ACTION_INTERRUPTED`. After
+   reconciliation, use `codel abandon-action --journal FILE --execution-id ID`
+   (or `--request-id ID` for a host request) to mark the entry `REJECTED`.
+   Only interrupted `EVALUATING` entries can be abandoned. The key remains
+   reserved. Use a fresh ID for any subsequent evaluation.
 2. For `PREPARED`, restore the original State binding and retry recovery.
    Before checking or submitting a State commit, recovery validates each
    unfinished Action against the current destination parameter signature.
@@ -403,7 +410,9 @@ cover the full retry and audit horizon. There is no automatic purge.
    Dispatch with State writes supports SQLite, PostgreSQL and Redis stores
    with durable receipts. Use persistent storage and retain the receipts.
    Keep the original namespace and State destination. SQLite uses the
-   canonical database path. Remote State checks the resolved connection URL
+   canonical database path and a persisted database instance ID. Older entries
+   that recorded only the path still require the original database at that path.
+   Remote State checks the resolved connection URL
    and store namespace, so a credential change in that URL also affects
    recovery of prepared transactions.
    A custom commit callback or ordinary remote HTTP endpoint cannot

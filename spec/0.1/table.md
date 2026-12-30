@@ -41,7 +41,7 @@ Use `"*"` to skip a read, or a comparison operator (`==`, `!=`, `<`, `<=`,
 `>`, `>=`) followed by a scalar [expression literal](expression.md).
 For example, `"== \"GOLD\""` tests a string and `"!= null"` tests a nullable
 value. Reject expressions on the right and rows with only wildcards as inputs.
-The expansion budget is 1 MiB per table. Count the UTF-8 bytes of each
+The expansion budget is 1 MiB per table (`E_IMPORT_LIMIT`). Count the UTF-8 bytes of each
 expanded test (path, space and cell) and each variable target copied into
 a matrix row. Wildcards and skipped writes cost zero.
 

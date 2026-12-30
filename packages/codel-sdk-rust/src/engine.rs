@@ -359,7 +359,11 @@ impl<T, E: 'static> Core<T, E> {
                 // Also remember missing imports discovered while preparing a
                 // rejected candidate, so creating them can repair it.
                 let mut inputs = (*self.active.read().unwrap().published_inputs).clone();
-                inputs.extend(changes(&inputs));
+                // The monitor already checked these stamps. A manual reload
+                // must not acknowledge an edit it did not read.
+                if let Some(pending) = expected {
+                    inputs.extend(pending.clone());
+                }
                 inputs.extend(cache.inputs);
                 let code = (&error as &dyn std::any::Any)
                     .downcast_ref::<Error>()

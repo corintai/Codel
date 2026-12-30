@@ -98,6 +98,7 @@ struct Mapping {
     table: Option<String>,
     events: Option<Events>,
     field: Option<String>,
+    field_type: Option<sql::Type>,
     keys: Vec<String>,
     key_types: BTreeMap<String, sql::Type>,
     expires_at: Option<String>,
@@ -390,6 +391,7 @@ impl Config {
                 }
                 let field = codel_lang::lookup_field(id, lookup);
                 m.field = Some(field.into());
+                m.field_type = entity.columns.get(field).copied();
                 m.keys = lookup["equals"]
                     .as_object()
                     .ok_or_else(invalid)?
@@ -836,8 +838,13 @@ impl Source {
                         .as_ref()
                         .is_some_and(|current| current.ptr_eq(owner))
             }
-            None => p.kind != kind,
+            None => p.kind != kind || p.strict != strict || p.declaration != *d,
         });
+        if !self.prepared_only && entries.len() >= 32 {
+            if let Some(pos) = entries.iter().position(|p| p.plan.is_none()) {
+                entries.remove(pos);
+            }
+        }
         entries.push(item);
         Ok(())
     }
@@ -904,6 +911,14 @@ impl Source {
         let cache_key = (m.cache_ttl_seconds > 0 && c.kind == "lookup" && !strict).then(|| {
             json!([
                 c.id,
+                c.declaration["from"],
+                m.table,
+                m.field,
+                m.keys,
+                m.visible_at,
+                m.expires_at,
+                m.found,
+                m.json,
                 c.declaration["lookup"],
                 c.args,
                 (!m.current).then_some(c.as_of)
@@ -957,12 +972,23 @@ impl Source {
             .filter(|n| *n > 0)
             .unwrap_or(u64::MAX);
         let lifetime = Duration::from_secs(ttl.min(reload));
+        let list_key = json!([
+            c.id,
+            c.declaration["from"],
+            m.table,
+            m.field,
+            m.keys,
+            m.visible_at,
+            m.expires_at,
+            m.json
+        ])
+        .to_string();
         if !lifetime.is_zero() {
             let cached = self
                 .lists
                 .lock()
                 .map_err(|_| invalid())?
-                .get(&c.id)
+                .get(&list_key)
                 .filter(|v| v.mode == mode && v.cutoff == cutoff && v.loaded.elapsed() < lifetime)
                 .map(|v| v.entries.clone());
             if let Some(entries) = cached {
@@ -981,8 +1007,18 @@ impl Source {
         let entries = std::sync::Arc::new(codel_engine::StaticList::new(items)?);
         let hit = entries.matches(mode, &c.args)?;
         if !lifetime.is_zero() {
-            self.lists.lock().map_err(|_| invalid())?.insert(
-                c.id.clone(),
+            let mut guard = self.lists.lock().map_err(|_| invalid())?;
+            if guard.len() >= 256 && !guard.contains_key(&list_key) {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.loaded)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest);
+                }
+            }
+            guard.insert(
+                list_key,
                 ListSnapshot {
                     cutoff,
                     mode: mode.to_owned(),
@@ -1156,6 +1192,24 @@ impl Source {
             json!({"found":false})
         } else {
             let v = decode(row[0].clone(), m.json)?;
+            let v = if self.config.driver == "sqlite"
+                && c.kind == "lookup"
+                && m.field_type == Some(sql::Type::Boolean)
+            {
+                match v {
+                    V::Number(n) if n.as_i64() == Some(0) => V::Bool(false),
+                    V::Number(n) if n.as_i64() == Some(1) => V::Bool(true),
+                    V::Bool(_) | V::Null => v,
+                    _ => {
+                        return Err(err(
+                            "E_PROVIDER",
+                            "SQLite boolean column must contain 0 or 1",
+                        ))
+                    }
+                }
+            } else {
+                v
+            };
             if c.kind == "lookup" {
                 json!({"found":true,"value":v})
             } else if let Some(rows) = v.as_array() {
@@ -1251,7 +1305,9 @@ impl Source {
                         V::String(s) => s
                             .replace('\\', "\\\\")
                             .replace('\n', "\\n")
-                            .replace('\t', "\\t"),
+                            .replace('\r', "\\r")
+                            .replace('\t', "\\t")
+                            .replace('\0', "\\0"),
                         _ => v.to_string(),
                     };
                     url.query_pairs_mut()

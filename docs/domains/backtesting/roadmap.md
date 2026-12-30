@@ -35,6 +35,10 @@ unknown ordering, retain the assumed scenario label. The current input
 format carries no write-order proof. The CLI and SDK always report
 `history=assumed_scenario`, including when a snapshot is supplied.
 
+In the Rust SDK, set `EventPlan.state_groups` to a map from logical store names
+to transaction groups when several names share one atomic provider. Unmapped
+names each form a separate group. The CLI uses separate groups by default.
+
 Process one request at a time per side because one request can touch
 several keys. The engine governs
 [commit and failure behavior](../../../spec/0.1/state.md#commit-and-retries).

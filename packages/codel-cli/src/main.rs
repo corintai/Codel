@@ -183,6 +183,13 @@ enum Command {
         #[arg(long, visible_alias = "execution-id")]
         request_id: Option<String>,
     },
+    /// Reject an interrupted EVALUATING entry after reconciling Service effects.
+    AbandonAction {
+        #[arg(long)]
+        journal: PathBuf,
+        #[arg(long, visible_alias = "execution-id")]
+        request_id: String,
+    },
     /// Reconcile State and retry unconfirmed deliveries for the original request.
     RecoverActions {
         #[arg(long)]
@@ -978,6 +985,10 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
             &journal,
             request_id.as_deref(),
         )?),
+        Command::AbandonAction {
+            journal,
+            request_id,
+        } => Ok(codel::Runtime::abandon_action(&journal, &request_id)?),
         Command::RecoverActions {
             journal,
             request_id,
@@ -1002,9 +1013,10 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
                 let journal = journal.ok_or("DISPATCH requires --journal")?;
                 let runtime =
                     codel::Runtime::load(&resources.ok_or("DISPATCH requires --resources")?)?;
-                let mut report = policy.dispatch(
+                let mut report = policy.dispatch_at(
                     policy.parse_facts(&input)?,
                     time.as_of,
+                    time.started,
                     &runtime,
                     request_id.as_deref(),
                     &journal,

@@ -61,7 +61,7 @@ fn units(x: f64) -> BigInt {
     }
 }
 
-/// Shared by row providers and SQL scans. Only order statistics retain samples.
+/// Shared by row providers and SQL scans. Distinct counts retain unique values.
 pub struct NumericAggregate<'a> {
     method: &'a str,
     input: Option<&'a str>,
@@ -72,13 +72,14 @@ pub struct NumericAggregate<'a> {
     extreme: Option<f64>,
     percentile: u64,
     samples: Vec<f64>,
+    distinct: BTreeSet<u64>,
 }
 
 impl<'a> NumericAggregate<'a> {
     pub fn new(method: &'a str, input: Option<&'a str>, percentile: u64) -> Result<Self> {
         if !matches!(
             method,
-            "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE"
+            "SUM" | "MIN" | "MAX" | "AVG" | "STDDEV" | "MEDIAN" | "PERCENTILE" | "DISTINCT"
         ) || !matches!(input, None | Some("NUMBER" | "INTEGER"))
             || percentile > 100
         {
@@ -94,6 +95,7 @@ impl<'a> NumericAggregate<'a> {
             extreme: None,
             percentile: if method == "MEDIAN" { 50 } else { percentile },
             samples: vec![],
+            distinct: BTreeSet::new(),
         })
     }
 
@@ -110,6 +112,10 @@ impl<'a> NumericAggregate<'a> {
             .as_f64()
             .ok_or_else(|| provider_error("numeric field required"))?;
         match self.method {
+            "DISTINCT" => {
+                let normalized = if x == 0.0 { 0.0 } else { x };
+                self.distinct.insert(normalized.to_bits());
+            }
             "MIN" => self.extreme = Some(self.extreme.map_or(x, |v| v.min(x))),
             "MAX" => self.extreme = Some(self.extreme.map_or(x, |v| v.max(x))),
             "MEDIAN" | "PERCENTILE" => self.samples.push(x),
@@ -125,6 +131,9 @@ impl<'a> NumericAggregate<'a> {
     }
 
     pub fn finish(mut self) -> Result<V> {
+        if self.method == "DISTINCT" {
+            return integer(self.distinct.len() as i128);
+        }
         if self.count == 0 {
             return Ok(V::Null);
         }

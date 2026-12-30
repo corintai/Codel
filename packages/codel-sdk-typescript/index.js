@@ -32,7 +32,7 @@ function failure(error) {
   if (error instanceof StateConflict) return { error: 'E_STATE_CONFLICT' }
   const code = error instanceof CodelError ? error.diagnostic.code : error?.code
   if (['E_FEATURE_FRESHNESS', 'E_AS_OF_UNAVAILABLE', 'E_BINDING', 'E_EXECUTION_LIMIT', 'E_LIST_UNAVAILABLE',
-       'E_TIMEOUT', 'E_TRANSPORT'].includes(code)) return { error: code }
+       'E_TIMEOUT', 'E_TRANSPORT', 'E_STATE_CONFLICT', 'E_STATE_ROUTE', 'E_PROVIDER_BUSY'].includes(code)) return { error: code }
   if (error?.name === 'TimeoutError') return { error: 'E_TIMEOUT' }
   return { error: 'E_PROVIDER' }
 }
@@ -137,6 +137,9 @@ class Policy {
   actionStatus(journal, requestId) {
     return request({ op: 'action_status', handle: this.handle, request_id: requestId, journal })
   }
+  abandonAction(journal, requestId) {
+    return request({ op: 'abandon_action', handle: this.handle, request_id: requestId, journal })
+  }
   executeBatch(requests, asOf) {
     return request({ op: 'execute_batch', handle: this.handle, facts: requests, as_of: asOf }, this.provider)
   }
@@ -155,7 +158,9 @@ class Policy {
         return step.result
       } finally {
         signal.removeEventListener('abort', abort)
-        if (this.handle === handle) request({ op: 'interrupt_run', handle, run })
+        if (this.handle === handle) {
+          try { request({ op: 'interrupt_run', handle, run }) } catch { /* Already closed or completed. */ }
+        }
       }
     }
     let step = await advance({ op: 'start', handle, facts, as_of: asOf })

@@ -214,10 +214,11 @@ impl ResourceConfig {
     pub fn from_file(path: &Path) -> Result<Self> {
         let bytes =
             std::fs::read(path).map_err(|_| err("E_BINDING", "cannot read resource file"))?;
-        if !matches!(
-            path.extension().and_then(|s| s.to_str()),
-            Some("yaml" | "yml")
-        ) {
+        if !path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+        {
             return Self::from_json(&bytes);
         }
         Self::from_yaml(&bytes)
@@ -285,6 +286,9 @@ struct BoundEvaluation<'a> {
     scans: Option<EvaluationScans>,
 }
 impl Provider for BoundEvaluation<'_> {
+    fn prepare_call(&self, c: &Call) -> Result<()> {
+        self.runtime.prepare_call(c)
+    }
     fn parallel_timed(&self, calls: &[Call], durations: &mut [Option<u64>]) -> Vec<Result<V>> {
         codel_engine::parallel_calls(self, calls, Some(durations))
     }
@@ -1089,6 +1093,28 @@ impl Runtime {
     }
 }
 impl Provider for Runtime {
+    fn prepare_call(&self, c: &Call) -> Result<()> {
+        let cfg = &self.config;
+        let asset = logical(c);
+        let provider = cfg.provider_for(&c.kind, asset);
+        cfg.registry
+            .resolve(provider, &c.kind, asset, &c.declaration, false)?;
+        cfg.check_arguments(c)?;
+        if c.kind == "service" && !self.custom.contains_key(provider) {
+            // The contract already checked the scalar type. Path and body
+            // templates can still reject a particular resolved argument.
+            let id = c.args["operation"].as_str().ok_or_else(invalid)?;
+            let operation = cfg.operation(asset, id)?;
+            operation.check(true)?;
+            cfg.registry.service(
+                provider,
+                id,
+                &json!({"method":operation.method,"path":operation.path}),
+            )?;
+            operation.args(id, &c.args["params"])?;
+        }
+        Ok(())
+    }
     fn bound_program(&self, p: &Program) -> Result<Option<Arc<Program>>> {
         if self.config.contracts.is_empty() || p.catalog_revision.is_some() {
             return Ok(None);

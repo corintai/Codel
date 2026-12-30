@@ -2926,3 +2926,57 @@ fn runtime_temporal_and_sum_evidence_require_compatible_query_metadata() {
         }
     }
 }
+
+#[test]
+fn graph_projection_rejects_changed_traversal() {
+    let input = "name: req\nfields:\n  flag: {type: BOOLEAN, required: true}\n  user: {type: STRING, required: true}";
+    let resources = ResourceConfig::from_value(&json!({
+        "provider": [
+            {
+                "id": "g",
+                "type": "memory",
+                "graph": {
+                    "relation": "FRIEND",
+                    "target": "User",
+                    "edges": [],
+                    "targets": []
+                },
+                "graphs": {
+                    "friends": {
+                        "description": "Friends graph",
+                        "start": {"type": "STRING", "description": "User"},
+                        "relation": "FRIEND",
+                        "target": "User",
+                        "max_hops": 2
+                    }
+                }
+            },
+        ]
+    }))
+    .unwrap();
+    let catalog = resources.catalog();
+
+    let graph_doc = r#"codel: "0.1"
+registry: [{when: "true", pipeline: main}]
+pipeline:
+  id: main
+  name: Graph
+  step:
+    - id: traverse
+      graph: friends
+      start: facts.user
+      hops: 1
+      next: end
+  decision: [{default: true, results: {outcome: PASS}}]
+"#;
+    let gp = Policy::compile(&["registry.yaml"], input, |_| Ok(graph_doc.into())).unwrap();
+    let gbound = gp.with_catalog(&catalog).unwrap();
+    let grt = Runtime::from_resources(resources, Path::new(".")).unwrap();
+    let gsaved = gp
+        .record_runtime(json!({"flag": true, "user": "u"}), 100, &grt)
+        .record;
+    assert_eq!(gbound.replay(&gsaved).unwrap(), gsaved);
+    let mut forged = gsaved;
+    forged.observations[0].call.declaration["relation"] = json!("OTHER");
+    assert_eq!(gbound.replay(&forged).unwrap_err().code, "E_REPLAY");
+}

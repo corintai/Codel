@@ -618,3 +618,17 @@ pipeline: {id: main, decision: [{default: true, results: {outcome: APPROVE}}]}"#
         );
     }
 }
+
+#[test]
+fn dual_key_envelopes_rejected_and_provider_busy_preserved() {
+    let err = resume_answer(json!({"ok": 1, "error": "E_TIMEOUT"}), false).unwrap_err();
+    assert_eq!(err.code, "E_SDK");
+    let busy = resume_answer(json!({"error": "E_PROVIDER_BUSY"}), true)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(busy.code, "E_PROVIDER_BUSY");
+    let route = resume_answer(json!({"error": "E_STATE_ROUTE"}), true)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(route.code, "E_STATE_ROUTE");
+}

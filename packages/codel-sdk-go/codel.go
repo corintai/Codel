@@ -30,6 +30,11 @@ var ErrAsOfUnavailable = errors.New("historical snapshot unavailable")
 var ErrFeatureFreshness = errors.New("feature freshness cannot be verified")
 var ErrTransport = errors.New("transport failure")
 var ErrStateConflict = errors.New("state conflict")
+var ErrStateRoute = errors.New("state writes span multiple providers")
+var ErrBinding = errors.New("provider not registered")
+var ErrExecutionLimit = errors.New("provider budget exhausted")
+var ErrListUnavailable = errors.New("list unavailable")
+var ErrProviderBusy = errors.New("provider busy")
 
 type Diagnostic struct{ Code, Message, Source, Field, Operation string }
 
@@ -60,21 +65,9 @@ func respond(h C.uintptr_t, call *C.char, sink unsafe.Pointer) {
 		defer C.free(unsafe.Pointer(wire))
 		C.codel_reply(sink, wire)
 	}()
-	result, err := cgo.Handle(h).Value().(Provider)(json.RawMessage(C.GoString(call)))
-	if errors.Is(err, ErrAsOfUnavailable) {
-		data = []byte(`{"error":"E_AS_OF_UNAVAILABLE"}`)
-	} else if errors.Is(err, ErrFeatureFreshness) {
-		data = []byte(`{"error":"E_FEATURE_FRESHNESS"}`)
-	} else if errors.Is(err, ErrStateConflict) {
-		data = []byte("{\"error\":\"E_STATE_CONFLICT\"}")
-	} else if errors.Is(err, context.DeadlineExceeded) {
-		data = []byte(`{"error":"E_TIMEOUT"}`)
-	} else if errors.Is(err, ErrTransport) {
-		data = []byte(`{"error":"E_TRANSPORT"}`)
-	} else if err == nil {
-		if out, e := json.Marshal(map[string]any{"ok": result}); e == nil {
-			data = out
-		}
+	reply := providerReply(cgo.Handle(h).Value().(Provider), json.RawMessage(C.GoString(call)))
+	if out, err := json.Marshal(reply); err == nil {
+		data = out
 	}
 }
 
@@ -283,7 +276,15 @@ func (p *runner) RecoverActions(requestID, journal string) (json.RawMessage, err
 }
 
 func (p *runner) ActionStatus(journal, requestID string) (json.RawMessage, error) {
-	return invoke(map[string]any{"op": "action_status", "handle": p.handle, "request_id": requestID, "journal": journal}, nil)
+	req := map[string]any{"op": "action_status", "handle": p.handle, "journal": journal}
+	if requestID != "" {
+		req["request_id"] = requestID
+	}
+	return invoke(req, nil)
+}
+
+func (p *runner) AbandonAction(journal, requestID string) (json.RawMessage, error) {
+	return invoke(map[string]any{"op": "abandon_action", "handle": p.handle, "request_id": requestID, "journal": journal}, nil)
 }
 
 type Result struct {
@@ -410,28 +411,50 @@ func (p *runner) reply(call json.RawMessage) (response map[string]any) {
 			response = map[string]any{"error": "E_PROVIDER"}
 		}
 	}()
-	response = map[string]any{"error": "E_BINDING"}
-	if p.provider != nil {
-		value, err := p.provider(call)
-		switch {
-		case err == nil:
-			response = map[string]any{"ok": value}
-		case errors.Is(err, ErrFeatureFreshness):
-			response["error"] = "E_FEATURE_FRESHNESS"
-		case errors.Is(err, ErrAsOfUnavailable):
-			response["error"] = "E_AS_OF_UNAVAILABLE"
-		case errors.Is(err, ErrStateConflict):
-			response["error"] = "E_STATE_CONFLICT"
-		case errors.Is(err, context.DeadlineExceeded):
-			response["error"] = "E_TIMEOUT"
-		case errors.Is(err, ErrTransport):
-			response["error"] = "E_TRANSPORT"
-		default:
-			response["error"] = "E_PROVIDER"
+	return providerReply(p.provider, call)
+}
+
+func providerReply(provider Provider, call json.RawMessage) map[string]any {
+	if provider == nil {
+		return map[string]any{"error": "E_BINDING"}
+	}
+	value, err := provider(call)
+	if err == nil {
+		return map[string]any{"ok": value}
+	}
+	var diag *Diagnostic
+	if errors.As(err, &diag) && diag != nil {
+		switch diag.Code {
+		case "E_FEATURE_FRESHNESS", "E_AS_OF_UNAVAILABLE", "E_BINDING",
+			"E_EXECUTION_LIMIT", "E_LIST_UNAVAILABLE", "E_TIMEOUT",
+			"E_TRANSPORT", "E_STATE_CONFLICT", "E_STATE_ROUTE", "E_PROVIDER_BUSY":
+			return map[string]any{"error": diag.Code}
 		}
 	}
-
-	return response
+	code := "E_PROVIDER"
+	switch {
+	case errors.Is(err, ErrFeatureFreshness):
+		code = "E_FEATURE_FRESHNESS"
+	case errors.Is(err, ErrAsOfUnavailable):
+		code = "E_AS_OF_UNAVAILABLE"
+	case errors.Is(err, ErrStateConflict):
+		code = "E_STATE_CONFLICT"
+	case errors.Is(err, ErrStateRoute):
+		code = "E_STATE_ROUTE"
+	case errors.Is(err, ErrBinding):
+		code = "E_BINDING"
+	case errors.Is(err, ErrExecutionLimit):
+		code = "E_EXECUTION_LIMIT"
+	case errors.Is(err, ErrListUnavailable):
+		code = "E_LIST_UNAVAILABLE"
+	case errors.Is(err, ErrProviderBusy):
+		code = "E_PROVIDER_BUSY"
+	case errors.Is(err, context.DeadlineExceeded):
+		code = "E_TIMEOUT"
+	case errors.Is(err, ErrTransport):
+		code = "E_TRANSPORT"
+	}
+	return map[string]any{"error": code}
 }
 
 func (p *runner) ExecuteBatch(requests []any, asOf int64) ([]json.RawMessage, error) {

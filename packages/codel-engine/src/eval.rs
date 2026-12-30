@@ -82,12 +82,11 @@ pub(super) fn apply(a: &V, op: Operator, b: &V, formula: bool) -> Result<V> {
         In | NotIn => {
             let array = b.as_array().ok_or_else(|| failure("expected array"))?;
             scalar(a)?;
+            let mut found = false;
             for v in array {
-                if equal(a, v)? {
-                    return Ok(json!(op == In));
-                }
+                found |= equal(a, v)?;
             }
-            Ok(json!(op == NotIn))
+            Ok(json!(found == (op == In)))
         }
         Contains | NotContains => {
             let found = match a {
@@ -356,7 +355,7 @@ impl Run<'_> {
             Self::charge(&mut self.remaining.max_evaluations)?;
             Self::charge(&mut self.remaining.max_evaluations)?;
             let lhs = lookup(&self.record.facts, &path[1..])?
-                .ok_or_else(|| err("E_MISSING_INPUT", path.join(".")))?;
+                .ok_or_else(|| err("E_MISSING_INPUT", path.join(".").replace(".[", "[")))?;
             Self::charge(&mut self.remaining.max_evaluations)?;
             boolean(&apply(lhs, *op, rhs, false)?)
         })())
