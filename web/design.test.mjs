@@ -27,7 +27,31 @@ test("Docker streams preserve service history and reject incomplete results", as
     server: { middlewareMode: true, ws: false, hmr: false, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true },
   })
   t.after(() => vite.close())
-  const { readJob } = await vite.ssrLoadModule("/src/DockerStatus.tsx")
+  const { readJob, RunProgress } = await vite.ssrLoadModule("/src/DockerStatus.tsx")
+  const { Language } = await vite.ssrLoadModule("/src/model.ts")
+  const progressText = (progress, value = "en-US") =>
+    renderToStaticMarkup(h(Language.Provider, { value }, h(RunProgress, { progress })))
+  const mysql = []
+  await readJob(new Response([
+    { service: "mysql", state: "colima", elapsed: 0 },
+    { service: "mysql", state: "pulling", image: "mysql:8.4", elapsed: 2 },
+    { service: "mysql", state: "pulling", elapsed: 3, download: { current: 1000000, total: null, layers: 4, complete: 1 } },
+    { service: "mysql", state: "pulling", elapsed: 4, download: { current: 125000000, total: 500000000, layers: 4, complete: 2 } },
+    { service: "mysql", state: "starting", elapsed: 25 },
+    { result: {} },
+  ].map(event => JSON.stringify(event) + "\n").join("")), value => mysql.push(value))
+  assert.match(progressText(mysql[0]), /Starting Colima/)
+  assert.match(progressText(mysql[1]), /Downloading the MySQL image.*mysql:8.4/)
+  assert.match(progressText(mysql[1], "zh-CN"), /正在下载 MySQL 镜像/)
+  assert.match(progressText(mysql[1]), /Checking image size/)
+  assert.match(progressText(mysql[2], "zh-CN"), /已接收 1.0 MB.*已完成 1\/4 层/)
+  assert.doesNotMatch(progressText(mysql[2]), /value=|%/)
+  assert.match(progressText(mysql[3]), /<progress .*value="25".*125.0 MB \/ 500.0 MB.*25%/)
+  assert.match(progressText(mysql[3], "zh-CN"), /镜像下载进度/)
+  assert.equal(mysql[3].services[0].timeline.length, 2)
+  assert.equal(mysql[4].services[0].download, undefined)
+  assert.match(progressText(mysql[4]), /Starting MySQL/)
+  assert.doesNotMatch(progressText(mysql[4]), /Downloading|mysql:8.4|<progress/)
   const chunks = [
     '{"service":"kaf', 'ka","state":"ready","host":"127.0.0.1:12345","elapsed":4}\n{"phase":"verifying"}\n',
     '{"service":"kafka","state":"removed","elapsed":6}\n{"result":{"deliveries":[]}}\n',
@@ -56,6 +80,15 @@ test("shared controls expose local labels, status and keyboard semantics", async
   const { Language } = await vite.ssrLoadModule("/src/model.ts")
   const render = (component, props, lang = "en-US") =>
     renderToStaticMarkup(h(Language.Provider, { value: lang }, h(component, props)))
+  const { SetupInstructions } = await vite.ssrLoadModule("/src/DockerStatus.tsx")
+  for (const [issue, command] of [["colima-docker", "colima docker"], ["colima", "colima"], ["docker-cli", "docker"]]) {
+    const instructions = render(SetupInstructions, { issue })
+    assert.ok(instructions.includes("<code>brew install " + command + "</code>"))
+    assert.match(instructions, /Copy install command/)
+  }
+  assert.match(render(SetupInstructions, { issue: "colima" }, "zh-CN"), /请先安装 Colima/)
+  assert.doesNotMatch(render(SetupInstructions, { issue: "docker" }), /Colima|brew/)
+  assert.doesNotMatch(render(SetupInstructions, { issue: "start-docker" }), /Install|Colima|brew/)
   assert.match(render(DesignButton, { disabled: true, variant: "primary" }), /disabled=""/)
   assert.match(render(DesignAlert, { danger: true }), /role="alert"/)
   assert.match(render(DesignAlert, {}), /role="status"/)

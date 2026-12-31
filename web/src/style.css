@@ -65,11 +65,43 @@ nav:not(.page-nav) { flex: 1; overflow: auto; scrollbar-width: thin; margin: 4px
 .local { padding: 16px 8px; border-top: 1px solid var(--cc-border); font-size: 12px }
 main { padding: 10px 24px 24px; min-width: 0; flex: 1; max-width: 1410px; margin: 0 auto }
 .docker-status { margin-top: 8px; color: var(--cc-muted); font-size: 13px }
+.setup-notice {
+  display: flex; align-items: flex-start; gap: 10px; margin: 8px 0 0; padding: 10px 12px;
+  border-left: 3px solid var(--cc-warning);
+}
+.setup-notice > svg { margin-top: 3px }
+.setup-notice > .design-button { margin-left: auto; align-self: center; background: var(--cc-panel) }
+.setup-instructions strong { font-size: 14px }
+.setup-notice p, .setup-instructions p { color: var(--cc-text-soft) }
+.setup-command {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; width: fit-content;
+  margin: 6px 0; padding: 0 4px 0 10px; border: 1px solid var(--cc-border); border-radius: 6px;
+  background: var(--cc-panel); color: var(--cc-text);
+}
+.setup-command code { user-select: all }
+.setup-command .design-button { min-height: 30px }
+@media (max-width: 660px) {
+  .setup-notice { display: grid; grid-template-columns: auto minmax(0, 1fr) }
+  .setup-notice > .design-button { grid-column: 2; margin-left: 0; justify-self: start }
+}
 .docker-status .design-select.compact { min-height: 32px; background: var(--cc-panel) }
 .service-line, .confirmed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .service-line strong { color: var(--cc-text-soft); font-weight: 600; margin-right: 4px }
 .service { margin: 0; background: var(--cc-soft); border-radius: 6px; padding: 3px 8px }
 .service summary { padding: 0 }
+.service[data-state="pulling"] { color: var(--cc-link); background: var(--cc-primary-soft) }
+.result .empty { grid-template-columns: minmax(0, 1fr) }
+.image-download { display: grid; gap: 10px; width: min(100%, 320px); font-size: 13px; font-variant-numeric: tabular-nums }
+.image-download code { overflow-wrap: anywhere; margin-bottom: 4px }
+.image-download div { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap }
+.image-download b { color: var(--cc-link) }
+.image-download progress { width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hidden; accent-color: var(--cc-primary-strong) }
+.image-download progress[value] { appearance: none; background: var(--cc-border) }
+.image-download progress[value]::-webkit-progress-bar { background: var(--cc-border) }
+.image-download progress[value]::-webkit-progress-value { background: var(--cc-primary-strong); border-radius: 4px }
+.image-download progress[value]::-moz-progress-bar { background: var(--cc-primary-strong); border-radius: 4px }
+.result .empty strong { color: var(--cc-text-soft) }
+.result .empty [role="timer"] { font-variant-numeric: tabular-nums; font-weight: 400; margin-left: 4px }
 .service[data-state="ready"], .confirmed { color: var(--cc-success) }
 .service[data-state="cleanupFailed"], .service[data-state="failed"] { color: var(--cc-danger) }
 .confirmed { margin-left: auto }

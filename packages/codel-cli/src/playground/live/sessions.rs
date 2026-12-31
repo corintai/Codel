@@ -71,6 +71,9 @@ impl Sessions {
                 }
                 v
             });
+        if result["problem"] == "engine" {
+            result["dockerSetup"] = json!(docker::setup());
+        }
         if id.is_empty()
             || result["problem"].is_string()
             || run.check().is_err()
@@ -166,6 +169,13 @@ impl Run<'_> {
             "simulation timed out"
         );
         Ok(())
+    }
+    // Intermediate byte counts are superseded by the next sample. A slow
+    // browser must not stall the engine's download stream.
+    pub fn sample(&self, msg: V) {
+        if let Some(tx) = &self.progress {
+            let _ = tx.try_send(Ok(format!("{msg}\n")));
+        }
     }
     pub fn emit(&self, msg: V) {
         if let Some(tx) = &self.progress {

@@ -262,6 +262,9 @@ async fn dispatch(server: Arc<Server>, request: Request) -> Response {
         return error(Status::CONFLICT, "stale project snapshot");
     }
     if parts.method == Method::GET {
+        if simulation && api == "container-setup" {
+            return json_response(Status::OK, json!({"issue":live::container_setup()}));
+        }
         if simulation && api == "samples" {
             let Ok(permit) = server.slots.clone().try_acquire_owned() else {
                 return Status::TOO_MANY_REQUESTS.into_response();
@@ -329,7 +332,8 @@ async fn dispatch(server: Arc<Server>, request: Request) -> Response {
         return match tokio::task::spawn_blocking(move || {
             let _exclusive = (permit, others);
             let history = restart::prepare(&server)?;
-            let exe = crate::upgrade::playground_full().map_err(|e| anyhow::anyhow!("{e}"))?;
+            let exe = crate::upgrade::playground_full(|exe| restart::check(exe, &history))
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
             *server.replacement.lock().unwrap() = Some((exe, history));
             server.slots.close();
             server.restart.notify_one();

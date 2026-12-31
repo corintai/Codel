@@ -66,6 +66,44 @@ class SimulatorTests(unittest.TestCase):
         payload = dict(domain=domain, pipeline=pipeline, case=case, source=json.dumps(facts))
         return self.api("run", payload)
 
+    def test_image_download_progress(self):
+        group = next(g for d in self.data["domains"] for g in d["groups"] if g["pipeline"] == "bureau_check")
+        if group["missingConnectors"]:
+            self.skipTest("requires the MySQL connector")
+        example = group["examples"][0]
+        args = dict(mode="docker", domain="risk", pipeline=group["pipeline"], case=example["id"],
+                    source=example["source"])
+        # Stop before container creation. Exercise the CLI stream without a real engine or network.
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            socket = home / ".docker/run/docker.sock"
+            socket.parent.mkdir(parents=True)
+            socket.touch()
+            docker = home / "docker"
+            docker.write_text("""#!/bin/sh
+case "$1" in
+  info) exit 0 ;;
+  image) test -e "$HOME/cached" ;;
+  pull) test "$2" = mysql:8.4 && test ! -e "$HOME/fail" ;;
+  *) exit 1 ;;
+esac
+""")
+            docker.chmod(0o755)
+            with patch.dict(os.environ, PATH=tmp, HOME=tmp), serve(
+                self.cli, home, "--examples", simulator=True
+            ) as (_, api):
+                cold = api("run", args)
+                self.assertEqual([e.get("state") for e in cold[:3]], ["checking", "pulling", "starting"])
+                self.assertEqual(cold[1]["image"], "mysql:8.4")
+                (home / "fail").touch()
+                failed = api("run", args)
+                self.assertEqual(failed[-1]["result"]["problem"], "pull")
+                self.assertFalse(any(e.get("state") == "starting" for e in failed))
+                (home / "cached").touch()
+                warm = api("run", args)
+                self.assertTrue(any(e.get("state") == "starting" for e in warm))
+                self.assertFalse(any(e.get("state") == "pulling" for e in warm))
+
     def test_trusted_repository_live_and_delivery_opt_in(self):
         from examples.test.run import providers
         from examples.test.mock import Mock
@@ -188,7 +226,8 @@ class SimulatorTests(unittest.TestCase):
             self.assertEqual(other[0]["services"], [])
             again = post(**args, preview=True)
             self.assertTrue(again[0]["reused"])
-            self.assertEqual(again[0]["host"], first[1]["host"])
+            ready = next(event for event in first if event.get("state") == "ready")
+            self.assertEqual(again[0]["host"], ready["host"])
             # Stop only the immutable ID issued by this isolated test session.
             subprocess.run(["docker", "stop", "--time", "1", again[0]["container"]],
                            env={**{k: v for k, v in os.environ.items() if k != "DOCKER_CONTEXT"},

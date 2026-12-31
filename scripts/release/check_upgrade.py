@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -27,6 +28,11 @@ def check(work):
     curl = work / "curl"
     curl.write_text("""#!/bin/sh
 set -eu
+for arg do
+  case "$arg" in
+    https://api.github.com/repos/corintai/Codel/releases*) cat "$FIXTURE/releases.json"; exit 0 ;;
+  esac
+done
 while [ "$1" != -o ]; do shift; done
 case "$3" in
  https://github.com/corintai/Codel/releases/download/v"$VERSION"/*) ;;
@@ -42,14 +48,18 @@ fi
     curl.chmod(0o755)
     cli = work / "bin/codel"
     version = json.loads(Path("version.json").read_text())["version"]
-    with patch.dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", FIXTURE=str(work),
+    full_archive, = release.glob("codel-cli-*-full.tar.gz")
+    (work / "releases.json").write_text(json.dumps([{
+        "tag_name": f"v{version}", "draft": False, "prerelease": False,
+        "assets": [{"name": name} for name in ["version.json", "SHA256SUMS", full_archive.name]],
+    }]))
+    with patch.dict(os.environ, HOME=str(work), PATH=f"{work}:{os.environ['PATH']}", FIXTURE=str(work),
                     ARCHIVES=str(release), VERSION=version):
         subprocess.run(["bash", "scripts/install.sh", "--prefix", work, "--version", version], check=True)
         check_edition(cli, "standard")
         original = cli.read_bytes()
         with serve(cli, work, "--examples", simulator=True) as (project, api):
             assert project["edition"] == "standard" and project["upgrade"]["available"]
-            full_archive, = release.glob("codel-cli-*-full.tar.gz")
             assert project["upgrade"]["bytes"] == full_archive.stat().st_size
             request = dict(confirm="install-full", version=version)
             api("upgrade", request, 401, Authorization="invalid")
@@ -80,6 +90,34 @@ fi
                 assert cli.read_bytes() == original
         with serve(cli, work, "--examples", "--offline") as (_, api):
             api("upgrade", request, 404)
+
+        # A source build or package manager keeps its Standard executable.
+        separate = work / ".codel-full/bin/codel"
+        for method, location in [
+            ("source", "target/debug/codel"), ("npm", "node_modules/@corint/codel-cli/bin/codel"),
+            ("homebrew", "Cellar/codel/test/bin/codel"), ("cargo", "cargo/bin/codel"),
+        ]:
+            source = work / location
+            source.parent.mkdir(parents=True)
+            shutil.copy2(cli, source)
+            if method == "cargo":
+                (source.parent.parent / ".crates2.json").write_text(json.dumps({
+                    "installs": {f"codel-cli {version} (path+file:///checkout)": {"bins": ["codel"]}},
+                }))
+            with serve(source, work, "--examples", simulator=True) as (project, api):
+                offer = project["upgrade"]
+                assert offer["available"] and offer["method"] == method
+                assert Path(offer["path"]) == separate
+                if method == "source":
+                    separate.parent.mkdir(parents=True)
+                    separate.write_text("unmanaged")
+                    api("upgrade", request, 502)
+                    assert separate.read_text() == "unmanaged"
+                    separate.unlink()
+                assert api("upgrade", request, 202)["restarting"]
+                assert api("project")["edition"] == "full"
+                assert source.read_bytes() == original
+                check_edition(separate, "full")
 
 
 if __name__ == "__main__":

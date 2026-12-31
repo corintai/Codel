@@ -1,3 +1,4 @@
+mod pull;
 use super::*;
 use std::{
     io::{Read, Seek, Write},
@@ -72,7 +73,7 @@ fn command(cmd: &mut Command, input: &str, timeout: u64, run: Option<&Run>) -> R
     }
 }
 
-fn engine(run: &Run) -> Result<String> {
+fn sockets() -> Vec<String> {
     let mut sockets = vec!["unix:///var/run/docker.sock".to_owned()];
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
@@ -84,6 +85,66 @@ fn engine(run: &Run) -> Result<String> {
             sockets.insert(0, format!("unix://{}/default/docker.sock", dir.display()));
         }
     }
+    sockets
+}
+
+fn installed(tool: &str) -> bool {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| {
+        let path = dir.join(tool);
+        #[cfg(windows)]
+        let path = path.with_extension("exe");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            path.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        path.is_file()
+    })
+}
+
+fn requirement(mac: bool, cli: bool, colima: bool, socket: bool) -> Option<&'static str> {
+    match (mac, cli, colima, socket) {
+        (true, false, false, false) => Some("colima-docker"),
+        (true, false, _, _) => Some("docker-cli"),
+        (true, true, false, false) => Some("colima"),
+        (false, false, _, _) => Some("docker"),
+        (false, true, _, false) => Some("start-docker"),
+        _ => None,
+    }
+}
+
+// Inspect the CLI host without executing a tool or activating a Docker context.
+pub(crate) fn setup() -> Option<&'static str> {
+    let mac = cfg!(target_os = "macos");
+    requirement(
+        mac,
+        installed("docker"),
+        mac && installed("colima"),
+        sockets().iter().any(|s| Path::new(&s[7..]).exists()),
+    )
+}
+
+#[test]
+fn container_requirements() {
+    assert_eq!(
+        requirement(true, false, false, false),
+        Some("colima-docker")
+    );
+    assert_eq!(requirement(true, true, false, false), Some("colima"));
+    assert_eq!(requirement(true, false, true, false), Some("docker-cli"));
+    assert_eq!(requirement(true, false, false, true), Some("docker-cli"));
+    assert_eq!(requirement(true, true, false, true), None);
+    assert_eq!(requirement(true, true, true, false), None);
+    assert_eq!(requirement(false, false, false, false), Some("docker"));
+    assert_eq!(requirement(false, true, false, false), Some("start-docker"));
+    assert_eq!(requirement(false, true, false, true), None);
+}
+
+fn engine(run: &Run, driver: &str, start: Instant) -> Result<String> {
+    let sockets = sockets();
+    ensure!(installed("docker"), "Docker CLI not found on PATH");
     for socket in &sockets {
         if Path::new(&socket[7..]).exists()
             && command(docker(socket).arg("info"), "", 20, Some(run)).is_ok()
@@ -93,6 +154,11 @@ fn engine(run: &Run) -> Result<String> {
     }
     run.check()?;
     if cfg!(target_os = "macos") {
+        ensure!(
+            installed("colima"),
+            "No local Docker engine or Colima found"
+        );
+        run.event(driver, "colima", start);
         let socket = &sockets[0];
         command(
             Command::new("colima")
@@ -103,7 +169,7 @@ fn engine(run: &Run) -> Result<String> {
             300,
             Some(run),
         )
-        .context("Start Docker Desktop or install Colima")?;
+        .context("Could not start Colima")?;
         command(docker(socket).arg("info"), "", 20, Some(run))?;
         return Ok(socket.clone());
     }
@@ -186,7 +252,12 @@ fn valid_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 impl Container {
-    fn start(run: &Run, socket: &str, driver: &str, changes: V) -> Result<Self> {
+    fn start(run: &mut Run, driver: &str, changes: V, start: Instant) -> Result<Self> {
+        let socket = run
+            .pool
+            .socket
+            .as_deref()
+            .context("missing Docker socket")?;
         let owner = super::super::server::random()?;
         let password = super::super::server::random()?;
         let name = format!("codel_test_{owner}");
@@ -266,9 +337,15 @@ impl Container {
         .is_err()
         {
             run.check()?;
-            command(docker(socket).args(["pull", image]), "", 300, Some(run))
+            run.stage = "pull";
+            run.emit(json!({
+                "service":driver, "state":"pulling", "image":image, "elapsed":elapsed(start)
+            }));
+            pull::image(run, socket, driver, image, start)
                 .with_context(|| format!("Cannot pull {image}"))?;
         }
+        run.stage = "startup";
+        run.event(driver, "starting", start);
         let mut cmd = docker(socket);
         cmd.args([
             "run",
@@ -537,9 +614,13 @@ impl Container {
         self.sql(run, &sql, 35)
     }
 }
+fn elapsed(start: Instant) -> f64 {
+    (start.elapsed().as_secs_f64() * 100.0).round() / 100.0
+}
+
 impl Run<'_> {
     fn event(&self, driver: &str, state: &str, start: Instant) {
-        self.emit(json!({"service":driver,"state":state,"elapsed":(start.elapsed().as_secs_f64()*100.0).round()/100.0}))
+        self.emit(json!({"service":driver,"state":state,"elapsed":elapsed(start)}))
     }
     fn discard(&mut self, i: usize) -> Result<()> {
         let mut c = self.pool.services.remove(i);
@@ -575,7 +656,7 @@ impl Run<'_> {
             if same && c.available() {
                 let mut event = c.info();
                 event["reused"] = json!(true);
-                event["elapsed"] = json!((start.elapsed().as_secs_f64() * 100.0).round() / 100.0);
+                event["elapsed"] = json!(elapsed(start));
                 self.emit(event);
                 let c = self.pool.services.remove(i);
                 self.pool.services.push(c);
@@ -593,28 +674,28 @@ impl Run<'_> {
         self.stage = "startup";
         for attempt in 0..2 {
             self.check()?;
-            self.event(driver, "starting", start);
+            self.event(driver, "checking", start);
             let result = (|| -> Result<Container> {
                 if self.pool.socket.is_none() {
-                    self.pool.socket = Some(engine(self)?);
+                    self.stage = "engine";
+                    self.pool.socket = Some(engine(self, driver, start)?);
+                    self.stage = "startup";
                 }
-                let socket = self.pool.socket.as_deref().unwrap();
-                let c = Container::start(self, socket, driver, changes.clone())?;
+                let c = Container::start(self, driver, changes.clone(), start)?;
                 c.seed(self, config)?;
                 Ok(c)
             })();
             match result {
                 Ok(c) => {
                     let mut event = c.info();
-                    event["elapsed"] =
-                        json!((start.elapsed().as_secs_f64() * 100.0).round() / 100.0);
+                    event["elapsed"] = json!(elapsed(start));
                     self.emit(event);
                     self.pool.services.push(c);
                     return Ok(self.pool.services.len() - 1);
                 }
                 Err(e) => {
                     self.event(driver, "failed", start);
-                    if attempt == 1 {
+                    if self.stage == "engine" || attempt == 1 {
                         return Err(e);
                     }
                     self.pool.socket = None;

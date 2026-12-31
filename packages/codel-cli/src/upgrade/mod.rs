@@ -95,6 +95,10 @@ impl Release {
 
 fn metadata_request(pin: Option<&str>) -> Command {
     let path = pin.map_or_else(|| "latest/download".into(), |v| format!("download/v{v}"));
+    https_request(&format!("{RELEASES}/{path}/version.json"))
+}
+
+fn https_request(url: &str) -> Command {
     let mut cmd = Command::new("curl");
     cmd.args([
         "-q",
@@ -110,7 +114,7 @@ fn metadata_request(pin: Option<&str>) -> Command {
         "--max-filesize",
         "1048576",
     ])
-    .arg(format!("{RELEASES}/{path}/version.json"))
+    .arg(url)
     .stdin(Stdio::null());
     cmd
 }
@@ -184,6 +188,16 @@ const CUSTOM: &str =
     "Custom connector build. Rebuild with your --connectors selection to upgrade, or use --check.";
 const MANAGED: &str = "This package manager distributes Standard only. Install the standalone CLI with scripts/install.sh --full in a separate prefix.";
 
+fn playground_path(exe: &std::path::Path, method: install::Method) -> Option<std::path::PathBuf> {
+    if method == install::Method::Standalone {
+        return Some(exe.to_owned());
+    }
+    // Never replace a checkout artifact or a package manager's binary.
+    let home = std::path::PathBuf::from(env::var_os("HOME")?);
+    home.is_absolute()
+        .then(|| home.join(".codel-full/bin/codel"))
+}
+
 pub(crate) fn playground_offer() -> Option<serde_json::Value> {
     let exe = env::current_exe().ok()?.canonicalize().ok()?;
     let method = install::Method::detect(&exe);
@@ -191,29 +205,102 @@ pub(crate) fn playground_offer() -> Option<serde_json::Value> {
     if edition == "full" {
         return None;
     }
-    let available = edition == "standard"
-        && matches!(method, install::Method::Standalone | install::Method::Cargo);
-    let bytes = option_env!("CODEL_FULL_ARCHIVE_BYTES").and_then(|n| n.parse::<u64>().ok());
-    Some(
-        json!({"method": method.name(), "path": exe, "edition": edition,
-                "available": available, "bytes": bytes}),
-    )
+    let path = playground_path(&exe, method);
+    let available = edition == "standard" && path.is_some();
+    Some(json!({
+        "method":method.name(), "edition":edition, "available":available,
+        "path":if available { path } else { Some(exe) },
+        "bytes":option_env!("CODEL_FULL_ARCHIVE_BYTES").and_then(|n| n.parse::<u64>().ok())
+    }))
 }
 
-// Playground never accepts a URL, version, executable path or command from the browser.
-pub(crate) fn playground_full() -> Result<std::path::PathBuf> {
+// GitHub's "latest" marker can lag behind a GitHub-only CLI release.
+fn newest_full(releases: &serde_json::Value, platform: &str) -> Option<String> {
+    releases
+        .as_array()?
+        .iter()
+        .filter_map(|release| {
+            if release["draft"] != false || release["prerelease"] != false {
+                return None;
+            }
+            let tag = release["tag_name"].as_str()?.strip_prefix('v')?;
+            let v = version(tag).ok()?;
+            if tag != v {
+                return None;
+            }
+            let archive = format!("codel-cli-{v}-{platform}-full.tar.gz");
+            let assets = release["assets"].as_array()?;
+            ["version.json", "SHA256SUMS", &archive]
+                .iter()
+                .all(|name| assets.iter().any(|a| a["name"] == *name))
+                .then_some(v)
+        })
+        .max_by_key(|v| version_order(v))
+}
+
+// Both release metadata and tags pass through version() before comparison.
+fn version_order(v: &str) -> Vec<u64> {
+    v.split('.').filter_map(|part| part.parse().ok()).collect()
+}
+
+fn playground_release(current: &Release) -> Result<Release> {
+    let platform = format!(
+        "{}-{}",
+        if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            env::consts::OS
+        },
+        if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "x64"
+        }
+    );
+    let response =
+        https_request("https://api.github.com/repos/corintai/Codel/releases?per_page=10")
+            .output()?;
+    let newest = response
+        .status
+        .success()
+        .then(|| serde_json::from_slice(&response.stdout).ok())
+        .flatten()
+        .and_then(|releases| newest_full(&releases, &platform));
+    match newest {
+        Some(v) if version_order(&v) > version_order(&current.version) => fetch(Some(&v)),
+        Some(_) => Ok(Release::current()),
+        None => {
+            // API rate limits must not disable the regular release download.
+            Ok(fetch(None)
+                .ok()
+                .filter(|r| version_order(&r.version) > version_order(&current.version))
+                .unwrap_or_else(Release::current))
+        }
+    }
+}
+
+// The browser confirms the running build. Only the server chooses a URL, version and path.
+pub(crate) fn playground_full(
+    check: impl Fn(&std::path::Path) -> anyhow::Result<()>,
+) -> Result<std::path::PathBuf> {
     let exe = env::current_exe()?.canonicalize()?;
     let method = install::Method::detect(&exe);
-    if edition() != "standard"
-        || !matches!(method, install::Method::Standalone | install::Method::Cargo)
-    {
-        return Err("This installation cannot switch editions automatically.".into());
+    if edition() != "standard" {
+        return Err("Only Standard can switch to Full.".into());
     }
+    let dest = playground_path(&exe, method).ok_or("Missing installation directory")?;
     let _guard = install::lock(&exe)?;
     let current = Release::current();
     install::verify_current(&exe, &current)?;
-    method.install(&exe, &current, &current, true)?;
-    Ok(exe)
+    let target = playground_release(&current)?;
+    install::playground(
+        &dest,
+        &current,
+        &target,
+        method == install::Method::Standalone,
+        check,
+    )?;
+    Ok(dest)
 }
 
 pub fn run(options: &Options) -> Result<()> {
@@ -359,4 +446,33 @@ pub fn run(options: &Options) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod playground_tests {
+    use super::*;
+
+    #[test]
+    fn newest_stable_full_matches_platform_and_required_assets() {
+        let release = |v: &str, platform: &str| {
+            json!({
+                "tag_name":format!("v{v}"), "draft":false, "prerelease":false,
+                "assets":[{"name":"version.json"},{"name":"SHA256SUMS"},
+                    {"name":format!("codel-cli-{v}-{platform}-full.tar.gz")}]
+            })
+        };
+        let mut pre = release("0.2.0", "linux-x64");
+        pre["prerelease"] = json!(true);
+        let mut incomplete = release("0.1.11", "linux-x64");
+        incomplete["assets"][1]["name"] = json!("missing");
+        let list = json!([
+            release("0.1.9", "linux-x64"),
+            release("0.1.10", "linux-x64"),
+            release("0.2.0", "darwin-arm64"),
+            pre,
+            incomplete
+        ]);
+        assert_eq!(newest_full(&list, "linux-x64").as_deref(), Some("0.1.10"));
+        assert_eq!(newest_full(&list, "linux-arm64"), None);
+    }
 }

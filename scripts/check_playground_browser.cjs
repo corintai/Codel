@@ -140,14 +140,24 @@ async function main() {
             if (await upgrade.count()) {
               await page.getByText(/Live simulation requires Codel Full/).waitFor()
               await upgrade.click()
-              await page.getByRole("alertdialog").waitFor()
+              const confirmation = page.getByRole("alertdialog")
+              await confirmation.waitFor()
+              await confirmation.getByRole("button", { name: "Upgrade and run" }).waitFor()
+              await confirmation.getByText(/GitHub Releases/).waitFor()
               await button("Cancel").click()
             } else if (!recorded) {
               assert.equal(await button("End session").count(), 0)
+              const setup = page.locator(".setup-notice")
+              await setup.getByText(/Install .*Docker CLI/).waitFor()
+              if (process.platform === "darwin") {
+                assert.match(await setup.locator("code").innerText(), /^brew install (colima )?docker$/)
+              }
+              await button("Check again").click()
               const request = page.waitForRequest(req => req.url().endsWith("/api/v1/run"))
               await runDocker.click()
               assert.equal((await request).postDataJSON().mode, "docker")
-              await page.getByText(/Container startup failed/).waitFor()
+              await page.locator(".failure").getByText(/Install .*Docker CLI/).waitFor()
+              await page.locator(".service").getByText(/Docker unavailable/).waitFor()
             }
             await button("Replay case").click()
             await page.getByText(/Recorded case ·/).waitFor()

@@ -324,7 +324,7 @@ pub(super) fn lock(exe: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
-fn standalone(exe: &Path, current: &Release, target: &Release, full: bool) -> Result<()> {
+fn stage(exe: &Path, current: &Release, target: &Release, full: bool) -> Result<tempfile::TempDir> {
     let work = tempfile::Builder::new()
         .prefix(".codel-upgrade-")
         .tempdir_in(exe.parent().unwrap())?;
@@ -357,6 +357,67 @@ fn standalone(exe: &Path, current: &Release, target: &Release, full: bool) -> Re
     verify(Command::new(&staged), target)?;
     verify_edition(&staged, if full { "full" } else { "standard" })?;
 
+    Ok(work)
+}
+
+pub(super) fn playground(
+    dest: &Path,
+    current: &Release,
+    target: &Release,
+    in_place: bool,
+    check: impl Fn(&Path) -> anyhow::Result<()>,
+) -> Result<()> {
+    let dir = dest.parent().unwrap();
+    let _lock = if !in_place {
+        fs::create_dir_all(dir)?;
+        let file = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(".playground-upgrade.lock"))?;
+        file.try_lock()
+            .map_err(|_| "another Full installation is running")?;
+        if let Ok(meta) = dest.symlink_metadata() {
+            if !meta.is_file() || !standalone_record(dest) || cargo_claims_binary(dir) {
+                return Err("Full destination already contains an unmanaged executable".into());
+            }
+            if verify(Command::new(dest), target).is_ok() && verify_edition(dest, "full").is_ok() {
+                check(dest)?;
+                return Ok(());
+            }
+        }
+        Some(file)
+    } else {
+        None
+    };
+    let mut work = stage(dest, current, target, true)?;
+    if let Err(error) = check(&work.path().join("codel")) {
+        if target.same(current) {
+            return Err(error.into());
+        }
+        // A changed example snapshot cannot accept the pending request or history.
+        // Only a handoff incompatibility permits falling back, never a failed checksum.
+        eprintln!(
+            "Playground: Full {} cannot resume this session. Trying {}.",
+            target.version, current.version
+        );
+        work = stage(dest, current, current, true)?;
+        check(&work.path().join("codel"))?;
+    }
+    if in_place {
+        commit(dest, current, &work)
+    } else {
+        replace_standalone(&work.path().join("codel"), dest)
+    }
+}
+
+fn standalone(exe: &Path, current: &Release, target: &Release, full: bool) -> Result<()> {
+    let work = stage(exe, current, target, full)?;
+    commit(exe, current, &work)
+}
+
+fn commit(exe: &Path, current: &Release, work: &tempfile::TempDir) -> Result<()> {
+    let staged = work.path().join("codel");
     let dir = backup_dir(exe);
     let old = work.path().join("previous");
     fs::copy(exe, &old)?;

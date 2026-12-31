@@ -131,8 +131,10 @@ export type Execution = {
   observations: { call: { id: string; kind: string; binding?: string; operation?: string; args?: unknown }; response: object }[]
 }
 export type Service = {
+  download?: { current: number; total: number | null; layers: number; complete: number }
   service: string
-  state: "starting" | "retrying" | "ready" | "cleaning" | "removed" | "cleanupFailed" | "failed"
+  image?: string
+  state: "checking" | "colima" | "pulling" | "starting" | "retrying" | "ready" | "cleaning" | "removed" | "cleanupFailed" | "failed"
   container?: string
   host?: string
   reused?: boolean
@@ -143,7 +145,9 @@ export type Progress = {
   services: Service[]
   phase?: "evaluating" | "dispatching" | "verifying"
 }
+export type DockerSetup = "colima-docker" | "colima" | "docker-cli" | "docker" | "start-docker"
 export type ResponseData = {
+  dockerSetup?: DockerSetup | null
   ignoreRecord?: boolean
   runId?: string
   evidence?: string
@@ -151,7 +155,7 @@ export type ResponseData = {
   http?: Record<string, object>
   plan?: {action: string; provider: string; params: object}[]
   receipts?: {action: string; provider: string; delivery_id: string; status: string; error?: string; elapsed_us?: number; timestamp_ms?: number; attempts: number}[]
-  problem?: "prepare" | "planning" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
+  problem?: "prepare" | "planning" | "engine" | "pull" | "startup" | "evaluating" | "dispatching" | "verifying" | "cleanup"
   deliveries?: { topic: string; provider: string; message: { execution_id: string; delivery_id: string } }[]
   checks: { id: string; passed: boolean | null; outcome: string }[]
   usedFixtures?: string[]

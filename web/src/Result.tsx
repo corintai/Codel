@@ -1,3 +1,4 @@
+import { RunProgress, SetupInstructions } from "./DockerStatus"
 import { offline } from "./api"
 import { Downloads, PolicyComparison } from "./Offline"
 import { DesignBadge, DesignButton, DesignDialog, DesignIconButton, DesignSelect, DesignTabs } from "./components/design"
@@ -9,7 +10,7 @@ import {
   Download, LoaderCircle, RotateCcw, SearchCheck, SlidersHorizontal,
 } from "lucide-react"
 import { isEdited, sameValue } from "./request"
-import { pretty, useLabels, type DecisionResponse, type Execution, type Run } from "./model"
+import { pretty, useLabels, type DecisionResponse, type Execution, type Progress, type Run } from "./model"
 import Actions, { ActionSummary } from "./Actions"
 import { ConditionChanges } from "./ConditionChanges"
 import { Trace } from "./Trace"
@@ -327,6 +328,10 @@ function Failure({ run }: { run: Run }) {
   const problems = {
     planning: t("Could not prepare action payloads.", "无法生成动作投递参数。"),
     prepare: t("Check that the Docker CLI can reach the local engine.", "请检查 Docker CLI 能否连接到本机引擎。"),
+    pull: t("Docker could not download the image. Check your network and access to the image registry, then retry.", "Docker 镜像下载失败。请检查网络和镜像仓库的访问权限后重试。"),
+    engine: run.progress?.services.some(s => s.timeline?.some(step => step.state === "colima"))
+      ? t("Colima could not start. Run colima start in Terminal to finish setup and see any download errors.", "Colima 启动失败。请在终端运行 colima start 完成初始化，并查看是否有下载错误。")
+      : t("Cannot connect to the local Docker engine. Check that it is running or replay the recorded case.", "无法连接本机 Docker 引擎。请检查引擎是否在运行，或回放已录制的用例。"),
     startup: t("Container startup failed. Check Docker or select Replay case to use recorded data.", "容器启动失败。请检查 Docker，或选择“回放用例”使用记录的数据。"),
     evaluating: t("Codel could not evaluate this request.", "Codel 无法执行该请求。"),
     dispatching: t("Could not confirm action delivery.", "无法确认动作投递结果。"),
@@ -350,7 +355,8 @@ function Failure({ run }: { run: Run }) {
     <h3>{run.record ? t("Decision preserved", "已保留决策结果") : t("Run failed", "执行失败")} · {name(failed ?? run.example)}</h3>
     {run.replay === "history" && run.status === 409 ? t("This run has expired. Run the case again or replay an exported project.", "该记录已过期。请重新运行用例，或回放之前导出的项目。")
       : run.status === 409 ? t("Project changed. Save drafts before reloading.", "项目已变更，请先保存草稿再刷新。") : run.problem ? <>
-      <p>{problems[run.problem]} {run.status === 504 && t("Timed out.", "操作超时。")}</p>
+      {run.problem === "engine" && run.dockerSetup ? <SetupInstructions issue={run.dockerSetup}/>
+        : <p>{problems[run.problem]} {run.status === 504 && t("Timed out.", "操作超时。")}</p>}
       {run.error && <details><summary>{t("Diagnostics", "诊断信息")}</summary>{diagnostics}</details>}
     </> : run.status === 413 ? t("Request exceeds 256 KiB.", "请求超过 256 KiB。")
       : run.status === 429 ? t("Playground busy. Retry shortly or end a Docker session in another tab.", "Playground 忙，请稍后重试或结束其他标签页的 Docker 会话。")
@@ -459,9 +465,9 @@ function Details({ run, runs, stale, restore, tab, setTab }: {
   </>
 }
 
-export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, restore }: {
+export default function Result({ tab, setTab, onWhatIf, run, runs, busy, progress, stale, restore }: {
   tab: ResultTab; setTab: (tab: ResultTab) => void; onWhatIf: () => void
-  run?: Run; runs: Run[]; busy: boolean; stale: boolean; restore: () => void
+  run?: Run; runs: Run[]; busy: boolean; progress?: Progress; stale: boolean; restore: () => void
 }) {
   const { t } = useLabels()
   const policies = useContext(PolicyContext)
@@ -482,7 +488,7 @@ export default function Result({ tab, setTab, onWhatIf, run, runs, busy, stale, 
       </div>
     </div>
     {busy || !run ? <div className="empty" role="status">
-      {busy ? <><LoaderCircle className="spin"/>{t("Running Codel…", "正在运行 Codel…")}</>
+      {busy ? <><LoaderCircle className="spin"/><RunProgress progress={progress}/></>
       : <><Activity/>{t("Run the request to see the decision.", "运行请求后在这里查看决策。")}</>}
     </div> : <>
       {stale && <div className="stale">{t("Showing the previous input.", "正在显示上次请求的结果。")}

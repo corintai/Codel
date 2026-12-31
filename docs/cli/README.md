@@ -497,11 +497,20 @@ The default library contains 80 local cases and 38 requiring Docker for
 fresh results. **Run with Docker** starts the required services on demand.
 If a built-in example needs an unavailable connector, **Upgrade to run**
 opens a confirmation. The same prompt covers batch checks and local Kafka
-delivery. Standard installations managed by the standalone installer or
-Cargo can switch in place. The standalone CLI checks the Full archive
-against the release checksum and the digest embedded in the packaged
-Standard CLI, then verifies its version, build and connector set.
-The backend restarts on the same loopback socket and restores saved runs.
+delivery. After you confirm **Upgrade and run**, Playground downloads the
+latest compatible stable Full archive for your OS and CPU from GitHub
+Releases. A standalone installation updates in place and supports
+`codel upgrade --rollback`. For a source build, Cargo, Homebrew or npm,
+Playground installs Full separately at `~/.codel-full/bin/codel`. The
+original command stays on Standard. Launch `~/.codel-full/bin/codel playground`
+to use Full directly next time.
+
+Playground verifies the release checksum, version, build and connector set.
+For the same build, it also checks the archive digest embedded in packaged
+Standard binaries. Before switching, it tests whether Full can restore the
+current examples and history. If a newer build cannot resume this session,
+Playground tries Full at the current version. A checksum failure stops the
+upgrade. The backend restarts on the same loopback socket and restores saved runs.
 The tab keeps edits and resumes the pending operation. Cancel to replay
 without installing Full. Offline sessions and custom projects never
 initiate an installation.
