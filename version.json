@@ -1,25 +1,23 @@
 {
-  "version": "0.1.9",
-  "build": 202612311452,
+  "version": "0.1.10",
+  "build": 202612312008,
   "date": "2026-12-31",
   "changelog": [
-    "# Codel v0.1.9",
+    "# Codel v0.1.10",
     "",
-    "This is a GitHub-only CLI release. Registry packages on crates.io, PyPI, npm, and the Homebrew tap remain at v0.1.8.",
+    "## Playground",
     "",
-    "## Structured policy analysis and verification",
+    "- See which service is checking Docker, starting Colima, downloading an image or starting a container. When Docker reports enough information, Playground shows the downloaded size, total compressed layer size and percentage. Cached images skip the download step.",
+    "- Get setup instructions for missing Docker and Colima tools before running an example. Recorded cases remain available without Docker.",
+    "- Confirm an upgrade from Standard to Full in Playground. Codel checks the platform, archive checksum, build and connectors before restarting the local backend and restoring the session. Package-managed installations keep their original command and get a separate Full executable.",
     "",
-    "- `codel lint` now outputs structured `analysis` covering value-semantic `conflicts` (`provable_conflict`, `potential_conflict`, `equivalent`, `unknown`), `redundant`, `unreachable`, `gaps` (numeric boundary/range gaps, boolean gaps, missing defaults), and `dataflow` (uninitialized reads, dead writes, overwrites, variable cycles with bounded expansion warnings).",
-    "- `codel coverage` and `codel test --coverage` now track `rule_branches` and classify missed targets in `missed_classification` (`provably_unreachable` vs `uncovered_uncertain`).",
-    "- Added `codel graph [RESOURCE]` and extended `codel impact [RESOURCE]` / `codel impact --against DIR` and `verify-changes` with a unified static dependency graph including `vars.*` read/write chains and deleted resources.",
-    "- Added `codel generate-cases` for deduplicated boundary, combinatorial, missing/null optional field, and coverage-guided reverse-solved test cases.",
-    "- Added `codel counterexamples` to produce verified executable counterexamples for conflicts, `--constraints` violations, structural gaps, and `--against DIR` behavior changes (marking resource-dependent items `requires_resources`).",
+    "## CLI distribution",
     "",
-    "## Runtime, contracts, SQL, outbox, and SDK fixes",
+    "- Verified Standard and Full archives for macOS and Linux on x64 and ARM64 now become available through GitHub Latest independently of SDK uploads. Retrying a registry upload preserves the public CLI release.",
     "",
-    "- Integrated contract projection fixes across control-flow joins, Graph contracts, Service response wire schemas, and SQL/row parity for numeric `DISTINCT`, `INTEGER`/`NUMBER` pushdown, `available_at` ordering/types, SQLite `BOOLEAN` lookups, and cache keys.",
-    "- Hardened outbox journal locking/CAS, added `abandon-action`, passed request start instants via `dispatch_at`, pinned SQLite State instance IDs, and added `EventPlan.state_groups` for atomic State transaction groups in the Rust SDK.",
-    "- Aligned FFI envelopes, error codes, and SDK bindings, normalized `-0.0` to `0.0`, allowed quoted YAML `<<` keys, and fixed graph catalog projection in CSV sample backtests.",
-    "- See the [CLI reference](https://github.com/corintai/Codel/blob/v0.1.9/docs/cli/README.md) and [agent tools guide](https://github.com/corintai/Codel/blob/v0.1.9/docs/cli/agent-tools.md) for usage details."
+    "## SDK changes since v0.1.8",
+    "",
+    "- The Rust SDK exposes atomic State transaction groups through `EventPlan.state_groups`. Runtime fixes cover SQL value handling, contract projection and outbox recovery.",
+    "- Python and TypeScript bindings include the updated runtime and more consistent error responses. The bundled command includes the policy analysis, coverage, impact and counterexample tools introduced in the CLI-only v0.1.9 release."
   ]
 }
