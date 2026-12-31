@@ -1,4 +1,6 @@
 //! Public API for embedded Codel policies. Compilation always precedes execution.
+pub mod analysis;
+mod analysis_extra;
 pub mod backtest;
 mod evidence;
 pub use evidence::capabilities;

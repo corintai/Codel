@@ -635,14 +635,42 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
   Editing policy sources changes their revision.
 - `compile` and `lint` report [advisory checks](../guides/policy-authoring.md#advisory-checks).
   Review the source path, field and suggested replacement before applying a fix.
-- `lint` includes compiler warnings and reports unreferenced Rules and simple unreachable
-  rows such as a repeated condition or a row after a literal true guard.
+- `lint` includes compiler warnings, reports unreferenced Rules and simple unreachable
+  rows, and outputs structured `analysis` (`conflicts`, `redundant`, `unreachable`,
+  `gaps`, `dataflow`, and `summary`) over compiled expressions. Conflicts use value
+  semantics (`provable_conflict`, `potential_conflict`, `equivalent`, `unknown`) so
+  equivalent expressions (for example `12` and `${facts.term_months}` under
+  `facts.term_months == 12`) are not reported as conflicts, and `unknown` findings do
+  not block. `gaps` detects numeric boundary/range gaps, boolean gaps, and missing
+  defaults. `dataflow` detects uninitialized reads, dead writes, overwrites, and
+  variable cycles while respecting rule ordering, self-increments, and guards.
+  The analyzer expands up to 64 disjunctive clauses. Cycle search considers paths of
+  up to eight variables, starting at up to 32 variables per ruleset and visiting
+  at most 16,384 edges. A `cycle_analysis_limited` warning indicates that the start
+  or edge limit was reached. A clean report does not prove that no cycles exist.
   Warnings are advisory by default. Use `lint --strict` to fail on them.
-  More complex Boolean implications can go undetected.
-- `test` accepts a single request and expectation or two nonempty, aligned
-  JSON arrays. `--coverage` counts evaluated Rules, executed steps and
-  selected Registry, router, conclusion and decision rows across all cases.
-  Missed row indices start at zero. A false Rule still counts as evaluated.
+- `test --coverage` and `coverage` count evaluated Rules, true/false Rule branches
+  (`rule_branches`), and selected Registry, router, conclusion, decision and table
+  rows across all cases. Missed targets are classified in `missed_classification`
+  into `provably_unreachable` and `uncovered_uncertain` — uncovered targets are
+  not assumed unreachable.
+- `graph [RESOURCE]` prints the unified static dependency graph with direct dependencies,
+  direct dependents, transitive dependencies, transitive impact, and `vars.*`
+  read/write edges across rules, tables, rulesets, features, pipelines, and registry entries.
+- `impact [RESOURCE]` and `impact --against DIR` use the same unified dependency graph
+  (including `vars.*` chains and deleted resources). `impact --against DIR` reports added,
+  removed and modified resources, input schema fields, `affected_vars`, `affected_rules`,
+  `affected_rulesets`, `affected_pipelines`, and `affected_registries`. `verify-changes`
+  also shares this unified `possible_consumers` and `impact_analysis`.
+- `generate-cases` extracts thresholds, enum members, adjacent values, nested
+  field conditions, multi-field combinatorial pairs (`AND`/`OR`/`NOT` and writer/reader
+  combinations), missing/null optional fields, and coverage-guided reverse-solved
+  branches (prioritizing `--against DIR` when provided), deduplicates against
+  `--exclude`, and caps output with `--limit`.
+- `counterexamples` generates executable, verified counterexamples for write/shadow
+  conflicts, `--constraints` assertion violations, structural gaps, and `--against DIR`
+  behavior changes. When a policy requires external resources, items are marked
+  unverified (`requires_resources`) rather than fabricating evidence.
 - `diff` uses identical facts and evaluation time for both roots. Use one
   request object or an array of objects in the baseline root. A change
   to any decision field counts, even with an unchanged outcome. The report
@@ -658,6 +686,7 @@ codel bench --policy "$policy" -f "$data/request.json" --iterations 10000
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-31 | Document structured `lint` analysis (value-semantic conflicts, `gaps`, `dataflow`), `coverage`, unified `graph`/`impact`, combinatorial `generate-cases`, and `counterexamples`. |
 | 2026-12-27 | Document offline Playground startup, project discovery and recording checks. |
 | 2026-12-23 | Use one command group for plugin management and policy execution. |
 | 2026-12-22 | Explain standalone ownership, directory checks and catalog projection. |

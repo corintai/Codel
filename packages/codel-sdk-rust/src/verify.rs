@@ -60,7 +60,7 @@ impl ResourceCall {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Assertion {
+pub(crate) struct Assertion {
     id: String,
     #[serde(default)]
     unchanged: bool,
@@ -82,6 +82,33 @@ struct Assertion {
     calls: Option<Vec<String>>,
     allow_state_writes: Option<bool>,
     set: Option<BTreeMap<String, Value>>,
+}
+
+/// Counterexample search and finite verification share assertion semantics.
+pub(crate) fn prepare_constraint(
+    policy: &Policy,
+    raw: &Value,
+) -> Result<(Option<Policy>, Assertion)> {
+    let mut input = raw.clone();
+    if let Some(map) = input.as_object_mut() {
+        map.entry("id").or_insert_with(|| json!("assertion"));
+        if map.get("when") == Some(&Value::Null) {
+            return Err(invalid("expected a condition instead of null"));
+        }
+    }
+    let a: Assertion = serde_json::from_value(input).map_err(|_| invalid("invalid assertion"))?;
+    a.validate(&[policy])?;
+    if a.compares() {
+        return Err(invalid(
+            "comparison assertions require verify with a candidate",
+        ));
+    }
+    let compiled = a
+        .when
+        .as_ref()
+        .map(|w| guard(w, &policy.input_contract().to_string()))
+        .transpose()?;
+    Ok((compiled, a))
 }
 
 fn guard(when: &Value, contract: &str) -> crate::Result<Policy> {
@@ -192,7 +219,12 @@ impl Assertion {
         }
         Ok(())
     }
-    fn failure(&self, policy: &Policy, out: &Value, record: &Record) -> Option<&'static str> {
+    pub(crate) fn failure(
+        &self,
+        policy: &Policy,
+        out: &Value,
+        record: &Record,
+    ) -> Option<&'static str> {
         if self.outcome.as_ref().is_some_and(|v| out["outcome"] != *v)
             || self.forbidden_outcomes.iter().any(|v| out["outcome"] == *v)
         {
