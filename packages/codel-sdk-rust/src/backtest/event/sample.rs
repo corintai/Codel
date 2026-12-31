@@ -316,6 +316,23 @@ fn sample_call(plan: &EventPlan<'_>, policy: &Policy, call: &Call) -> Call {
                 key.declaration.clone_from(bound);
             }
         }
+        if call.kind == "graph"
+            && key.declaration.get("relation").is_none()
+            && key.declaration.get("target").is_none()
+        {
+            let mut raw = key.declaration.clone();
+            let hops = raw.as_object_mut().and_then(|d| d.remove("hops"));
+            if source(other, "graph", &call.id) == Some(&raw) {
+                if let Ok(bound) = other.0.get("graph", &call.id) {
+                    if bound.get("relation").is_some() {
+                        key.declaration.clone_from(bound);
+                        if let Some(hops) = hops {
+                            key.declaration["hops"] = hops;
+                        }
+                    }
+                }
+            }
+        }
     }
     key
 }

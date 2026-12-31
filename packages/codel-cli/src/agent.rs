@@ -61,14 +61,28 @@ pub fn capabilities() -> Value {
         "test",
         "lint",
         "inspect",
+        "graph",
         "impact",
         "references",
         "verify",
         "verify-changes",
+        "generate-cases",
+        "counterexamples",
+        "coverage",
         "patch",
         "backtest",
         "migrate"
     ]);
+    info["analysis"] = json!({
+        "schema_version": 1,
+        "lint_analysis": true,
+        "conflict_semantics": ["provable_conflict", "potential_conflict", "equivalent", "unknown"],
+        "gaps": true,
+        "dataflow": true,
+        "combinatorial_cases": true,
+        "counterexamples": true,
+        "unified_impact": true
+    });
     info["adapter"] = json!({"protocol":1,"offline":["list","inspect","export","verify"],"live":["import","publish"]});
     info["offline_flag"] = json!("--offline");
     info["effects"] = json!({"execute":"may call providers, commit State and dispatch when enabled","explain":"may call providers and commit State","recover-actions":"live","execute_with_fixture":"offline","explain_with_fixture":"offline"});
@@ -90,13 +104,16 @@ pub struct Query {
 }
 pub fn query(q: Query, kind: &str) -> Report {
     let key = q.resource.or(q.id);
-    if kind != "inspect" && key.is_none() {
+    if kind != "inspect" && kind != "graph" && key.is_none() {
         return Err("specify a qualified resource".into());
     }
     let mut p = q.policy.load()?;
     let snapshot = catalog::load(q.resources.as_deref())?;
     if let Some(c) = &snapshot {
         p = p.with_catalog(c)?;
+    }
+    if kind == "graph" {
+        return Ok(p.dependency_graph(key.as_deref())?);
     }
     let mut result = p.inspect(key.as_deref())?;
     if kind != "inspect" {
@@ -106,6 +123,182 @@ pub fn query(q: Query, kind: &str) -> Report {
         result.as_object_mut().unwrap().remove("impact");
     }
     Ok(result)
+}
+
+#[derive(Args)]
+pub struct ImpactQuery {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Qualified ID such as feature.used_tokens or rule.grade_b_rate.
+    #[arg(long)]
+    resource: Option<String>,
+    /// Candidate policy directory to compute change impact against baseline.
+    #[arg(long)]
+    against: Option<PathBuf>,
+    /// Derive the effective contracts from resources.yaml without opening connectors.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
+    #[arg(conflicts_with = "resource")]
+    id: Option<String>,
+}
+
+pub fn impact(q: ImpactQuery) -> Report {
+    let key = q.resource.or(q.id);
+    let Some(against) = q.against else {
+        let target = key.ok_or("specify a qualified resource")?;
+        let mut p = q.policy.load()?;
+        if let Some(c) = catalog::load(q.resources.as_deref())? {
+            p = p.with_catalog(&c)?;
+        }
+        return Ok(p.impact_of(&target)?);
+    };
+    let mut base = q.policy.load()?;
+    let mut candidate = q.policy.load_in(&against)?;
+    if let Some(c) = catalog::load(q.resources.as_deref())? {
+        base = base.with_catalog(&c)?;
+        candidate = candidate.with_catalog(&c)?;
+    }
+    Ok(base.change_impact(&candidate, key.as_deref())?)
+}
+
+#[derive(Args)]
+pub struct Counterexamples {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Optional candidate policy directory for behavior-change counterexamples.
+    #[arg(long)]
+    against: Option<PathBuf>,
+    /// Optional seed request JSON file relative to the policy root (or absolute path).
+    #[arg(
+        short = 'f',
+        long = "facts",
+        visible_alias = "seed",
+        value_name = "FILE"
+    )]
+    facts: Option<PathBuf>,
+    /// Optional JSON file describing assertions/constraints to try to violate.
+    #[arg(long, value_name = "FILE")]
+    constraints: Option<PathBuf>,
+    /// Evaluation time in Unix seconds.
+    #[arg(long, default_value_t = 0)]
+    as_of: i64,
+    /// Maximum number of counterexamples to emit (1 to 128).
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..=128))]
+    limit: u32,
+    /// Derive the effective contracts from resources.yaml without opening connectors.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
+}
+
+pub fn counterexamples(args: Counterexamples) -> Report {
+    let mut base = args.policy.load()?;
+    let mut candidate = args
+        .against
+        .as_deref()
+        .map(|dir| args.policy.load_in(dir))
+        .transpose()?;
+    if let Some(c) = catalog::load(args.resources.as_deref())? {
+        base = base.with_catalog(&c)?;
+        if let Some(cand) = candidate.take() {
+            candidate = Some(cand.with_catalog(&c)?);
+        }
+    }
+    let resolve_opt =
+        |p: Option<PathBuf>| -> std::result::Result<Option<Value>, Box<dyn std::error::Error>> {
+            match p {
+                Some(path) => {
+                    let full = if path.is_absolute() {
+                        path
+                    } else {
+                        args.policy.source.root.join(&path)
+                    };
+                    Ok(Some(codel::strict_json(&fs::read(full)?)?))
+                }
+                None => Ok(None),
+            }
+        };
+    let seed = resolve_opt(args.facts)?;
+    let constraints = resolve_opt(args.constraints)?;
+    Ok(base.generate_counterexamples(
+        candidate.as_ref(),
+        seed.as_ref(),
+        constraints.as_ref(),
+        args.as_of,
+        args.limit as usize,
+    )?)
+}
+
+#[derive(Args)]
+pub struct GenerateCases {
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Optional candidate policy directory; its thresholds and enums are prioritized.
+    #[arg(long)]
+    against: Option<PathBuf>,
+    /// Seed request JSON file relative to the policy root (or absolute path).
+    #[arg(
+        short = 'f',
+        long = "facts",
+        visible_alias = "seed",
+        value_name = "FILE",
+        default_value = "request.json"
+    )]
+    facts: PathBuf,
+    /// Optional JSON file containing an array of requests to exclude.
+    #[arg(long, value_name = "FILE")]
+    exclude: Option<PathBuf>,
+    /// Maximum number of generated cases (1 to 256).
+    #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(1..=256))]
+    limit: u32,
+    /// Generate only rule-boundary cases and omit generic perturbations.
+    #[arg(long)]
+    no_perturbations: bool,
+    /// Derive the effective contracts from resources.yaml without opening connectors.
+    #[arg(long, value_name = "FILE")]
+    resources: Option<PathBuf>,
+}
+
+pub fn generate_cases(args: GenerateCases) -> Report {
+    let mut base = args.policy.load()?;
+    let mut candidate = args
+        .against
+        .as_deref()
+        .map(|dir| args.policy.load_in(dir))
+        .transpose()?;
+    if let Some(c) = catalog::load(args.resources.as_deref())? {
+        base = base.with_catalog(&c)?;
+        if let Some(cand) = candidate.take() {
+            candidate = Some(cand.with_catalog(&c)?);
+        }
+    }
+    let seed_path = if args.facts.is_absolute() {
+        args.facts
+    } else {
+        args.policy.source.root.join(&args.facts)
+    };
+    let seed: Value = codel::strict_json(&fs::read(seed_path)?)?;
+    let exclude: Vec<Value> = match args.exclude {
+        Some(path) => {
+            let full = if path.is_absolute() {
+                path
+            } else {
+                args.policy.source.root.join(path)
+            };
+            let v: Value = codel::strict_json(&fs::read(full)?)?;
+            match v {
+                Value::Array(arr) => arr,
+                _ => return Err("exclude file must contain a JSON array".into()),
+            }
+        }
+        None => Vec::new(),
+    };
+    Ok(base.generate_boundary_cases(
+        candidate.as_ref(),
+        &seed,
+        &exclude,
+        args.limit as usize,
+        !args.no_perturbations,
+    )?)
 }
 
 #[derive(Args)]
@@ -146,26 +339,39 @@ fn compile(p: &PolicyArgs, s: &BTreeMap<String, String>) -> codel::Result<Policy
     Policy::from_sources(&[p.source.entry_in(&p.source.root)?], &s[&p.input], s)
 }
 pub(crate) fn delta(base: &Policy, other: &Policy) -> Value {
-    let old = base.usage_index();
-    let new = other.usage_index();
-    let mut impact = BTreeSet::new();
-    let mut changes = Vec::new();
-    for id in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
-        let (kind, name) = id.split_once('.').unwrap();
-        let different = if kind == "registry" {
-            let i = name.parse::<usize>().unwrap();
-            base.registry().get(i) != other.registry().get(i)
-        } else {
-            base.definition(kind, name) != other.definition(kind, name)
-        };
-        if different {
-            changes.push(id);
-            impact.extend(old.impact(id));
-            impact.extend(new.impact(id));
+    let impact_analysis = base.change_impact(other, None).ok();
+    let (changes, impact) = if let Some(ref ia) = impact_analysis {
+        (
+            ia["changed_resources"].clone(),
+            ia["possible_consumers"].clone(),
+        )
+    } else {
+        let old = base.usage_index();
+        let new = other.usage_index();
+        let mut impact = BTreeSet::new();
+        let mut changes = Vec::new();
+        for id in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
+            let (kind, name) = id.split_once('.').unwrap();
+            let different = if kind == "registry" {
+                let i = name.parse::<usize>().unwrap();
+                base.registry().get(i) != other.registry().get(i)
+            } else {
+                base.definition(kind, name) != other.definition(kind, name)
+            };
+            if different {
+                changes.push(id);
+                impact.extend(old.impact(id));
+                impact.extend(new.impact(id));
+            }
         }
+        (json!(changes), json!(impact))
+    };
+    let mut out = json!({"schema_version":1,"baseline":base.identity(),"candidate":other.identity(),"changed_resources":changes,
+      "possible_consumers":impact,"compatibility":base.compatibility(other),"warnings":other.warnings(),"behavior":"unverified"});
+    if let Some(ia) = impact_analysis {
+        out["impact_analysis"] = ia;
     }
-    json!({"schema_version":1,"baseline":base.identity(),"candidate":other.identity(),"changed_resources":changes,
-      "possible_consumers":impact,"compatibility":base.compatibility(other),"warnings":other.warnings(),"behavior":"unverified"})
+    out
 }
 pub fn patch(args: Patch) -> Report {
     let edits: Edits = codel_lang::strict_json_rows(&fs::read(&args.edits)?, "edits")?;

@@ -61,8 +61,14 @@ requirements. Physical delivery remains unverified. Save the report with
 ```sh
 codel inspect
 codel inspect feature.used_tokens --resources ../resources.yaml
+codel graph
+codel graph feature.used_tokens
 codel references feature.used_tokens
 codel impact feature.used_tokens
+codel impact --against ../candidate
+codel generate-cases --offline -f request.json --limit 12
+codel counterexamples --offline -f request.json --against ../candidate
+codel coverage --offline -f requests.json
 codel catalog diff old.json new.json
 codel catalog impact --before old.json --after new.json --gate
 codel fmt --file registry.yaml --dry-run
@@ -198,5 +204,6 @@ Navigation requires a compiled policy and an unambiguous identifier.
 
 | Date | Changes |
 | --- | --- |
+| 2026-12-31 | List `graph`, `impact --against`, `generate-cases`, `counterexamples`, and `coverage` commands. |
 | 2026-12-22 | Generate both policy directories for the boundary example. |
 | 2026-12-22 | Describe integer threshold probes and the counterexample gate. |

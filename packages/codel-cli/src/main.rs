@@ -93,10 +93,27 @@ enum Command {
     Schema { name: String },
     /// Inspect a compiled resource or list all policy symbols.
     Inspect(agent::Query),
+    /// Build a static dependency graph with direct and transitive relationships.
+    Graph(agent::Query),
     /// Find direct users of a qualified resource.
     References(agent::Query),
-    /// Traverse transitive consumers of a qualified resource.
-    Impact(agent::Query),
+    /// Traverse transitive consumers of a qualified resource or compare change impact.
+    Impact(agent::ImpactQuery),
+    /// Generate deduplicated boundary test cases from compiled policy expressions.
+    GenerateCases(agent::GenerateCases),
+    /// Generate verified executable counterexamples for conflicts, constraints, and behavior changes.
+    Counterexamples(agent::Counterexamples),
+    /// Measure rule and branch coverage across a request or array of requests.
+    Coverage {
+        #[command(flatten)]
+        evaluation: Evaluation,
+        /// Optional offline fixture suite.
+        #[arg(long)]
+        fixture: Option<PathBuf>,
+        /// Check contracts directly from resources.yaml without connecting to providers.
+        #[arg(long, value_name = "FILE")]
+        resources: Option<PathBuf>,
+    },
     /// Preview revision-checked source edits without writing files.
     Patch(agent::Patch),
     /// Check candidate scope and contract changes against a baseline.
@@ -738,8 +755,12 @@ fn main() -> std::io::Result<()> {
                 | Command::Resolve(_)
                 | Command::Verify(_)
                 | Command::Inspect(_)
+                | Command::Graph(_)
                 | Command::Impact(_)
                 | Command::References(_)
+                | Command::GenerateCases(_)
+                | Command::Counterexamples(_)
+                | Command::Coverage { .. }
                 | Command::Migrate(_)
                 | Command::VerifyChanges(_)
                 | Command::Patch(_)
@@ -898,8 +919,29 @@ fn run(command: Command, home: Option<PathBuf>, identity: &mut Value, offline: b
         Command::Capabilities => Ok(agent::capabilities()),
         Command::Schema { name } => agent::schema(&name),
         Command::Inspect(q) => agent::query(q, "inspect"),
+        Command::Graph(q) => agent::query(q, "graph"),
         Command::References(q) => agent::query(q, "references"),
-        Command::Impact(q) => agent::query(q, "impact"),
+        Command::Impact(q) => agent::impact(q),
+        Command::GenerateCases(args) => agent::generate_cases(args),
+        Command::Counterexamples(args) => agent::counterexamples(args),
+        Command::Coverage {
+            evaluation,
+            fixture,
+            resources,
+        } => {
+            let mut policy = evaluation.policy.load()?;
+            let bytes = fs::read(if evaluation.facts.is_absolute() {
+                evaluation.facts.clone()
+            } else {
+                evaluation.policy.source.root.join(&evaluation.facts)
+            })?;
+            let facts: Value = codel::strict_json(&bytes)?;
+            let time = RequestTime::at(SystemTime::now(), evaluation.as_of);
+            if let Some(catalog) = catalog::load(resources.as_deref())? {
+                policy = policy.with_catalog(&catalog)?;
+            }
+            tools::coverage_batch(&policy, facts, time.as_of, fixture.as_deref())
+        }
         Command::Patch(p) => agent::patch(p),
         Command::VerifyChanges(p) => agent::changes(p),
         Command::Migrate(p) => agent::migrate(p),

@@ -5,9 +5,6 @@ use std::{
     time::Instant,
 };
 
-fn rows(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or_default()
-}
 fn cases(v: &Value) -> &[Value] {
     v.as_array()
         .map(Vec::as_slice)
@@ -75,68 +72,17 @@ pub fn bench(p: &Policy, facts: Value, now: i64, iterations: u32) -> Report {
     )
 }
 
-fn conditions(p: &Policy, at: &str, rows: &[Value], warnings: &mut Vec<Value>) {
-    let mut seen = BTreeSet::new();
-    let mut closed = false;
-    let covered: BTreeSet<_> = p.shadowed_thresholds(rows).into_iter().collect();
-    for (i, row) in rows.iter().enumerate() {
-        let when = &row["when"];
-        if closed
-            || covered.contains(&i)
-            || when == "false"
-            || (!when.is_null() && !seen.insert(when.to_string()))
-        {
-            warnings.push(json!({"code":"unreachable_row","at":at,"index":i}));
-        }
-        closed |= when == "true" || row["default"] == true;
-    }
-}
 pub fn lint(p: &Policy) -> Value {
     let mut warnings = p.warnings().to_vec();
-    let mut used = BTreeSet::new();
-    conditions(p, "registry", p.registry(), &mut warnings);
-    for (id, _) in p.resources("table") {
-        if let Some(rows) = p.table_rows(id) {
-            conditions(p, &format!("table/{id}/rows"), rows, &mut warnings);
-        }
-    }
-    for (id, set) in p.resources("ruleset") {
-        used.extend(rows(&set["rules"]).iter().map(text));
-        for index in p.impossible_score_rows(id) {
-            warnings.push(json!({"code":"impossible_score_range","at":format!("ruleset/{id}/conclusion"),"index":index}));
-        }
-        conditions(
-            p,
-            &format!("ruleset/{id}/conclusion"),
-            rows(&set["conclusion"]),
-            &mut warnings,
-        );
-    }
-    for (id, pipe) in p.resources("pipeline") {
-        conditions(
-            p,
-            &format!("pipeline/{id}/decision"),
-            rows(&pipe["decision"]),
-            &mut warnings,
-        );
-        for step in rows(&pipe["step"]) {
-            if let Some(rule) = step.get("rule") {
-                used.insert(text(rule));
+    let analysis = p.static_analysis();
+    if let Some(items) = analysis["warnings"].as_array() {
+        for w in items {
+            if !warnings.contains(w) {
+                warnings.push(w.clone());
             }
-            conditions(
-                p,
-                &format!("pipeline/{id}/{}", text(&step["id"])),
-                rows(&step["route"]),
-                &mut warnings,
-            );
         }
     }
-    for (id, _) in p.resources("rule") {
-        if !used.contains(id.as_str()) {
-            warnings.push(json!({"code":"unused_rule","id":id}));
-        }
-    }
-    json!({"revision":p.revision(),"warnings":warnings})
+    json!({"revision":p.revision(),"warnings":warnings,"analysis":analysis})
 }
 
 pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverage: bool) -> Report {
@@ -144,13 +90,14 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
     if inputs.is_empty() || inputs.len() != cases(&expected).len() {
         return Err("provide one expected decision per input".into());
     }
-    let mut hits = BTreeSet::new();
+    let mut records = Vec::new();
     let mut last = Value::Null;
     for (index, (f, want)) in inputs.iter().zip(cases(&expected)).enumerate() {
         last = if include_coverage {
             let rec = p.record(f.clone(), now, &Unbound);
-            collect(&rec.trace, &mut hits);
-            rec.result?
+            let decision = rec.result.clone()?;
+            records.push(rec);
+            decision
         } else {
             p.execute(f.clone(), now, &Unbound)?
         };
@@ -160,7 +107,8 @@ pub fn test(p: &Policy, facts: Value, now: i64, expected: Value, include_coverag
         }
     }
     if include_coverage {
-        return coverage_report(p, inputs.len(), &hits);
+        let traces: Vec<&[Value]> = records.iter().map(|r| r.trace.as_slice()).collect();
+        return Ok(codel::coverage::report(p, inputs.len(), &traces));
     }
     if facts.is_array() {
         return Ok(json!({"cases":inputs.len()}));
@@ -172,42 +120,63 @@ pub fn fixture_report(p: &Policy, records: &[codel::Record], include_coverage: b
     if !include_coverage {
         return Ok(json!({"cases":records.len()}));
     }
-    let mut hits = BTreeSet::new();
-    for rec in records {
-        collect(&rec.trace, &mut hits);
-    }
-    coverage_report(p, records.len(), &hits)
+    let traces: Vec<&[Value]> = records.iter().map(|r| r.trace.as_slice()).collect();
+    Ok(codel::coverage::report(p, records.len(), &traces))
 }
 
-fn coverage_report(p: &Policy, count: usize, hits: &BTreeSet<String>) -> Report {
-    let coverage = coverage(p, hits);
-    let missed = coverage
-        .as_object()
-        .unwrap()
-        .values()
-        .any(|group| group["covered"] != group["total"]);
-    let mut report = json!({"cases":count,"coverage":coverage});
-    if missed {
-        report["missed_reachability"] = json!("uncertain");
+pub fn coverage_batch(
+    p: &Policy,
+    facts: Value,
+    now: i64,
+    fixture: Option<&std::path::Path>,
+) -> Report {
+    let inputs = cases(&facts);
+    if inputs.is_empty() {
+        return Err("empty request set".into());
     }
+    let suite = match fixture {
+        Some(path) => Some(codel::Fixtures::parse(&std::fs::read(path)?)?),
+        None => None,
+    };
+    let mut records = Vec::new();
+    let mut failed = 0usize;
+    for f in inputs {
+        let encoded = match serde_json::to_vec(f) {
+            Ok(b) => b,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        let validated = match p.parse_facts(&encoded) {
+            Ok(v) => v,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
+        let rec = match &suite {
+            Some(s) => match s.record(p, validated, Some(now), None) {
+                Ok(r) => r,
+                Err(_) => {
+                    failed += 1;
+                    continue;
+                }
+            },
+            None => p.record(validated, now, &Unbound),
+        };
+        if rec.result.is_ok() {
+            records.push(rec);
+        } else {
+            failed += 1;
+        }
+    }
+    let traces: Vec<&[Value]> = records.iter().map(|r| r.trace.as_slice()).collect();
+    let mut report = codel::coverage::report(p, inputs.len(), &traces);
+    report["revision"] = json!(p.revision());
+    report["executed"] = json!(records.len());
+    report["failed"] = json!(failed);
     Ok(report)
-}
-
-fn collect(trace: &[Value], hits: &mut BTreeSet<String>) {
-    hits.extend(
-        codel::coverage::path(trace)
-            .into_iter()
-            .filter(|id| !id.starts_with("skipped/")),
-    );
-}
-fn coverage(p: &Policy, hits: &BTreeSet<String>) -> Value {
-    let targets = codel::coverage::targets(p);
-    let mut result = json!({});
-    for (kind, all) in targets {
-        let missed: Vec<_> = all.iter().filter(|k| !hits.contains(*k)).collect();
-        result[kind] = json!({"total":all.len(),"covered":all.len()-missed.len(),"missed":missed});
-    }
-    result
 }
 
 pub fn format_runtime_file(path: &std::path::Path, check: bool) -> Report {

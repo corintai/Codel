@@ -106,6 +106,15 @@ impl UsageIndex {
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.nodes.keys().map(String::as_str)
     }
+    pub fn node_meta(&self, id: &str) -> Option<&Value> {
+        self.nodes.get(id)
+    }
+    pub fn edges_of(&self, owner: &str) -> impl Iterator<Item = (&String, &BTreeSet<String>)> {
+        self.edges.get(owner).into_iter().flatten()
+    }
+    pub fn direct_dependents(&self, id: &str) -> BTreeSet<String> {
+        self.consumers.get(id).cloned().unwrap_or_default()
+    }
     pub fn describe(&self, id: &str) -> Result<Value> {
         let mut result = match self.nodes.get(id) {
             Some(n) => n.clone(),
