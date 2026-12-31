@@ -28,6 +28,14 @@ PUBLISHER = {"permissions": {"push": True}}
 INITIAL = {"version": "0.2.0", "build": 0, "date": None, "changelog": []}
 
 
+def release(tag, *, draft=False, prerelease=False, combined=True, frozen=True):
+    names = ["SHA256SUMS"] if frozen else []
+    if combined:
+        names.append(f"codel-{tag[1:]}.crate")
+    return dict(tag_name=tag, draft=draft, prerelease=prerelease,
+                assets=[{"name": n} for n in names])
+
+
 class Metadata(unittest.TestCase):
     def test_build(self):
         data = version.metadata("0.3.0", NOTES, 0)
@@ -178,6 +186,70 @@ class Sandbox(unittest.TestCase):
         with self.assertRaises(SystemExit):
             check_bundle.check_python({})
 
+    def test_highest_stable_version_is_independent_of_release_order(self):
+        rows = [release("v0.1.9"), release("v0.1.10", combined=False), release("v0.2.0-rc.1"),
+                release("v0.3.0", draft=True), release("v1.0.0", prerelease=True), release("v0.1.8")]
+        self.assertEqual(github.latest(rows), "v0.1.10")
+        self.assertEqual(github.latest(rows, combined=True), "v0.1.9")
+        with patch.object(prepare, "context", return_value="commits") as context:
+            prompt = prepare.notes_context("v0.1.10", "v0.1.9", "head")
+            context.assert_called_once_with("v0.1.9", "head")
+            self.assertIn("CLI changes since v0.1.10", prompt)
+            self.assertIn("commits", prompt)
+
+    def test_resume_protects_latest_and_checks_mode(self):
+        tag = "v0.1.9"
+        with self.assertRaisesRegex(SystemExit, "Cannot resume"):
+            prepare.check_resume([], "v0.1.8", tag, False)
+        with self.assertRaisesRegex(SystemExit, "already public"):
+            prepare.check_resume([release(tag, combined=False)], tag, tag, True)
+        with self.assertRaisesRegex(SystemExit, "--resume --cli-only"):
+            prepare.check_resume([release(tag, combined=False)], tag, tag, False)
+        with patch.object(prepare, "api", return_value={"tag_name": "v0.1.8"}):
+            with self.assertRaisesRegex(SystemExit, "not Latest"):
+                prepare.check_resume([release(tag)], tag, tag, False)
+        with patch.object(prepare, "api", return_value={"tag_name": tag}):
+            prepare.check_resume([release(tag)], tag, tag, False)
+
+    def test_dispatch_cli_only(self):
+        with (
+            patch.object(prepare, "green"),
+            patch.object(prepare, "published_tag", return_value="abc"),
+            patch.object(subprocess, "run") as run,
+        ):
+            for cli_only in (True, False):
+                prepare.dispatch("v0.2.0", "abc", {"version": "0.2.0", "build": 1}, cli_only=cli_only)
+                self.assertIn(f"github_only={str(cli_only).lower()}", run.call_args.args[0])
+
+    @patch.dict(os.environ, EXPECTED_SHA="abc")
+    def test_promote_checks_latest_and_preserves_public_release_on_registry_retry(self):
+        old, new = {"tag_name": "v0.1.9"}, {"tag_name": "v0.2.0"}
+        with (
+            patch.object(artifacts, "guard", return_value=False) as guard,
+            patch.object(artifacts, "verify") as verify,
+            patch.object(artifacts, "api", side_effect=[subprocess.CalledProcessError(1, "gh"), old, new, new]) as api,
+            patch.object(artifacts.time, "sleep"),
+            patch.object(subprocess, "run") as run,
+        ):
+            data = {"version": "0.2.0"}
+            artifacts.promote(data, "abc")
+            verify.assert_called_once_with(data, "abc")
+            run.assert_called_once_with(["gh", "release", "edit", "v0.2.0", "-R", version.REPO,
+                                         "--verify-tag", "--draft=false", "--latest"], check=True)
+            self.assertEqual(api.call_count, 3)
+            guard.return_value = True
+            artifacts.promote(data, "abc")
+            run.assert_called_once()
+            api.side_effect = None
+            api.return_value = old
+            with self.assertRaisesRegex(SystemExit, "Expected GitHub Latest"):
+                artifacts.promote(data, "abc")
+            run.assert_called_once()
+            api.side_effect = subprocess.CalledProcessError(1, "gh")
+            with self.assertRaises(subprocess.CalledProcessError):
+                artifacts.promote(data, "abc")
+            run.assert_called_once()
+
     @patch.dict(os.environ, GITHUB_ONLY="true")
     def test_github_only_release(self):
         data = version.metadata("0.2.0", NOTES, 0)
@@ -187,15 +259,24 @@ class Sandbox(unittest.TestCase):
         for platform in PLATFORMS:
             for suffix in ("", "-full"):
                 (d / f"codel-cli-0.2.0-{platform}{suffix}.tar.gz").touch()
-        with patch.object(artifacts, "output", return_value="[]"), patch.object(subprocess, "run"):
+        with patch.object(artifacts, "releases", return_value=[]), patch.object(subprocess, "run"):
             artifacts.draft(data, "abc")
         artifacts.verify(data, "abc")
         notes = (d / "RELEASE_NOTES.md").read_text()
         self.assertIn("--version 0.2.0 --full", notes)
         self.assertNotIn("npm install", notes)
-        (d / "unwanted.crate").touch()
-        with self.assertRaises(SystemExit):
+        self.assertIn("brew install", notes)
+        with patch.dict(os.environ, GITHUB_ONLY="false"), self.assertRaisesRegex(SystemExit, "--resume --cli-only"):
             artifacts.verify(data, "abc")
+        (d / "unwanted.crate").touch()
+        with (
+            patch.dict(os.environ, EXPECTED_SHA="abc"),
+            patch.object(artifacts, "guard", return_value=False),
+            patch.object(subprocess, "run") as run,
+        ):
+            with self.assertRaises(SystemExit):
+                artifacts.promote(data, "abc")
+            run.assert_not_called()
 
     def test_release_assets(self):
         data = version.metadata("0.2.0", NOTES, 0)
@@ -218,10 +299,12 @@ class Sandbox(unittest.TestCase):
             "macosx_11_0_arm64",
         ):
             (d / f"corint_codel-0.2.0-py3-none-{platform}.whl").touch()
-        with patch.object(artifacts, "output", return_value="[]"), patch.object(subprocess, "run") as gh:
+        with patch.object(artifacts, "releases", return_value=[]), patch.object(subprocess, "run") as gh:
             artifacts.draft(data, "abc")
             self.assertEqual(gh.call_args.args[0][-1], artifacts.SUMS)
         artifacts.verify(data, "abc")
+        with patch.dict(os.environ, GITHUB_ONLY="true"), self.assertRaisesRegex(SystemExit, "Release mode"):
+            artifacts.verify(data, "abc")
         names = artifacts.payload("0.2.0")
         self.assertEqual([n for n in names if "-full" in n],
                          sorted(f"codel-cli-0.2.0-{p}-full.tar.gz" for p in PLATFORMS))
@@ -333,13 +416,11 @@ class Sandbox(unittest.TestCase):
             "EXPECTED_BUILD": str(data["build"]),
             "GITHUB_OUTPUT": "outputs",
         }
-        draft = json.dumps([{"tagName": "v0.1.0", "isDraft": True}])
-        frozen = json.dumps({"assets": [{"name": "SHA256SUMS"}]})
+        draft = release("v0.1.0", draft=True)
         with (
             patch.dict(os.environ, env),
-            patch.object(artifacts, "latest", return_value=None),
             patch.object(artifacts, "green") as ci,
-            patch.object(artifacts, "output", side_effect=["[]", draft, frozen]),
+            patch.object(artifacts, "releases", side_effect=[[], [draft]]),
         ):
             with self.assertRaisesRegex(SystemExit, "draft"):
                 artifacts.guard(data, head)
@@ -352,6 +433,124 @@ class Sandbox(unittest.TestCase):
             git("update-ref", "refs/remotes/origin/main", "HEAD")
             with self.assertRaisesRegex(SystemExit, "publication tooling"):
                 artifacts.guard(data, git("rev-parse", "HEAD"))
+
+    def test_retry_only_reuses_a_frozen_stable_release(self):
+        data = version.metadata("0.2.0", NOTES, 0)
+        env = dict(GITHUB_REF="refs/tags/v0.2.0", EXPECTED_SHA="abc", EXPECTED_VERSION="0.2.0",
+                   EXPECTED_BUILD=str(data["build"]), GITHUB_OUTPUT="outputs")
+        def git(command, *args):
+            return json.dumps(data) if command == "show" else "abc"
+
+        tag = "v0.2.0"
+        page = [release(f"v0.1.{n}") for n in range(100)]
+        with (
+            patch.dict(os.environ, env),
+            patch.object(artifacts, "git", side_effect=git),
+            patch.object(artifacts, "green"),
+            patch.object(artifacts, "baseline", return_value=data) as baseline,
+            patch.object(github, "api") as api,
+        ):
+            api.side_effect = [page, [release(tag)]]
+            self.assertTrue(artifacts.guard(data, "abc"))
+            self.assertEqual(Path("outputs").read_text(), "reuse=true\n")
+            api.assert_called_with("releases?per_page=100&page=2")
+            api.side_effect = [[release(tag, frozen=False)]]
+            with self.assertRaisesRegex(SystemExit, "frozen assets"):
+                artifacts.guard(data, "abc")
+            baseline.return_value = None
+            api.side_effect = [[release(tag, draft=True, frozen=False)]]
+            with self.assertRaisesRegex(SystemExit, "Promotion requires"):
+                artifacts.promote(data, "abc")
+            api.side_effect = [page, [release(tag, prerelease=True)]]
+            with self.assertRaisesRegex(SystemExit, "prerelease"):
+                artifacts.guard(data, "abc")
+            api.side_effect = [[release(tag, draft=True)] + page[1:], [release(tag, draft=True)]]
+            with self.assertRaisesRegex(SystemExit, "duplicate drafts"):
+                artifacts.guard(data, "abc")
+            api.side_effect = [[release("v0.3.0")]]
+            baseline.return_value = {**data, "version": "0.3.0"}
+            with self.assertRaisesRegex(SystemExit, "Release must advance"):
+                artifacts.guard(data, "abc")
+
+    def test_draft_refuses_a_duplicate_on_another_page(self):
+        data = version.metadata("0.2.0", NOTES, 0)
+        version.VERSION.write_text(json.dumps(data))
+        artifacts.DIST.mkdir()
+        for platform in PLATFORMS:
+            for suffix in ("", "-full"):
+                (artifacts.DIST / f"codel-cli-0.2.0-{platform}{suffix}.tar.gz").touch()
+        draft = release("v0.2.0", draft=True, combined=False, frozen=False)
+        page = [release(f"v0.1.{n}") for n in range(100)]
+        with (
+            patch.dict(os.environ, GITHUB_ONLY="true"),
+            patch.object(github, "api", side_effect=[page, [draft], [draft, *page[:-1]], [draft]]),
+            patch.object(subprocess, "run") as run,
+        ):
+            artifacts.draft(data, "abc")
+            self.assertTrue(all(call.args[0][2] == "upload" for call in run.call_args_list))
+            run.reset_mock()
+            with self.assertRaisesRegex(SystemExit, "duplicate drafts"):
+                artifacts.draft(data, "abc")
+            run.assert_not_called()
+
+    def test_recover_tagged_cli_with_main_checks_and_real_manifest(self):
+        git = github.git
+        git("init", "-q", "-b", "main")
+        data = version.metadata("0.2.0", NOTES, 0)
+        version.VERSION.write_text(json.dumps(data))
+        script = Path("scripts/release/check-install.sh")
+        script.parent.mkdir(parents=True)
+        script.write_text("old")
+        git("add", ".")
+        git("commit", "-qm", "release")
+        git("tag", "v0.2.0")
+        sha = git("rev-parse", "HEAD")
+        script.write_text("fixed")
+        git("commit", "-qam", "fix checks")
+        head = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", head)
+        env = dict(GITHUB_REF="refs/heads/main", EXPECTED_SHA=sha, EXPECTED_VERSION="0.2.0",
+                   EXPECTED_BUILD=str(data["build"]), GITHUB_OUTPUT="outputs", GITHUB_ONLY="true",
+                   PATH=str(Path.cwd()) + os.pathsep + os.environ["PATH"])
+        # All gh writes are captured locally. Real git checks still run.
+        stub = Path("gh")
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> commands\n')
+        stub.chmod(0o755)
+        artifacts.DIST.mkdir()
+        for platform in PLATFORMS:
+            for suffix in ("", "-full"):
+                archive = artifacts.DIST / f"codel-cli-0.2.0-{platform}{suffix}.tar.gz"
+                archive.write_bytes(b"fixture")
+        draft = release("v0.2.0", draft=True, combined=False)
+        public = release("v0.2.0", combined=False)
+        with (
+            patch.dict(os.environ, env),
+            patch.object(artifacts, "green"),
+            patch.object(artifacts, "releases", side_effect=[[], [draft], [public], [draft]]),
+            patch.object(artifacts, "api", return_value={"tag_name": "v0.2.0"}) as marker,
+            patch.object(artifacts.time, "sleep"),
+        ):
+            artifacts.draft(data, sha)
+            artifacts.promote(data, head)
+            log = Path("commands").read_text()
+            self.assertEqual(log.count("release edit"), 1)
+            self.assertIn("--verify-tag --draft=false --latest", log)
+            # An already-public tag that is deliberately not Latest must stay that way.
+            marker.return_value = {"tag_name": "v0.1.9"}
+            with self.assertRaisesRegex(SystemExit, "Expected GitHub Latest"):
+                artifacts.promote(data, head)
+            self.assertEqual(Path("commands").read_text(), log)
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(SystemExit, "checksum"):
+                artifacts.promote(data, head)
+            self.assertEqual(Path("commands").read_text(), log)
+
+        # Rehearse the exact source/tool selection used by both verification jobs.
+        git("switch", "--detach", sha)
+        self.assertEqual(script.read_text(), "old")
+        git("restore", "--source=" + head, "--worktree", "--", "scripts/release")
+        self.assertEqual(script.read_text(), "fixed")
+        self.assertEqual(git("rev-parse", "HEAD"), sha)
 
     def test_local_release_cycle(self):
         git = github.git
@@ -379,6 +578,7 @@ class Sandbox(unittest.TestCase):
         git("commit", "-qm", "initial")
         git("push", "-q", "origin", "main")
         start = git("rev-parse", "HEAD")
+        rows = self.enterContext(patch.object(prepare, "releases", return_value=[]))
         latest = self.enterContext(patch.object(prepare, "latest", return_value=None))
         self.enterContext(patch.object(prepare, "green"))
         dispatch = self.enterContext(patch.object(prepare, "dispatch"))
@@ -413,7 +613,8 @@ class Sandbox(unittest.TestCase):
         dispatch.assert_not_called()
         self.assertEqual(git("rev-parse", "HEAD"), start)
         self.assertEqual(git("tag", "--list"), "")
-        invoke(answers=["", "", "v0.2.0"])
+        invoke("--cli-only", answers=["", "", "v0.2.0"])
+        self.assertTrue(dispatch.call_args.kwargs["cli_only"])
         tag, sha, data = dispatch.call_args.args
         self.assertEqual(tag, "v0.2.0")
         self.assertEqual(git("rev-parse", "origin/main"), sha)
@@ -429,6 +630,10 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(dispatch.call_args.kwargs["workflow_ref"], "main")
         latest.return_value = tag
         invoke()
+        self.assertEqual(dispatch.call_count, 3)
+        rows.return_value = [release(tag, combined=False)]
+        with self.assertRaisesRegex(SystemExit, "already public"):
+            invoke("--resume", "--cli-only", answers=["y"])
         self.assertEqual(dispatch.call_count, 3)
         git("commit", "-qm", "feat: second release", "--allow-empty")
         Path("feature").touch()
@@ -464,6 +669,7 @@ class Sandbox(unittest.TestCase):
                 with patch.object(prepare, "api", side_effect=[PUBLISHER, [draft]]):
                     with self.assertRaisesRegex(SystemExit, "GitHub draft"):
                         invoke(mode)
+            invoke("--preflight", "--cli-only")
             fetch.assert_not_called()
             with patch.object(prepare, "api", side_effect=[PUBLISHER, [], PUBLISHER, [draft]]):
                 with self.assertRaisesRegex(SystemExit, "GitHub draft"):
@@ -518,9 +724,9 @@ class Sandbox(unittest.TestCase):
                 invoke("--resume", answers=["y"])
             dispatch.assert_not_called()
             invoke("--preflight")
-            invoke("--tag-prepared", answers=["v0.3.1"])
+            invoke("--tag-prepared", "--cli-only", answers=["v0.3.1"])
             self.assertEqual(prepare.tag_objects(tag), (local, local))
-            dispatch.assert_called_once_with(tag, head, prepared)
+            dispatch.assert_called_once_with(tag, head, prepared, cli_only=True)
             git("tag", "-d", tag)
             invoke("--resume", answers=["y"])
             self.assertEqual(prepare.tag_objects(tag), (local, local))

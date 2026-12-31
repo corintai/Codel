@@ -6,10 +6,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from bindings import PLATFORMS
-from github import baseline, git, green, latest, output
+from github import api, baseline, check_mode, git, green, latest, release_for, releases
 from version import CRATES, REPO, VERSION, check, parse, require, validate
 
 DIST = Path("dist")
@@ -21,7 +22,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def guard(data, sha):
+def guard(data, sha, *, promoting=False):
     validate(data)
     tag = "v" + data["version"]
     recovery = os.environ["GITHUB_REF"] == "refs/heads/main"
@@ -50,24 +51,57 @@ def guard(data, sha):
             ),
             "Recovery permits only changes to publication tooling and its runbook",
         )
-    previous = baseline(latest(), sha)
-    if previous:
+    rows = releases()
+    existing = release_for(rows, tag)
+    last = latest(rows)
+    previous = baseline(last, sha)
+    published = last == tag
+    if published:
+        require(previous == data, "Public release metadata changed")
+    elif previous:
         require(
             parse(data["version"]) > parse(previous["version"]) and data["build"] > previous["build"],
             "Release must advance",
         )
     green(sha)
-    drafts = json.loads(
-        output("gh", "release", "list", "-R", REPO, "--limit", "100", "--json", "tagName,isDraft")
-    )
-    reuse = any(x["tagName"] == tag and x["isDraft"] for x in drafts)
-    if reuse:
-        # A failed initial upload has no checksum marker. No registry job has run yet.
-        assets = json.loads(output("gh", "release", "view", tag, "-R", REPO, "--json", "assets"))
-        reuse = any(a["name"] == SUMS.name for a in assets["assets"])
-    require(not recovery or reuse, "Recovery requires a draft with SHA256SUMS")
+    reuse = False
+    if existing:
+        require(not existing["prerelease"], "Cannot promote a prerelease")
+        require(existing["draft"] == (not published), "Release changed during validation")
+        names = {asset["name"] for asset in existing["assets"]}
+        reuse = SUMS.name in names
+        if reuse:
+            check_mode(names, os.environ.get("GITHUB_ONLY") == "true")
+    require(not promoting or reuse, "Promotion requires a frozen release with SHA256SUMS")
+    require(not published or reuse, "Public release must have frozen assets")
+    require(not recovery or reuse, "Recovery requires a verified draft or release with SHA256SUMS")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("reuse=" + str(reuse).lower(), file=out)
+    return published
+
+
+def promote(data, sha):
+    """Publish the verified CLI before any registry upload. Reruns reuse its assets."""
+    published = guard(data, sha, promoting=True)
+    verify(data, os.environ["EXPECTED_SHA"])
+    tag = "v" + data["version"]
+    # Registry retries must never promote an intentionally non-Latest public release.
+    if not published:
+        subprocess.run([
+            "gh", "release", "edit", tag, "-R", REPO, "--verify-tag", "--draft=false", "--latest"
+        ], check=True)
+    for attempt in range(5):
+        if attempt:
+            time.sleep(3)
+        try:
+            actual = api("releases/latest")["tag_name"]
+        except subprocess.CalledProcessError:
+            if attempt == 4:
+                raise
+            continue
+        if actual == tag:
+            return
+    raise SystemExit(f"Expected GitHub Latest {tag}, got {actual}. Inspect the release before retrying.")
 
 
 def payload(version):
@@ -108,6 +142,7 @@ def checksums(meta):
 
 
 def verify(data, sha):
+    check_mode((p.name for p in DIST.iterdir()), os.environ.get("GITHUB_ONLY") == "true")
     meta = manifest(data, sha)
     require(
         json.loads(MANIFEST.read_text()) == meta and SUMS.read_text() == checksums(meta),
@@ -129,11 +164,13 @@ def draft(data, sha):
         "- Run `codel capabilities` to check installed connectors and `codel playground --examples` to try them.",
         "- Standalone installations support `codel upgrade --full` and `codel upgrade --standard` at the same version.",
         "- CLI downloads and SHA256SUMS are attached below.",
+        "- Standard CLI via Homebrew after the tap syncs `brew install corintai/tap/codel`.",
     ]
     if os.environ.get("GITHUB_ONLY") != "true":
         lines.extend([
+            "", "## Package registries", "",
+            "Registry packages publish separately after the CLI. Check availability before installing.", "",
             f"- CLI via npm `npm install -g @corint/codel-cli@{data['version']}`",
-            "- CLI via Homebrew (latest) `brew install corintai/tap/codel`",
             f"- Rust SDK `cargo add codel@{data['version']}`",
             f"- Python SDK `pip install corint-codel=={data['version']}`",
             f"- TypeScript SDK `npm install @corint/codel@{data['version']}`",
@@ -144,13 +181,10 @@ def draft(data, sha):
     MANIFEST.write_text(json.dumps(meta, indent=2) + "\n")
     SUMS.write_text(checksums(meta))
     verify(data, sha)
-    releases = json.loads(
-        output("gh", "release", "list", "-R", REPO, "--limit", "100", "--json", "tagName,isDraft")
-    )
-    if any(r["tagName"] == tag for r in releases):
-        info = json.loads(output("gh", "release", "view", tag, "-R", REPO, "--json", "isDraft,assets"))
+    info = release_for(releases(), tag)
+    if info:
         require(
-            info["isDraft"] and all(a["name"] != SUMS.name for a in info["assets"]),
+            info["draft"] and not info["prerelease"] and all(a["name"] != SUMS.name for a in info["assets"]),
             "Refusing to replace a complete or public release",
         )
         # Only interrupted drafts can reach this point. Never overwrite existing files.
@@ -189,5 +223,5 @@ def draft(data, sha):
 
 
 if __name__ == "__main__":
-    action = {"guard": guard, "draft": draft, "verify": verify}[sys.argv[1]]
+    action = {"guard": guard, "draft": draft, "verify": verify, "promote": promote}[sys.argv[1]]
     action(check(), git("rev-parse", "HEAD"))
