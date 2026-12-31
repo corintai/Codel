@@ -5,11 +5,28 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.check_playground import serve
+
+
+def wait_for_full(api, snapshot):
+    # HTTP 202 acknowledges installation. The old listener may still serve
+    # Standard until the replacement process takes over, just as in the UI.
+    for _ in range(60):
+        time.sleep(0.25)
+        try:
+            current = api("project")
+        except ConnectionError:
+            continue
+        assert current["snapshot"] == snapshot, "Playground session changed during upgrade"
+        if current["edition"] == "full":
+            return current
+        assert current["edition"] == "standard", current["edition"]
+    raise AssertionError("Playground did not reconnect to Full after 60 attempts")
 
 
 def check_edition(cli, expected):
@@ -77,8 +94,8 @@ fi
             assert cli.read_bytes() == original
             (work / "corrupt").unlink()
             assert api("upgrade", request, 202)["restarting"]
-            full = api("project")
-            assert full["edition"] == "full" and not full["upgrade"]
+            full = wait_for_full(api, project["snapshot"])
+            assert not full["upgrade"]
             check_edition(cli, "full")
             assert all(not g["missingConnectors"] for d in full["domains"] for g in d["groups"])
             assert api("run", dict(run, mode="history", runId=saved["runId"]))["evidence"] == "history"
@@ -115,7 +132,7 @@ fi
                     assert separate.read_text() == "unmanaged"
                     separate.unlink()
                 assert api("upgrade", request, 202)["restarting"]
-                assert api("project")["edition"] == "full"
+                wait_for_full(api, project["snapshot"])
                 assert source.read_bytes() == original
                 check_edition(separate, "full")
 

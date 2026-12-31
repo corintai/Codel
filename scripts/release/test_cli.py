@@ -9,14 +9,38 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import check_upgrade
 import cli_npm
 import publish
 from bindings import PLATFORMS
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = (ROOT / "scripts/install.sh").read_text()
+
+
+@patch.object(check_upgrade.time, "sleep")
+class PlaygroundHandoff(unittest.TestCase):
+    def test_reconnects_after_old_response_and_reset(self, sleep):
+        full = {"edition": "full", "snapshot": "saved"}
+        api = Mock(side_effect=[
+            {"edition": "standard", "snapshot": "saved"}, ConnectionResetError(), full,
+        ])
+        self.assertEqual(check_upgrade.wait_for_full(api, "saved"), full)
+        self.assertEqual(api.call_count, 3)
+
+    def test_standard_must_eventually_switch(self, sleep):
+        api = Mock(return_value={"edition": "standard", "snapshot": "saved"})
+        with self.assertRaisesRegex(AssertionError, "did not reconnect"):
+            check_upgrade.wait_for_full(api, "saved")
+        self.assertEqual(api.call_count, 60)
+
+    def test_rejects_changed_session_immediately(self, sleep):
+        api = Mock(return_value={"edition": "full", "snapshot": "other"})
+        with self.assertRaisesRegex(AssertionError, "session changed"):
+            check_upgrade.wait_for_full(api, "saved")
+        api.assert_called_once_with("project")
 
 
 class CliInstallation(unittest.TestCase):
