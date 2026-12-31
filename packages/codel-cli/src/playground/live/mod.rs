@@ -10,6 +10,7 @@ mod delivery;
 mod docker;
 mod local;
 mod sessions;
+pub(super) use docker::setup as container_setup;
 use local::Local;
 use sessions::Run;
 pub use sessions::{Progress, Sessions};

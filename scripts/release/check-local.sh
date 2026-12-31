@@ -8,12 +8,22 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 export CODEL_DIST="$work/dist" CODEL_NO_DAEMON=1
 unset CODEL_HOME CODEL_LIBRARY NODE_PATH PYTHONPATH
+case "${1:-}" in
+  --cli-only) export GITHUB_ONLY=true ;;
+  "") export GITHUB_ONLY=false ;;
+  *) echo "Usage: $0 [--cli-only]" >&2; exit 2 ;;
+esac
 python3 scripts/release/version.py
 bash scripts/release/package-cli.sh
+bash scripts/release/check-archives.sh
+python3 -B scripts/release/check_upgrade.py
+if [[ "$GITHUB_ONLY" == true ]]; then
+  echo "Standard and Full CLI archives and upgrade checks passed"
+  exit 0
+fi
 bash scripts/package-bindings.sh
 CODEL_HOME="$work/home" bash scripts/release/check-install.sh
 bash scripts/release/check-cli.sh
-python3 -B scripts/release/check_upgrade.py
 
 # A local rehearsal can include uncommitted fixes. The release workflow
 # still requires a clean, pinned checkout.

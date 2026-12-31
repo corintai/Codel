@@ -145,7 +145,7 @@ function Library({
   </aside>
 }
 
-type HeaderProps = { page?: string; navigate: (page?: string) => void }
+type HeaderProps = { page?: string; version?: string; navigate: (page?: string) => void }
 
 function Playground({ catalog, renderHeader }: {
   catalog: Catalog; renderHeader: (props: HeaderProps) => React.ReactNode
@@ -384,7 +384,7 @@ function Playground({ catalog, renderHeader }: {
   const tipStep = source === original ? 1 : source === demo && !stale && run?.record ? 3 : 2
   return <MenuContext.Provider value={{ menus: route.menus, change: patch => update({ menus: { ...route.menus, ...patch } }) }}>
   <PolicyContext.Provider value={{ index: previewDomain === domain ? displayed : policies.indexes[domain.id], open: showSource, manage: offline ? undefined : key => navigate(domain.id + "/" + key) }}>
-    {renderHeader({ page, navigate })}
+    {renderHeader({ page, navigate, version: upgrade.version })}
     <div className="layout">
     {!offline && page !== undefined && <Suspense fallback={<Loading>{t("Loading resources…", "正在加载资源…")}</Loading>}>
       <ResourcesPage unavailable={policies.unavailable} catalog={catalog} indexes={policies.indexes} selected={selected} target={page || undefined}
@@ -530,7 +530,7 @@ function Playground({ catalog, renderHeader }: {
         </section>
         <div className="result-slot" ref={resultAnchor}>
           <Result tab={resultTab} setTab={setResultTab} onWhatIf={() => setWhatIf(true)}
-            key={scenario.pipeline} run={run} runs={history} busy={busy}
+            key={scenario.pipeline} run={run} runs={history} busy={busy} progress={progress}
             stale={stale} restore={() => setSource(run!.source)}/>
         </div>
       </div>
@@ -544,7 +544,7 @@ function Playground({ catalog, renderHeader }: {
     {page === undefined && guide !== undefined && <Suspense fallback={
       <DesignDialog title={guideLabel} close={() => setGuide(undefined)}><Loading>{t("Loading…", "正在加载…")}</Loading></DesignDialog>
     }>
-      <PlaygroundGuide selection={selected} version={catalog.version} run={run} stale={stale || busy} close={() => setGuide(undefined)}
+      <PlaygroundGuide selection={selected} version={upgrade.version} run={run} stale={stale || busy} close={() => setGuide(undefined)}
         tab={guide} change={tab => update({ guide: tab })} runtime={route.runtime} setRuntime={runtime => update({ runtime })}
         canTour={canTour && (source === original || source === demo)}
         tour={() => { setTips("show"); setGuide(undefined) }}/>
@@ -680,7 +680,7 @@ function Workspace({ lang, setLang }: { lang: string; setLang: (lang: string) =>
     api("/api/v1/project").then(r => { if (!r.ok) throw Error(); return r.json() })
       .then(setCatalog).catch(() => setFailed(true))
   }, [])
-  const renderHeader = ({ page, navigate }: HeaderProps) => (
+  const renderHeader = ({ page, navigate, version }: HeaderProps) => (
     <header>
       <a href="https://github.com/corintai/Codel" target="_blank" rel="noopener noreferrer"
         aria-label={t("Codel on GitHub (opens in a new tab)", "Codel GitHub 项目主页（在新标签页打开）")}>
@@ -691,7 +691,7 @@ function Workspace({ lang, setLang }: { lang: string; setLang: (lang: string) =>
         <button aria-label="Codel Playground" aria-current={page === undefined ? "page" : undefined} disabled={!catalog} onClick={() => navigate(undefined)}>Playground</button>
         {!offline && <button aria-current={page !== undefined ? "page" : undefined} disabled={!catalog} onClick={() => navigate("")}>{resources}</button>}
       </nav>
-      {catalog && <code>{catalog.version}</code>}
+      {catalog && <code>{version ?? catalog.version}</code>}
       <DesignSelect compact icon={<ThemeIcon size={16}/>} label={t("Theme", "主题")} value={theme} onChange={setTheme}
         options={[["system", t("System", "跟随系统")], ["light", t("Light", "浅色")], ["dark", t("Dark", "深色")]]}/>
       <DesignSelect compact icon={<Globe size={16}/>} label={t("Language", "语言")} value={lang} onChange={setLang}

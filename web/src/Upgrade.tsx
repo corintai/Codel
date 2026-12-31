@@ -9,13 +9,12 @@ type Request = { drivers: string; resume: () => void }
 // persist drafts or sensitive requests in browser storage just to upgrade.
 export function useUpgrade(catalog: Catalog) {
   const { t } = useLabels()
-  const [full, setFull] = useState(catalog.edition === "full")
+  const [fullVersion, setFullVersion] = useState(catalog.edition === "full" ? catalog.version : undefined)
   const [pending, setPending] = useState<Request>()
   const [stage, setStage] = useState<"install" | "restart">()
   const [failure, setFailure] = useState<string>()
   const offer = catalog.upgrade
-  const cargo = offer?.method === "cargo"
-  const size = offer?.bytes ? ` (${(offer.bytes / 1048576).toFixed(1)} MiB)` : ""
+  const separate = offer?.method !== "standalone"
   function request(drivers: string, resume: () => void) {
     setFailure(undefined)
     setPending({ drivers, resume })
@@ -25,16 +24,17 @@ export function useUpgrade(catalog: Catalog) {
   }
   async function installed() {
     const response = await api("/api/v1/project", { signal: AbortSignal.timeout(4000) })
-    if (!response.ok) return false
+    if (!response.ok) return
     const current: Catalog = await response.json()
-    return current.edition === "full" && catalog.version === current.version && catalog.snapshot === current.snapshot
+    return current.edition === "full" && catalog.snapshot === current.snapshot ? current.version : undefined
   }
   async function install() {
     if (!pending || stage || !offer?.available) return
     setStage("install")
     setFailure(undefined)
     try {
-      if (!await installed()) {
+      let version = await installed()
+      if (!version) {
         const result = await post("upgrade", { confirm: "install-full", version: catalog.version })
         if (!result.ok) {
           setFailure(result.status === 409 ? t("Another operation is running. Try again when it finishes.", "有其他操作正在进行，请稍后重试。")
@@ -42,14 +42,14 @@ export function useUpgrade(catalog: Catalog) {
           return
         }
         setStage("restart")
-        let ready = false
         for (let i = 0; i < 60; i++) {
           await new Promise(resolve => setTimeout(resolve, 250))
-          if (await installed().catch(() => false)) { ready = true; break }
+          version = await installed().catch(() => undefined)
+          if (version) break
         }
-        if (!ready) throw Error()
+        if (!version) throw Error()
       }
-      setFull(true)
+      setFullVersion(version)
       setPending(undefined)
       pending.resume()
     } catch {
@@ -60,17 +60,22 @@ export function useUpgrade(catalog: Catalog) {
     title={t("Upgrade to Codel Full?", "升级到 Codel 完整版？")}>
     <p>{t("Live simulation requires", "实时模拟需要")} <strong>{pending.drivers}</strong>.</p>
     {offer?.available ? <>
-      <p>{cargo
-        ? t("Cargo will build Full from the matching GitHub tag. This may take several minutes.", "Cargo 将从 GitHub 对应版本的源码编译完整版，可能需要几分钟。")
-        : t(`Download Full${size} from GitHub Releases and replace the installed CLI. You can roll back with codel upgrade --rollback.`, `将从 GitHub Releases 下载完整版${size} 并替换当前 CLI。可用 codel upgrade --rollback 回滚。`)}</p>
-      <code>{catalog.version} · {offer.path}</code>
+      <p>{t("Download and verify the latest compatible Full release for this computer from GitHub Releases.",
+        "从 GitHub Releases 下载适用于本机的最新兼容的稳定版 Full，并校验安装包。")}</p>
+      <p>{separate
+        ? t("Playground will use a separate Full installation. Your current CLI will stay in place.",
+          "Playground 将使用单独安装的完整版，保留当前 CLI。")
+        : t("This replaces the installed CLI. You can roll back with codel upgrade --rollback.",
+          "将替换当前 CLI，可用 codel upgrade --rollback 回滚。")}</p>
+      <code>{offer.path}</code>
       <p>{t("Playground will reconnect and run this request with Docker. Your edits and run history stay in this tab.", "Playground 将自动重连并用 Docker 继续执行。当前标签页会保留编辑内容和运行历史。")}</p>
-    </> : offer?.method === "source" || offer?.edition === "custom" ?
+    </> : offer?.edition === "custom" ?
       <p>{t("Rebuild this source installation with", "请从源码重新编译并启用")} <code>--features all-connectors</code>.</p> :
-      <p>{t("This package manager distributes Standard only. Install Full separately from the official release.", "该包管理器仅提供标准版。请从官方发布页单独安装完整版。")} <a href="https://github.com/corintai/Codel/releases" target="_blank" rel="noreferrer">GitHub Releases</a></p>}
+      <p>{t("Cannot determine the Full installation directory. Check your home directory and restart Playground.",
+        "无法确定完整版安装目录。请检查主目录设置并重启 Playground。")}</p>}
     {failure && <DesignAlert danger>{failure}</DesignAlert>}
     {stage && <p role="status">{stage === "restart" ? t("Reconnecting…", "正在重新连接…") :
-      cargo ? t("Building with Cargo…", "正在使用 Cargo 编译…") : t("Downloading and verifying Full…", "正在下载并校验完整版…")}</p>}
+      t("Downloading and verifying Full…", "正在下载并校验完整版…")}</p>}
     <div className="tools">
       <DesignButton disabled={!!stage} onClick={close}>{t("Cancel", "取消")}</DesignButton>
       {offer?.available && <DesignButton variant="primary" disabled={!!stage} onClick={install}>
@@ -78,5 +83,5 @@ export function useUpgrade(catalog: Catalog) {
       </DesignButton>}
     </div>
   </DesignDialog>
-  return { full, request, dialog }
+  return { full: !!fullVersion, version: fullVersion ?? catalog.version, request, dialog }
 }

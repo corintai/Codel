@@ -2,32 +2,39 @@
 
 ## Scenario
 
-Publish a stable CLI and Rust, Python and TypeScript SDKs from a green
-`main` commit. Branch pushes and pull requests run CI. Only a manual
-dispatch of [Codel Release](../../.github/workflows/release.yml) can
-publish. A tag push alone does not start it.
+Publish the stable Standard and Full CLI archives on GitHub. The default
+release also publishes packages to crates.io, PyPI and npm. Branch pushes
+and pull requests run CI. Publication requires a manual dispatch of
+[Codel Release](../../.github/workflows/release.yml) after the tag is pushed.
 
 ## GitHub-only CLI release
 
-For an approved version already merged into green main, tag that commit
-and dispatch the workflow from the tag with `github_only=true`. Supply the
-version and build from the tagged `version.json` and the full commit SHA.
+Use `./scripts/release.sh --cli-only` for a CLI release without registry
+uploads. Use `--dry-run --cli-only` to review the plan. For a version
+already prepared on green main, use `--preflight --cli-only` and then
+`--tag-prepared --cli-only`. These modes check GitHub for conflicts and
+skip registry queries.
+
+For an approved tag that has not been published, use `./scripts/release.sh --resume --cli-only`
+or dispatch the tagged workflow directly with its version, build and commit.
 
 ```sh
 gh workflow run release.yml --ref "v$version" -f github_only=true \
   -f version="$version" -f build="$build" -f commit="$sha"
 ```
 
-This stages a verified draft with eight CLI archives, release notes, version,
-manifest and SHA256SUMS. The registry and finalization jobs are skipped.
-Check the downloaded assets in a clean tagged checkout with
-`GITHUB_ONLY=true python3 scripts/release/artifacts.py verify` after
-downloading into an empty `dist/`. To publish without advancing the
-Homebrew tap or the default installer, run
-`gh release edit "v$version" --draft=false --latest=false` and check
-`gh api repos/corintai/Codel/releases/latest --jq .tag_name`.
-Use `--version` with the tagged installer. A subsequent registry release
-must use a new version and build.
+Both release modes verify eight CLI archives, release notes, version,
+manifest and SHA256SUMS. Each runner checks the README, offline spec,
+toolkit, schemas, version, connectors, Playground and example policies in
+both archives. After the `release` environment checks pass, the workflow
+publishes the verified draft and marks it Latest. It checks
+`gh api repos/corintai/Codel/releases/latest --jq .tag_name` up to five
+times to allow for delayed updates or transient errors.
+The default installer and Homebrew tap follow this CLI release even when
+registry versions lag. Drafts and prereleases cannot become Latest.
+
+A CLI-only release finishes here. Its frozen assets contain no registry
+packages. Use a new version and build for a later combined release.
 
 ## Prerequisites
 
@@ -38,6 +45,10 @@ must use a new version and build.
 - Merge both workflows into the default branch. Configure the GitHub
   environment `release` for release tags, and restrict who can create
   or change `v*` tags. The workflow needs permission to write releases.
+  Check the environment's deployment rules before dispatch. Without required
+  reviewers, publication can proceed immediately. With required reviewers,
+  expect separate approval requests for the CLI and registry jobs during a
+  combined release. Allow `main` in the environment for tooling recovery.
 - Configure trusted publishing for `corintai/Codel`, workflow `release.yml`
   and environment `release` on [PyPI](https://docs.pypi.org/trusted-publishers/),
   [npm](https://docs.npmjs.com/trusted-publishers/) and
@@ -64,7 +75,7 @@ releases. Before each scan, the script checks that GitHub reports
 `permissions.push` as true for the identity used by `gh`. Missing or
 insufficient permissions stop the scan even if Git can push.
 The check stops on a matching release tag, including a draft or
-prerelease, or an existing package in a public registry. Inspect the
+prerelease. Combined releases also check for existing registry packages. Inspect the
 existing artifacts and recover the original release before proceeding.
 GitHub and registry query failures stop the check. Preflight publishes
 nothing.
@@ -93,10 +104,13 @@ commit, require manual inspection. Never dispatch from a local-only tag.
    suggestion, or `./scripts/release.sh --dry-run` to edit the notes and
    inspect the full plan. Both fetch tags and fast-forward the checkout.
    Neither commits, tags, pushes nor dispatches.
-3. Run `./scripts/release.sh`. The comparison starts at the last published
-   stable tag. An initial release uses the full product history. Codex uses
-   commits, merged PR context and local Git changes. The script saves drafts
-   under `dist/release/<commit>/RELEASE_NOTES.md`. Review the English Markdown,
+3. Run `./scripts/release.sh`. Compare CLI changes with the last stable tag.
+   Combined releases also cover SDK changes since the last stable tag with
+   registry artifacts, including intervening CLI-only releases. Check actual
+   registry availability if a previous upload failed. Without a baseline,
+   use the full history. Codex uses commits, merged PRs and local Git changes.
+   The script saves notes in `dist/release/<commit>/<mode>/RELEASE_NOTES.md`,
+   where the mode is `cli` or `combined`. Review the English Markdown,
    including any breaking changes. Save and close the editor, then accept,
    edit, regenerate or save and exit. Use `--notes-file path/to/notes.md`
    to supply a draft. Manual editing also works when Codex is unavailable.
@@ -151,7 +165,9 @@ README can also link to files bundled with the executable.
 | `@corint/codel` | [TypeScript SDK](../packages/typescript/README.md) |
 | PyPI `corint-codel` | [Python project description](../packages/python/README.md) |
 
-Run `./scripts/test.sh release` to check the packaged files locally.
+Run `./scripts/release/check-local.sh --cli-only` to rehearse both CLI
+editions and their upgrade checks in a temporary directory. Run
+`./scripts/test.sh release` for the combined packaging checks.
 The registry checks also compare the installed npm READMEs and Python
 project description with the release checkout.
 
@@ -199,7 +215,7 @@ source with optional connector features. The upgrade test runs
 against both local archives in an isolated prefix and checks rollback,
 a damaged download and recovery of Playground history.
 
-A draft contains eight CLI archives (Standard and Full on four platforms), seven crates, four wheels, ten npm
+A combined release draft contains eight CLI archives (Standard and Full on four platforms), seven crates, four wheels, ten npm
 archives, the notes, version, manifest and SHA256SUMS. Rust publishes
 `codel-lang`, `codel-compiler`, `codel-engine`, `codel-connectors`,
 `codel-inference`, `codel-runtime` and `codel` in that order.
@@ -208,11 +224,10 @@ npm publishes `@corint/codel-linux-x64`, `@corint/codel-linux-arm64`,
 main SDK `@corint/codel`. The CLI uses the same four suffixes under
 `@corint/codel-cli-*` and publishes `@corint/codel-cli` last. Use
 `corintai/Codel` as the GitHub source for all ten npm trusted publishers.
-PyPI receives the platform wheels. After the Rust packages are verified,
-PyPI and npm uploads can succeed independently. Both must pass before
-finalization.
-Registry installation tests must pass before the
-workflow exposes the GitHub release.
+PyPI receives the platform wheels. Registry uploads start after GitHub
+Latest has been verified. After the Rust packages are verified, PyPI and npm
+uploads can succeed independently. Both must pass the registry installation
+tests. A registry failure leaves the verified CLI available on GitHub.
 
 For a local packaging rehearsal use a fresh output directory. On Linux
 install `auditwheel` and `patchelf` in the build environment. Use Node 24
@@ -221,6 +236,7 @@ and Python with pip and venv.
 ```sh
 export CODEL_DIST="$(mktemp -d)"
 ./scripts/release/package-cli.sh
+./scripts/release/check-archives.sh
 python3 -B scripts/release/check_upgrade.py
 ./scripts/package-bindings.sh
 ./scripts/release/check-install.sh
@@ -246,7 +262,7 @@ with `codel version --json`. Main may contain a pending release.
   to sync immediately. It verifies the four Standard archives and needs write access
   only to its own repository.
 - The release workflow installs the packed CLI locally on each runner and
-  checks the public npm command again before exposing the GitHub release.
+  checks the public npm command after the registry uploads.
   Keep `NPM_TOKEN` authorized for the five new CLI packages until trusted
   publishing is set up for them.
 
@@ -277,17 +293,24 @@ commit. A non-fast-forward push fails without replacing remote history.
 
 **What if a job fails after the push?** Inspect the failed step, correct
 any external configuration, then run `./scripts/release.sh --resume`.
-This keeps the original tag, build and notes. A complete draft is reused
-and matching registry files are skipped. A different checksum stops the
-run. Never replace an uploaded version or move a published tag.
+Keep `--cli-only` for an unfinished CLI-only draft. The workflow checks
+the tag, version, build, release mode and checksums before reusing files.
+Duplicate drafts, changed checksums and superseded versions stop the run.
+
+**What if the CLI is already public?** A CLI-only release has no remaining
+uploads. A combined release can resume registry publication when its CLI
+is still Latest. Matching package files are skipped. A retry never moves
+Latest for a public release. If the marker differs, inspect it separately
+before continuing. Never replace an uploaded version or move a published tag.
 
 **What if publication tooling needs a fix after an upload?** Keep the tag
 and packages intact. Merge only the release scripts, workflow and runbook
 fixes into `main`. After CI passes, run
 `./scripts/release.sh --resume --use-main-workflow`. This requires a frozen
-draft with `SHA256SUMS` and a release environment that permits `main`.
-The workflow rechecks both commits and the draft, skips rebuilding and
-runs the corrected publication scripts against the original tagged source.
+draft or published release with `SHA256SUMS` and a release environment that permits `main`.
+The workflow rechecks both commits and the assets, skips rebuilding and
+runs the corrected draft verification, upload and registry checks from the
+workflow commit against the original tagged product source.
 
 **What if npm is still processing a package?** The workflow waits up to
 20 minutes for the runtime packages to appear and checks their integrity
@@ -297,7 +320,7 @@ versions are visible on npm before resuming to avoid a duplicate upload.
 **What if upload stopped before SHA256SUMS?** The workflow checks partial
 draft assets against the rebuild before adding missing files. Investigate
 any differences before retrying. Registry uploads only begin after the
-checksum file and the complete draft are verified.
+checksum file, all release assets and GitHub Latest are verified.
 
 ## Revision History
 

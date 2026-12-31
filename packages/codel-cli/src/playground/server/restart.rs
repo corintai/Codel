@@ -88,12 +88,49 @@ pub(super) fn resume(fd: i32, session: &mut Session) -> Result<(TcpListener, Str
     Ok((listener, handoff.token))
 }
 
-pub(super) fn exec(exe: PathBuf, socket: TcpListener, history: File) -> Result<()> {
-    rustix::io::fcntl_setfd(&socket, rustix::io::FdFlags::empty())?;
-    Err(Command::new(exe)
-        .args(["playground", "--examples", "--no-open", "--resume-listener"])
+fn replacement(exe: &Path, socket: &TcpListener, history: File) -> Result<Command> {
+    rustix::io::fcntl_setfd(socket, rustix::io::FdFlags::empty())?;
+    let mut cmd = Command::new(exe);
+    cmd.args(["playground", "--examples", "--no-open", "--resume-listener"])
         .arg(socket.as_raw_fd().to_string())
-        .stdin(history)
-        .exec()
-        .into())
+        .stdin(history);
+    Ok(cmd)
+}
+
+// A newer Full release may have a different example snapshot or history format.
+// Exercise its real handoff on a private listener before replacing the working CLI.
+pub(super) fn check(exe: &Path, mut history: &File) -> Result<()> {
+    use std::io::Write;
+    let socket = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = socket.local_addr()?;
+    let mut child = replacement(exe, &socket, history.try_clone()?)?.spawn()?;
+    drop(socket);
+    let probe = (|| -> Result<()> {
+        let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
+        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+        write!(
+            stream,
+            "GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut status = [0; 12];
+        stream.read_exact(&mut status)?;
+        ensure!(
+            &status == b"HTTP/1.1 200",
+            "Full did not accept the Playground handoff"
+        );
+        Ok(())
+    })();
+    if probe.is_ok() {
+        // SAFETY: the child has not been reaped and owns its PID until wait().
+        unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    } else {
+        let _ = child.kill();
+    }
+    child.wait()?;
+    history.rewind()?;
+    probe.context("Full cannot resume this Playground session")
+}
+
+pub(super) fn exec(exe: PathBuf, socket: TcpListener, history: File) -> Result<()> {
+    Err(replacement(&exe, &socket, history)?.exec().into())
 }

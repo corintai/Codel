@@ -1,6 +1,7 @@
 """Common checks for local preparation and the workflow's publication gate."""
 
 import json
+import re
 import subprocess
 import time
 
@@ -20,28 +21,41 @@ def api(endpoint=""):
     return json.loads(output("gh", "api", f"{path}/{endpoint}" if endpoint else path))
 
 
-def latest():
-    releases = json.loads(
-        output(
-            "gh",
-            "release",
-            "list",
-            "-R",
-            REPO,
-            "--exclude-drafts",
-            "--exclude-pre-releases",
-            "--limit",
-            "1",
-            "--json",
-            "tagName",
-        )
+def releases():
+    # By-tag lookups can miss drafts. Include all pages and their asset metadata.
+    rows = []
+    while True:
+        page = api(f"releases?per_page=100&page={len(rows) // 100 + 1}")
+        rows.extend(page)
+        if len(page) < 100:
+            return rows
+
+
+def release_for(rows, tag):
+    matches = [row for row in rows if row["tag_name"] == tag]
+    require(len(matches) <= 1, f"Multiple GitHub releases for {tag}. Resolve duplicate drafts first.")
+    return matches[0] if matches else None
+
+
+def registry_assets(names):
+    return any(name.endswith((".crate", ".whl", ".tgz")) for name in names)
+
+
+def check_mode(names, cli_only):
+    combined = registry_assets(names)
+    retry = "--resume" if combined else "--resume --cli-only"
+    require(cli_only != combined, f"Release mode differs from frozen assets. Use ./scripts/release.sh {retry}.")
+
+
+def latest(rows=None, *, combined=False):
+    # Publication order and the mutable Latest marker are not version order.
+    stable = (
+        row["tag_name"] for row in (releases() if rows is None else rows)
+        if not row["draft"] and not row["prerelease"]
+        and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", row["tag_name"])
+        and (not combined or registry_assets(a["name"] for a in row["assets"]))
     )
-    if not releases:
-        return None
-    tag = releases[0]["tagName"]
-    require(tag.startswith("v"), f"Unexpected previous tag {tag}")
-    parse(tag[1:])
-    return tag
+    return max(stable, key=lambda tag: parse(tag[1:]), default=None)
 
 
 def baseline(tag, sha):

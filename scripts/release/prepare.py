@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from github import api, baseline, git, green, latest
+from github import api, baseline, check_mode, git, green, latest, release_for, releases
 from version import REPO, bump, check, metadata, parse, replacements, require, validate
 
 SCHEMA = {
@@ -168,8 +168,9 @@ def published_tag(tag):
     return git("rev-parse", f"refs/tags/{tag}^{{commit}}")
 
 
-def dispatch(tag, sha, data, *, workflow_ref=None):
-    print(f"Waiting for CI on {sha}. After an interruption run ./scripts/release.sh --resume")
+def dispatch(tag, sha, data, *, workflow_ref=None, cli_only=False):
+    retry = "./scripts/release.sh --resume" + (" --cli-only" if cli_only else "")
+    print(f"Waiting for CI on {sha}. After an interruption run {retry}")
     green(sha, wait=True)
     require(published_tag(tag) == sha, "Tag moved")
     subprocess.run(
@@ -182,6 +183,8 @@ def dispatch(tag, sha, data, *, workflow_ref=None):
             REPO,
             "--ref",
             workflow_ref or tag,
+            "-f",
+            f"github_only={str(cli_only).lower()}",
             "-f",
             f"version={data['version']}",
             "-f",
@@ -230,7 +233,7 @@ def check_release_slot(tag):
         page += 1
 
 
-def check_prepared(current, previous):
+def check_prepared(current, previous, *, cli_only=False):
     """Validate an already committed version without modifying Git or any registry."""
     from bindings import PLATFORMS
     from publish import fetch
@@ -249,6 +252,8 @@ def check_prepared(current, previous):
                 f"{tag} must be an annotated tag at the prepared commit")
         print(f"Reusing local-only annotated tag {tag} ({local}).")
     check_release_slot(tag)
+    if cli_only:
+        return tag, local
     published = []
     for name in CRATES:
         if fetch(f"https://crates.io/api/v1/crates/{name}/{version}") is not None:
@@ -264,6 +269,32 @@ def check_prepared(current, previous):
     return tag, local
 
 
+def check_resume(rows, tag, last, cli_only):
+    require(not last or parse(tag[1:]) >= parse(last[1:]), f"Cannot resume {tag} after {last}")
+    existing = release_for(rows, tag)
+    if not existing:
+        return
+    require(not existing["prerelease"], "Cannot resume a prerelease")
+    names = {a["name"] for a in existing["assets"]}
+    if "SHA256SUMS" in names:
+        check_mode(names, cli_only)
+    if not existing["draft"]:
+        require("SHA256SUMS" in names, "Public release is missing SHA256SUMS")
+        require(not cli_only, f"{tag} is already public. A retry cannot change GitHub Latest.")
+        require(api("releases/latest")["tag_name"] == tag,
+                f"{tag} is public but not Latest. Registry retries cannot change GitHub Latest.")
+
+
+def notes_context(last, sdk_base, sha):
+    if sdk_base == last:
+        return context(last, sha)
+    return (
+        f"Cover CLI changes since {last}. For SDKs, include changes since the previous "
+        f"combined release ({sdk_base or 'initial history'}), including intervening CLI-only tags.\n"
+        + context(sdk_base, sha)
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
@@ -274,8 +305,10 @@ def main():
     modes.add_argument("--resume", action="store_true", help="retry the pending tagged release")
     parser.add_argument(
         "--use-main-workflow", action="store_true",
-        help="resume a verified draft with repaired publication tooling on green main",
+        help="resume a verified release with repaired publication tooling on green main",
     )
+    parser.add_argument("--cli-only", action="store_true",
+                        help="publish Standard and Full to GitHub Latest without registry packages")
     parser.add_argument("--notes-file", type=Path)
     args = parser.parse_args()
     require(not args.use_main_workflow or args.resume, "--use-main-workflow requires --resume")
@@ -293,15 +326,21 @@ def main():
     current = check()
     if args.preflight:
         show_main(sha, current)
-    last = latest()
+    target = "GitHub Latest (Standard and Full CLI)"
+    if not args.cli_only:
+        target += " followed by crates.io, PyPI and npm"
+    rows = releases()
+    last = latest(rows)
     previous = baseline(last, sha)
     if args.preflight or args.tag_prepared:
-        tag, existing = check_prepared(current, previous)
-        print(f"Prepared {tag} at {sha} after {last}. No remote tag or public package found.")
+        tag, existing = check_prepared(current, previous, cli_only=args.cli_only)
+        print(f"Prepared {tag} at {sha} after {last}. No remote tag found.")
+        print("Skipping registry checks for CLI-only publication." if args.cli_only else "No public package found.")
         print("\n".join(current["changelog"]))
         if args.preflight:
             return
         green(sha)
+        print(f"Publish to {target}")
         if input(f"Type {tag} to publish the existing build at {sha}: ").strip() != tag:
             return
         check_release_slot(tag)
@@ -317,12 +356,14 @@ def main():
         require(published_tag(tag) == sha, "Tag moved")
         require(remote_main() == sha,
                 f"Main changed while pushing {tag}. Inspect the published tag before using --resume.")
-        dispatch(tag, sha, current)
+        dispatch(tag, sha, current, cli_only=args.cli_only)
         return
     if args.resume:
         validate(current)
         tag = "v" + current["version"]
-        require(tag != last, "Already released")
+        check_resume(rows, tag, last, args.cli_only)
+        if tag == last:
+            target = "unfinished registry steps only"
         ref = published_tag(tag)
         git("merge-base", "--is-ancestor", ref, sha)
         require(json.loads(git("show", f"{ref}:version.json")) == current, "Tag metadata mismatch")
@@ -330,20 +371,22 @@ def main():
         if args.use_main_workflow:
             green(sha)
             source = f" with publication tools from main ({sha})"
-        if input(f"Resume {tag} at {ref}{source}? [y/N] ").lower() == "y":
-            dispatch(tag, ref, current, workflow_ref="main" if args.use_main_workflow else tag)
+        if input(f"Resume {tag} at {ref}{source} for {target}? [y/N] ").lower() == "y":
+            dispatch(tag, ref, current, workflow_ref="main" if args.use_main_workflow else tag,
+                     cli_only=args.cli_only)
         return
     require(
         current == previous if last else current["build"] == 0,
         "An unpublished release or metadata drift exists. Use --preflight for a prepared version or --resume for an existing tag.",
     )
-    if last and not git("diff", "--name-only", last, sha):
+    sdk_base = last if args.cli_only else latest(rows, combined=True)
+    if last and sdk_base == last and not git("diff", "--name-only", last, sha):
         print(f"No changes since {last}")
         return
     green(sha)
     print(f"Release range: {last or 'initial'} → {sha}", flush=True)
-    ctx = context(last, sha)
-    folder = Path("dist/release") / sha
+    ctx = notes_context(last, sdk_base, sha)
+    folder = Path("dist/release") / sha / ("cli" if args.cli_only else "combined")
     folder.mkdir(exist_ok=True, parents=True)
     prompt = (
         "Write only English Markdown release notes for Codel users. Group actual changes by "
@@ -368,8 +411,7 @@ def main():
     data = metadata(version, notes, current["build"])
     files = replacements(data)
     print(json.dumps(data, ensure_ascii=False, indent=2))
-    print(f"{sha} → main + {tag} → crates.io / PyPI / npm / GitHub Releases")
-    print("CLI includes GitHub archives, @corint/codel-cli and four platform packages")
+    print(f"{sha} → main + {tag} → {target}")
     print("Files:", *files)
     if args.dry_run or input(f"Type {tag} to publish: ").strip() != tag:
         return
@@ -395,7 +437,7 @@ def main():
     clean()
     git("tag", "-a", tag, "-m", f"Codel {tag}", release_sha)
     git("push", "--atomic", "origin", f"{release_sha}:refs/heads/main", f"refs/tags/{tag}")
-    dispatch(tag, release_sha, data)
+    dispatch(tag, release_sha, data, cli_only=args.cli_only)
 
 
 if __name__ == "__main__":
